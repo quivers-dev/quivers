@@ -248,3 +248,48 @@ rewrites and no result type depends on one, so $h$ reads each premise only throu
 index map $m$ must satisfy $m(\tau(l)) = m(\tau(r))$ for each law. A rule guard may read only
 natural-number coordinates. Each condition is sound and incomplete, and a failure names the law
 and its theory.
+
+## 9. Schematic rules
+
+A variable of a rule that occurs in its conclusion and in no premise is *schematic*. Write
+$\mathrm{gr}(t)$ for the set of ground instances of a term $t$ with variables, each variable
+replaced by a ground term of its sort. A rule $r$ with schematic variables stands for all its
+instances, so the ground meaning of a deduction is unchanged: the derivable ground items are the
+least set closed under every ground instance of every rule. A *schematic item* is an item with
+metavariables, and stands for $\mathrm{gr}$ of itself.
+
+*Search.* Certificate search computes the closure by hyperresolution
+[@robinson1965machine; @robinson1965hyper]: a rule fires on admitted items, renamed apart, by the
+most general unifier $\sigma$ of its premises with them, and admits $\sigma$ applied to its
+conclusion unless an admitted item is a variant of it. A ground goal $g$ is proved when
+$g \in \mathrm{gr}(c)$ for an admitted $c$.
+
+1. *Soundness.* An instance of a rule under a substitution is an instance of the rule, so every
+   member of $\mathrm{gr}(c)$ of an admitted $c$ is derivable. A guard is a computation on ground
+   values, so the checker refuses a guard, or arithmetic, on a variable that a premise may bind to
+   an open term; which variables may is a groundness analysis over the slots of the judgments, an
+   over-approximation that keeps the refusal sound.
+2. *Completeness.* By the lifting lemma, every derivable ground item is in $\mathrm{gr}(c)$ for
+   some admitted $c$ of the closure under most general unifiers. A closure that finishes without
+   such a $c$ for $g$ shows $g$ is not derivable, which makes the refutation sound.
+3. *Certificates.* A certificate is the derivation of $c$ instantiated by the matcher of $c$ to
+   $g$, each metavariable the goal leaves open set to the least ground term of its sort. Every
+   instance of a derivation is a derivation, so the certificate is ground and replays as any
+   other; it needs the sort to be inhabited, which the checker requires.
+4. *Termination.* The closure up to variants may be infinite. The item and work limits bound it,
+   and a cut-off closure gives an incomplete result.
+
+Only the Boolean semiring is admitted. A schematic item stands for infinitely many ground
+derivations whose weights, in another semiring, depend on the instance; the Boolean sum over
+them is the existence of one.
+
+*Structural laws.* Under laws $E$ the closure needs unification modulo $\approx_E$, which is
+finitary for associativity and commutativity [@plotkin1972building; @stickel1981unification;
+@baader2001unification] but which the checker does not decide in general. It admits a schematic
+variable only at a sort $s$ the laws are *stratified* against: no law rewrites $s$ and no term of
+sort $s$ contains one a law rewrites. Then for a pattern $p$ and an item $t$ the class of
+$\gamma(t)$ is $\gamma$ applied to the class of $t$ for every substitution $\gamma$ of
+metavariables, since a law step never moves or inspects a subterm of sort $s$. Cutting every
+subterm of $p$ at a stratified sort out into a hole gives a skeleton whose matches against the
+class of $t$ are finite (section 8); unifying each hole with the subterm the match puts there,
+syntactically, gives a complete set of unifiers modulo $\approx_E$.

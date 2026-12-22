@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from types import MappingProxyType
 from typing import Literal, cast
 
@@ -58,9 +58,12 @@ from quivers.qiec.rules import (
     canonical_arguments,
     check_derivation,
     evaluate_index,
+    is_schematic,
     judgment_matches,
     match_index,
+    schematic_variables,
 )
+from quivers.qiec._schematic_search import SchematicSearch, SchematicSorts
 from quivers.qiec.serialization import fingerprint
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Value
 from quivers.qiec.types import (
@@ -111,6 +114,7 @@ def witness_refusal(presentation: RulePresentation) -> str | None:
                 term for premise in rule.premises for term in premise.judgment.arguments
             )
         )
+        schematic = set(schematic_variables(rule))
         for binder in rule.telescope:
             if not (
                 isinstance(binder, IndexBinder)
@@ -119,7 +123,7 @@ def witness_refusal(presentation: RulePresentation) -> str | None:
                 return (
                     f"rule {rule.name!r} binds {binder.name!r} at an unsupported sort"
                 )
-            if binder.name not in bound:
+            if binder.name not in bound and binder.name not in schematic:
                 return f"no premise of rule {rule.name!r} binds {binder.name!r}"
     return None
 
@@ -678,6 +682,11 @@ class _ItemBridge:
             rule.name: self.terms.variable_types(self.presentation, rule)
             for rule in self.presentation.rules
         }
+        self.sorts = (
+            SchematicSorts(self.presentation, self.terms)
+            if is_schematic(self.presentation)
+            else None
+        )
 
     def read_binding(self, rule: Rule, name: str, value: HeldValue) -> Ground:
         """Read a certificate's binding of a rule variable at its type.
@@ -985,6 +994,8 @@ def _rule_step(
             for term, value in zip(pattern.arguments, item.arguments, strict=True)
         ):
             raise _Malformed(f"{rule.name!r} rejects premise {position}")
+    if any(name not in binding for name in schematic_variables(rule)):
+        binding = _schematic_binding(presentation, rule, goal, binding, normal)
     actual = Item(
         family=rule.conclusion.family,
         arguments=tuple(
@@ -1025,6 +1036,75 @@ def _rule_step(
     )
     check_derivation(presentation, OpenDerivation(context=premises, body=derivation))
     return binding
+
+
+def _schematic_binding(
+    presentation: RulePresentation,
+    rule: Rule,
+    goal: Item,
+    binding: Binding,
+    normal: Sequence[StructuralStep] | None,
+) -> Binding:
+    """Bind a rule's schematic variables by matching its conclusion.
+
+    A schematic variable occurs in no premise, so the item the rule
+    concludes fixes it. Under structural laws a certificate records the
+    steps from the conclusion to the item it stores; undoing them gives the
+    conclusion as the rule wrote it. A single step names no steps, and the
+    conclusion is matched against the class of the item.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The rules and their laws.
+    rule : Rule
+        The rule.
+    goal : Item
+        The item the rule is said to conclude.
+    binding : Binding
+        The variables its premises bind.
+    normal : Sequence of StructuralStep or None
+        The recorded steps, or ``None`` for a single step.
+
+    Returns
+    -------
+    Binding
+        The binding extended by the schematic variables.
+
+    Raises
+    ------
+    _Malformed
+        If the conclusion does not match the item, or a recorded step does
+        not apply.
+    """
+    quotient = presentation.quotient
+    if goal.family != rule.conclusion.family:
+        raise _Malformed(f"{rule.name!r} concludes a different item")
+    if quotient is not None and normal is None:
+        for extended, _match in judgment_matches(
+            quotient, rule.conclusion, goal, binding
+        ):
+            return extended
+        raise _Malformed(f"{rule.name!r} concludes a different item")
+    arguments = goal.arguments
+    if quotient is not None and normal is not None:
+        term: Ground = (ITEM_ROOT, *goal.arguments)
+        for step in reversed(normal):
+            try:
+                term = cast(Ground, quotient.apply_step(term, step.inverse()))
+            except StructuralStepError as error:
+                raise _Malformed(
+                    f"{rule.name!r} normalizes its conclusion: {error}"
+                ) from error
+        assert isinstance(term, tuple)
+        arguments = cast(tuple[Ground, ...], term[1:])
+    extended = dict(binding)
+    if not all(
+        match_index(term, value, extended)
+        for term, value in zip(rule.conclusion.arguments, arguments, strict=True)
+    ):
+        raise _Malformed(f"{rule.name!r} concludes a different item")
+    return extended
 
 
 def _has_layout(
@@ -1489,6 +1569,8 @@ class _WitnessQuery:
                 charge()
                 yield item, (FACT, (index,))
 
+        if self.bridge.sorts is not None:
+            return self.schematic_witness(goal, item_limit, charge, inputs())
         try:
             chart = IndexedChart(self.bridge.presentation, spend=charge)
             for item, source in boolean_discoveries(
@@ -1503,6 +1585,57 @@ class _WitnessQuery:
                 evidence[item] = source
                 if item == goal:
                     return self.verdict(PROVED, self.materialize(item, evidence))
+        except _Cutoff as error:
+            return self.verdict(INCOMPLETE, str(error))
+        return self.verdict(REFUTED)
+
+    def schematic_witness(
+        self,
+        goal: Item,
+        item_limit: int,
+        charge: Callable[[], None],
+        inputs: Iterator[tuple[Item, _InputEvidence]],
+    ) -> TailResume:
+        """Search for a derivation of a ground goal under schematic rules.
+
+        The closure holds items with metavariables
+        (`quivers.qiec._schematic_search`); the goal is proved by the first
+        admitted item it is an instance of, whose derivation is then
+        instantiated into a ground proof.
+
+        Parameters
+        ----------
+        goal : Item
+            The requested judgment, canonical under the laws.
+        item_limit : int
+            The most items to admit.
+        charge : Callable[[], None]
+            Spend one unit of work; raises `_Cutoff` at the work limit.
+        inputs : Iterator of tuple of Item and _InputEvidence
+            The ground inputs with their occurrences.
+
+        Returns
+        -------
+        TailResume
+            A proof, a refutation once the closure is exhausted without an
+            item the goal is an instance of, or an incomplete result when a
+            limit cuts the closure off.
+        """
+        sorts = self.bridge.sorts
+        assert sorts is not None
+        search = SchematicSearch(self.bridge.presentation, sorts, self.quotient, charge)
+        try:
+            for entry in search.discoveries(inputs):
+                if len(search.admitted) > item_limit:
+                    raise _Cutoff("item limit")
+                values = search.instance(entry, goal)
+                if values is not None:
+                    root, evidence = search.evidence(entry, values)
+                    if root != goal:
+                        raise _Malformed(
+                            "the schematic search proved an item other than the goal"
+                        )
+                    return self.verdict(PROVED, self.materialize(goal, evidence))
         except _Cutoff as error:
             return self.verdict(INCOMPLETE, str(error))
         return self.verdict(REFUTED)

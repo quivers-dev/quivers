@@ -85,6 +85,7 @@ from quivers.dsl._deduction_chart import (
 from quivers.dsl._deduction_witness import (
     Query as WitnessQuery,
     elaborate_witness,
+    first_reference,
     witness_queries,
     witness_signatures,
 )
@@ -168,12 +169,16 @@ from quivers.dsl.compiler._deduction_presentation import (
     category_term,
     deduction_presentation,
 )
+from quivers.qiec._deduction_terms import DeductionTerms
+from quivers.qiec._schematic_search import SchematicSorts, schematic_refusal
 from quivers.qiec.rules import (
     ComputedRuleWeight,
     Ground,
     Judgment,
     RulePresentation,
     evaluate_index,
+    is_schematic,
+    schematic_variables,
 )
 from quivers.stochastic.categories import (
     AtomicCategory,
@@ -191,7 +196,7 @@ from quivers.stochastic.schema import (
     PatternUnarySchema,
     RuleSchema,
 )
-from quivers.core.algebras import LOG_PROB
+from quivers.core.algebras import BOOLEAN, LOG_PROB
 from quivers.core.laws import DISTRIBUTIVE, ZERO_ANNIHILATES, ZERO_SUM_FREE, Law
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.foreign import (
@@ -320,6 +325,9 @@ SPAN = "span"
 #: The computations of a deduction that read production weights, which
 #: its weighted variant elaborates again over a table argument.
 THREADED: tuple[str, ...] = ("axiom", "derive", "close", "inside", "converge", "run")
+
+CHART_MEMBERS: tuple[str, ...] = ("run", "derive", "goals", "closure")
+"""The members of a deduction that compute its chart."""
 #: The constructor holding a canonically numbered bound variable of a
 #: lexicon's logical forms.
 BOUND = BOUND_SYMBOL
@@ -1065,7 +1073,42 @@ class _System(QiecModel):
             search by span or by yield bounds; a system without a lexicon,
             or one whose derivations no search bounds, iterates a chart.
         """
-        return bool(self.entries) and self.unsearchable_cell[0] is None
+        return (
+            bool(self.entries)
+            and self.unsearchable_cell[0] is None
+            and not self.schematic
+        )
+
+    @property
+    def schematic(self) -> bool:
+        """Whether a rule concludes with a variable no premise binds.
+
+        Returns
+        -------
+        bool
+            ``True`` when the deduction's items may hold metavariables, so
+            that only its certificate queries run it.
+        """
+        presented = self.presentation_cell[0]
+        return presented is not None and is_schematic(presented.presentation)
+
+    def schematic_reason(self) -> str:
+        """The first rule that makes the deduction schematic, in words.
+
+        Returns
+        -------
+        str
+            ``rule 'r' concludes with 'T', which no premise binds``.
+        """
+        presented = self.presentation_cell[0]
+        assert presented is not None
+        rule = next(
+            rule
+            for rule in presented.presentation.rules
+            if schematic_variables(rule)
+        )
+        names = ", ".join(schematic_variables(rule))
+        return f"rule {rule.name!r} concludes with {names!r}, which no premise binds"
 
     @property
     def closes(self) -> bool:
@@ -1081,6 +1124,7 @@ class _System(QiecModel):
             and self.unsearchable_cell[0] is None
             and not self.schema_categories_cell[0]
             and bool(self.closure)
+            and not self.schematic
         )
 
     @property
@@ -1921,7 +1965,35 @@ class _DeductionElaboration:
                 self._proof_queries[declaration.name] = declare_outcomes(
                     self, system, proof, proofs=True
                 )
-            if not system.searched:
+            if system.schematic:
+                refusal = schematic_refusal(
+                    SchematicSorts(
+                        presented.presentation,
+                        DeductionTerms(
+                            system.item,
+                            system.term_labels,
+                            system.data_label_types,
+                            self.registry.constructors,
+                            self.registry.families,
+                        ),
+                    )
+                )
+                if refusal is not None:
+                    self._fail(system.decl, refusal, code="qiec-program")
+                self._refuse_schematic_charts(
+                    system,
+                    tuple(
+                        call
+                        for call in (
+                            linear_calls.get(declaration.name),
+                            outcome_calls.get(declaration.name),
+                            boolean_calls.get(declaration.name),
+                            proof_calls.get(declaration.name),
+                        )
+                        if call is not None
+                    ),
+                )
+            elif not system.searched:
                 declare_chart(self, system)
                 declare_quotient(self, system)
             self._witness_queries[declaration.name] = witness_queries(
@@ -2626,11 +2698,23 @@ class _DeductionElaboration:
             unbound = [
                 name for name in _pattern_variables(conclusion) if name not in bound
             ]
-            if unbound:
+            reason = (
+                None
+                if not unbound
+                else "a schematic rule stands for infinitely many ground "
+                "instances, so only the Boolean semiring gives it a meaning, "
+                f"and the deduction is weighted in {system.semiring.algebra!r}"
+                if system.semiring.algebra != BOOLEAN.subject
+                else "the depth bound is checked when an item is concluded, and "
+                "instantiating a schematic variable later deepens it"
+                if depth is not None
+                else None
+            )
+            if reason is not None:
                 self._fail(
                     rule,
                     f"rule {rule.name!r} concludes with {', '.join(unbound)!r}, "
-                    "which no premise binds",
+                    f"which no premise binds; {reason}",
                     code="qiec-program",
                 )
             if isinstance(item.rule.weight, ComputedRuleWeight) and (
@@ -3887,6 +3971,11 @@ class _DeductionElaboration:
             EffectRow(entries=(system.choice_cell[0].entry,)),
         )
         tokens_type = tensor_type(STRING, (n,))
+        # A schematic deduction has no chart, so it declares neither a
+        # derivation nor an entry; only its certificate queries run it.
+        axiom: ComputationSignature | None = None
+        derive: ComputationSignature | None = None
+        entry: ComputationSignature | None = None
         if system.searched:
             axiom = declare(
                 system.name("axiom"),
@@ -3937,7 +4026,7 @@ class _DeductionElaboration:
             entry = declare(
                 system.name("run"), (extent,), (tokens_type,), carrier, outer
             )
-        else:
+        elif not system.schematic:
             # A chart takes its axioms and their weights, or, for a system
             # with a lexicon, the sentence its lexicon reads them off.
             inputs: tuple[TypeExpr, ...] = (
@@ -4192,6 +4281,7 @@ class _DeductionElaboration:
         if axiom is not None:
             computations.append(context.axiom(axiom))
         if system.searched:
+            assert derive is not None
             computations.append(context.derivation(derive))
         if system.closes:
             computations.append(context.closure(signatures[system.name("close")]))
@@ -4206,10 +4296,53 @@ class _DeductionElaboration:
                 context.convergence(signatures[system.name("converge")])
             )
         if system.searched:
+            assert entry is not None
             computations.append(context.entry(entry, handlers))
-        else:
+        elif not system.schematic:
             computations.extend(elaborate_chart(context))
         return computations
+
+    def _refuse_schematic_charts(
+        self: _Elaborator, system: _System, calls: tuple[LetExprCall, ...]
+    ) -> None:
+        """Refuse every chart query a program asks of a schematic deduction.
+
+        Parameters
+        ----------
+        system : _System
+            The deduction, whose rules conclude variables no premise binds.
+        calls : tuple of LetExprCall
+            The program's parse, outcome and proof queries of it.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the program calls a chart query or names a chart member.
+        """
+        reason = (
+            f"{system.schematic_reason()}; a chart holds ground items, and a "
+            "schematic rule concludes items that stand for infinitely many, so "
+            "only its certificate queries and interpretations run it"
+        )
+        for call in calls:
+            self._fail(
+                call,
+                f"deduction {system.decl.name!r} cannot provide {call.func!r}: {reason}",
+                code="qiec-program",
+            )
+        demanded = [
+            system.name(member)
+            for member in CHART_MEMBERS
+            if system.name(member) in self.demanded_members
+        ]
+        if demanded:
+            node = first_reference(self, demanded)
+            self._fail(
+                system.decl if node is None else node,
+                f"deduction {system.decl.name!r} cannot provide {demanded[0]!r}: "
+                f"{reason}",
+                code="qiec-program",
+            )
 
     def _deduction_handlers(self: _Elaborator, system: _System) -> _Handlers:
         """Declare the search, collection and settlement handlers of one deduction.

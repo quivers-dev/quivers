@@ -206,6 +206,80 @@ first reference to the surface, naming the reason. The checked interpreter runs
 these queries. An emitter without this runtime reports a capability diagnostic.
 See [Finding and replaying a finite proof](../../guides/deduction.md#finding-and-replaying-a-finite-proof).
 
+### Schematic rules
+
+A variable that occurs in a rule's conclusion and in none of its premises is
+*schematic*. The rule stands for its instances at every value of the variable,
+so its conclusion is derivable whatever term the variable denotes. In the rule
+below, `specialize` derives `need(pred(T), goal)` for every item `T`, and
+`axiom` reads the instance `c` back.
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms need, done, all, goal, c
+    constructor pred : Item -> Item
+    rule specialize : need(all, goal) |- need(pred(T), goal)
+    rule axiom : need(pred(c), goal) |- done(all, goal)
+
+define proved() : Bool !{} =
+    let facts = G.weighted_cons(G.need(G.all, G.goal), true, G.weighted_nil)
+    let result <- G.Certificate.search(facts, G.done(G.all, G.goal), 10, 100)
+    case result
+        G.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+```
+
+`D.Certificate.search` runs schematic rules by
+[unification](https://en.wikipedia.org/wiki/Unification_(computer_science)).
+An item it admits may hold *metavariables*, and stands for every ground item
+it has as an instance. A rule fires on admitted items by the most general
+unifier of its premises with them (with the occurs check), and an item is new
+unless an admitted item equals it up to a renaming of its metavariables. The
+goal is proved by the first admitted item it is an instance of. The
+certificate is that item's derivation instantiated to the goal, with every
+metavariable the goal leaves open at the least ground term of its sort: the
+first nullary constructor in declaration order, or `0`. Certificates are
+ground, so `D.Certificate.check` and `D.Certificate.check_step` replay them
+as any other, binding a schematic variable by matching the rule's conclusion.
+
+`Refuted` is sound: every derivable ground item is an instance of an item the
+closure admits, so a closure that finishes without the goal shows the goal
+has no derivation. The closure up to renaming may be infinite, in which case
+the item or work limit ends the search with `Incomplete`, never `Refuted`.
+
+A schematic variable has to range over terms whose identity search can decide
+without knowing them. Each of the following is refused, with the diagnostic
+quoted:
+
+| Refused | Diagnostic |
+| --- | --- |
+| a semiring other than Boolean | `rule 'r' concludes with 'T', which no premise binds; a schematic rule stands for infinitely many ground instances, so only the Boolean semiring gives it a meaning, ...` |
+| a `depth` bound | `...; the depth bound is checked when an item is concluded, and instantiating a schematic variable later deepens it` |
+| a schematic `Int` | `the conclusion of 'r' uses the number 'N', which no premise binds; a schematic variable must be a term, ...` |
+| a guard reading a variable a premise may bind to an open term | `the side condition of 'r' reads 'X', which a premise may bind to a term a schematic rule left open; a condition is decided on ground terms only` |
+| arithmetic on such a variable | `rule 'r' does arithmetic on 'N', which may be a term a schematic rule left open; arithmetic is decided on numbers only` |
+| hypothetical premises in the same deduction | `the conclusion of 'r' uses 'T', which no premise binds, and the deduction has hypothetical premises, ...` |
+| a sort with no ground term | `rule 'r' concludes with 'T', which no premise binds, at S, which has no ground term` |
+| under structural laws, a sort the laws rewrite or contain | `rule 'r' concludes with 'T', which no premise binds, at D.Item, which the structural laws of 'v' rewrite or contain` |
+| a chart query (`G.goals`, `G.closure`, `G.run`, `parse`) | `deduction 'G' cannot provide 'G.closure': rule 'r' concludes with 'T', which no premise binds; a chart holds ground items, ...` |
+
+The guard and arithmetic refusals follow a groundness analysis: a slot of a
+judgment is open when some rule concludes a schematic variable there, or a
+variable it read at an open slot; a variable is open when a premise binds it
+at an open slot.
+
+Under [structural laws](#structural-laws), a schematic variable is admitted
+when its sort is neither rewritten by the laws nor contains a sort they
+rewrite. Unification modulo the laws then reduces to enumerating the members
+of the class of the item with the schematic subterms cut out, as matching
+does, and unifying what remains syntactically, which finds every unifier.
+
 ## Inline rule guards
 
 Place `when CONDITION` after a rule's conclusion. The condition must return `Bool` and

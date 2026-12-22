@@ -121,7 +121,12 @@ from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import FamilyId
 from quivers.qiec.module import QiecModule
 from quivers.qiec.kinds import NAT, IndexBinder
-from quivers.qiec.rules import ComputedRuleWeight, Judgment
+from quivers.qiec.rules import (
+    ComputedRuleWeight,
+    Judgment,
+    is_schematic,
+    schematic_variables,
+)
 from quivers.qiec.types import IndexConstructor, IndexLiteral, IndexTerm, IndexVariable
 from quivers.dsl.compiler._deduction_presentation import (
     TERM_ITEM,
@@ -1628,7 +1633,23 @@ class _DeductionsMixin:
         # form it ranges over; its instances share its options and its
         # parameters.
         rule_positions: dict[str, frozenset[str]] = {}
-        for presented_rule in presented.rules:
+        # A schematic rule concludes items that stand for infinitely many
+        # ground ones, which a chart cannot hold: such a deduction compiles
+        # without chart rules, and running its chart is refused.
+        run_refusal = next(
+            (
+                f"rule {rule.name!r} concludes with "
+                f"{', '.join(schematic_variables(rule))!r}, which no premise "
+                "binds; a chart holds ground items, so only its certificate "
+                "queries run it"
+                for rule in presented.presentation.rules
+                if schematic_variables(rule)
+            ),
+            None,
+        )
+        for presented_rule in (
+            () if is_schematic(presented.presentation) else presented.rules
+        ):
             sr, rule_index = presented_rule.source, presented_rule.index
             check_option_keys(
                 sr.options,
@@ -2319,6 +2340,7 @@ class _DeductionsMixin:
             production_refusal=(
                 analysis.refusals[0].message if analysis.refusals else None
             ),
+            run_refusal=run_refusal,
             presentation=presented.presentation,
             quotient=presented.chart_quotient(),
             reveal=(

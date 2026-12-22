@@ -113,7 +113,7 @@ def demanded_witness_members(elaborator: _Elaborator, system: _System) -> list[s
     )
 
 
-def _reference(elaborator: _Elaborator, names: Iterable[str]) -> dx.Model | None:
+def first_reference(elaborator: _Elaborator, names: Iterable[str]) -> dx.Model | None:
     """Find the first source node that writes one of the given names.
 
     Parameters
@@ -201,7 +201,7 @@ def witness_queries(
         QiecDiagnosticError
             Always, located at the first source reference to the surface.
         """
-        node = _reference(elaborator, demanded)
+        node = first_reference(elaborator, demanded)
         if node is None:
             node = elaborator._certificate_interpretations.get(system.decl.name)
         elaborator._fail(

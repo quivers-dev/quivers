@@ -1186,7 +1186,6 @@ def deduction_presentation(
         variables: dict[str, bool] = {}
         reader.start_rule()
         premises = [reader.judgment(item, variables, rule) for item in rule.premises]
-        bound = set(variables) | _bare_names(premises)
         reader.concluding = True
         conclusion = reader.judgment(rule.conclusion, variables, rule)
         reader.check_binding(rule, variables)
@@ -1196,17 +1195,6 @@ def deduction_presentation(
             reader.fail(
                 f"rule {rule.name!r} uses {', '.join(positions)!r} both as an item "
                 "and as a position; a position is not an item",
-                rule,
-            )
-        unbound = [
-            name
-            for name in (*variables, *_bare_names([conclusion]))
-            if name not in bound
-        ]
-        if unbound:
-            reader.fail(
-                f"rule {rule.name!r} concludes with {', '.join(unbound)!r}, which "
-                "no premise binds",
                 rule,
             )
         read.append((rule, premises, conclusion, variables))
@@ -1473,6 +1461,12 @@ def deduction_presentation(
         )
     except RuleError as error:
         raise DeductionPresentationError(str(error), decl.line, decl.col) from error
+    except dx.ValidationError as error:
+        # The presentation's own validator states why it is not a rule
+        # set; each entry is one such reason.
+        raise DeductionPresentationError(
+            "; ".join(entry.msg for entry in error.entries), decl.line, decl.col
+        ) from error
     prepared = DeductionPresentation(
         presentation=presentation,
         rules=tuple(rules),
@@ -1515,7 +1509,8 @@ def bind_deduction_guards(
     Raises
     ------
     DeductionPresentationError
-        If a guard name, ordered signature, or portable body fails checking.
+        If a guard name, ordered signature, or portable body fails checking,
+        or the rule set with its guards is not a valid presentation.
     """
     used: dict[str, NamedComputation] = {}
     rules: list[DeductionRule] = []
@@ -1615,12 +1610,20 @@ def bind_deduction_guards(
         )
     if not used:
         return prepared
-    return prepared.with_(
-        presentation=prepared.presentation.with_(
+    try:
+        presentation = prepared.presentation.with_(
             rules=tuple(item.rule for item in rules), conditions=tuple(used.values())
-        ),
-        rules=tuple(rules),
-    )
+        )
+    except dx.ValidationError as error:
+        # A guard the rule set cannot decide, such as one reading a term a
+        # schematic rule leaves open, is blamed on the first guarded rule.
+        source = next(
+            item.source for item in rules if item.rule.side_condition is not None
+        )
+        raise DeductionPresentationError(
+            "; ".join(entry.msg for entry in error.entries), source.line, source.col
+        ) from error
+    return prepared.with_(presentation=presentation, rules=tuple(rules))
 
 
 def category_term(presentation: DeductionPresentation, expr: ObjectExpr) -> IndexTerm:

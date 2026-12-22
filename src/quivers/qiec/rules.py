@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import itertools
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from fractions import Fraction
 from math import prod
 from functools import cached_property
@@ -1502,6 +1502,7 @@ def _validate_presentation(presentation: RulePresentation) -> None:
     if len(set(names)) != len(names):
         raise RuleError("a rule or slot name repeats")
     conditions = {item.id: item for item in presentation.conditions}
+    schematic = False
 
     def check_judgment(judgment: Judgment, where: str) -> None:
         """Require a known form and its number of arguments.
@@ -1584,11 +1585,8 @@ def _validate_presentation(presentation: RulePresentation) -> None:
             for argument in hypothesis.arguments
             for variable in _variables(argument)
         }
-        if not conclusion <= bound:
-            raise RuleError(
-                f"the conclusion of {rule.name!r} uses {sorted(conclusion - bound)}, "
-                "which no premise binds"
-            )
+        _check_schematic(rule, conclusion - bound, presentation)
+        schematic = schematic or bool(conclusion - bound)
         if rule.side_condition is not None:
             _check_side_condition(
                 rule, bound, conditions, structural=bool(presentation.laws)
@@ -1603,7 +1601,218 @@ def _validate_presentation(presentation: RulePresentation) -> None:
         if not used <= {binder.name for binder in slot.telescope}:
             raise RuleError(f"slot {slot.name!r} uses variables it does not declare")
     _check_laws(presentation)
+    _check_groundness(presentation, schematic)
     validate_module(presentation.to_module())
+
+
+def schematic_variables(rule: Rule) -> tuple[str, ...]:
+    """The variables of a rule's conclusion that no premise binds.
+
+    Such a variable is schematic: the rule stands for its instances at
+    every value of it, and a derivation fixes it later, by unification.
+
+    Parameters
+    ----------
+    rule : Rule
+        The rule.
+
+    Returns
+    -------
+    tuple of str
+        The schematic variables, in order of first occurrence in the
+        conclusion.
+    """
+    bound = {
+        variable.name
+        for premise in rule.premises
+        for judgment in (premise.judgment, *premise.hypotheses)
+        for argument in judgment.arguments
+        for variable in _variables(argument)
+    }
+    return tuple(
+        dict.fromkeys(
+            variable.name
+            for argument in rule.conclusion.arguments
+            for variable in _variables(argument)
+            if variable.name not in bound
+        )
+    )
+
+
+def is_schematic(presentation: RulePresentation) -> bool:
+    """Whether some rule of a presentation has a schematic variable.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The presentation.
+
+    Returns
+    -------
+    bool
+        Whether its items may hold metavariables, so that only the finite
+        Boolean witness search runs it.
+    """
+    return any(schematic_variables(rule) for rule in presentation.rules)
+
+
+def _check_schematic(
+    rule: Rule, schematic: set[str], presentation: RulePresentation
+) -> None:
+    """Refuse a schematic variable whose instances unification cannot find.
+
+    Parameters
+    ----------
+    rule : Rule
+        The rule.
+    schematic : set of str
+        Its conclusion variables that no premise binds.
+    presentation : RulePresentation
+        Its presentation.
+
+    Raises
+    ------
+    RuleError
+        If a schematic variable is a natural number, which an index sum
+        would have to solve for; or the rule has hypothetical premises,
+        whose discharge the forward search does not unify.
+    """
+    if not schematic:
+        return
+    binders = {binder.name: binder for binder in rule.telescope}
+    for name in sorted(schematic):
+        binder = binders[name]
+        assert isinstance(binder, IndexBinder)
+        if isinstance(binder.sort, NatSort):
+            raise RuleError(
+                f"the conclusion of {rule.name!r} uses the number {name!r}, which no "
+                "premise binds; a schematic variable must be a term, since an open "
+                "number cannot be solved for in an index sum"
+            )
+    if any(
+        premise.hypotheses for item in presentation.rules for premise in item.premises
+    ):
+        raise RuleError(
+            f"the conclusion of {rule.name!r} uses {', '.join(sorted(schematic))}, "
+            "which no "
+            "premise binds, and the deduction has hypothetical premises, whose "
+            "discharge the search over schematic items does not unify"
+        )
+
+
+def open_slots(presentation: RulePresentation) -> frozenset[tuple[FamilyId, int]]:
+    """The judgment arguments that may hold a metavariable.
+
+    An argument of a judgment is open when a rule concludes there a
+    schematic variable or a variable bound at an open argument of a
+    premise; inputs are ground. This is a mode analysis in the sense of
+    logic programming: sound, and coarse, since a whole argument is open
+    when any part of it may be.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The presentation.
+
+    Returns
+    -------
+    frozenset of tuple of FamilyId and int
+        The open arguments, by judgment form and position.
+    """
+    found: set[tuple[FamilyId, int]] = set()
+    changed = True
+    while changed:
+        changed = False
+        for rule in presentation.rules:
+            opened = set(schematic_variables(rule)) | open_variables(rule, found)
+            for index, argument in enumerate(rule.conclusion.arguments):
+                slot = (rule.conclusion.family, index)
+                if slot not in found and any(
+                    variable.name in opened for variable in _variables(argument)
+                ):
+                    found.add(slot)
+                    changed = True
+    return frozenset(found)
+
+
+def open_variables(rule: Rule, slots: Set[tuple[FamilyId, int]]) -> set[str]:
+    """The variables of a rule's premises bound at an open argument.
+
+    Parameters
+    ----------
+    rule : Rule
+        The rule.
+    slots : Set of tuple of FamilyId and int
+        The open arguments.
+
+    Returns
+    -------
+    set of str
+        The variables a match may bind to a term with a metavariable.
+    """
+    opened = {
+        variable.name
+        for premise in rule.premises
+        for index, argument in enumerate(premise.judgment.arguments)
+        if (premise.judgment.family, index) in slots
+        for variable in _variables(argument)
+    }
+    return opened | set(schematic_variables(rule))
+
+
+def _check_groundness(presentation: RulePresentation, schematic: bool) -> None:
+    """Refuse a side condition that may read a metavariable.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The presentation.
+    schematic : bool
+        Whether some rule has a schematic variable, which the caller's
+        scan of the rules has found; without one every item is ground.
+
+    Raises
+    ------
+    RuleError
+        If a rule's side condition reads a variable that a premise may bind
+        to a term with a metavariable, which it cannot decide before the
+        variable is fixed.
+    """
+    if not schematic:
+        return
+    slots = open_slots(presentation)
+    for rule in presentation.rules:
+        opened = open_variables(rule, slots)
+        condition = rule.side_condition
+        for name in () if condition is None else condition.arguments:
+            if name in opened:
+                raise RuleError(
+                    f"the side condition of {rule.name!r} reads {name!r}, which a "
+                    "premise may bind to a term a schematic rule left open; a "
+                    "condition is decided on ground terms only"
+                )
+        judgments = (
+            *((premise.judgment, True) for premise in rule.premises),
+            (rule.conclusion, False),
+        )
+        for judgment, premise in judgments:
+            for index, argument in enumerate(judgment.arguments):
+                for node in _index_nodes(argument):
+                    if not isinstance(node, IndexSum | IndexProduct):
+                        continue
+                    names = sorted(
+                        variable.name
+                        for variable in _variables(node)
+                        if variable.name in opened
+                    )
+                    at_open = premise and (judgment.family, index) in slots
+                    if names or at_open:
+                        culprit = names[0] if names else render_static(node)
+                        raise RuleError(
+                            f"rule {rule.name!r} does arithmetic on {culprit!r}, "
+                            "which may be a term a schematic rule left open; "
+                            "arithmetic is decided on numbers only"
+                        )
 
 
 def _check_laws(presentation: RulePresentation) -> None:

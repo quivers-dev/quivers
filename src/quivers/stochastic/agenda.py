@@ -2764,6 +2764,10 @@ class DeductionSystem(QiecModel):
     quotient : StructuralQuotient | None
         The structural laws the run's items are taken modulo, from the
         views the deduction extends; ``None`` when it extends none.
+    run_refusal : str or None
+        Why the system has no chart, for a deduction whose rules conclude
+        items no chart can hold; ``run`` raises with it. ``None`` when the
+        system runs.
     """
 
     rules: tuple[InferenceRule, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -2785,6 +2789,7 @@ class DeductionSystem(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     production_refusal: str | None = None
+    run_refusal: str | None = None
     goal_extent: Callable[[Item], tuple[int, int] | None] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -2919,9 +2924,14 @@ class DeductionSystem(QiecModel):
         Raises
         ------
         ValueError
-            If probabilities are given to a system that is not
-            normalized per left-hand side, or do not fit its groups.
+            If the system cannot run a chart (`run_refusal`), or if
+            probabilities are given to a system that is not normalized per
+            left-hand side, or do not fit its groups.
         """
+        if self.run_refusal is not None:
+            raise ValueError(
+                f"deduction {self.name!r} cannot run a chart: {self.run_refusal}"
+            )
         productions = self.productions
         # A normalized grammar computes its production table once per run,
         # so every axiom and firing reads one consistent table.
