@@ -40,6 +40,7 @@ from quivers.dsl.ast_nodes import (
     DeductionDataConstructor,
     DeductionDataSlot,
     DeductionDataType,
+    constructor_spellings,
     DeductionDecl,
     DeductionItemConstructor,
     LexiconCategoryFixed,
@@ -75,7 +76,7 @@ from quivers.dsl.compiler._deduction_positions import (
     pattern_symbol,
 )
 from quivers.dsl.deduction_schemata import scoped_binders
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, split_module
 from quivers.qiec.types import INT, REAL, STRING
 from quivers.structural.families import data_value_type, variable_name
 
@@ -782,8 +783,9 @@ def describe_data(
 def data_constructors(
     families: DataFamilies,
     constructors: tuple[DeductionItemConstructor, ...],
+    module: str | None,
 ) -> frozenset[str]:
-    """The names of the constructors of the data item constructors hold.
+    """The spellings of the constructors of the data item constructors hold.
 
     Parameters
     ----------
@@ -791,11 +793,14 @@ def data_constructors(
         The program's families (`data_families`).
     constructors : tuple[DeductionItemConstructor, ...]
         Item constructors.
+    module : str | None
+        The module whose rules spell them, ``None`` for the root.
 
     Returns
     -------
     frozenset[str]
-        The constructor names of every data type their slots reach.
+        Each spelling the module's rules name a constructor of a data type
+        the slots reach by (`constructor_spellings`).
 
     Raises
     ------
@@ -813,9 +818,10 @@ def data_constructors(
                     (constructor.line, constructor.col),
                 )
     return frozenset(
-        constructor.name
+        spelling
         for data in describer.described.values()
         for constructor in data.constructors
+        for spelling in constructor_spellings(constructor.name, data.key, module)
     )
 
 
@@ -938,6 +944,18 @@ class _Typing:
     def __init__(self, deduction: DeductionDecl) -> None:
         self.deduction = deduction
         self.types = {data.key: data for data in deduction.data}
+        self.home = split_module(deduction.name)[0]
+        self.rule_modules = {
+            origin.symbol: split_module(origin.origin)[0]
+            for origin in deduction.rule_origins
+        }
+        # A view writes the templates of its operations, and so the images
+        # of its laws, in the view's module.
+        self.view_modules: dict[_NodeKey, str | None] = {
+            _node_key(node): split_module(structure.view)[0]
+            for structure in deduction.structure
+            for node in (*structure.operations, *structure.laws)
+        }
         self.items: dict[str, list[_Kind | None]] = {
             constructor.name: [
                 _field_kind(slot_key(slot.type, (constructor.line, constructor.col)))
@@ -949,10 +967,27 @@ class _Typing:
         }
         self.declared = frozenset(self.items)
         self.atoms = frozenset((*deduction.atoms, *deduction.binders))
+        # Each spelling a constructor has in some module a rule may come
+        # from, with the types it names a constructor of.
         self.owners: dict[str, list[str]] = {}
+        modules = {
+            self.home,
+            *self.rule_modules.values(),
+            *self.view_modules.values(),
+        }
         for data in deduction.data:
             for constructor in data.constructors:
-                self.owners.setdefault(constructor.name, []).append(data.key)
+                for spelling in sorted(
+                    {
+                        spelled
+                        for module in modules
+                        for spelled in constructor_spellings(
+                            constructor.name, data.key, module
+                        )
+                    }
+                ):
+                    if data.key not in self.owners.get(spelling, []):
+                        self.owners.setdefault(spelling, []).append(data.key)
         # Per rule, the kinds of the values each variable is instantiated
         # at: a variable holding the body of a scope with ``n`` variables
         # is written ``A[t_1, ..., t_n]`` at a term of a syntax, and a bare
@@ -981,6 +1016,50 @@ class _Typing:
             f"deduction {self.deduction.name!r}: {message}", node.line, node.col
         )
 
+    def module(self, node: _Node) -> str | None:
+        """The module whose names a pattern is written in.
+
+        Parameters
+        ----------
+        node : _Node
+            The rule, declaration, operation or law writing the pattern.
+
+        Returns
+        -------
+        str | None
+            The module that declares a rule (its origin in a composed
+            deduction) or the view that sends an operation or a law, and
+            otherwise the deduction's; ``None`` for the root module.
+        """
+        if isinstance(node, StructuralOperationDecl | StructuralLawDecl):
+            return self.view_modules[_node_key(node)]
+        if isinstance(node, SequentRule) and node.name in self.rule_modules:
+            return self.rule_modules[node.name]
+        return self.home
+
+    def owners_of(self, symbol: str, node: _Node) -> list[str]:
+        """The data types a head names a constructor of, read where it is written.
+
+        Parameters
+        ----------
+        symbol : str
+            The head as written.
+        node : _Node
+            The rule, declaration, operation or law writing it.
+
+        Returns
+        -------
+        list[str]
+            The keys of the types with a constructor of that spelling in the
+            node's module (`constructor_spellings`).
+        """
+        module = self.module(node)
+        return [
+            key
+            for key in self.owners.get(symbol, [])
+            if self.types[key].named(symbol, module) is not None
+        ]
+
     def constructor(self, key: str, name: str, node: _Node) -> DeductionDataConstructor:
         """The constructor of a data type that a pattern names.
 
@@ -1003,9 +1082,9 @@ class _Typing:
         DataTypeError
             If the type has no constructor of that name.
         """
-        for constructor in self.types[key].constructors:
-            if constructor.name == name:
-                return constructor
+        found = self.types[key].named(name, self.module(node))
+        if found is not None:
+            return found
         self.fail(
             f"{name!r} is written where a {key} is expected, and {key} has no "
             "constructor of that name",
@@ -1123,10 +1202,7 @@ class _Typing:
             and is_pattern_variable(expr, self.atoms)
             and isinstance(expr, TypeName)
             and expected is not None
-            and not any(
-                constructor.name == expr.name
-                for constructor in self.types[expected[1]].constructors
-            )
+            and self.types[expected[1]].named(expr.name, self.module(node)) is None
         ):
             self.instantiated(expr.name, 0, expected, node)
         if isinstance(expr, ObjectOffset):
@@ -1169,10 +1245,8 @@ class _Typing:
                         f"{expr.name!r} is an atom, written where a {key} is expected",
                         node,
                     )
-                if any(
-                    constructor.name == expr.name and not constructor.fields
-                    for constructor in self.types[key].constructors
-                ):
+                named = self.types[key].named(expr.name, self.module(node))
+                if named is not None and not named.fields:
                     return expected
             if expr.name.isdigit() or expr.name in self.atoms:
                 return _PLAIN
@@ -1214,13 +1288,13 @@ class _Typing:
             constructor = self.constructor(expected[1], symbol, node)
             self.arguments(constructor, arguments, variables, node, bound)
             return expected
+        owners = self.owners_of(symbol, node)
         if (
             isinstance(expr, ObjectEffectApply)
             and symbol not in self.declared
             and symbol not in self.atoms
-            and symbol in self.owners
+            and owners
         ):
-            owners = self.owners[symbol]
             if len(owners) > 1:
                 self.fail(
                     f"{symbol!r} is a constructor of {', '.join(owners)}, and the "
@@ -1414,7 +1488,7 @@ class _Typing:
         if (
             not is_pattern_variable(head, self.atoms)
             or any(name == other for other, _ in bound)
-            or name in self.owners
+            or self.owners_of(name, node)
         ):
             self.fail(
                 f"{name}[...] is written at a term of {expected[1]}, a syntax, where "
@@ -1626,47 +1700,39 @@ class _Labeler:
             and expr.name not in bound
             and is_pattern_variable(expr, typing.atoms)
             and expected is not None
-            and not any(
-                constructor.name == expr.name
-                for constructor in typing.types[expected[1]].constructors
-            )
+            and typing.types[expected[1]].named(expr.name, typing.module(node)) is None
         ):
             return ObjectInstantiation(variable=expr.name, line=expr.line, col=expr.col)
         if isinstance(expr, TypeName):
-            if (
-                expected is not None
+            named = (
+                typing.types[expected[1]].named(expr.name, typing.module(node))
+                if expected is not None
                 and expected[0] == "data"
                 and expr.name not in typing.atoms
-                and any(
-                    constructor.name == expr.name and not constructor.fields
-                    for constructor in typing.types[expected[1]].constructors
-                )
-            ):
-                return expr.with_(name=typing.types[expected[1]].label(expr.name))
+                else None
+            )
+            if named is not None and not named.fields:
+                assert expected is not None
+                return expr.with_(name=typing.types[expected[1]].label(named.name))
             return expr
         symbol = pattern_symbol(expr)
         if symbol is None:
             return expr
         arguments = pattern_arguments(expr)
+        owners = typing.owners_of(symbol, node)
         if isinstance(expr, ObjectEffectApply) and (
             (expected is not None and expected[0] == "data")
-            or (
-                symbol not in typing.declared
-                and symbol not in typing.atoms
-                and symbol in typing.owners
-            )
+            or (symbol not in typing.declared and symbol not in typing.atoms and owners)
         ):
             key = (
                 expected[1]
                 if expected is not None and expected[0] == "data"
-                else typing.owners[symbol][0]
+                else owners[0]
             )
-            constructor = next(
-                item for item in typing.types[key].constructors if item.name == symbol
-            )
+            constructor = typing.constructor(key, symbol, node)
             binds = constructor.binds or ((),) * len(constructor.fields)
             return ObjectEffectApply(
-                effect=typing.types[key].label(symbol),
+                effect=typing.types[key].label(constructor.name),
                 args=tuple(
                     self.scope(argument, _field_kind(field), scope, node, bound)
                     for argument, field, scope in zip(

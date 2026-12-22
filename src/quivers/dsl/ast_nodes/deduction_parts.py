@@ -19,6 +19,7 @@ import didactic.api as dx
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.objects import ObjectEffectApply, ObjectExpr
 from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecTypeExpr
+from quivers.qiec.names import split_module
 
 
 class SchemaConstraint(dx.TaggedUnion, discriminator="kind"):
@@ -220,6 +221,33 @@ class DeductionDataType(dx.Model):
             None,
         )
 
+    def named(
+        self, written: str, module: str | None
+    ) -> DeductionDataConstructor | None:
+        """The constructor a rule of a deduction names by a spelling.
+
+        Parameters
+        ----------
+        written : str
+            The head or atom as the rule writes it, after name resolution.
+        module : str | None
+            The module the deduction is declared in, ``None`` for the root.
+
+        Returns
+        -------
+        DeductionDataConstructor or None
+            The constructor `constructor_spellings` admits the spelling
+            for, if the type has one.
+        """
+        return next(
+            (
+                constructor
+                for constructor in self.constructors
+                if written in constructor_spellings(constructor.name, self.key, module)
+            ),
+            None,
+        )
+
     def label(self, constructor: str) -> str:
         """Name one of the type's constructors in the deduction's term sort.
 
@@ -235,6 +263,38 @@ class DeductionDataType(dx.Model):
             never names an atom or an item constructor.
         """
         return f"{self.key}{LABEL_SEPARATOR}{constructor}"
+
+
+def constructor_spellings(name: str, key: str, module: str | None) -> frozenset[str]:
+    """The spellings by which a deduction's rules name a data constructor.
+
+    A rule names a constructor as its module's code would: a constructor
+    declared in the deduction's own module by its name there, ``Conj``, or
+    through its type, ``Formula.Conj`` or ``Logic.Proof.Assumed``; one
+    declared elsewhere through the import, which name resolution rewrites
+    to its flat name. The flat program qualifies an imported module's
+    declarations by the module and keeps a rule's labels as written, so
+    the spelling is read in the deduction's module, not the program's.
+
+    Parameters
+    ----------
+    name : str
+        The constructor's flat name.
+    key : str
+        The key of its type.
+    module : str | None
+        The module the deduction is declared in, ``None`` for the root.
+
+    Returns
+    -------
+    frozenset[str]
+        The flat name, and the two spellings of the deduction's module when
+        the constructor is declared there.
+    """
+    owner, local = split_module(name)
+    if owner != module:
+        return frozenset({name})
+    return frozenset({name, local, f"{split_module(key)[1]}.{local}"})
 
 
 class DeductionDataSlot(dx.Model):

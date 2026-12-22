@@ -132,7 +132,7 @@ from quivers.dsl.deduction_schemata import (
     schema_parameters,
     shared_weight_key,
 )
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, split_module
 
 
 class CompositionError(ValueError):
@@ -511,6 +511,7 @@ class _Composition:
                     for constructor, declared in self.item_constructors.values()
                     if declared.origin in closure
                 ),
+                split_module(name)[0],
             )
         except DataTypeError as error:
             raise CompositionError(str(error), error.line, error.col) from error

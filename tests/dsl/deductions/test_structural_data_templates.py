@@ -165,3 +165,48 @@ def test_a_template_with_no_such_data_is_refused(template: str, message: str):
     with pytest.raises(CompileError) as raised:
         loads(_source(template, 1, 2))
     assert message in str(raised.value)
+
+
+IMPORTED_RUN = """
+deduction D[W = std.semiring.Boolean] : Domain -> Domain
+    extends Lambek, exchange_view
+
+define proves(g : D.Item, c : Formula) : Int !{} =
+    let facts = D.weighted_cons(D.need(g, c), true, D.weighted_nil)
+    let r <- D.Certificate.search(facts, D.done(g, c), 2000, 200000)
+    case r
+        D.WitnessResult.Proved(_) =>
+            return 1
+        D.WitnessResult.Refuted =>
+            return 2
+        _ =>
+            return 3
+
+export define exchanged() : Bool !{} =
+    let a = Atom("a")
+    let b = Atom("b")
+    let j = Slash(Rightward, Named("j"), a, b)
+    let k = Slash(Rightward, Named("k"), a, b)
+    let named <- proves(D.node(Named("j"), D.hyp(b), D.hyp(j)), a)
+    let other <- proves(D.node(Named("k"), D.hyp(b), D.hyp(k)), a)
+    if named == 1 then
+        return other == 2
+    else
+        return false
+"""
+
+
+def test_an_imported_view_reads_its_template_in_its_module():
+    """Mutation caught: a template's constructor compared with the flat
+    name, which the importing program has qualified by the view's module."""
+    library = (
+        HEAD
+        + VIEW.format(name="exchange_view", template='node(Named("j"), x, y)')
+        + IMPORTED_RUN
+    )
+    root = 'import pkg.calc as K\n\ntest "imported" =\n    expect K.exchanged()\n'
+    flat = interpret_source(root, loader=MappingLoader({"pkg.calc": library}))
+    expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
+    checked = check_module(expansion.module, "main.qvr")
+    (test,) = expansion.module.tests
+    assert run_test(checked, test).status == "passed"

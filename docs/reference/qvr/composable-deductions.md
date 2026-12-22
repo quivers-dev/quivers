@@ -167,8 +167,12 @@ constructor per syntax constructor into `S` and the variable constructor
 `Sig.S.var`. A sort with a binding constructor qualifies, and its terms are
 written with scopes ([Terms with bound variables](#terms-with-bound-variables)).
 
-A constructor imported from another module is written through the import,
-as in a program: with `import logic as P`, the rule `need(P.Conj(A, B)) |-
+A rule names a constructor as the code of its module would. A constructor
+the deduction's module declares is written by its name, `Conj`, or through
+its type, `Formula.Conj` (`Logic.Proof.Assumed` for a syntax), and the rule
+keeps that reading when another module imports the deduction. A constructor
+imported from another module is written through the import, as in a
+program: with `import logic as P`, the rule `need(P.Conj(A, B)) |-
 need(A)` names the constructor `Conj` of the module `logic`. A dotted
 pattern head or atom whose first segment names an import is read this way,
 and an unknown member is refused as in any other position.
