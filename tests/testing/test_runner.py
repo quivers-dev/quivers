@@ -391,42 +391,30 @@ def test_long_integers_render_exactly_as_powers_of_ten() -> None:
     assert render(2**80) == str(2**80)
 
 
-def test_a_define_leaving_its_random_row_open_errs_with_its_row(
+def test_a_define_leaving_its_score_row_open_errs_with_its_row(
     tmp_path: Path,
 ) -> None:
-    """A test calling such a define is told which row is open and how to serve it."""
+    """A test calling a define that scores is told which row is open."""
     path = tmp_path / "open_row.qvr"
     path.write_text(
-        """instance random : Random
+        """instance score : Score
 
-object Trial : FinSet 1
+define scored(x : Real) : Real !{score} =
+    perform score.add(weight(x))
+    return x
 
-program draw_wait(rate : Real) : Trial -> Trial
-    let w <- sample Exponential(rate=rate)
-    return w
-
-define draw_in_define(rate : Real) : Real !{random} =
-    let w <- perform random.sample[Real](site("w"), Exponential(rate=rate))
-    return w
-
-test "a program run draws" [numbers=float64, seed=3] =
-    expect draw_wait(2.0) > 0.0
-
-test "a define with an open random row" [numbers=float64, seed=3] =
-    expect draw_in_define(2.0) > 0.0
+test "a define with an open score row" [numbers=float64, seed=3] =
+    expect scored(2.0) > 0.0
 """
     )
-    results = _results(run_module(path))
-    assert results["a program run draws"].status == "passed"
-    opened = results["a define with an open random row"]
+    opened = _results(run_module(path))["a define with an open score row"]
     assert opened.status == "error"
     assert opened.message == (
-        "line 17, col 11: run of 'draw_in_define' failed: computation "
-        "'draw_in_define' requests Random.sample on the instance 'random' of its "
-        "row !{random : Random}, which it leaves to its caller, and a run of it "
-        "alone has no handler there. Call it from a computation that handles the "
-        "instance (`handle random with HANDLER in ...`), or, for draws, sample in "
-        "a `program`, whose draws a run serves from its seed"
+        "line 8, col 11: run of 'scored' failed: computation 'scored' requests "
+        "Score.add on the instance 'score' of its row !{score : Score}, which it "
+        "leaves to its caller, and a run of it alone has no handler there. Call "
+        "it from a computation that handles the instance (`handle score with "
+        "HANDLER in ...`)"
     )
 
 

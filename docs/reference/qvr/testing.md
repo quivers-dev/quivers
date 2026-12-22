@@ -85,11 +85,14 @@ test "the float computation agrees within rounding" =
 ```
 
 A test that runs a `program`, or a computation that uses an operation outside the rationals,
-declares floating numbers with `[numbers=float64]` (or `float32`). A program run draws with the
-test's `seed`. A test calls a computation with nothing around it, so no handler serves an instance
-its row leaves to the caller: a `define` with the row `!{random}` that draws is refused with
-`qiec-run-unhandled`, naming the request, the instance, and the row. Draw in a `program`, or call
-the computation from one that handles the instance.
+declares floating numbers with `[numbers=float64]` (or `float32`). A test runs a program, or calls
+a computation, as `qvr run` does. Every run draws with the test's `seed`: a `define` with the row
+`!{random}` that draws is served from it, as a program's samples are, and each call starts the
+generator afresh, so a seeded test is reproducible. No test-only program is needed to check a
+sampler, so a module that tests its own sampler this way stays importable. Any other instance a
+computation's row leaves to the caller has no handler around a test's call: a `define` with the
+row `!{score}` is refused with `qiec-run-unhandled`, naming the request, the instance, and the
+row. Call it from a computation that handles the instance.
 
 ## Properties
 

@@ -69,6 +69,7 @@ from quivers.qiec.builtins import (
 )
 from quivers.qiec.canonical import (
     LOG_WEIGHT,
+    RANDOM,
     SAMPLEABLE_CONSTRUCTOR,
     SITE_CONSTRUCTOR,
     tensor_shape,
@@ -3501,17 +3502,30 @@ def _unhandled_message(
     operation = operations.get(request.operation, str(request.operation))
     instance = render_instance(request.instance, names)
     stated = f"computation {selected.name!r} requests {operation} on the instance "
-    if all(
-        entry.instance != request.instance for entry in selected.type.effects.entries
-    ):
+    open_entry = next(
+        (
+            entry
+            for entry in selected.type.effects.entries
+            if entry.instance == request.instance
+        ),
+        None,
+    )
+    if open_entry is None:
         return f"{stated}{instance!r}, which no handler in the run serves"
+    handled = (
+        f"Call it from a computation that handles the instance "
+        f"(`handle {instance} with HANDLER in ...`)"
+    )
+    if open_entry.effect == RANDOM:
+        # an entry's run serves the draws its computation leaves open
+        handled += (
+            ", or run it as an entry (`qvr run --seed N`, `Program.run`, or a "
+            "call in a test, which draws from the test's `seed`)"
+        )
     return (
         f"{stated}{instance!r} of its row "
         f"{render_row(selected.type.effects, names)}, which it leaves to its "
-        "caller, and a run of it alone has no handler there. Call it from "
-        f"a computation that handles the instance (`handle {instance} with HANDLER in ...`), or, "
-        "for draws, sample in a `program`, whose draws a run serves from its "
-        "seed"
+        f"caller, and a run of it alone has no handler there. {handled}"
     )
 
 

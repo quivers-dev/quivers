@@ -724,6 +724,7 @@ if TYPE_CHECKING:
         json_value,
         parse_bindings,
         render_entry,
+        run_drawing,
     )
     from quivers.qiec.evaluator import (
         AttachmentBinding,
@@ -2002,6 +2003,7 @@ __all__ = [
     "register_runtime_provider",
     "render_computation_type",
     "render_entry",
+    "run_drawing",
     "render_instance",
     "render_row",
     "render_static",
