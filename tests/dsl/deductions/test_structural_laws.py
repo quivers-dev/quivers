@@ -329,7 +329,11 @@ view unital : Unital -> Base
     e => np
 """
     message = _refusal(source(extra=extra, extends="Base, unital"))
-    assert "left_unit" in message and "Unital" in message
+    assert (
+        "equation 'left_unit' of 'Unital' has a variable as a side, so its "
+        "classes need not be finite"
+    ) in message
+    assert "state such a law as rules of the deduction" in message
 
 
 def test_idempotence_is_refused() -> None:
@@ -343,7 +347,8 @@ view idempotent : Idempotent -> Base
     fork(x, y) => fork(plain, x, y)
 """
     message = _refusal(source(extra=extra, extends="Base, idempotent"))
-    assert "idem" in message and "Idempotent" in message
+    assert "equation 'idem' of 'Idempotent' has a variable as a side" in message
+    assert "state such a law as rules of the deduction" in message
 
 
 def test_a_template_repeating_a_variable_is_refused() -> None:

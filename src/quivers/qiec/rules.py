@@ -43,6 +43,7 @@ from weakref import WeakKeyDictionary
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.qiec._ground_values import Ground, ground_text, text_ground
 from quivers.qiec._models import QiecModel
 from quivers.core.laws import (
     ClaimSubject,
@@ -112,14 +113,6 @@ from quivers.qiec.types import (
 from quivers.qiec.names import member_name
 from quivers.qiec import _ground_binding
 
-type Ground = int | str | tuple[Ground, ...]
-"""A ground index value: a natural number, a nullary constructor of a
-closed sort by name, a constructor application as ``(name, *arguments)``,
-or a string as ``(TEXT_HEAD, string)``.
-"""
-
-TEXT_HEAD = '"'
-"""The head of a string's ground value, which no constructor is named."""
 
 type Binding = dict[str, Ground]
 """Values of the schematic variables of a rule."""
@@ -552,50 +545,7 @@ class MatchError(RuleError):
     """A pattern cannot be matched or evaluated with the variables bound."""
 
 
-def text_ground(value: str) -> Ground:
-    """The ground value of a string.
-
-    A string is the application of `TEXT_HEAD` to the string, so that it is
-    never mistaken for a nullary constructor, which is a bare label, and
-    every walk over ground terms compares two strings by their contents.
-
-    Parameters
-    ----------
-    value : str
-        The string.
-
-    Returns
-    -------
-    Ground
-        ``(TEXT_HEAD, value)``.
-    """
-    return (TEXT_HEAD, value)
-
-
-def ground_text(value: Ground) -> str | None:
-    """The string a ground value holds, if it is one.
-
-    Parameters
-    ----------
-    value : Ground
-        The value.
-
-    Returns
-    -------
-    str or None
-        The string of a `text_ground` value, ``None`` for any other value.
-    """
-    if (
-        isinstance(value, tuple)
-        and len(value) == 2
-        and value[0] == TEXT_HEAD
-        and isinstance(value[1], str)
-    ):
-        return value[1]
-    return None
-
-
-def _ground_literal(term: IndexLiteral) -> Ground:
+def ground_literal(term: IndexLiteral) -> Ground:
     """The ground value of a literal.
 
     Parameters
@@ -641,7 +591,7 @@ def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
             raise MatchError(f"index variable {term.name!r} is unbound")
         return binding[term.name]
     if isinstance(term, IndexLiteral):
-        return _ground_literal(term)
+        return ground_literal(term)
     if isinstance(term, IndexConstructor):
         return (term.name, *(evaluate_index(item, binding) for item in term.arguments))
     if isinstance(term, IndexInstantiation):
@@ -935,7 +885,7 @@ def match_index(term: IndexTerm, value: Ground, binding: Binding) -> bool:
         binding[term.name] = value
         return True
     if isinstance(term, IndexLiteral):
-        return _ground_literal(term) == value
+        return ground_literal(term) == value
     if isinstance(term, IndexConstructor):
         if not isinstance(value, tuple) or len(value) != len(term.arguments) + 1:
             return False
@@ -4744,6 +4694,7 @@ __all__ = [
     "EquationFails",
     "FamilyComponent",
     "Ground",
+    "ground_literal",
     "Hole",
     "HostInterpretation",
     "InterpretationDecl",

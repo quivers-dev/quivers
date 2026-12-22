@@ -185,7 +185,7 @@ so two items render alike exactly when they are one.
 | `Bool` | `... has type Bool, which a deduction's item cannot hold: it is a primitive value, not a constructor; declare a family with two constructors for the same data` |
 | `Nat` | `... has type Nat, which a deduction's item cannot hold: it is an index sort; use Int` |
 | a sort with a binding constructor | `... which a slot cannot hold: its constructor 'Every' binds a variable, and a slot holds a syntax term only when no constructor of its sort binds` |
-| a sort of a syntax with equations | `... which a slot cannot hold: syntax 'Propositional' states equations, so terms built differently may be equal, and a slot tells items apart by how their terms are built` |
+| a sort whose terms contain terms of a sort an equation of the syntax acts on | `... which a slot cannot hold: its terms contain terms of Propositional.Formula, on which an equation of syntax 'Propositional' acts, so terms built differently may be equal, and a slot tells items apart by how their terms are built` |
 | a string in a slot of another type | `the string "true" is written where a value of Formula is expected` |
 | a variable in slots of two types | `variable 'N' holds both a string and a value of Formula` |
 

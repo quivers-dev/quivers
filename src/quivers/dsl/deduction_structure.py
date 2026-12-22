@@ -50,6 +50,7 @@ from quivers.dsl.ast_nodes import (
     Module,
     ObjectEffectApply,
     ObjectExpr,
+    ObjectText,
     StructuralLawDecl,
     StructuralOperationDecl,
     TheoryDecl,
@@ -175,13 +176,27 @@ def structural_theories(module: Module) -> Callable[[ViewDecl], TheoryValue]:
     return domain
 
 
+_STATE_AS_RULES = (
+    "The chart keeps one entry per class and enumerates a class's members, "
+    "which a unit, idempotence or absorption law makes infinite; state such a "
+    "law as rules of the deduction, which derive the items it relates"
+)
+"""What a refusal of a non-permutative law tells its author to do instead."""
+
+
 def _object(
     pattern: PatternSyntax,
     variables: Mapping[str, str],
     atoms: frozenset[str],
     where: str,
+    root: bool = True,
 ) -> ObjectExpr:
     """An item term written in a view, as a deduction pattern.
+
+    Below its head a template may also hold data: a constructor of a data
+    type, applied or not, or a string. The deduction's data inference types
+    each such position by the slot it fills and refuses a name that is no
+    atom, no constructor of that slot's type and no variable.
 
     Parameters
     ----------
@@ -193,36 +208,33 @@ def _object(
         The atoms in scope.
     where : str
         The mapping, for refusals.
+    root : bool
+        Whether the term is the image itself, whose head is an atom.
 
     Returns
     -------
     ObjectExpr
         The pattern: applications are `ObjectEffectApply`, names are
-        `TypeName`.
+        `TypeName`, strings are `ObjectText`.
 
     Raises
     ------
     StructureError
-        If the term has a form a deduction pattern cannot write, or names
-        something that is neither an atom nor one of the variables.
+        If the image's head is not an atom of the codomain, or the term
+        has a form a deduction pattern cannot write.
     """
     if pattern.kind == "name":
-        if pattern.name in variables:
-            return TypeName(
-                name=variables[pattern.name], line=pattern.line, col=pattern.col
-            )
-        if pattern.name in atoms:
-            return TypeName(name=pattern.name, line=pattern.line, col=pattern.col)
-        raise StructureError(
-            f"{where}: {pattern.name!r} is neither an atom of the codomain nor "
-            "a variable of the operation",
-            pattern.line,
-            pattern.col,
+        return TypeName(
+            name=variables.get(pattern.name, pattern.name),
+            line=pattern.line,
+            col=pattern.col,
         )
     if pattern.kind == "leaf" and isinstance(pattern.leaf, int):
         return TypeName(name=str(pattern.leaf), line=pattern.line, col=pattern.col)
+    if pattern.kind == "leaf" and isinstance(pattern.leaf, str):
+        return ObjectText(value=pattern.leaf, line=pattern.line, col=pattern.col)
     if pattern.kind == "apply":
-        if pattern.name not in atoms:
+        if root and pattern.name not in atoms:
             raise StructureError(
                 f"{where}: {pattern.name!r} is not an atom of the codomain",
                 pattern.line,
@@ -230,13 +242,16 @@ def _object(
             )
         return ObjectEffectApply(
             effect=pattern.name,
-            args=tuple(_object(item, variables, atoms, where) for item in pattern.args),
+            args=tuple(
+                _object(item, variables, atoms, where, root=False)
+                for item in pattern.args
+            ),
             line=pattern.line,
             col=pattern.col,
         )
     raise StructureError(
-        f"{where}: the image of an operation is an application of atoms to the "
-        "operation's variables",
+        f"{where}: the image of an operation is an application of an atom to the "
+        "operation's variables and to data",
         pattern.line,
         pattern.col,
     )
@@ -292,6 +307,8 @@ def _unifiable(left: ObjectExpr, right: ObjectExpr, holes: frozenset[str]) -> bo
         )
     if isinstance(left, TypeName) and isinstance(right, TypeName):
         return left.name == right.name
+    if isinstance(left, ObjectText) and isinstance(right, ObjectText):
+        return left.value == right.value
     return False
 
 
@@ -444,14 +461,15 @@ def deduction_structure(
                 raise StructureError(
                     f"{where}: {described} has a variable as a side, so its "
                     "classes need not be finite; a structural law is permutative, "
-                    "with operations on both sides",
+                    f"with operations on both sides. {_STATE_AS_RULES}",
                     line,
                     col,
                 )
         if Counter(_operations_of(lhs)) != Counter(_operations_of(rhs)):
             raise StructureError(
                 f"{where}: {described} is not permutative: its sides apply "
-                "different operations, so its classes need not be finite",
+                f"different operations, so its classes need not be finite. "
+                f"{_STATE_AS_RULES}",
                 line,
                 col,
             )
@@ -459,7 +477,7 @@ def deduction_structure(
             raise StructureError(
                 f"{where}: {described} is not permutative: its sides use "
                 "different variables or the same variable a different number of "
-                "times, so its classes need not be finite",
+                f"times, so its classes need not be finite. {_STATE_AS_RULES}",
                 line,
                 col,
             )

@@ -60,6 +60,8 @@ from quivers.dsl.ast_nodes import (
     QiecTypeName,
     SequentRule,
     Statement,
+    StructuralLawDecl,
+    StructuralOperationDecl,
     SyntaxDecl,
     TypeName,
 )
@@ -265,6 +267,70 @@ def data_families(statements: Iterable[Statement]) -> DataFamilies:
     )
 
 
+def _equated_sorts(syntax: SyntaxDecl) -> dict[str, str]:
+    """The object sorts whose terms an equation of a syntax may equate.
+
+    An equation acts on terms of the sort of its sides, the codomain of a
+    side's head constructor. A term of a sort is then equal to a term built
+    differently exactly when it contains a term of a sort an equation acts
+    on: the sort itself, or one its constructors' arguments reach.
+
+    Parameters
+    ----------
+    syntax : SyntaxDecl
+        The syntax.
+
+    Returns
+    -------
+    dict[str, str]
+        Each object sort whose terms may be equated, with the sort an
+        equation acts on that it reaches (itself when an equation acts on
+        it), quoted for a diagnostic. An equation whose sides both lack a
+        constructor head acts on terms of no known sort, so it makes every
+        object sort equated.
+    """
+    codomains = {
+        constructor.name: constructor.codomain for constructor in syntax.constructors
+    }
+    objects = [sort.name for sort in syntax.sorts if sort.kind == "object"]
+    acted: set[str] = set()
+    for equation in syntax.equations:
+        heads = {
+            codomains[side.name]
+            for side in (equation.left, equation.right)
+            if side.kind == "apply" and side.name in codomains
+        }
+        if not heads:
+            return {
+                sort: f"every sort, since equation {equation.name!r} has no constructor at the head of a side"
+                for sort in objects
+            }
+        acted |= heads
+    edges: dict[str, set[str]] = {sort: set() for sort in objects}
+    for constructor in syntax.constructors:
+        if constructor.codomain not in edges:
+            continue
+        for argument in constructor.arguments:
+            if argument.sort in edges:
+                edges[constructor.codomain].add(argument.sort)
+            for variable in argument.binds:
+                if variable.sort in edges:
+                    edges[constructor.codomain].add(variable.sort)
+    equated: dict[str, str] = {}
+    for sort in objects:
+        seen = {sort}
+        pending = [sort]
+        while pending:
+            current = pending.pop()
+            if current in acted:
+                equated[sort] = member_name(syntax.name, current)
+                break
+            for reached in sorted(edges[current] - seen):
+                seen.add(reached)
+                pending.append(reached)
+    return equated
+
+
 def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
     """Present a term syntax's object sorts as the families they elaborate to.
 
@@ -288,8 +354,9 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
     -------
     DataFamilies
         One family per object sort, with its variable constructor and
-        binders; and, for a syntax that states equations, a refusal of
-        each, since terms built differently may then be equal.
+        binders; and a refusal of each sort whose terms contain terms of a
+        sort an equation of the syntax acts on, since terms built
+        differently may then be equal.
 
     Raises
     ------
@@ -323,6 +390,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
     families: list[QiecFamilyDecl] = []
     refusals: list[DataRefusal] = []
     sorts: list[SyntaxSort] = []
+    equal_by_equations = _equated_sorts(syntax)
     for sort in syntax.sorts:
         if sort.kind != "object":
             continue
@@ -332,11 +400,13 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
             for constructor in syntax.constructors
             if constructor.codomain == sort.name
         )
-        if syntax.equations:
+        equated = equal_by_equations.get(sort.name)
+        if equated is not None:
             refusals.append(
                 DataRefusal(
                     family=name,
-                    reason=f"syntax {syntax.name!r} states equations, so terms built "
+                    reason=f"its terms contain terms of {equated}, on which an "
+                    f"equation of syntax {syntax.name!r} acts, so terms built "
                     "differently may be equal, and a slot tells items apart by how "
                     "their terms are built",
                 )
@@ -813,25 +883,35 @@ def _data_kind(key: str) -> _Kind:
     return ("data", key)
 
 
+type _Node = SequentRule | DeductionDecl | StructuralOperationDecl | StructuralLawDecl
+"""What writes a group of patterns: a rule, the declaration (its lexicon), or
+a structural view's operation template or law."""
+
 type _NodeKey = tuple[str, str]
 """A rule or the declaration, by kind and name: patterns read in different
 passes are different objects, so the inference keys what it learns of a
 rule's variables by name."""
 
 
-def _node_key(node: SequentRule | DeductionDecl) -> _NodeKey:
-    """The key of the rule or declaration that writes a pattern.
+def _node_key(node: _Node) -> _NodeKey:
+    """The key of the rule, declaration, template or law that writes a pattern.
 
     Parameters
     ----------
-    node : SequentRule | DeductionDecl
-        The rule, or the declaration for a lexicon category.
+    node : _Node
+        The rule, the declaration for a lexicon category, or a structural
+        operation or law.
 
     Returns
     -------
     tuple[str, str]
-        ``("rule", NAME)`` or ``("deduction", NAME)``.
+        ``("rule", NAME)``, ``("deduction", NAME)``, or ``("operation",
+        ORIGIN.NAME)`` and ``("law", ORIGIN.NAME)``.
     """
+    if isinstance(node, StructuralOperationDecl):
+        return ("operation", f"{node.origin}.{node.name}")
+    if isinstance(node, StructuralLawDecl):
+        return ("law", f"{node.origin}.{node.name}")
     return ("rule" if isinstance(node, SequentRule) else "deduction", node.name)
 
 
@@ -879,14 +959,14 @@ class _Typing:
         self.scoped: dict[_NodeKey, set[str]] = {}
         self.changed = True
 
-    def fail(self, message: str, node: SequentRule | DeductionDecl) -> NoReturn:
+    def fail(self, message: str, node: _Node) -> NoReturn:
         """Refuse the deduction at a rule or at the declaration.
 
         Parameters
         ----------
         message : str
             What is wrong.
-        node : SequentRule | DeductionDecl
+        node : _Node
             Where.
 
         Raises
@@ -898,9 +978,7 @@ class _Typing:
             f"deduction {self.deduction.name!r}: {message}", node.line, node.col
         )
 
-    def constructor(
-        self, key: str, name: str, node: SequentRule | DeductionDecl
-    ) -> DeductionDataConstructor:
+    def constructor(self, key: str, name: str, node: _Node) -> DeductionDataConstructor:
         """The constructor of a data type that a pattern names.
 
         Parameters
@@ -909,7 +987,7 @@ class _Typing:
             The data type's key.
         name : str
             The name written.
-        node : SequentRule | DeductionDecl
+        node : _Node
             Where, for diagnostics.
 
         Returns
@@ -936,7 +1014,7 @@ class _Typing:
         known: _Kind | None,
         found: _Kind,
         what: str,
-        node: SequentRule | DeductionDecl,
+        node: _Node,
     ) -> _Kind:
         """Join a slot's kind with a new constraint.
 
@@ -948,7 +1026,7 @@ class _Typing:
             The constraint.
         what : str
             The slot or variable, for diagnostics.
-        node : SequentRule | DeductionDecl
+        node : _Node
             Where.
 
         Returns
@@ -973,7 +1051,7 @@ class _Typing:
         expr: ObjectExpr,
         expected: _Kind | None,
         variables: dict[str, _Kind | None],
-        node: SequentRule | DeductionDecl,
+        node: _Node,
         bound: tuple[tuple[str, _Kind], ...] = (),
     ) -> _Kind | None:
         """Constrain the slots of one pattern written where a kind is expected.
@@ -986,7 +1064,7 @@ class _Typing:
             The kind of the slot it fills, or ``None`` when not yet known.
         variables : dict[str, tuple[str, ...] | None]
             The rule's variables' kinds, updated in place.
-        node : SequentRule | DeductionDecl
+        node : _Node
             The rule, for diagnostics.
         bound : tuple[tuple[str, tuple[str, ...]], ...]
             The names the scopes around the pattern bind, with the kind of
@@ -1083,6 +1161,23 @@ class _Typing:
                 return _PLAIN
             if is_pattern_variable(expr, self.atoms):
                 known = variables.get(expr.name)
+                if (
+                    isinstance(node, StructuralOperationDecl | StructuralLawDecl)
+                    and expected is not None
+                    and expected != _PLAIN
+                    and expr.name in _holes(node)
+                ):
+                    what = (
+                        "operation"
+                        if isinstance(node, StructuralOperationDecl)
+                        else "equation"
+                    )
+                    self.fail(
+                        f"variable {_holes(node).index(expr.name) + 1} of {what} "
+                        f"{node.name!r} stands for a structure, an item, and is "
+                        f"written where {_spell(expected)} is expected",
+                        node,
+                    )
                 if expected is not None:
                     variables[expr.name] = self.unify(
                         known, expected, f"variable {expr.name!r}", node
@@ -1134,7 +1229,7 @@ class _Typing:
         constructor: DeductionDataConstructor,
         arguments: tuple[ObjectExpr, ...],
         variables: dict[str, _Kind | None],
-        node: SequentRule | DeductionDecl,
+        node: _Node,
         bound: tuple[tuple[str, _Kind], ...] = (),
     ) -> None:
         """Constrain the arguments of a data constructor by its field types.
@@ -1151,7 +1246,7 @@ class _Typing:
             Its arguments as written.
         variables : dict[str, tuple[str, ...] | None]
             The rule's variables' kinds.
-        node : SequentRule | DeductionDecl
+        node : _Node
             The rule.
         bound : tuple[tuple[str, tuple[str, ...]], ...]
             The names bound around the application, innermost last.
@@ -1218,7 +1313,7 @@ class _Typing:
                 )
 
     def instantiated(
-        self, name: str, count: int, kind: _Kind, node: SequentRule | DeductionDecl
+        self, name: str, count: int, kind: _Kind, node: _Node
     ) -> list[_Kind | None]:
         """Record that a variable is used at a term of a syntax with ``count`` values.
 
@@ -1230,7 +1325,7 @@ class _Typing:
             The number of values it is instantiated at; zero for a bare use.
         kind : tuple[str, ...]
             The kind of the position.
-        node : SequentRule | DeductionDecl
+        node : _Node
             The rule.
 
         Returns
@@ -1267,7 +1362,7 @@ class _Typing:
         expr: ObjectFeatures,
         expected: _Kind,
         variables: dict[str, _Kind | None],
-        node: SequentRule | DeductionDecl,
+        node: _Node,
         bound: tuple[tuple[str, _Kind], ...],
     ) -> _Kind:
         """Constrain an instantiation ``A[t, ...]`` at a term of a syntax.
@@ -1280,7 +1375,7 @@ class _Typing:
             The kind of the position, a data type of a syntax.
         variables : dict[str, tuple[str, ...] | None]
             The rule's variables' kinds.
-        node : SequentRule | DeductionDecl
+        node : _Node
             The rule.
         bound : tuple[tuple[str, tuple[str, ...]], ...]
             The names bound around it.
@@ -1332,22 +1427,29 @@ class _Typing:
                 )
         return expected
 
-    def patterns(self) -> tuple[tuple[SequentRule | DeductionDecl, ObjectExpr], ...]:
+    def patterns(self) -> tuple[tuple[_Node, ObjectExpr], ...]:
         """Every item pattern of the deduction, with the node that writes it.
 
         Returns
         -------
-        tuple[tuple[SequentRule | DeductionDecl, ObjectExpr], ...]
-            The premises and conclusion of each rule, then each fixed
-            lexical category.
+        tuple[tuple[_Node, ObjectExpr], ...]
+            The premises and conclusion of each rule, each fixed lexical
+            category, and each structural template and both sides of each
+            structural law.
         """
-        found: list[tuple[SequentRule | DeductionDecl, ObjectExpr]] = []
+        found: list[tuple[_Node, ObjectExpr]] = []
         for rule in self.deduction.rules:
             found.extend((rule, premise) for premise in rule.premises)
             found.append((rule, rule.conclusion))
         for entry in self.deduction.lexicon:
             if isinstance(entry.category, LexiconCategoryFixed):
                 found.append((self.deduction, entry.category.category))
+        for structure in self.deduction.structure:
+            found.extend(
+                (operation, operation.template) for operation in structure.operations
+            )
+            for law in structure.laws:
+                found.extend(((law, law.lhs), (law, law.rhs)))
         return tuple(found)
 
     def solve(self) -> dict[_NodeKey, dict[str, _Kind | None]]:
@@ -1449,7 +1551,7 @@ class _Labeler:
         self,
         expr: ObjectExpr,
         expected: _Kind | None,
-        node: SequentRule | DeductionDecl,
+        node: _Node,
         bound: tuple[str, ...] = (),
     ) -> ObjectExpr:
         """Rewrite one pattern filling a slot of a known kind.
@@ -1460,7 +1562,7 @@ class _Labeler:
             The pattern.
         expected : tuple[str, ...] | None
             The kind of the slot it fills.
-        node : SequentRule | DeductionDecl
+        node : _Node
             The rule or declaration that writes it.
         bound : tuple[str, ...]
             The names the scopes around it bind, innermost last.
@@ -1575,7 +1677,7 @@ class _Labeler:
         argument: ObjectExpr,
         kind: _Kind,
         binds: tuple[str, ...],
-        node: SequentRule | DeductionDecl,
+        node: _Node,
         bound: tuple[str, ...],
     ) -> ObjectExpr:
         """Rewrite one argument of a data constructor.
@@ -1588,7 +1690,7 @@ class _Labeler:
             The field's kind.
         binds : tuple[str, ...]
             The keys of the types of the variables the field binds.
-        node : SequentRule | DeductionDecl
+        node : _Node
             The rule that writes it.
         bound : tuple[str, ...]
             The names bound around the application.
@@ -1662,7 +1764,17 @@ def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
         slot holds, or a constructor name is ambiguous between two types.
     """
     typing = _Typing(deduction)
-    typing.solve()
+    scopes = typing.solve()
+    for structure in deduction.structure:
+        for node in (*structure.operations, *structure.laws):
+            for name in scopes[_node_key(node)]:
+                if name not in _holes(node):
+                    typing.fail(
+                        f"view {structure.view!r}: {name!r} is neither an atom of "
+                        f"{structure.codomain!r}, a constructor of a data type its "
+                        "slot holds, nor a variable of the operation",
+                        node,
+                    )
     labeler = _Labeler(typing)
     rules = tuple(
         rule.with_(
@@ -1683,9 +1795,67 @@ def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
         else entry
         for entry in deduction.lexicon
     )
-    return deduction.with_(
-        rules=rules, lexicon=lexicon, data_slots=_resolved_slots(typing)
+    structure = tuple(
+        item.with_(
+            operations=tuple(
+                operation.with_(
+                    template=_template(
+                        labeler.rewrite(operation.template, _PLAIN, operation)
+                    )
+                )
+                for operation in item.operations
+            ),
+            laws=tuple(
+                law.with_(
+                    lhs=labeler.rewrite(law.lhs, _PLAIN, law),
+                    rhs=labeler.rewrite(law.rhs, _PLAIN, law),
+                )
+                for law in item.laws
+            ),
+        )
+        for item in deduction.structure
     )
+    return deduction.with_(
+        rules=rules,
+        lexicon=lexicon,
+        structure=structure,
+        data_slots=_resolved_slots(typing),
+    )
+
+
+def _holes(node: StructuralOperationDecl | StructuralLawDecl) -> tuple[str, ...]:
+    """The variables of a structural operation's template or of a law.
+
+    Parameters
+    ----------
+    node : StructuralOperationDecl or StructuralLawDecl
+        The operation or the law.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Its variables, each standing for a structure.
+    """
+    if isinstance(node, StructuralOperationDecl):
+        return node.holes
+    return node.variables
+
+
+def _template(expr: ObjectExpr) -> ObjectEffectApply:
+    """A rewritten template, which stays an application of an atom.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The template after labelling.
+
+    Returns
+    -------
+    ObjectEffectApply
+        The same template.
+    """
+    assert isinstance(expr, ObjectEffectApply)
+    return expr
 
 
 __all__ = [

@@ -70,7 +70,9 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers.qiec._ground_values import text_ground
 from quivers.qiec._models import QiecModel
+from quivers.qiec.kinds import TextSort
 from quivers.qiec.types import (
     IndexConstructor,
     IndexInstantiation,
@@ -384,6 +386,9 @@ def ground_pattern(term: IndexTerm) -> TermPattern:
         return Hole(name=term.name)
     if isinstance(term, IndexLiteral):
         assert isinstance(term.value, int | str)
+        if isinstance(term.sort, TextSort):
+            assert isinstance(term.value, str)
+            return text_ground(term.value)
         return term.value
     if isinstance(term, IndexConstructor):
         if not term.arguments:

@@ -14,6 +14,7 @@ diagnostic. Slots over a syntax with binders are tested in
 import pytest
 
 from quivers.dsl import loads
+from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, ModuleError, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -169,8 +170,53 @@ def test_a_slot_refuses_terms_it_cannot_tell_apart():
         _outcomes(SOURCE, logic)
     assert (
         "slot 1 of item constructor 'hyp' has type logic:Propositional.Formula, "
-        "which a slot cannot hold: syntax 'logic:Propositional' states equations"
+        "which a slot cannot hold: its terms contain terms of "
+        "logic:Propositional.Formula, on which an equation of syntax "
+        "'logic:Propositional' acts"
     ) in str(raised.value)
+
+
+LAMBDA = """import std.semiring
+
+syntax Lambda
+    sorts
+        Type : object
+        Term : object
+        Judgment : object
+        Name : data
+    constructors
+        Base : Name -> Type
+        Arrow : Type, Type -> Type
+        Const : Name -> Term
+        Lam : (x : Term).Term -> Term
+        App : Term, Term -> Term
+        Has : Term, Type -> Judgment
+    equations
+        beta : App(Lam(x. M[x]), N) ~> M[N]
+        assume terminating
+
+object Domain : FinSet 1
+
+deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms done
+    constructor slot : {sort} -> Item
+    rule r : slot(X) |- done
+"""
+
+
+def test_only_sorts_an_equation_reaches_are_refused():
+    """``beta`` acts on terms, so a slot of types holds types and a slot of
+    terms, or of judgments that contain terms, is refused, naming the sort
+    the equation acts on. Mutation caught: refusing every sort of a syntax
+    with equations, or only the sorts an equation's sides have."""
+    loads(LAMBDA.replace("{sort}", "Lambda.Type"))
+    for sort in ("Lambda.Term", "Lambda.Judgment"):
+        with pytest.raises(CompileError) as raised:
+            loads(LAMBDA.replace("{sort}", sort))
+        assert (
+            f"has type {sort}, which a slot cannot hold: its terms contain terms "
+            "of Lambda.Term, on which an equation of syntax 'Lambda' acts"
+        ) in str(raised.value)
 
 
 def test_a_rule_names_only_what_the_import_exports():

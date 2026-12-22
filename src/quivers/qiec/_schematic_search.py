@@ -48,6 +48,7 @@ from quivers.qiec.rules import (
     Rule,
     RulePresentation,
     evaluate_index,
+    ground_literal,
     match_index,
     schematic_variables,
 )
@@ -1099,7 +1100,7 @@ class SchematicSearch:
         if isinstance(term, IndexVariable):
             return unifier.resolve(metavariable(variables[term.name]))
         if isinstance(term, IndexLiteral):
-            return term.value
+            return ground_literal(term)
         if isinstance(term, IndexConstructor):
             return (
                 term.name,
@@ -1145,7 +1146,7 @@ class SchematicSearch:
         if isinstance(term, IndexVariable):
             return metavariable(variables[term.name])
         if isinstance(term, IndexLiteral):
-            return term.value
+            return ground_literal(term)
         if isinstance(term, IndexConstructor):
             return (
                 term.name,
