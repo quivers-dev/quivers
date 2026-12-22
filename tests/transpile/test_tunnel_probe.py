@@ -150,7 +150,7 @@ def _unmasked(source: bytes, ext: str) -> bytes:
 def _run(backend: str, source: bytes, scratch: pathlib.Path) -> list[float]:
     """The target's joint at each point, run in its probe container."""
     image, ext, script_name = _BACKENDS_WITH_IMAGES[backend]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     script = pathlib.Path(__file__).parent / "probes" / "_scripts" / script_name
     raw = _docker.run_probe(

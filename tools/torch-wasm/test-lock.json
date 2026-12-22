@@ -16,5 +16,7 @@
   "netcdf4-1.7.5-np25py314h3bd48e1_0.tar.bz2": "2023c94366ebe3ac5c0ec332ce513c71d35d76b6f35cbb531e6a9ea6a1627d48",
   "numba-0.67.0-np25py314hba1802a_0.tar.bz2": "5c6b31b1d5dc9f50501972a6008d7e1605653cc01308ce551de04f0e97273ca9",
   "stanc.js": "90bd9535158e06ed3ca7cff02750001b681badf57d96558e9b3b2dc65f4a0fb5",
-  "stanc.LICENSE.txt": "3a4045a2ce0ce8f4ad464d51ffd7b823b7521bf492de68d65a033426f599b9f4"
+  "stanc.LICENSE.txt": "3a4045a2ce0ce8f4ad464d51ffd7b823b7521bf492de68d65a033426f599b9f4",
+  "webppl-v0.9.15.js.gz": "9fdbb89fc0f84b62109130962af5d5b79c1b2321b3950447c54375ff6bd0665f",
+  "webppl.LICENSE.md": "eb089c95f8cfbdcd7d53d7ce56fde55698236c9902cba7b052cfbfae02faeb26"
 }

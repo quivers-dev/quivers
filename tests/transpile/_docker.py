@@ -23,6 +23,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 from collections.abc import Mapping
 
 from quivers.transpile.plan import target_name
@@ -86,6 +87,60 @@ def named_image_tags() -> tuple[str, ...] | None:
     if named is None:
         return None
     return tuple(f"{IMAGE_PREFIX}{image}" for image in named.split())
+
+
+def browser_probe(tag: str) -> str | None:
+    """Resolve the existing probe script for an installed browser runtime."""
+    if sys.platform != "emscripten":
+        return None
+    from importlib.util import find_spec
+
+    if tag == "panproto-test-node":
+        import js
+
+        if hasattr(js, "runWebPPL"):
+            return "webppl.py"
+    for module in ("pyro", "pymc"):
+        if tag == f"panproto-test-{module}" and find_spec(module) is not None:
+            return f"{module}.py"
+    return None
+
+
+def probe_available(tag: str) -> bool:
+    """Require each target in the browser just as in a named-image CI run."""
+    if sys.platform == "emscripten":
+        if browser_probe(tag) is None:
+            raise RuntimeError(f"no offline browser probe installed for {tag}")
+        return True
+    return image_available(tag)
+
+
+def _browser_result(scratch: pathlib.Path, entry: str, timeout: float) -> dict | list:
+    """Mount the probe inputs under /io in an isolated CPython interpreter."""
+    from tests._fresh_python import fresh_python
+
+    files = {
+        path.relative_to(scratch).as_posix(): path.read_bytes()
+        for path in scratch.rglob("*")
+        if path.is_file()
+    }
+    bootstrap = f"""
+import os, runpy, sys
+from pathlib import Path
+os.symlink(os.getcwd(), "/io")
+for path, data in {files!r}.items():
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_bytes(data)
+sys.path[:0] = ["/io", "/repo"]
+runpy.run_path({("/io/" + entry)!r}, run_name="__main__")
+"""
+    proc = fresh_python(
+        bootstrap, cwd=scratch.resolve(), outputs=("result.json",), timeout=timeout
+    )
+    result = scratch / "result.json"
+    if proc.returncode or not result.is_file():
+        raise RuntimeError(f"{entry} browser probe failed: {proc.stderr}")
+    return json.loads(result.read_bytes())
 
 
 def image_available(tag: str) -> bool:
@@ -444,6 +499,12 @@ def run_probe(
     if result_path.exists():
         result_path.unlink()
 
+    browser_script = browser_probe(image)
+    if browser_script is not None:
+        if script.name != browser_script:
+            raise RuntimeError(f"expected {browser_script}, got {script.name}")
+        return _browser_result(scratch, "probe.py", timeout)
+
     # Each per-backend image carries `ENTRYPOINT ["python"]` (Python
     # backends) or its target-language equivalent (`julia`, `node`,
     # `jags`); the container takes the script path as the single
@@ -530,6 +591,8 @@ __all__ = [
     "PROBE_IMAGES_ENV",
     "docker_available",
     "image_available",
+    "browser_probe",
+    "probe_available",
     "image_id",
     "image_present",
     "named_image_tags",
@@ -576,6 +639,8 @@ def run_probe_script(
     result_path = scratch / "result.json"
     if result_path.exists():
         result_path.unlink()
+    if browser_probe(image) is not None and script.suffix == ".py":
+        return _browser_result(scratch, script.name, timeout)
     completed = subprocess.run(
         [
             "docker",

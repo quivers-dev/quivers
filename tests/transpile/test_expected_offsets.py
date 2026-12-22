@@ -2108,13 +2108,13 @@ def test_backend_offset_matches_registry(cell: tuple[str, str]) -> None:
     """
     backend, stem = cell
     image, source_ext, script_name = _BACKENDS_WITH_IMAGES[backend]
-    if not _docker.docker_available():
+    if _docker.browser_probe(image) is None and not _docker.docker_available():
         raise RuntimeError(
             "docker daemon not reachable; the session-scope "
             "`_ensure_docker_environment` autouse fixture should have "
             "started it"
         )
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(
             f"docker image {image!r} not available; the session-scope "
             f"`_ensure_docker_environment` autouse fixture should have "

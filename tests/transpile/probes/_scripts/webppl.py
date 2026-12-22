@@ -59,9 +59,9 @@ from __future__ import annotations
 import json
 import pathlib
 import re
-import resource
 import shutil
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 from _reshape import (
@@ -118,6 +118,8 @@ def _node_stack_size() -> int:
     int
         The V8 stack size in KiB.
     """
+    import resource
+
     required = (_NODE_STACK_KIB + _STACK_HEADROOM_KIB) * 1024
     soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
     available = required if hard == resource.RLIM_INFINITY else min(required, hard)
@@ -778,6 +780,11 @@ def _build_driver(rendered: str, parameter_names: tuple[str, ...]) -> str:
     call_args = ", ".join(
         f"__qvr_probe_point[1][{index}]" for index in range(len(parameter_names))
     )
+    points = f'fs.readFileSync("{_CALLS_PATH}", "utf8")'
+    if sys.platform == "emscripten":
+        # The browser compiler has no Node fs module. Preserve the exact
+        # serialized points as a string and decode them at the same call.
+        points = json.dumps(pathlib.Path(_CALLS_PATH).read_text())
     return (
         "var __qvr_probe_eval = function (__qvr_probe_point) {\n"
         "globalStore.lp = 0;\n"
@@ -788,7 +795,7 @@ def _build_driver(rendered: str, parameter_names: tuple[str, ...]) -> str:
         "console.log(JSON.stringify({log_density: globalStore.lp, "
         "exported: __qvr_exported}));\n"
         "};\n"
-        f'var __qvr_probe_points = JSON.parse(fs.readFileSync("{_CALLS_PATH}", "utf8"));\n'
+        f"var __qvr_probe_points = JSON.parse({points});\n"
         "map(__qvr_probe_eval, __qvr_probe_points);\n"
     )
 
@@ -799,7 +806,7 @@ def main() -> None:
     points = json.loads((io / "points.json").read_text())
     shapes, dtypes = load_tables(io)
 
-    if _WEBPPL_BIN is None:
+    if _WEBPPL_BIN is None and sys.platform != "emscripten":
         raise RuntimeError(
             "webppl probe: no `webppl` executable on PATH inside the container"
         )
@@ -818,24 +825,30 @@ def main() -> None:
     driver = _build_driver(source, names)
     wppl_path = io / "driver.wppl"
     wppl_path.write_text(driver)
-    codegen_path = io / "probe-codegen.cjs"
-    codegen_path.write_text(_COMPACT_CODEGEN)
-    completed = subprocess.run(
-        [
-            "node",
-            f"--stack-size={_node_stack_size()}",
-            "--require",
-            str(codegen_path),
-            _WEBPPL_BIN,
-            str(wppl_path),
-            "--require",
-            "fs",
-        ],
-        capture_output=True,
-        timeout=120,
-    )
-    stdout_text = completed.stdout.decode("utf-8", "replace")
-    stderr_text = completed.stderr.decode("utf-8", "replace")
+    if sys.platform == "emscripten":
+        from tests.transpile._webppl import run_webppl
+
+        completed = run_webppl(wppl_path, check=False)
+        stdout_text, stderr_text = completed.stdout, completed.stderr
+    else:
+        codegen_path = io / "probe-codegen.cjs"
+        codegen_path.write_text(_COMPACT_CODEGEN)
+        completed = subprocess.run(
+            [
+                "node",
+                f"--stack-size={_node_stack_size()}",
+                "--require",
+                str(codegen_path),
+                _WEBPPL_BIN,
+                str(wppl_path),
+                "--require",
+                "fs",
+            ],
+            capture_output=True,
+            timeout=120,
+        )
+        stdout_text = completed.stdout.decode("utf-8", "replace")
+        stderr_text = completed.stderr.decode("utf-8", "replace")
     if completed.returncode != 0:
         raise RuntimeError(
             f"webppl exited {completed.returncode}: "

@@ -18,6 +18,43 @@ import "./stanc.js";
 self.compileStan = (name, source, options) =>
   JSON.stringify(self.stanc(name, source, JSON.parse(options)));
 
+// Use the upstream browser compiler in a fresh global scope for each
+// invocation. WebPPL installs globals and maintains an inference coroutine.
+const wppl = await fetch("./webppl.js");
+if (!wppl.ok) throw Error("Could not load WebPPL");
+const compiler = new Blob([await wppl.blob(), "\\n", "(" + webpplMain.toString() + ")()"], {type:"text/javascript"});
+function webpplMain() {
+  self.onmessage = ({data}) => {
+    let stdout = "", stderr = "";
+    console.log = (...args) => { stdout += args.join(" ") + "\\n"; };
+    console.warn = console.error = (...args) => { stderr += args.join(" ") + "\\n"; };
+    const fail = error => postMessage({returncode:1, stdout, stderr:stderr + String(error)});
+    try {
+      self.webppl.run(data, (_store, value) => {
+        if (value !== undefined) console.log(value);
+        postMessage({returncode:0, stdout, stderr});
+      }, {errorHandlers:[fail]});
+    } catch (e) { fail(e); }
+  };
+}
+self.runWebPPL = async source => {
+  const url = URL.createObjectURL(compiler);
+  let worker, timer;
+  try {
+    worker = new Worker(url);
+    return await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(Error("WebPPL timed out")), 600000);
+      worker.onmessage = ({data}) => resolve(JSON.stringify(data));
+      worker.onerror = event => reject(Error(event.message));
+      worker.postMessage(source);
+    });
+  } finally {
+    clearTimeout(timer);
+    worker?.terminate();
+    URL.revokeObjectURL(url);
+  }
+};
+
 // Loader tests import the generated ES module after going offline. Both
 // files come from the test's private directory in the worker filesystem.
 self.checkLoader = async (loader, body, bytes, fixture) => {
@@ -98,7 +135,7 @@ try {
       return route.fulfill({body: await readFile(new URL(name, import.meta.url), "utf8")});
     if (name === "packages.json")
       return route.fulfill({json: [...JSON.parse(await readFile(resolve(build, name))), ...files]});
-    const isTestAsset = files.includes(name) || name === "stanc.js" || name === "suite.tar.gz" || name.startsWith("jspm/");
+    const isTestAsset = files.includes(name) || name === "webppl.js" || name === "stanc.js" || name === "suite.tar.gz" || name.startsWith("jspm/");
     const dir = resolve(isTestAsset ? suite : build);
     const path = resolve(dir, name);
     if (!path.startsWith(dir + sep)) return route.abort();

@@ -1029,7 +1029,7 @@ def test_target_scores_the_reference_joint(
     fixture: str, backend: str, scratch: pathlib.Path
 ) -> None:
     image, ext, script_name = _BACKENDS_WITH_IMAGES[backend]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     points = _points(fixture)
     source = transpile(parse(_source(fixture)), target=backend)

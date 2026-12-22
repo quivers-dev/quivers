@@ -25,7 +25,7 @@ from quivers.transpile import transpile
 from quivers.transpile.family_meta import FAMILY_META
 from quivers.transpile.family_spelling import can_spell
 from tests.transpile._tools import require_scheme
-from tests.transpile._docker import image_available, run_probe_script
+from tests.transpile._docker import probe_available, run_probe_script
 
 _SCRIPTS = pathlib.Path(__file__).parent / "probes" / "_scripts"
 
@@ -385,7 +385,7 @@ def test_every_host_scores_the_registry_density(
     target: str, tmp_path: pathlib.Path
 ) -> None:
     image, _ = _BACKENDS[target]
-    if not image_available(image):
+    if not probe_available(image):
         pytest.fail(
             f"probe image {image} is not built; run tests/transpile/docker/build.sh"
         )

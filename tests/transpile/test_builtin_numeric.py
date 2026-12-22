@@ -537,7 +537,7 @@ def test_target_scores_every_builtin_it_spells(
     names = _spelled(target)
     source = _source(names)
     image, ext, script_name = _BACKENDS_WITH_IMAGES[target]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     raw = _docker.run_probe(
         image=image,
@@ -666,7 +666,7 @@ def test_stan_scores_every_builtin_a_named_computation_applies(
         assert joint == pytest.approx(_computation_oracle(names, mu), rel=1e-5)
         reference.append(joint)
     image, ext, script_name = _BACKENDS_WITH_IMAGES["stan"]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     raw = _docker.run_probe(
         image=image,

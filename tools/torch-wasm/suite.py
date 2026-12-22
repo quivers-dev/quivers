@@ -1,6 +1,7 @@
 """Prepare the existing test suite for the browser, separately from the application."""
 
 import argparse
+import gzip
 import io
 import json
 import os
@@ -85,7 +86,9 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
         for path in build.fetch(cache, offline, test=True):
             if path.name in normal:
                 continue
-            if path.name in {"stanc.js", "stanc.LICENSE.txt"}:
+            if path.name == "webppl-v0.9.15.js.gz":
+                (out / "webppl.js").write_bytes(gzip.decompress(path.read_bytes()))
+            elif path.name in {"stanc.js", "stanc.LICENSE.txt", "webppl.LICENSE.md"}:
                 shutil.copyfile(path, out / path.name)
             elif path.name.startswith("jspm-core-"):
                 with tarfile.open(path) as package:

@@ -58,6 +58,13 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
             elif name == "stanc.LICENSE.txt":
                 host = "https://raw.githubusercontent.com/stan-dev/stanc3/v2.39.0/"
                 name_on_registry = "LICENSE.txt"
+            elif name == "webppl-v0.9.15.js.gz":
+                # The upstream scripts/cdnUpload publishes a gzip object.
+                host = "https://s3.us-west-2.amazonaws.com/cdn.webppl.org/"
+                name_on_registry = name.removesuffix(".gz")
+            elif name == "webppl.LICENSE.md":
+                host = "https://raw.githubusercontent.com/probmods/webppl/v0.9.15/"
+                name_on_registry = "LICENSE.md"
             elif name.startswith("jspm-core-"):
                 host = "https://registry.npmjs.org/@jspm/core/-/"
                 name_on_registry = name.removeprefix("jspm-")

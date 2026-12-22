@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pathlib
 import subprocess
+import sys
 
 from tests.transpile._tools import require_tool
 
@@ -43,6 +44,17 @@ def run_webppl(
     subprocess.CalledProcessError
         If ``check`` is set and the program exits nonzero.
     """
+    if sys.platform == "emscripten":
+        import json
+
+        import js
+        from pyjs import run_sync
+
+        reply = json.loads(run_sync(js.runWebPPL(script.read_text())))
+        result = subprocess.CompletedProcess(["webppl", str(script)], **reply)
+        if check:
+            result.check_returncode()
+        return result
     completed = subprocess.run(
         [
             "node",
