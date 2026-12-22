@@ -78,7 +78,11 @@ from quivers.dsl.compiler._deduction_positions import (
 from quivers.dsl.deduction_schemata import scoped_binders
 from quivers.qiec.names import member_name, split_module
 from quivers.qiec.types import INT, REAL, STRING
-from quivers.structural.families import data_value_type, variable_name
+from quivers.structural.families import (
+    VARIABLE_MEMBER,
+    data_value_type,
+    variable_name,
+)
 
 
 class DataTypeError(ValueError):
@@ -1135,6 +1139,19 @@ class _Typing:
         found = self.named(key, name, node)
         if found is not None:
             return found
+        data = self.types[key]
+        if (
+            data.syntax
+            and data.variable() is None
+            and name.rsplit(".", 1)[-1] == VARIABLE_MEMBER
+        ):
+            self.fail(
+                f"{name!r} is written where a {key} is expected, and {key} has no "
+                f"variables: a sort of a syntax has the variable constructor "
+                f"`{key}.{VARIABLE_MEMBER}` when a constructor of the syntax binds "
+                f"a {key}, and none does",
+                node,
+            )
         self.fail(
             f"{name!r} is written where a {key} is expected, and {key} has no "
             "constructor of that name",

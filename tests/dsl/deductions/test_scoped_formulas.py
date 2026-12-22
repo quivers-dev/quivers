@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 
 from quivers.dsl import deduction_elaboration, loads
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.qiec import _schematic_search, rules
@@ -250,3 +251,21 @@ def test_the_host_scope_check_counts_the_binder():
     assert rules.scopes_hold(pack, {"M": _q((VAR, 1)), "N": 1})
     assert not rules.scopes_hold(pack, {"M": _q((VAR, 1)), "N": 0})
     assert rules.scopes_hold(pack, {"M": _q((VAR, 0)), "N": 0})
+
+
+def test_a_premise_reads_a_free_variable_of_a_sort_that_has_variables():
+    """The hypothesis rule matches ``FO.Derivation.var(I)``; a sort no
+    constructor binds has no variables, and the refusal says why."""
+    assert _outcomes(UNPACK)["a closed conclusion leaves"] == "passed"
+    unbound = UNPACK.replace(
+        "        Unpack : Derivation, (x : Term, h : Derivation).Derivation -> Derivation\n",
+        "",
+    ).split("    rule unpack_open")[0]
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _outcomes(unbound)
+    assert (
+        "'FO.Derivation.var' is written where a FO.Derivation is expected, and "
+        "FO.Derivation has no variables: a sort of a syntax has the variable "
+        "constructor `FO.Derivation.var` when a constructor of the syntax binds a "
+        "FO.Derivation, and none does"
+    ) in " ".join(str(raised.value).split())

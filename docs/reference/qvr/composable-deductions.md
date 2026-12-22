@@ -232,7 +232,7 @@ body:
 | `M[Sig.S.var(N)]` | in a premise, matches a term and binds `M` to it with every free occurrence of the variable `N` made its parameter |
 | `M[t]` | the body `M` holds, its parameter replaced by `t` without capture |
 | `All(x. B)` | a body that does not mention `x`: a premise matches only such bodies, and a conclusion moves `B` under the binder |
-| `Sig.S.var(N)` | the free variable with index `N` |
+| `Sig.S.var(N)` | the free variable with index `N`; in a premise, it matches a free variable and binds `N` to its index |
 
 In a premise, an instantiation of a rule variable at distinct variable
 terms is an *abstraction*: `M[x]` at a variable a scope around it binds, as
@@ -321,6 +321,7 @@ without the goal returns `Incomplete` rather than `Refuted`.
 | a first occurrence at a term not written as a variable | `premise 0 of 'r' instantiates M[Logic.Term::Con(c)] at Logic.Term::Con(c), which is not written as a variable term, so the matched term is an instance of many bodies or of none; ...` |
 | a variable whose index nothing fixes | `premise 0 of 'r' instantiates M[Logic.Term::Logic.Term.var(K)] at a variable whose index K no earlier premise or position fixes, so the variable it abstracts is undetermined; ...` |
 | one variable twice | `premise 1 of 'r' instantiates M[...] at one variable twice, so the matched term is an instance of many bodies or of none; ...` |
+| a variable of a sort no constructor binds | ``'FO.Derivation.var' is written where a FO.Derivation is expected, and FO.Derivation has no variables: a sort of a syntax has the variable constructor `FO.Derivation.var` when a constructor of the syntax binds a FO.Derivation, and none does`` |
 
 ### Scoped rule variables and world numbers
 
