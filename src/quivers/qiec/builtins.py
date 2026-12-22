@@ -920,10 +920,12 @@ def _impossible(prior: torch.Tensor) -> bool:
     Returns
     -------
     bool
-        Whether every entry is negative infinity: the value's shots weigh
-        nothing in a log-sum-exp, so they need not run.
+        Whether it has an entry and every entry is negative infinity: the
+        value's shots weigh nothing in a log-sum-exp, so they need not run.
+        A draw plated over an empty group has no position, so its value
+        weighs one and is resumed.
     """
-    return bool(torch.isneginf(prior).all())
+    return prior.numel() > 0 and bool(torch.isneginf(prior).all())
 
 
 def _enumerate_log_expectation(sampleable: object, resume: Resumption) -> torch.Tensor:
