@@ -11,6 +11,7 @@ from quivers.qiec.elimination import free_locals
 from quivers.qiec._tensor_plan import TensorCompileError, build_plan
 from quivers.qiec._tensor_records import flatten_inputs, _Split
 from quivers.qiec.types import REAL
+from quivers.qiec.numbers import static_shape
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.tensor_kernels import tensor
 from quivers.targets._laws import Scoring
@@ -37,6 +38,7 @@ class Replay(Machine):
         pathwise = spec.mode == "pathwise"
         draw = pathwise or spec.mode == "sample"
         sites = {}
+        dimensions = {}
         self.draws = {}
         self.supports = {}
         self.requests_by_bind = {}
@@ -46,7 +48,7 @@ class Replay(Machine):
                 r = current.first.request
                 if r.instance == entry.random_instance and r.operation == RANDOM_SAMPLE:
                     site, distribution = r.arguments
-                    sample_shape(
+                    dimensions[site.label] = sample_shape(
                         current.binder, site, sites, spec, distribution, self.supports
                     )
                     sites[site.label] = current.binder
@@ -71,6 +73,11 @@ class Replay(Machine):
         self.coordinates = {}
         for label, binder in sites.items():
             coordinate = binder
+
+            if dimensions[label] != static_shape(binder.type):
+                coordinate = t.Local(
+                    name=f"$free_{label}", type=_sampling.real_tensor(dimensions[label])
+                )
             if (
                 spec.mode == "sample"
                 and label in self.supports
@@ -187,7 +194,12 @@ class Replay(Machine):
                         before + f"(f64.store {_sampling.offset(dst)} {noise})",
                     )
             if generate and d.name in _sampling.SHAPE_DRAWS:
-                weight = lower.density(d, parameters, value, value.shape)
+                weight = lower.density(
+                    d,
+                    parameters,
+                    value,
+                    value.shape[:-1] if d.name == "Dirichlet" else value.shape,
+                )
             else:
                 draw, weight = score_site(lower, self.spec, site, d, parameters, value)
                 if draw is not value:

@@ -20,7 +20,7 @@ from quivers.qiec.primitives import primitive
 from quivers.qiec.types import REAL
 from quivers.qiec.reference_support import normal_log_prob
 
-from . import _transforms
+from . import _transforms, _simplex
 from ._pullback import _add, _mul, _op, choose
 
 
@@ -213,7 +213,9 @@ class Scoring(_Product):
         return super()._value(v, env)
 
     def parameters(self, d, env):
-        if not isinstance(d, t.DistributionValue) or d.plate.event:
+        if not isinstance(d, t.DistributionValue) or (
+            d.plate.event and d.name != "Dirichlet"
+        ):
             raise TensorCompileError("expected a scalar family with static batch axes")
         declaration = self.declared.get(d.family)
         family = declaration.contract if declaration else FAMILIES.get(d.name)
@@ -231,6 +233,8 @@ class Scoring(_Product):
                 for p in family.parameters
                 if p.constraint == "positive"
             )
+        if not declaration and d.name == "Dirichlet":
+            self.strict.append(_transforms.log(params["concentration"]))
         if declaration:
             if (
                 declaration.telescope
@@ -265,6 +269,10 @@ class Scoring(_Product):
             logp = self.computation(
                 f.body, dict(zip(f.parameters, actual, strict=True)), frozenset({f.id})
             )
+        elif d.name == "Dirichlet":
+            if not value.shape or len(d.plate.event) != 1:
+                raise TensorCompileError("expected one simplex axis")
+            logp = _simplex.density(params["concentration"], value)
         elif d.name in LOG_COORDINATES:
             logp = _shape_density(d.name, params, value)
         elif d.name == "HalfStudentT":

@@ -2,7 +2,12 @@
 
 from math import prod
 from sys import float_info
-from quivers.qiec._tensor_plan import TensorCompileError
+from quivers.qiec._tensor_plan import TensorCompileError, _Expr, build_plan
+from quivers.qiec._tensor_records import flatten_inputs
+from quivers.qiec import terms as t
+from quivers.qiec.types import IndexLiteral, REAL
+from quivers.qiec.kinds import NAT
+from quivers.qiec.tensor_kernels import tensor
 from quivers.qiec._tensor_verify import _broadcast
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.loops import _value_type
@@ -12,8 +17,18 @@ from ._kernels import I, broadcast, loop, stride
 from ._inference import gaussian, uniform, real, positive
 from ._runtime import addr
 
-SHAPE_DRAWS = LOG_COORDINATES | {"LogGamma", "LogitBeta", "StudentT", "HalfStudentT"}
+SHAPE_DRAWS = LOG_COORDINATES | {
+    "Dirichlet",
+    "LogGamma",
+    "LogitBeta",
+    "StudentT",
+    "HalfStudentT",
+}
 LOCALS = "(local $ga f64)(local $gb f64)"
+
+
+def real_tensor(dims):
+    return tensor(REAL, tuple(IndexLiteral(value=k, sort=NAT) for k in dims))
 
 
 def log_gamma_draw():
@@ -86,6 +101,21 @@ def sample(machine, d, env, dims, dst, record=""):
     def log(x):
         return f"(call $log {x})"
 
+    if name == "Dirichlet":
+        # Normalize the log gamma draws with the same stable kernel as attention.
+        ty = real_tensor(dims)
+        scores = t.Local(name="$scores", type=ty)
+        roots, inputs, _, _ = flatten_inputs((scores,), scalar_reals=True)
+        slot = machine.reserve(machine.width(ty))
+        ptr = offset(addr("regs", slot))
+        code += loop(
+            "i", prod(dims), draw + gamma(p["concentration"]) + f"(f64.store {ptr} {a})"
+        )
+        mass = _Expr("softmax_axis", dims, (roots[scores],))
+        code += machine.emit_region(
+            build_plan(inputs, mass), roots, inputs, {scores: slot}, ty, dst
+        )
+        return code + (loop("i", prod(dims), record) if record else "")
     if name in ("Gamma", "InverseGamma", "LogGamma"):
         draw += gamma(p["concentration"])
         v = f"(f64.sub {a} {log(p['rate'])})"

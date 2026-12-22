@@ -105,6 +105,10 @@ class Particle(Machine):
             code += require(
                 f"(i32.and (f64.gt {x} (f64.const 0)) (f64.lt {x} (f64.const 1)))"
             )
+        if family == "Dirichlet":
+            code += require(
+                f"(i32.and (f64.ge {x} (f64.const 0)) (f64.le {x} (f64.const 1)))"
+            )
         if support == "nonnegative":
             code += require(f"(f64.ge {x} (f64.const 0))")
         if family == "Uniform":
@@ -149,7 +153,7 @@ class Particle(Machine):
         if (
             not isinstance(site, t.SiteValue)
             or not isinstance(d, t.DistributionValue)
-            or d.plate.event
+            or (d.plate.event and d.name != "Dirichlet")
         ):
             raise TensorCompileError("expected a named scalar or plated draw")
         dims = static_shape(ty)
@@ -282,6 +286,13 @@ class Particle(Machine):
             assert self.replay
             dst = offset(addr("mail"), I)
             draw = self.read_draw(dst, d.name, args)
+            if d.name == "Dirichlet":
+                width = dims[-1]
+                draw += f"""(if (i32.eqz (i32.rem_u {I} (i32.const {width}))) (then (local.set $ga (f64.const 0))))
+                  (local.set $ga (f64.add (local.get $ga) {real(dst)}))
+                  (if (i32.and (i32.eq (i32.rem_u {I} (i32.const {width})) (i32.const {width - 1}))
+                       (f64.ge (f64.abs (f64.sub (local.get $ga) (f64.const 1))) (f64.const 1e-6)))
+                    (then (return (i32.const 25))))"""
             check = (
                 positive(f"(f64.sub {args['high']} {args['low']})")
                 if d.name == "Uniform"

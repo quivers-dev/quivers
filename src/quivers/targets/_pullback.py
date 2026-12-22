@@ -271,6 +271,13 @@ def _gradients(results, sites):
                         )
                     ),
                 )
+            case (("prefix_exclusive" | "suffix_exclusive"), (a,)):
+                reverse = (
+                    "suffix_exclusive"
+                    if x.op == "prefix_exclusive"
+                    else "prefix_exclusive"
+                )
+                give(a, _Expr(reverse, a.shape, (g,)))
             case "slice_first", (a,):
                 give(a, _pad_first(g, a.shape, int(x.number)))
             case "concat_first", (a, b):

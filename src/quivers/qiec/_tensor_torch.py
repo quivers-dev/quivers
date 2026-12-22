@@ -635,6 +635,15 @@ def emit(
             columns = graph.call_method("unsqueeze", (args[1], 1))
             selected = graph.call_method("gather", (args[0], 1, columns))
             node = graph.call_method("squeeze", (selected, 1))
+        elif x.op in ("prefix_exclusive", "suffix_exclusive"):
+            value = args[0]
+            if x.op == "suffix_exclusive":
+                value = graph.call_method("flip", (value, (-1,)))
+            shifted = graph.call_method("narrow", (value, -1, 0, x.shape[-1] - 1))
+            padded = graph.call_function(F.pad, (shifted, (1, 0)))
+            node = graph.call_method("cumsum", (padded, -1))
+            if x.op == "suffix_exclusive":
+                node = graph.call_method("flip", (node, (-1,)))
         elif x.op == "sum_first":
             node = graph.call_method("sum", (args[0], 0))
         elif x.op in ("mean", "sum_axis", "amin", "amax"):

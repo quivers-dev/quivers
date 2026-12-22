@@ -28,7 +28,7 @@ from quivers.qiec.numbers import static_shape, number_kind
 
 from .artifact import Export
 from ._pullback import _add, _mul, _op, _record, _gradient
-from . import _transforms
+from . import _transforms, _simplex
 from ._laws import Scoring, LOG_COORDINATES, log_coordinates, _total, _logistic_kernel
 
 
@@ -152,6 +152,12 @@ def sample_shape(binder, site, sites, spec, distribution, supports):
     dims = static_shape(binder.type)
     if dims is None or any(d <= 0 for d in dims):
         raise TensorCompileError("expected a concrete sample plate")
+    if distribution.name == "Dirichlet" and (
+        spec.unconstrained or spec.mode in ("svi", "nuts")
+    ):
+        if not dims or dims[-1] < 2:
+            raise TensorCompileError("simplex needs at least two categories")
+        return (*dims[:-1], dims[-1] - 1)
     return dims
 
 
@@ -200,8 +206,13 @@ def score_site(lower, spec, site, d, params, x):
         or d.family in lower.declared
     ):
         value = draw_value(spec, site, d, params, x)
-        return value, lower.density(d, params, value, x.shape)
+        return value, lower.density(
+            d, params, value, x.shape[:-1] if d.name == "Dirichlet" else x.shape
+        )
     family = FAMILIES[d.name]
+    if d.name == "Dirichlet":
+        value, score = _simplex.from_free(params["concentration"], x)
+        return value, _total(score)
     if family.support == "real" or family.discrete:
         return x, lower.density(d, params, x, x.shape)
     from torch.distributions import constraints, transforms

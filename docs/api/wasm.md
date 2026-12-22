@@ -203,6 +203,16 @@ native inference registry. It leaves real sites unchanged, exponentiates the
 coordinate of a positive or nonnegative site, and uses a sigmoid for a unit interval.
 For a Uniform site it scales the sigmoid to the specified bounds. Each bound may depend on values at earlier sites.
 
+For a Dirichlet variable with $K$ categories, the raw position contains
+$K$ probabilities. The unconstrained position has $K-1$ entries on its last
+axis. The registry's stick-breaking transform converts each coordinate to
+a fraction of the remaining mass. At a position of all zeros, the resulting
+probabilities are all $1/K$. The compiler adds the log probabilities to get
+the log Jacobian determinant. This calculation uses log fractions throughout,
+so a small probability can contribute to the score even when it rounds to
+zero on the probability scale. The `value` field retains all $K$ entries
+when the program returns the probability vector.
+
 An export marked `coordinates: "unconstrained"` in the manifest takes and returns
 positions, proposals, draws and gradients in these coordinates. The reported
 `log_joint` includes the log absolute Jacobian determinant. The program's `value`
@@ -378,15 +388,13 @@ a checked numerical plan.
 
 ### Limits
 
-The public interface accepts numerical scalars, positive static tensor extents
-and closed records. Recursive data can be internal to a residual computation.
+The public interface accepts numerical scalars, bounded UTF-8 strings, positive static tensor extents and closed records. Recursive data can be internal to a residual computation.
 Numerical operations include checked embedding lookups, projections, reductions,
 RMS normalization, masked attention and immutable cache updates. A tabulation
 needs a recognized axis transformation. Each numerical region on a differentiable path needs a supported pullback.
 Derivatives treat branch decisions and loop counts as fixed.
 
-Joint scoring requires a fixed sequence of real sample sites with static
-plates. The computation between two sites can make recursive calls and handle
+Joint scoring requires a fixed sequence of sample sites with static plates. The computation between two sites can make recursive calls and handle
 effects. For instance, changing the depth of a recursive predictor changes
 the tape and the likelihood while leaving the fields of `position` fixed.
 A program whose control flow changes which sites occur can use `trace` or

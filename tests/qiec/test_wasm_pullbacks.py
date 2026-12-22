@@ -263,3 +263,18 @@ def test_gamma(module, op):
         getattr(torch, op),
         dict(x=values),
     )
+
+
+@pytest.mark.parametrize("name", ["prefix_exclusive", "suffix_exclusive"])
+@pytest.mark.parametrize("shape", [(1,), (2, 3, 4)])
+def test_exclusive_sum(module, name, shape):
+    arg = _Expr("parameter", shape)
+
+    def reference(x):
+        if name == "prefix_exclusive":
+            return x.cumsum(-1) - x
+        return x.flip(-1).cumsum(-1).flip(-1) - x
+
+    compare(
+        module, dict(x=arg), _Expr(name, shape, (arg,)), reference, dict(x=data(arg))
+    )

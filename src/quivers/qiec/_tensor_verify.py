@@ -189,7 +189,15 @@ def _shape(x: Instruction, args: tuple[Instruction, ...]) -> Shape:
             return _broadcast(*shapes)
         case op, (a,) if op in UNARY_REAL and real:
             return a.shape
-        case (("softmax_axis" | "log_softmax_axis"), (a,)) if real and a.shape:
+        case (
+            (
+                "prefix_exclusive"
+                | "suffix_exclusive"
+                | "softmax_axis"
+                | "log_softmax_axis"
+            ),
+            (a,),
+        ) if real and a.shape:
             return a.shape
         case "masked_softmax", (scores, mask, mass, denom) if (
             kinds == ("real", "truth", "real", "real") and scores.shape

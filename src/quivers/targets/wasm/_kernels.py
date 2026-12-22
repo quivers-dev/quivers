@@ -636,6 +636,26 @@ class Region:
                 continue
             if op in ("matmul", "mapped_matmul"):
                 code.append(self.contraction(n, args[0], args[1]))
+            elif op in ("prefix_exclusive", "suffix_exclusive"):
+                shape = self.nodes[n].shape
+                width = shape[-1]
+                col = (
+                    J
+                    if op == "prefix_exclusive"
+                    else f"(i32.sub (i32.const {width - 1}) {J})"
+                )
+                pos = stride(I, width, col)
+                step = (
+                    self.put(n, ACC, pos)
+                    + f"(local.set $acc (f64.add {ACC} {self.get(args[0], pos)}))"
+                )
+                code.append(
+                    loop(
+                        "i",
+                        prod(shape[:-1]),
+                        "(local.set $acc (f64.const 0))" + loop("j", width, step),
+                    )
+                )
             elif op in ("sum_first", "mapped_sum", "sum_axis", "amin", "amax", "mean"):
                 code.append(self.reduction(n, args[0]))
             elif op in ("rms", "mapped_rms", "softmax_axis", "log_softmax_axis"):
