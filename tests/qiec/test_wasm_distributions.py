@@ -194,3 +194,82 @@ def test_cli_coordinate_selection(tmp_path):
     info = json.loads(out.with_suffix(".json").read_text())["exports"]
     assert "coordinates" not in info["raw"]
     assert info["free"]["coordinates"] == "unconstrained"
+
+
+TRANSFORMED = {
+    "LogNormal": "loc=a, scale=2.0",
+    "LogitNormal": "mu=a, sigma=2.0",
+    "Weibull": "scale=a, concentration=2.0",
+    "Frechet": "scale=a, concentration=2.0",
+    "Kumaraswamy": "concentration1=a, concentration0=2.0",
+}
+
+
+@pytest.mark.parametrize("name", TRANSFORMED)
+def test_transformed_law(name):
+    from quivers.continuous.inline import _LogitNormal
+    from quivers.continuous._shape_families import Frechet
+    from quivers.inference.registry import _site_bijector
+
+    prog = loads(f"""object D : FinSet 1
+object Out : Real 1
+program law(a:Real) : D -> Out
+    let z <- sample {name}({TRANSFORMED[name]})
+    return z
+export law
+""")
+    e = Engine(
+        prog.compile_wasm(
+            [
+                Export("law", mode=m, alias=m)
+                for m in ("gradient", "pathwise", "sample", "trace", "replay")
+            ]
+            + [Export("law", mode="gradient", alias="free", unconstrained=True)]
+        )
+    )
+    a = torch.tensor(1.5, dtype=torch.float64, requires_grad=True)
+    cls = {"LogitNormal": _LogitNormal, "Frechet": Frechet}.get(
+        name, getattr(torch.distributions, name, None)
+    )
+    law = cls(a, torch.tensor(2.0, dtype=a.dtype))
+    transform = _site_bijector(law.support, 1)
+    for seed in (1, 23861, 452669):
+        sample = e.call("sample", dict(seed=seed, a=1.5))
+        trace = e.call("trace", dict(seed=seed, a=1.5))
+        assert trace["seed"] == sample["seed"]
+        assert trace["value"] == sample["value"]
+        torch.testing.assert_close(law.log_prob(trace["value"]), sample["log_joint"])
+        assert e.call("replay", dict(a=1.5, trace=trace))["value"] == trace["value"]
+        trace["events"][0] = -1.0
+        e.call("replay", dict(a=1.5, trace=trace), failure=25)
+    for v in (-2.0, 0.0, 1.25):
+        x = torch.tensor(v, dtype=a.dtype, requires_grad=True)
+        val = transform(x)
+        score = law.log_prob(val) + transform.log_abs_det_jacobian(x, val)
+        out = e.call("free", dict(a=1.5, position=dict(z=v)))
+        torch.testing.assert_close(out["log_joint"], score)
+        torch.testing.assert_close(
+            out["gradient"]["z"], torch.autograd.grad(score, x)[0]
+        )
+        raw = val.detach().requires_grad_()
+        expected = law.log_prob(raw)
+        out = e.call("gradient", dict(a=1.5, position=dict(z=raw.detach())))
+        torch.testing.assert_close(out["log_joint"], expected)
+        torch.testing.assert_close(
+            out["gradient"]["z"], torch.autograd.grad(expected, raw)[0]
+        )
+    assert (
+        e.call("gradient", dict(a=1.5, position=dict(z=-0.5)))["log_joint"] == -math.inf
+    )
+    out = e.call("pathwise", dict(a=1.5, noise=dict(z=0.25)))
+    expected = {
+        "LogNormal": (a + 0.5).exp(),
+        "LogitNormal": (a + 0.5).sigmoid(),
+        "Weibull": a * 0.5,
+        "Frechet": a * 2,
+        "Kumaraswamy": 0.5 ** (1 / a),
+    }[name]
+    torch.testing.assert_close(out["value"], expected)
+    torch.testing.assert_close(
+        out["gradient"]["a"], torch.autograd.grad(expected, a)[0]
+    )

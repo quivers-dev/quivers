@@ -38,6 +38,9 @@ def gaussian() -> str:
 
 def standard_noise(family, imports):
     """Emit the same parameter-free draw for tracing and posterior prediction."""
+    from .._transforms import BASE
+
+    family = BASE.get(family, family)
     u = uniform()
     before = ""
     if family in ("Uniform", "Categorical", "Bernoulli"):

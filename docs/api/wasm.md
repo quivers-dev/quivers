@@ -400,6 +400,10 @@ the seed. The table gives the value at a single site for a base draw $z$.
 |---|---|---|
 | Normal, Cauchy, Gumbel, Laplace, Logistic | Same family with location 0 and scale 1 | $\mu + \sigma z$ |
 | HalfNormal, HalfCauchy | Standard Normal or Cauchy, respectively | $\sigma \lvert z\rvert$ |
+| LogNormal | Standard Normal | $\exp(\mu + \sigma z)$ |
+| LogitNormal | Standard Normal | $\operatorname{sigmoid}(\mu + \sigma z)$ |
+| Weibull, Frechet | Exponential with rate 1 | $s z^{1/k}$ and $s z^{-1/k}$, respectively |
+| Kumaraswamy | Uniform on $[0,1)$ | $(1-z^{1/b})^{1/a}$ |
 | Exponential | Exponential with rate 1 | $z / \lambda$ |
 | Uniform | Uniform on $[0,1)$ | $a + (b-a) z$ |
 

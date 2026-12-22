@@ -15,6 +15,7 @@ from quivers.qiec.loops import _value_type
 from quivers.qiec.numbers import static_shape, number_kind
 from quivers.qiec.types import REAL
 from quivers.targets._laws import Scoring
+from quivers.targets._posterior import transform_draw
 from . import _addresses, _stack
 from ._runtime import Machine, addr, copy
 from ._layout import Frame, Leaf, aligned
@@ -97,7 +98,14 @@ class Particle(Machine):
                 f"(i32.and (f64.eq {x} (f64.trunc {x})) (i32.and (f64.ge {x} (f64.const 0)) (f64.lt {x} (f64.const {width}))))"
             )
             return code + f"(i64.store {dst} (i64.trunc_f64_u {x}))"
-        if family in ("HalfNormal", "HalfCauchy", "Exponential"):
+        support = FAMILIES[family].support
+        if support == "positive":
+            code += require(f"(f64.gt {x} (f64.const 0))")
+        if support == "unit_interval":
+            code += require(
+                f"(i32.and (f64.gt {x} (f64.const 0)) (f64.lt {x} (f64.const 1)))"
+            )
+        if support == "nonnegative":
             code += require(f"(f64.ge {x} (f64.const 0))")
         if family == "Uniform":
             assert args is not None
@@ -239,6 +247,11 @@ class Particle(Machine):
                 )
                 + _stack.jump(0)
             )
+        if d.name != "Bernoulli":
+            if not self.replay:
+                return self.continuous_draw(d, r, site, env, ty, dims)
+            # Require the same supported families for replay and tracing.
+            standard_noise(d.name, set())
         args = {}
         code = ""
         for name, v in d.arguments:
@@ -267,34 +280,68 @@ class Particle(Machine):
                     check = f"(local.set $acc {u})"
                 choice = f"(f64.lt (call $log (f64.div (local.get $acc) (f64.sub (f64.const 1) (local.get $acc)))) {args['logits']})"
             dst = offset(addr("mail"), I, 1)
-            draw = f"(i32.store8 {dst} {choice})"
+            draw = (
+                self.read_draw(dst, d.name)
+                if self.replay
+                else f"(i32.store8 {dst} {choice})"
+            )
             value = f"(f64.convert_i32_u (i32.load8_u {dst}))"
         else:
+            assert self.replay
             dst = offset(addr("mail"), I)
-            before, z = standard_noise(d.name, set() if self.replay else self.imports)
-            if d.name == "Uniform":
-                scale = f"(f64.sub {args['high']} {args['low']})"
-                check = positive(scale)
-                sample = f"(f64.add {args['low']} (f64.mul {scale} {z}))"
-            elif d.name == "Exponential":
-                check = positive(args["rate"])
-                sample = f"(f64.div {z} {args['rate']})"
-            else:
-                check = positive(args["scale"])
-                scaled = f"(f64.mul {args['scale']} {z})"
-                if d.name in ("HalfNormal", "HalfCauchy"):
-                    sample = f"(f64.abs {scaled})"
-                else:
-                    sample = f"(f64.add {args['loc']} {scaled})"
-            if not self.replay:
-                check += before
-            draw = f"(f64.store {dst} {sample})"
-            value = real(dst)
-        if self.replay:
             draw = self.read_draw(dst, d.name, args)
+            check = (
+                positive(f"(f64.sub {args['high']} {args['low']})")
+                if d.name == "Uniform"
+                else "".join(
+                    positive(args[p.name])
+                    for p in family.parameters
+                    if p.constraint == "positive"
+                )
+            )
+            value = real(dst)
         return (
             code
             + loop("i", prod(dims), check + draw + self.record(r, site.label, value))
+            + _stack.jump(0)
+        )
+
+    def continuous_draw(self, d, r, site, env, ty, dims):
+        """Generate base noise once and call the prediction kernel for the draw."""
+        from quivers.targets._pullback import _op
+
+        before, z = standard_noise(d.name, self.imports)
+        noise = t.Local(name="$base_noise", type=ty)
+        params = (*free_locals(d), noise)
+        roots, inputs, _, _ = flatten_inputs(params, scalar_reals=True)
+        lower = Scoring(self.module)
+        arguments = lower.parameters(d, roots)
+        for p in FAMILIES[d.name].parameters:
+            if p.constraint == "positive":
+                term = arguments[p.name]
+                lower.strict.append(_Expr("positive_log", term.shape, (term,)))
+        if d.name == "Uniform":
+            width = _op("sub_real", arguments["high"], arguments["low"])
+            lower.strict.append(_Expr("positive_log", width.shape, (width,)))
+        sample = transform_draw(d.name, arguments, roots[noise])
+        slot = self.reserve(self.width(ty))
+        source = offset(addr("regs", slot), I)
+        draw = self.emit_region(
+            build_plan(inputs, sample, strict=tuple(lower.strict)),
+            roots,
+            inputs,
+            {**env, noise: slot},
+            ty,
+            addr("mail"),
+        )
+        return (
+            loop("i", prod(dims), before + f"(f64.store {source} {z})")
+            + draw
+            + loop(
+                "i",
+                prod(dims),
+                self.record(r, site.label, real(offset(addr("mail"), I))),
+            )
             + _stack.jump(0)
         )
 

@@ -20,6 +20,7 @@ from quivers.qiec.primitives import primitive
 from quivers.qiec.types import REAL
 from quivers.qiec.reference_support import normal_log_prob
 
+from . import _transforms
 from ._pullback import _add, _mul, _op, choose
 
 
@@ -171,6 +172,8 @@ class Scoring(_Product):
             logp = self.computation(
                 f.body, dict(zip(f.parameters, actual, strict=True)), frozenset({f.id})
             )
+        elif d.name in _transforms.BASE:
+            logp = _transforms.density(d.name, params, value, _normal)
         elif d.name == "Normal":
             logp = _normal(value, params["loc"], params["scale"])
         elif d.name in ("HalfNormal", "HalfCauchy", "Exponential"):

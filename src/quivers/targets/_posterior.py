@@ -28,7 +28,8 @@ from quivers.qiec.numbers import static_shape, number_kind
 
 from .artifact import Export
 from ._pullback import _add, _mul, _op, _record, _gradient
-from ._laws import Scoring, _total, _logistic_kernel
+from . import _transforms
+from ._laws import Scoring, _normal, _total, _logistic_kernel
 
 
 @dataclass
@@ -162,6 +163,12 @@ def draw_value(spec, site, distribution, parameters, param):
     name = distribution.name
     if name not in FAMILIES or distribution.family != FAMILIES[name].id:
         raise TensorCompileError("use trace for a declared sampler")
+    return transform_draw(name, parameters, param)
+
+
+def transform_draw(name, parameters, param):
+    if name in _transforms.BASE:
+        return _transforms.transform(name, parameters, param)
     if name == "Bernoulli":
         if "logits" in parameters:
             eta = parameters["logits"]
@@ -200,8 +207,8 @@ def score_site(lower, spec, site, d, params, x):
     from torch.distributions import constraints, transforms
     from quivers.inference.registry import _site_bijector
 
-    if family.support == "nonnegative":
-        transform = _site_bijector(constraints.nonnegative, 1)
+    if family.support in ("positive", "nonnegative"):
+        transform = _site_bijector(getattr(constraints, family.support), 1)
         parts = (
             transform.parts
             if isinstance(transform, transforms.ComposeTransform)
@@ -212,7 +219,19 @@ def score_site(lower, spec, site, d, params, x):
             for t in parts[1:]
         ):
             value = _Expr("exp", x.shape, (x,))
+            if d.name in _transforms.BASE:
+                return value, _total(_transforms.log_kernel(d.name, params, x, _normal))
             return value, _add(lower.density(d, params, value, x.shape), _total(x))
+    if (
+        family.support == "unit_interval"
+        and d.name in _transforms.BASE
+        and isinstance(
+            _site_bijector(constraints.unit_interval, 1), transforms.SigmoidTransform
+        )
+    ):
+        return _Expr("sigmoid", x.shape, (x,)), _total(
+            _transforms.log_kernel(d.name, params, x, _normal)
+        )
     if d.name == "Uniform" and isinstance(
         _site_bijector(constraints.interval(0.0, 1.0), 1), transforms.SigmoidTransform
     ):
