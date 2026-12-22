@@ -6532,7 +6532,11 @@ class _ProgramsMixin:
             if isinstance(cell.state_object, TypeName)
             else None
         )
-        binders = {parameter.name for parameter in static_program_parameters(cell_decl)}
+        binders = {
+            parameter.name
+            for parameter in static_program_parameters(cell_decl)
+            if isinstance(parameter, QiecIndexBinder)
+        }
         if not isinstance(state_space, FinSet) and not (
             isinstance(cell.state_object, TypeName)
             and cell.state_object.name in binders
