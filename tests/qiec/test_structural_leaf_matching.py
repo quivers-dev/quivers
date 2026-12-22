@@ -197,14 +197,12 @@ def _eager(monkeypatch: pytest.MonkeyPatch) -> None:
         self: StructuralQuotient,
         structure: _Structure,
         term: Term,
-        pattern: TermPattern,
+        _pattern: TermPattern,
         parts: tuple[_Part, _Part],
-        binding: dict[str, Term],
-        *,
-        canonical_variables: bool,
-        peers: Mapping[str, tuple[str, ...]] | None,
+        _binding: dict[str, Term],
+        **_options: bool | Mapping[str, tuple[str, ...]] | None,
     ) -> tuple[tuple[tuple[str, tuple[Term, ...]], Term], ...]:
-        """The eager candidates, ignoring the pattern and the binding.
+        """The eager candidates: every admitted split, whatever the leaf.
 
         Parameters
         ----------
@@ -214,16 +212,14 @@ def _eager(monkeypatch: pytest.MonkeyPatch) -> None:
             The operation's structure.
         term : Term
             The class.
-        pattern : TermPattern
-            Ignored.
+        _pattern : TermPattern
+            The pattern, which the eager form does not read.
         parts : tuple of _Part and _Part
             What the pattern's arguments admit.
-        binding : dict of str to Term
-            Ignored.
-        canonical_variables : bool
-            Ignored.
-        peers : Mapping of str to tuple of str, or None
-            Ignored.
+        _binding : dict of str to Term
+            The binding, which the eager form does not read.
+        **_options : bool or Mapping or None
+            ``canonical_variables`` and ``peers``, which it does not read.
 
         Returns
         -------
