@@ -396,7 +396,9 @@ implements every family of the [distribution family registry](../api/qiec/famili
 Python. It reads its arguments as host numbers, so it has no derivative, and it refuses an argument
 that carries a gradient rather than detach it. The
 [tensor backend](../api/continuous/tensor_backend.md) builds each family's torch distribution as the
-compiled runtime does and keeps every gradient; a run whose log joint is differentiated uses it. The scalar families sit beside the backend, and the structured and compositional families
+compiled runtime does and keeps every gradient; a run whose log joint is differentiated uses it, and
+`invoke_entry(..., distributions=TensorBackend())` runs an entry under it, so the gradient of a
+density or of a `marginalize` block's log marginal reaches the entry's arguments. The scalar families sit beside the backend, and the structured and compositional families
 are in [`quivers.qiec.reference_families`](../api/qiec/reference_families.md). The small amount of
 linear algebra that the matrix families need is written out rather than taken from a library.
 

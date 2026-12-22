@@ -10,6 +10,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A `[bootstrap]` pin in `.github/qvr-ci.toml` takes `workspace = true` to provide every member of a pinned workspace repository whose own `qvr-ci.toml` releases the workspace of that name. `qvr ci source` links each `[workspaces]` entry, including one a `qvr-workspace.toml` adds to its members, to the pinned members after checking the entry's publisher and minimum against the pinned release, and refuses a workspace dependency without a pin, a `path` on a workspace pin, a non-boolean `workspace`, and a package two pins provide.
 - Commands of a source check see `QVR_CI_PACKAGES`, a JSON object from each staged package's name to its directory, and `QVR_CI_SOURCE_ROOT`, the original checkout with the authored manifests.
 - `std.weights` provides `weigh`, an authored handler of the prelude `Score` interface: `handle score with weights.weigh in body` answers the value of `body` paired with the sum of the log weights it added (the log densities of its observations, its `score` steps, and the log marginals of its `marginalize` blocks) as a `LogWeight`, which an enclosing computation can add to its own score.
+- `invoke_entry` takes `distributions`, the backend its run samples and scores through, so `invoke_entry(..., distributions=TensorBackend())` keeps the gradient of a density or of a `marginalize` block's log marginal with respect to the entry's arguments.
 
 ### Changed
 

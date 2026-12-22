@@ -46,7 +46,7 @@ from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_valu
 from quivers.qiec.axes import named_dimensions
 from quivers.qiec.canonical import RANDOM, tensor_shape
 from quivers.qiec.builtins import RANDOM_SAMPLE
-from quivers.qiec.distributions import seed_reference_rng
+from quivers.qiec.distributions import DistributionBackend, seed_reference_rng
 from quivers.qiec.effects import (
     ComputationType,
     EffectRow,
@@ -636,6 +636,7 @@ def invoke_entry(
     seed: int | None = None,
     observer: TraceObserver | None = None,
     numbers: NumberDomain | None = None,
+    distributions: DistributionBackend | None = None,
 ) -> EntryRun:
     """Invoke an entry point.
 
@@ -684,6 +685,14 @@ def invoke_entry(
         ``None``, or `NumberDomain.exact` to compute its reals exactly as
         rationals. A program's draws and densities are floating, so a
         program takes only the default.
+    distributions : DistributionBackend | None
+        The backend the run samples and scores its distributions through:
+        the installed backend when ``None``, which is the reference
+        backend unless replaced. The reference backend computes in host
+        numbers and refuses an argument that carries a gradient; a
+        differentiable backend such as
+        [`TensorBackend`][quivers.continuous.tensor_backend.TensorBackend]
+        keeps the gradients of densities and log marginals.
 
     Returns
     -------
@@ -714,6 +723,7 @@ def invoke_entry(
         and observer is None
         and seed is None
         and fuel is None
+        and distributions is None
         and type(arguments) is tuple
     )
     if passive and (template := _PASSIVE_RUNS.get(module, {}).get(name)) is not None:
@@ -758,6 +768,7 @@ def invoke_entry(
             observer=observer,
             fuel=fuel,
             numbers=numbers,
+            distributions=distributions,
         )
         if target_name != name:
             result = result.with_(computation=name)
@@ -862,6 +873,7 @@ def invoke_entry(
             fuel=fuel,
             observer=observer,
             providers=runtime.providers if runtime is not None else (),
+            distributions=distributions,
         )
     except KeyError as error:
         _refuse(name, str(error.args[0]))
