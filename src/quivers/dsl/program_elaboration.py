@@ -4037,9 +4037,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the module declares the name as an instance of another
             interface.
         """
+        definition = self._prelude_effect(interface)
         existing = self.instances.get(name)
         if existing is not None:
-            if existing.entry.effect.name != interface:
+            if existing.entry.effect.id != definition.ref.id:
                 self._fail(
                     self.source.syntax.statements[0],
                     f"instance {name!r} is reserved for the program's {interface} "
@@ -4047,8 +4048,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     code="qiec-program",
                 )
             return existing
-        definition = self._effect(interface)
-        assert definition is not None
         entry = instantiate_effect(
             definition.ref,
             module=self.source.module_name,
@@ -4100,9 +4099,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return {name: self.handlers[name] for name in names}
         weight_binder = TypeBinder(name="w")
         weight = TypeVariable(name="w")
-        random = self._effect("Random")
-        weight_effect = self._effect("Weight")
-        assert random is not None and weight_effect is not None
+        random = self._prelude_effect("Random")
+        weight_effect = self._prelude_effect("Weight")
         sample = next(item for item in random.operations if item.name == "sample")
         add = next(item for item in weight_effect.operations if item.name == "add")
         declared_handlers: dict[str, HandlerDef] = {}
@@ -5638,8 +5636,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         EffectRequest
             The request, instantiated at the sampled type.
         """
-        random = self._effect("Random")
-        assert random is not None
+        random = self._prelude_effect("Random")
         operation = next(item for item in random.operations if item.name == "sample")
         outer = instantiate_telescope(random.telescope, instance.entry.effect.arguments)
         parameter_types, result_type = instantiate_operation(
@@ -5937,8 +5934,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The source node.
         """
         state.uses_score_cell[0] = True
-        score = self._effect("Score")
-        assert score is not None
+        score = self._prelude_effect("Score")
         operation = next(item for item in score.operations if item.name == "add")
         request = EffectRequest(
             instance=instance.entry.instance,
@@ -5981,8 +5977,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         node : object
             The source node.
         """
-        weight_effect = self._effect("Weight")
-        assert weight_effect is not None
+        weight_effect = self._prelude_effect("Weight")
         operation = next(
             item for item in weight_effect.operations if item.name == "add"
         )
@@ -9781,8 +9776,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         QiecDiagnosticError
             If the name shadows an instance in scope.
         """
-        definition = self._effect(interface)
-        assert definition is not None
+        definition = self._prelude_effect(interface)
         effect: EffectRef = definition.apply(arguments) if arguments else definition.ref
         if name in self.instances:
             self._fail(

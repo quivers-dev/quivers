@@ -551,7 +551,11 @@ class _MetaPhase:
                 else:
                     statements.append(item.statement)
         return MetaExpansion(
-            module=Module(statements=tuple(statements), tests=tuple(tests)),
+            module=Module(
+                statements=tuple(statements),
+                tests=tuple(tests),
+                imported=self.source.imported,
+            ),
             generated=tuple(generated),
             assertions=outcomes,
         )

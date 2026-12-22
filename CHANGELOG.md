@@ -41,6 +41,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A binder that rebinds a name already in scope, which QVR refuses rather than shadows, is reported as a located `qiec-kind` diagnostic at its step.
 - `Program.run` runs a computation under its own default runtime, the one `qvr run` and `qvr test` use, so a `define` that handles a program's score serves the program's marginalization handlers from Python too. `structural_runtime_configuration` takes the entry's name and builds on that runtime.
 - A `marginalize` block nested in a block without `over` elaborates: its marginal, whether it is ungrouped or grouped over a plate, adds one log weight to the enclosing block's weight, so two nested ungrouped blocks sum over both latents.
+- A builtin that an imported module's code names, such as `weight` or `exp`, denotes the builtin even when the root module declares that name, so a root `define weight` no longer captures the `weight(0.0)` inside `std.weights.weigh`; the root's own code still reads its declaration. A root `effect` named like a prelude interface that an imported module or a `program` uses is refused at its declaration.
 
 ## [0.95.0] - 2026-12-21
 

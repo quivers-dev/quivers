@@ -814,7 +814,10 @@ def check_module(parsed: Module, path: str) -> CheckedModule:
         If the module has no checked QIEC part to run.
     """
     parsed = expand_meta(parsed, module_name=Path(path).stem, file_path=path).module
-    extended = Module(statements=(*parsed.statements, *_binder_declarations(parsed)))
+    extended = Module(
+        statements=(*parsed.statements, *_binder_declarations(parsed)),
+        imported=parsed.imported,
+    )
     compiler = Compiler(extended, module_name=Path(path).stem, file_path=path)
     checked = compiler.qiec_module
     if checked is None:

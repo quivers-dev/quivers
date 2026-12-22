@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, cast
 import didactic.api as dx
 
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl._import_scope import in_own_module
 from quivers.dsl.ast_nodes.rows import (
     LetExprCaseBranch,
     LetExprCaseValue,
@@ -1197,6 +1198,7 @@ class _RowElaboration:
     # computations: local definitions and A-normal form
     # -----------------------------------------------------------------
 
+    @in_own_module
     def _lower_computation(
         self: _Elaborator,
         authored: surface.QiecComputation,
@@ -2454,6 +2456,7 @@ class _RowElaboration:
     # values
     # -----------------------------------------------------------------
 
+    @in_own_module
     def _lower_value(
         self: _Elaborator,
         authored: surface.QiecValue,

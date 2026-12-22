@@ -16,6 +16,13 @@ other module is named by the module and its name, ``syntax.lambda:Term``
 import paths is walked once, so its declarations appear once. The
 imported modules' lines are numbered after the root's, and the
 `SourceMap` maps a line of the flat program back to its file.
+
+A builtin an imported module's body names stays the bare name it is
+written as, the spelling a root declaration of that name keeps too. The
+flat module records the imported modules' lines and the builtins their
+code names (`Module.imported`), and the lowering reads such a name on those
+lines without the root's declarations (`quivers.dsl._import_scope`), so it
+is the builtin there.
 """
 
 from __future__ import annotations
@@ -66,6 +73,7 @@ from quivers.dsl.modules.quoted_names import (
 )
 from quivers.dsl.modules.resolve import CheckedModule, Symbol
 from quivers.dsl.parser._registry import NameUse, NameView
+from quivers.dsl.ast_nodes.module import ImportedCode, LineSpan
 from quivers.dsl.ast_nodes.notation import OpenNotationDecl
 from quivers.dsl.notation.elaborate import has_notation_surface
 from quivers.dsl.notation.scoping import (
@@ -322,6 +330,63 @@ def name_view(
 
 def _line_count(text: str) -> int:
     return text.count("\n") + 1
+
+
+def _imported_code(graph: ModuleGraph, spans: list[SourceSpan]) -> ImportedCode | None:
+    """The flat lines of the imported modules and the builtins they name.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The checked graph.
+    spans : list[SourceSpan]
+        Each module's lines, the root's first and the imported modules'
+        following them without a gap.
+
+    Returns
+    -------
+    ImportedCode | None
+        The lines from the first after the root's to the last of the last
+        imported module, with the head of every reference an imported
+        module writes that names nothing the module declares, binds, or
+        resolves to a module-level name: the builtins its code names.
+        ``None`` when the root imports nothing.
+    """
+    if len(spans) < 2:
+        return None
+    builtins: set[str] = set()
+    for identity in graph.order:
+        if identity == graph.root:
+            continue
+        checked = graph.checked[identity]
+        names = checked.names
+        resolved = {resolution.start for resolution in checked.resolutions}
+        declared = {
+            declaration.name
+            for declaration in (*names.declarations, *names.nested_declarations)
+        }
+        declared.update(
+            parameter.name
+            for region in names.regions
+            for parameter in region.parameters
+        )
+        for occurrence in (*names.occurrences, *names.nested):
+            if (
+                occurrence.role != "reference"
+                or occurrence.local
+                or occurrence.start in resolved
+            ):
+                continue
+            head = occurrence.text.split(".", 1)[0]
+            if head not in declared:
+                builtins.add(head)
+    last = spans[-1]
+    return ImportedCode(
+        lines=LineSpan(
+            first=spans[1].first_line, last=last.first_line + last.line_count - 1
+        ),
+        builtins=tuple(sorted(builtins)),
+    )
 
 
 class _Hygiene:
@@ -610,7 +675,10 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
         statements.append(spellings)
     return FlatProgram(
         module=Module(
-            statements=tuple(statements), tests=tests, experiments=experiments
+            statements=tuple(statements),
+            tests=tests,
+            experiments=experiments,
+            imported=_imported_code(graph, spans),
         ),
         root=graph.root,
         source_map=SourceMap(spans=tuple(spans)),
@@ -793,11 +861,14 @@ def _interpret_module_language(
             statements=tuple(runtime),
             tests=system.tests,
             experiments=system.experiments,
+            imported=_imported_code(graph, spans),
         ),
         root=graph.root,
         source_map=SourceMap(spans=tuple(spans)),
         interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
-        checking=Module(statements=tuple(checking)),
+        checking=Module(
+            statements=tuple(checking), imported=_imported_code(graph, spans)
+        ),
         checks=tuple(checks),
         laws=tuple(system.laws),
         unfilled=tuple(

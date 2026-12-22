@@ -129,7 +129,11 @@ is named by the module path and its name, separated by `:`, which source never s
 `syntax.lambda:normalize`, `grammars.ccg:CCG.Item`. Entry points, traces, and diagnostics use these
 names; transpile targets spell `.` as `__` and `:` as `___`, by a spelling that is injective (see
 [holes, linking, and sites](linking-and-sites.md#site-addresses-identities-and-run-records)). An error inside an imported module
-names that module's file and line.
+names that module's file and line. An imported module never sees the root's declarations, so a
+builtin its body names, such as `weight`, `exp`, or `cumprod`, is the builtin even when the root
+declares a name of that spelling; the root's own code reads such a name as its declaration. A
+prelude effect such as `Score` is the exception: a program holds one interface per name, so a root
+`effect Score` is refused when an imported module, or a `program`, uses the prelude's.
 
 Each module is checked against the interfaces of the modules it imports, never their bodies.
 [`ModuleInterface.to_artifact`][quivers.dsl.modules.ModuleInterface.to_artifact] gives the
