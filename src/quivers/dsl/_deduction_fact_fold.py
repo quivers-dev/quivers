@@ -167,8 +167,10 @@ def declare_fact_fold(
         elaborator._fail(
             located,
             f"deduction {system.decl.name!r} cannot provide its fold {name!r}: "
-            "a declaration of the same name is already in the module, and the "
-            "deduction provides the fold itself, so remove that declaration",
+            "a declaration of the same name is already in the module, such as "
+            f"one `deriving (Fold) for {system.decl.name}.WeightedItems` "
+            "generates; the deduction provides the fold itself, so remove that "
+            f"declaration and call {name}",
             code=FOLD_CODE,
         )
     member = interface_member(FACT_FOLD)
