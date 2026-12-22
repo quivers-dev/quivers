@@ -13,7 +13,7 @@ from copy import copy
 from typing import TYPE_CHECKING
 
 import didactic.api as dx
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 import numpy as np
 import torch
 from narwhals.typing import IntoDataFrame
@@ -388,11 +388,7 @@ def prepare_joint_prediction(
     groups: dict[str, GroupRemap] = {}
     contexts: dict[str, PredictionRows] = {}
     order_groups: set[str] = set()
-    frame = (
-        nw.from_native(new_data, eager_only=True).to_pandas()
-        if new_data is not None
-        else None
-    )
+    frame = pandas_frame(new_data) if new_data is not None else None
     fresh = (
         fresh_values(fit.missing, frame)
         if frame is not None and not fit.missing.empty
@@ -522,7 +518,7 @@ def prepare_joint_prediction(
         if frame is None:
             if fit.preparation_data is None:
                 raise ValueError("mi() prediction requires the retained training rows")
-            original = nw.from_native(fit.preparation_data, eager_only=True).to_pandas()
+            original = pandas_frame(fit.preparation_data)
             emission, missing_inputs, _ = apply_missing(
                 emission,
                 fit.missing,

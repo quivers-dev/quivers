@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import arviz_plots as azp
 import didactic.api as dx
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 import numpy as np
 import pandas as pd
 import torch
@@ -441,7 +441,7 @@ def _observed(
     if newdata is None:
         values = response_tensor(formula, family).double()
         return values.reshape(values.shape[0], -1)[:, 0] if values.ndim > 1 else values
-    frame = nw.from_native(newdata, eager_only=True).to_pandas()
+    frame = pandas_frame(newdata)
     name = formula.response_name
     if name not in frame.columns:
         raise ValueError(f"newdata must hold the response {name!r} for ppc types")
@@ -582,11 +582,7 @@ def pp_check(
         raise ValueError(
             "pp_check is not implemented for multicolumn response families"
         )
-    rows = (
-        model_frame(fit)
-        if newdata is None
-        else nw.from_native(newdata, eager_only=True).to_pandas()
-    )
+    rows = model_frame(fit) if newdata is None else pandas_frame(newdata)
     grouped = type.endswith("_grouped")
     if grouped and group is None:
         raise ValueError(f"argument group is required for ppc type {type!r}")

@@ -758,12 +758,12 @@ def included_data(formula: Formula, data: IntoDataFrame) -> IntoDataFrame:
     ValueError
         If input rows no longer align with the retained selection.
     """
-    import narwhals as nw
+    from quivers.formulas._frames import pandas_frame
 
     selection = formula.modifiers.subset
     if selection is None:
         return data
-    frame = nw.from_native(data, eager_only=True).to_pandas()
+    frame = pandas_frame(data)
     if len(frame) != selection.size:
         raise ValueError("subset row positions must align with the original dataframe")
     return frame.iloc[list(selection.positions)].copy(deep=False)

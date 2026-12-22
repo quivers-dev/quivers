@@ -20,6 +20,7 @@ from typing import Literal, TypedDict, Unpack, cast, overload
 import didactic.api as dx
 import numpy as np
 import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 import torch
 from torch.distributions import Distribution
 from narwhals.typing import IntoDataFrame
@@ -2322,7 +2323,7 @@ class MultivariateFit(JointPostprocess, EvidenceEffectsMethods, FormulaFit):
             for source in item.sources
         }
         if variables:
-            original = nw.from_native(recipe.data, eager_only=True).to_pandas()
+            original = pandas_frame(recipe.data)
             recorded = np.ones(size, dtype=bool)
             for variable in variables:
                 recorded &= np.isfinite(np.asarray(original[variable], dtype=float))
@@ -2558,7 +2559,7 @@ def compose_joint(
         Preparations, emission, bindings, and ``mi()`` plans.
     """
     plain, declared, uses, measurements, sources = missing_specification(specification)
-    original = nw.from_native(data, eager_only=True).to_pandas()
+    original = pandas_frame(data)
     frame = missing_frame(original, declared) if declared else data
     # me() hyperparameter rules are resolved on the me() targets.
     priors, measurement_rules = split_measurement_priors(
@@ -2568,7 +2569,7 @@ def compose_joint(
     rows = None
     if not identity_namespace:
         rows = joint_complete_rows(
-            nw.from_native(frame, eager_only=True).to_pandas(),
+            pandas_frame(frame),
             tuple(
                 (
                     model_texts(
@@ -2636,7 +2637,7 @@ def compose_joint(
         lens, formula, columns = symbolize(
             name,
             prepared[name],
-            nw.from_native(frame, eager_only=True).to_pandas(),
+            pandas_frame(frame),
             used,
             sources[name],
         )

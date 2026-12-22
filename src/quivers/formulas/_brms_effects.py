@@ -28,7 +28,7 @@ import re
 from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
 import didactic.api as dx
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 import numpy as np
 import pandas as pd
 import torch
@@ -258,7 +258,7 @@ def model_frame(fit: Fit) -> pd.DataFrame:
             "automatic conditional effects require the retained training data; "
             "pass an explicit prediction_grid for a restored fit"
         )
-    frame = nw.from_native(recipe.data, eager_only=True).to_pandas()
+    frame = pandas_frame(recipe.data)
     if not _joint(fit):
         frame = frame.iloc[list(cast("BayesianFit", fit).included_rows)]
     return frame.reset_index(drop=True)
@@ -661,7 +661,7 @@ def make_conditions(
     if hasattr(data, "refit_recipe"):
         frame = model_frame(cast("Fit", data))
     else:
-        frame = nw.from_native(cast(IntoDataFrame, data), eager_only=True).to_pandas()
+        frame = pandas_frame(cast(IntoDataFrame, data))
     names = [variables] if isinstance(variables, str) else list(variables)
     missing = [v for v in names if v not in frame.columns]
     if missing:
@@ -754,7 +754,7 @@ def prepare_conditions(
         frame = (
             pd.DataFrame(dict(conditions))
             if isinstance(conditions, Mapping)
-            else nw.from_native(conditions, eager_only=True).to_pandas()
+            else pandas_frame(conditions)
         )
         if not len(frame):
             raise ValueError("conditions must have at least one row")

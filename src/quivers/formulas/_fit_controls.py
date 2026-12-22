@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 import didactic.api as dx
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 from narwhals.typing import IntoDataFrame
 import torch
 from torch import nn
@@ -853,8 +853,8 @@ def _frames_equal(left: IntoDataFrame, right: IntoDataFrame) -> bool:
     bool
         Whether columns and values agree.
     """
-    a = nw.from_native(left, eager_only=True).to_pandas()
-    b = nw.from_native(right, eager_only=True).to_pandas()
+    a = pandas_frame(left)
+    b = pandas_frame(right)
     return list(a.columns) == list(b.columns) and a.equals(b)
 
 

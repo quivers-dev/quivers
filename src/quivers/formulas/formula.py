@@ -40,6 +40,7 @@ import didactic.api as dx
 import formulae as fo
 from formulae.matrices import DesignMatrices
 import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 import numpy as np
 import pandas as pd
 from narwhals.typing import IntoDataFrame
@@ -1653,8 +1654,7 @@ def _formula_and_design(
     ValueError
         If modifiers, weights, or evaluated response rows are invalid.
     """
-    nw_df = nw.from_native(data, eager_only=True)
-    pandas_df = nw_df.to_pandas()
+    pandas_df = pandas_frame(data)
     from quivers.formulas._response_roles import (
         bind_roles,
         declared_categories,

@@ -28,6 +28,7 @@ from typing import Callable, Literal, Mapping, Sequence, Unpack, cast
 import didactic.api as dx
 from formulae.matrices import DesignMatrices
 import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 import torch
 from torch import nn
 from torch.distributions import Distribution
@@ -4209,7 +4210,7 @@ def _prepare_formula(
         family_obj, formula, distributional, mixture_components
     )
     # brms na_omit: one decision over every variable of every model part.
-    original = nw.from_native(data, eager_only=True).to_pandas()
+    original = pandas_frame(data)
     # brms sparse disables centering; unused columns join row retention.
     center = sparse_center(center, decomp, sparse=sparse)
     unused = checked_unused(unused, original, caller=caller)
@@ -4272,9 +4273,7 @@ def _prepare_formula(
         data = original
     data = included_data(parsed, data)
     # Data the response kernel reads by name, on the included rows.
-    kernel_inputs = family_obj.kernel_bindings(
-        nw.from_native(data, eager_only=True).to_pandas(), data2
-    )
+    kernel_inputs = family_obj.kernel_bindings(pandas_frame(data), data2)
     binomial_trials = retained_trials(parsed, family_obj, data, binomial_trials)
     residual = None
     if autocor_terms:

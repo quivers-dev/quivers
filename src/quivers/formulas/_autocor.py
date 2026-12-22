@@ -18,7 +18,7 @@ import tokenize
 from typing import Literal
 
 from formulae.matrices import DesignMatrices
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 from narwhals.typing import IntoDataFrame
 import numpy as np
 import pandas as pd
@@ -593,7 +593,7 @@ def latent_residual_term(
         raise ValueError(
             "Please set cov = TRUE when modeling MA structures for this family."
         )
-    frame = nw.from_native(data, eager_only=True).to_pandas().reset_index(drop=True)
+    frame = pandas_frame(data).reset_index(drop=True)
     layout, levels = series_layout(
         term, frame, student=False, history=None, time_levels=None, caller=caller
     )
@@ -731,7 +731,7 @@ def bind_car_terms(
         assert term.matrix is not None and term.car_type is not None
         if data2 is None or term.matrix not in data2:
             raise ValueError(f"{caller}: {term.label} requires data2[{term.matrix!r}]")
-        frame = nw.from_native(data, eager_only=True).to_pandas().reset_index(drop=True)
+        frame = pandas_frame(data).reset_index(drop=True)
         formula = formula.with_(
             latent_terms=(
                 *formula.latent_terms,
