@@ -7,6 +7,7 @@ from quivers.qiec._tensor_plan import TensorCompileError
 
 OPS = {
     "string_hash",
+    "quote_string",
     "eq_string",
     "ne_string",
     "string_compare",
@@ -83,6 +84,33 @@ def emit(op, ptrs, dst, capacity):
     a = ptrs[0]
     size = f"(i32.load {a})"
     i = "(local.get $i)"
+    if op == "quote_string":
+        # UTF-8 continuation bytes cannot be a quote or a backslash.
+        # Count the escapes before writing even the first byte.
+        j = "(local.get $j)"
+        escape = f"(i32.or (i32.eq {at(a, i)} (i32.const 34)) (i32.eq {at(a, i)} (i32.const 92)))"
+        return f"""
+          (local.set $i (i32.const 0))
+          (local.set $j (i32.add {size} (i32.const 2)))
+          (block $sized (loop $countescapes
+            (br_if $sized (i32.eq {i} {size}))
+            (local.set $j (i32.add {j} {escape}))
+            (local.set $i (i32.add {i} (i32.const 1))) (br $countescapes)))
+          (if (i32.gt_u {j} (i32.const {capacity})) (then (return (i32.const 20))))
+          (memory.fill {dst} (i32.const 0) (i32.const {capacity + 4}))
+          (i32.store {dst} {j})
+          (i32.store8 offset=4 {dst} (i32.const 34))
+          (local.set $i (i32.const 0))
+          (local.set $j (i32.const 1))
+          (block $quoted (loop $escape
+            (br_if $quoted (i32.eq {i} {size}))
+            (if {escape} (then
+              (i32.store8 offset=4 {plus(dst, j)} (i32.const 92))
+              (local.set $j (i32.add {j} (i32.const 1)))))
+            (i32.store8 offset=4 {plus(dst, j)} {at(a, i)})
+            (local.set $j (i32.add {j} (i32.const 1)))
+            (local.set $i (i32.add {i} (i32.const 1))) (br $escape)))
+          (i32.store8 offset=4 {plus(dst, j)} (i32.const 34))"""
     if op == "int_to_string":
         # Take the unsigned magnitude, including the signed minimum.
         value = f"(i64.load {a})"

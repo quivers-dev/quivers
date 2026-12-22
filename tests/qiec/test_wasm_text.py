@@ -126,3 +126,45 @@ define f(a : Int, b : Int) : Int !{} =
 """
     engine = Engine(loads(source).compile_wasm("f"))
     assert engine.call("f", dict(a=-13, b=3)) == -4
+
+
+def test_quote_string():
+    """Exercise the generated instruction independently of the QVR surface."""
+    import wasmtime
+    from quivers.targets.wasm import _text
+
+    store = wasmtime.Store()
+    body = _text.emit("quote_string", ["(i32.const 0)"], "(i32.const 96)", 64)
+    module = wasmtime.Module(
+        store.engine,
+        f"""(module
+       (memory (export "m") 1)
+       (func (export "quote") (result i32) (local $i i32) (local $j i32)
+         {body} (i32.const 0)))""",
+    )
+    e = wasmtime.Instance(store, module, []).exports(store)
+    m = e["m"]
+    for s in (
+        "",
+        "a",
+        "\n\t\x00",
+        'say "hi"',
+        "héllo語🙂",
+        chr(92),
+        chr(92) + '"',
+        "x" * 62,
+        '"' * 31,
+    ):
+        raw = s.encode()
+        m.write(store, len(raw).to_bytes(4, "little") + raw, 0)
+        assert e["quote"](store) == 0
+        data = m.read(store, 96, 164)
+        expected = (
+            '"' + s.replace(chr(92), chr(92) * 2).replace('"', chr(92) + '"') + '"'
+        ).encode()
+        assert int.from_bytes(data[:4], "little") == len(expected)
+        assert data[4:] == expected.ljust(64, b"\0")
+    before = m.read(store, 96, 165)
+    m.write(store, (32).to_bytes(4, "little") + b'"' * 32, 0)
+    assert e["quote"](store) == 20
+    assert m.read(store, 96, 165) == before
