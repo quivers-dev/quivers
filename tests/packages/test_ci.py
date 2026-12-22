@@ -772,6 +772,7 @@ def test_source_runs_the_package_procedure(
     def record(
         arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
     ) -> None:
+        assert (env or {})[ci.SOURCE_ROOT_VARIABLE] == str(grammars.resolve())
         shown = (
             tuple(arguments[3:])
             if arguments[1:3] == ["-m", "quivers.cli"]
@@ -791,16 +792,305 @@ def test_source_runs_the_package_procedure(
     stage.mkdir()
     assert ci.source(grammars, _config(grammars), "ccg", stage=stage) == ("ccg",)
     assert calls == [
-        (("lock",), "ccg", None, "1"),
-        (("fetch",), "ccg", None, "1"),
-        (("build", "--offline"), "ccg", "", "1"),
-        (("test", "--no-cache", "."), "ccg", "", "1"),
+        (("lock", "--package", "."), "ccg", None, "1"),
+        (("fetch", "--package", "."), "ccg", None, "1"),
+        (("build", "--offline", "--package", "."), "ccg", "", "1"),
+        (("test", "--no-cache", "ccg.qvr.md"), "ccg", "", "1"),
         (("-m", "pytest", "-q", "checks"), "ccg", "", "1"),
     ]
     with pytest.raises(ci.CiError, match="not a source check"):
         ci.source(grammars, _config(grammars), "ccg; rm -rf /")
     with pytest.raises(ci.CiError, match="not a source check"):
         ci.source(grammars, _config(grammars), "mg")
+
+
+# A package at the workspace root -------------------------------------------
+
+
+def _root_package(root: Path, *, extra: str = "") -> None:
+    """Make the workspace root a package, ``examples``, checked from source."""
+    (root / "examples").mkdir()
+    (root / "examples" / "study.qvr.md").write_text("# study\n", encoding="utf-8")
+    (root / "checks").mkdir()
+    (root / "qvr.toml").write_text(
+        '[package]\nname = "examples"\nversion = "0.1.0"\n'
+        'modules = ["examples.study"]\n' + extra,
+        encoding="utf-8",
+    )
+    path = root / ".github" / "qvr-ci.toml"
+    path.write_text(path.read_text() + '\n[source]\npackages = ["."]\n')
+
+
+def test_root_package_is_a_source_check_never_published(grammars: Path) -> None:
+    _root_package(grammars)
+    config = _config(grammars)
+    checks = ci.source_checks(grammars, config)
+    assert checks == ("grammar", "categorial", "ccg", "examples")
+    assert [member.name for member in ci.member_manifests(grammars, config)] == [
+        "grammar",
+        "categorial",
+        "ccg",
+    ]
+    jobs = ci.required_jobs(config, checks)
+    assert jobs["Check examples (macos-15)"] == (
+        "Check the member against its path-linked siblings"
+    )
+
+
+def test_root_package_owns_only_its_module_files(grammars: Path) -> None:
+    _root_package(grammars)
+    (grammars / "examples" / ".qvr").mkdir()
+    (grammars / "examples" / ".qvr" / "cached.qvr.md").write_text("# cached\n")
+    assert ci.package_modules(grammars) == (Path("examples/study.qvr.md"),)
+    assert ci.package_modules(grammars / "packages" / "ccg") == (Path("ccg.qvr.md"),)
+
+
+def test_unchecked_nested_package_is_refused(grammars: Path) -> None:
+    _root_package(grammars)
+    nested = _member(grammars, "proof_ports", directory="examples/proof_ports")
+    (grammars / "examples" / "data").mkdir()
+    (grammars / "examples" / "data" / "qvr.toml").write_text(
+        '[package]\nname = "data"\nversion = "0.1.0"\nmodules = []\n'
+    )
+    config = _config(grammars)
+    with pytest.raises(ci.CiError, match="no source check runs: examples/proof_ports;"):
+        ci.source_checks(grammars, config)
+    path = grammars / ".github" / "qvr-ci.toml"
+    path.write_text(
+        path.read_text().replace(
+            'packages = ["."]', 'packages = [".", "examples/proof_ports"]'
+        )
+    )
+    assert ci.source_checks(grammars, _config(grammars))[-2:] == (
+        "examples",
+        "proof_ports",
+    )
+    assert ci.package_modules(grammars) == (Path("examples/study.qvr.md"),)
+    assert ci.package_modules(nested) == (Path("proof_ports.qvr.md"),)
+
+
+def test_root_package_rejections(grammars: Path, tmp_path: Path) -> None:
+    _root_package(grammars)
+    manifest = grammars / "qvr.toml"
+    manifest.write_text(manifest.read_text() + "colour = 1\n")
+    with pytest.raises(ci.CiError, match="colour"):
+        ci.source_checks(grammars, _config(grammars))
+    single = _member(tmp_path, "lm", directory="lm")
+    (single / ".github").mkdir()
+    (single / ".github" / "qvr-ci.toml").write_text(
+        f'[release]\nrepository = "{SLUG}"\nbranch = "main"\npublisher = "{DID}"\n'
+        '\n[source]\npackages = ["."]\n'
+    )
+    with pytest.raises(ci.CiError, match="package lm is already a source check"):
+        ci.source_checks(single, ci.read_config(single))
+
+
+def test_root_package_is_locked_as_itself(
+    grammars: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _root_package(grammars)
+    calls: list[tuple[tuple[str, ...], Path, dict[str, str]]] = []
+
+    def record(
+        arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
+    ) -> None:
+        calls.append(
+            (tuple(arguments[3:]), cwd, json.loads((env or {})[ci.PACKAGES_VARIABLE]))
+        )
+
+    monkeypatch.setattr(ci, "run_command", record)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    assert ci.source(grammars, _config(grammars), "examples", stage=stage) == (
+        "examples",
+    )
+    staged = (stage / "source").resolve()
+    assert [arguments for arguments, _, _ in calls] == [
+        ("lock", "--package", "."),
+        ("fetch", "--package", "."),
+        ("build", "--offline", "--package", "."),
+        ("test", "--no-cache", "examples/study.qvr.md"),
+        ("-q", "checks"),
+    ]
+    assert {cwd for _, cwd, _ in calls} == {staged}
+    assert calls[0][2] == {
+        "examples": str(staged),
+        **{
+            name: str(staged / "packages" / name)
+            for name in ("grammar", "categorial", "ccg")
+        },
+    }
+
+
+# Workspace pins ------------------------------------------------------------
+
+
+def _pinned_workspace_repository(
+    tmp_path: Path,
+    *,
+    name: str = "timeseries",
+    version: str = "0.2.0",
+    extra: str = "",
+) -> tuple[str, str]:
+    """A workspace repository ``qvr ci`` checks: ``clocks`` and ``observation``."""
+    root = tmp_path / f"upstream-{name}"
+    _member(root, "clocks", "0.3.0")
+    _member(
+        root, "observation", "0.1.0", {"clocks": _sibling("clocks", "0.3.0", OTHER)}
+    )
+    (root / "qvr-workspace.toml").write_text(
+        '[workspace]\nmembers = ["packages/clocks", "packages/observation"]\n' + extra
+    )
+    (root / ".github").mkdir()
+    (root / ".github" / "qvr-ci.toml").write_text(
+        f'[release]\nrepository = "example/{name}"\nbranch = "main"\n'
+        f'publisher = "{OTHER}"\nhandle = "timeseries.example"\n'
+        f'version = "{version}"\nworkspace = "{name}"\n'
+    )
+    commit = commit_all(root, "upstream workspace")
+    return root.resolve().as_uri(), commit
+
+
+def _pin_workspace(root: Path, url: str, commit: str, name: str = "timeseries") -> None:
+    path = root / ".github" / "qvr-ci.toml"
+    path.write_text(
+        path.read_text()
+        + f'\n[bootstrap.{name}]\nrepository = "{url}"\ncommit = "{commit}"\n'
+        "workspace = true\n"
+    )
+
+
+def _requirement(
+    version: str = "0.2.0", reference: str = f"@{OTHER}/timeseries"
+) -> str:
+    return (
+        f'\n[workspaces]\ntimeseries = {{ version = "{version}", '
+        f'workspace = "{reference}" }}\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("table", "message"),
+    [
+        ('workspace = "yes"\n', "workspace must be true or false"),
+        ('workspace = true\npath = "packages/clocks"\n', "remove path"),
+        ("workspaces = true\n", "unknown keys: workspaces"),
+    ],
+)
+def test_workspace_pin_configuration(grammars: Path, table: str, message: str) -> None:
+    path = grammars / ".github" / "qvr-ci.toml"
+    path.write_text(
+        path.read_text() + f'\n[bootstrap.timeseries]\nrepository = "{SLUG}"\n'
+        f'commit = "{"a" * 40}"\n{table}'
+    )
+    with pytest.raises(ci.CiError, match=message):
+        ci.read_config(grammars)
+
+
+def test_workspace_pin_links_every_member(grammars: Path, tmp_path: Path) -> None:
+    url, commit = _pinned_workspace_repository(tmp_path)
+    _root_package(grammars, extra=_requirement())
+    workspace = grammars / "qvr-workspace.toml"
+    workspace.write_text(
+        workspace.read_text() + _requirement("0.2.0", "@timeseries.example/timeseries")
+    )
+    _pin_workspace(grammars, url, commit)
+    config = _config(grammars)
+    assert config.bootstrap[0].workspace
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    packages = ci.stage_sources(grammars, config, stage)
+    assert {"clocks", "observation", "examples"} <= set(packages)
+    for package in ("examples", "grammar", "ccg"):
+        staged = (packages[package] / "qvr.toml").read_text()
+        assert "[workspaces]" not in staged
+        assert "clocks = {path = " in staged and "observation = {path = " in staged
+    assert (
+        'clocks = {path = "../clocks"}'
+        in (packages["observation"] / "qvr.toml").read_text()
+    )
+    assert "[workspaces]" not in (stage / "source" / "qvr-workspace.toml").read_text()
+
+
+def test_pinned_members_inherit_their_workspace_requirements(
+    grammars: Path, tmp_path: Path
+) -> None:
+    url, commit = _pinned_workspace_repository(
+        tmp_path,
+        extra=_requirement("0.1.0", f"@{OTHER}/recordings").replace(
+            "timeseries =", "recordings ="
+        ),
+    )
+    _root_package(grammars, extra=_requirement())
+    _pin_workspace(grammars, url, commit)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(
+        ci.CiError, match=r"(clocks|observation) depends on the workspace .*recordings"
+    ):
+        ci.stage_sources(grammars, _config(grammars), stage)
+
+
+@pytest.mark.parametrize(
+    ("requirement", "message"),
+    [
+        (_requirement("0.3.0"), "pinned version 0.2.0 does not satisfy"),
+        (_requirement("0.2.0", f"@{DID}/timeseries"), f"released by {OTHER}"),
+        (
+            _requirement("0.1.0", f"@{OTHER}/recordings").replace(
+                "timeseries =", "recordings ="
+            ),
+            r"no \[bootstrap.recordings\] workspace pin",
+        ),
+    ],
+)
+def test_workspace_requirement_rejections(
+    grammars: Path, tmp_path: Path, requirement: str, message: str
+) -> None:
+    url, commit = _pinned_workspace_repository(tmp_path)
+    _root_package(grammars, extra=requirement)
+    _pin_workspace(grammars, url, commit)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(ci.CiError, match=message):
+        ci.stage_sources(grammars, _config(grammars), stage)
+
+
+def test_workspace_pin_rejections(grammars: Path, tmp_path: Path) -> None:
+    url, commit = _pinned_workspace_repository(tmp_path)
+    _root_package(grammars, extra=_requirement())
+    _pin_workspace(grammars, url, commit, name="recordings")
+    first = tmp_path / "first"
+    first.mkdir()
+    with pytest.raises(ci.CiError, match="names another workspace"):
+        ci.stage_sources(grammars, _config(grammars), first)
+    package_url, package_commit = _pinned_repository(tmp_path)
+    _add_pins(grammars, package_url, package_commit, {"logic": "packages/logic"})
+    path = grammars / ".github" / "qvr-ci.toml"
+    path.write_text(
+        path.read_text().replace("[bootstrap.recordings]", "[bootstrap.timeseries]")
+    )
+    second = tmp_path / "second"
+    second.mkdir()
+    with pytest.raises(ci.CiError, match="unused bootstrap pins: logic"):
+        ci.stage_sources(grammars, _config(grammars), second)
+    _add_pins(grammars, url, commit, {"clocks": "packages/clocks"})
+    third = tmp_path / "third"
+    third.mkdir()
+    with pytest.raises(ci.CiError, match="both provide clocks"):
+        ci.stage_sources(grammars, _config(grammars), third)
+
+
+def test_workspace_pin_needs_a_workspace_repository(
+    grammars: Path, tmp_path: Path
+) -> None:
+    url, commit = _pinned_repository(tmp_path)
+    _root_package(grammars, extra=_requirement())
+    _pin_workspace(grammars, url, commit)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(ci.CiError, match="has no root qvr-workspace.toml"):
+        ci.stage_sources(grammars, _config(grammars), stage)
 
 
 # Plan, publish, verify ---------------------------------------------------------
@@ -1031,6 +1321,35 @@ def test_plan_publish_and_rerun(release: Release, tmp_path: Path) -> None:
         == ()
     )
     assert release.actions[0] == "install"
+
+
+def test_release_publishes_members_but_not_the_root_package(
+    grammars: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _root_package(grammars)
+    commit = commit_all(grammars, "release grammars 0.1.0", tag="v0.1.0")
+    git(grammars, "update-ref", "refs/remotes/origin/main", commit)
+    rooted = Release(grammars, commit, tmp_path, monkeypatch)
+    planned = ci.plan(
+        rooted.root,
+        rooted.config,
+        rooted.plan_path,
+        environ=rooted.environ,
+        api=rooted.api,
+    )
+    assert [member.name for member in planned.members] == [
+        "grammar",
+        "categorial",
+        "ccg",
+    ]
+    digest = hashlib.sha256(rooted.plan_path.read_bytes()).hexdigest()
+    environ = {**rooted.environ, "QVR_PUBLICATION_PLAN_SHA256": digest}
+    written = ci.publish(
+        rooted.root, rooted.config, rooted.plan_path, environ=environ, api=rooted.api
+    )
+    assert written == ("grammar", "categorial", "ccg")
+    ci.verify(rooted.root, rooted.config, environ=rooted.environ)
+    assert rooted.actions[-1] == "workspace check"
 
 
 def test_interrupted_release_resumes(release: Release) -> None:

@@ -224,12 +224,43 @@ def _project_nested_aggregates(
     return shaped.permute(order).reshape(kept_size, *extra_shape)
 
 
+def _variable_event_ranks(family: ContinuousMorphism) -> tuple[int, ...]:
+    """The event rank of each parameter a family reads from its arguments.
+
+    Parameters
+    ----------
+    family : ContinuousMorphism
+        An observation's family.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The declared event rank of each variable parameter, in order, for
+        a family that declares its parameters' ranks (an inline family);
+        empty for one that does not, whose arguments are read as one
+        column each.
+    """
+    ranks = getattr(family, "_param_event_ranks", None)
+    spec = getattr(family, "_param_spec", None)
+    if ranks is None or spec is None:
+        return ()
+    return tuple(
+        rank for rank, (kind, _) in zip(ranks, spec, strict=True) if kind == "var"
+    )
+
+
 def _observation_parameter(
     env: Mapping[str, torch.Tensor],
     arguments: tuple[StepArgument, ...] | None,
     shared_vector: bool,
+    event_ranks: tuple[int, ...],
 ) -> torch.Tensor:
     """The parameter an observation family is scored at, at one atom.
+
+    Several arguments are laid side by side along a last axis, each
+    taking as many columns as one of its values has entries: one for a
+    number, ``D`` for a vector of ``D`` entries. Their leading axes (rows
+    of a plate, classes of a group) broadcast.
 
     Parameters
     ----------
@@ -240,12 +271,23 @@ def _observation_parameter(
     shared_vector : bool
         Whether the family takes one vector-valued parameter, which a
         single shared value presents with a leading axis of one.
+    event_ranks : tuple[int, ...]
+        The event rank of each argument's parameter, as
+        `_variable_event_ranks` reads it; empty when the family declares
+        none, so each argument is one column.
 
     Returns
     -------
     torch.Tensor
         The parameter: one argument as it is (a number as one column),
-        or several stacked along a last axis.
+        or several laid side by side along a last axis.
+
+    Raises
+    ------
+    ValueError
+        If the family declares ranks for another number of parameters
+        than the arguments give, or an argument has fewer axes than its
+        parameter's event rank.
     """
     if arguments is None:
         return env["_x_input"]
@@ -259,8 +301,25 @@ def _observation_parameter(
         if shared_vector and theta.dim() == 1:
             theta = theta.unsqueeze(0)
         return theta
-    common = torch.broadcast_shapes(*(part.shape for part in parts))
-    theta = torch.stack([part.expand(common) for part in parts], dim=-1)
+    if event_ranks and len(event_ranks) != len(parts):
+        raise ValueError(
+            f"an observation's family reads {len(event_ranks)} parameters from "
+            f"its arguments, and the observation gives {len(parts)}"
+        )
+    blocks: list[torch.Tensor] = []
+    for part, rank in zip(parts, event_ranks or (0,) * len(parts), strict=True):
+        if part.dim() < rank:
+            raise ValueError(
+                f"an observation's argument of shape {tuple(part.shape)} has "
+                f"fewer axes than its parameter's event rank {rank}"
+            )
+        blocks.append(
+            part.unsqueeze(-1) if rank == 0 else part.flatten(part.dim() - rank)
+        )
+    common = torch.broadcast_shapes(*(block.shape[:-1] for block in blocks))
+    theta = torch.cat(
+        [block.expand(*common, block.shape[-1]) for block in blocks], dim=-1
+    )
     if theta.dim() == 1:
         # Values shared by every row at this atom stack to one row of
         # their columns.
@@ -2449,7 +2508,12 @@ class EnumeratedObservation(ValueModel):
                     and int(value.shape[0]) == self.units
                 ):
                     local[name] = value[rows.to(value.device)]
-        return _observation_parameter(local, self.arguments, self.shared_vector)
+        return _observation_parameter(
+            local,
+            self.arguments,
+            self.shared_vector,
+            _variable_event_ranks(self.family),
+        )
 
     def roles(self, env: Environment) -> BoundEvent | None:
         """The recording roles at one run's values.

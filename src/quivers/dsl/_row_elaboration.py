@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, cast
 import didactic.api as dx
 
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl._import_scope import in_own_module
 from quivers.dsl.ast_nodes.rows import (
     LetExprCaseBranch,
     LetExprCaseValue,
@@ -62,7 +63,6 @@ from quivers.qiec.rows import (
     RowTheory,
     concatenated,
     entails,
-    entails_containment,
     overlapping_labels,
     render_predicate,
     render_type_row,
@@ -1198,6 +1198,7 @@ class _RowElaboration:
     # computations: local definitions and A-normal form
     # -----------------------------------------------------------------
 
+    @in_own_module
     def _lower_computation(
         self: _Elaborator,
         authored: surface.QiecComputation,
@@ -1225,6 +1226,13 @@ class _RowElaboration:
         -------
         Computation
             The lowered computation.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the kernel rejects the computation's own step, such as a
+            binder that rebinds a name already in scope, located at the
+            step.
         """
         static_bindings = self._with_instance(static_bindings)
         if isinstance(authored, surface.QiecPureBinding) and isinstance(
@@ -1272,9 +1280,15 @@ class _RowElaboration:
         )
         if hoisted:
             rewritten = _prepend(hoisted, rewritten)
-        return self._lower_computation_head(
-            rewritten, scope, context, path, static_bindings
-        )
+        try:
+            return self._lower_computation_head(
+                rewritten, scope, context, path, static_bindings
+            )
+        except KernelError as error:
+            # A rejection the step's lowering leaves unlocated, such as
+            # extending the context with a binder already in scope, is the
+            # step's: an inner step reports its own before reaching here.
+            self._fail_kernel(rewritten, error)
 
     def _lower_computation_body(
         self: _Elaborator,
@@ -2442,6 +2456,7 @@ class _RowElaboration:
     # values
     # -----------------------------------------------------------------
 
+    @in_own_module
     def _lower_value(
         self: _Elaborator,
         authored: surface.QiecValue,
@@ -2491,8 +2506,10 @@ class _RowElaboration:
             actual = infer_value(lowered, self.registry, context)
             if (
                 isinstance(actual, VariantType)
-                and actual != expected
-                and entails_containment(actual.row, expected.row, context.rows)
+                and not context.converts(actual, expected)
+                and context.entails_row(
+                    RowContainment(smaller=actual.row, larger=expected.row)
+                )
             ):
                 return VariantEmbed(variant=lowered, result_type=expected)
         if isinstance(expected, RecordType) and expected.row.closed:
@@ -3167,7 +3184,7 @@ class _RowElaboration:
                     f"{render_static(right_type)}",
                     code="qiec-row",
                 )
-            if right_type.result != left_type.result:
+            if not context.converts(right_type.result, left_type.result):
                 self._fail(
                     authored,
                     f"`++` joins case functions returning {render_static(left_type.result)} "
@@ -3294,8 +3311,8 @@ class _RowElaboration:
         )
         if (
             isinstance(expected, FunctionType)
-            and expected.parameter == result_type.parameter
-            and expected.result == result_type.result
+            and context.converts(expected.parameter, result_type.parameter)
+            and context.converts(expected.result, result_type.result)
         ):
             result_type = expected
         parameter = Local(

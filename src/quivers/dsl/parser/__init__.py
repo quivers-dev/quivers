@@ -48,6 +48,7 @@ if TYPE_CHECKING:
         value_members,
     )
     from quivers.dsl.parser.scopes import (
+        INSTANCE_REFERENCE_POSITIONS,
         BINDER_POSITIONS,
         CLOSED_KINDS,
         DECLARATION_POSITIONS,
@@ -147,6 +148,7 @@ __all__ = [
     "BINDER_POSITIONS",
     "CLOSED_KINDS",
     "DECLARATION_POSITIONS",
+    "INSTANCE_REFERENCE_POSITIONS",
     "Declared",
     "ExportedName",
     "FileNames",

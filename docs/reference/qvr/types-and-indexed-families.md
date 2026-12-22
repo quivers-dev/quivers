@@ -254,7 +254,12 @@ index inside one branch [@peytonjones2006simple]. It may fix the type of `tail` 
 argument of the recursive call, but it cannot appear in the type of the branch's result. Without
 the motive in `copy`, each branch returns `Vec[A](n)` read under its own equations: in the `Nil`
 branch `n` is `Z`, so `Nil`, of type `Vec[A](Z)`, is accepted there too. The motive is needed only
-where the result type depends on the index in a way those equations do not settle.
+where the result type depends on the index in a way those equations do not settle. The same
+equations hold wherever the branch checks a type. In the `Cons[k]` branch over a
+`Vec[A](S(n))`, the equation `k = n` makes `tail : Vec[A](k)` a `Vec[A](n)`, so `tail` may be
+passed to `length[A, n]` or bound by `let rest : Vec[A](n) = tail`. A rigid index that no equation
+relates to an index outside the branch, such as a constructor binder the result index does not
+mention, converts to nothing but itself.
 
 A constructor may be omitted only when its result index cannot equal the scrutinee's, which the
 checker decides by unification, from the facts that distinct constructors never build equal indices
@@ -281,7 +286,9 @@ define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
 
 A branch of a `case` is a pattern, an optional guard `if e`, and a body. The first branch whose
 pattern matches and whose guard holds is taken. Patterns are checked against the scrutinee's type,
-so a name is read among that type's constructors:
+so a name is read among that type's constructors. In a module or functor body, a constructor name
+follows the [module scope](modules.md#imports). A constructor available only through a qualified
+import must be written with that qualification, as in `L.Empty`.
 
 | Pattern | Matches | Binds |
 | --- | --- | --- |

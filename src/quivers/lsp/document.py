@@ -78,6 +78,7 @@ from quivers.dsl.parser import (
 from quivers.dsl.qiec_tooling import (
     QiecBinding,
     analyze_module,
+    compile_error_code,
     pattern_bound_names,
     qiec_binding_candidates,
     qiec_binding_map,
@@ -392,7 +393,7 @@ class DocumentState:
                     severity="error",
                     line=getattr(error, "line", 0),
                     col=getattr(error, "col", 0),
-                    code="compile",
+                    code=compile_error_code(error),
                 )
             )
         self.env = analysis.env

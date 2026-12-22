@@ -18,23 +18,15 @@ from quivers.dsl.ast_nodes.testing import (
     TestBinder,
     TestDecl,
     TestExpect,
-    TestKind,
     TestLet,
     TestStep,
 )
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
+from quivers.dsl.parser._test_kinds import TEST_KINDS
 from quivers.dsl.parser.expressions import _walk_let_arith
 from quivers.dsl.parser.options import _walk_option_block
 from quivers.dsl.parser.qiec import _walk_type
-
-TEST_KINDS: dict[str, TestKind] = {
-    "test_decl": "test",
-    "property_decl": "property",
-    "example_decl": "example",
-}
-"""The declaration vertices that declare test bodies, by the kind each
-declares."""
 
 EXAMPLE_HEAD = re.compile(
     r'^(?P<indent>\s*)example\s+(?P<title>"(?:[^"\\]|\\.)*")'

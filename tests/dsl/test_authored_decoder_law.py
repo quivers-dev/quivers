@@ -88,7 +88,7 @@ def test_authored_law_draws_replays_and_scores_through_checked_term() -> None:
         )
         head.bias.zero_()
     code = torch.tensor([0.7, -0.2], dtype=torch.float64, requires_grad=True)
-    runtime = structural_runtime_configuration(restored, compiled)
+    runtime = structural_runtime_configuration(restored, compiled, "D.law")
     law = run_named(restored, "D.law", (code,), runtime=runtime).value
     (red, _), (blue, _) = law.weighted_support()
     assert isinstance(red, RuntimeConstructor) and isinstance(blue, RuntimeConstructor)
@@ -191,7 +191,7 @@ def test_serialized_decoder_law_checks_the_original_limit() -> None:
             restored,
             "D.law",
             (torch.zeros(2),),
-            runtime=structural_runtime_configuration(restored, compiled),
+            runtime=structural_runtime_configuration(restored, compiled, "D.law"),
         )
 
 
@@ -210,7 +210,7 @@ def test_sampled_structural_terms_feed_the_encoder_and_observation() -> None:
     assert isinstance(module, QiecModule)
     restored = loads(dumps(module))
     assert isinstance(restored, QiecModule)
-    runtime = structural_runtime_configuration(restored, compiled)
+    runtime = structural_runtime_configuration(restored, compiled, "D.law")
     decoder = compiled.decoders["D"].double()
     encoder = compiled.encoders["E"].double()
     head = decoder._dec_0
@@ -316,7 +316,7 @@ decoder D : Mixed [depth=2, max_candidates=2]
     compiled = load_source(source)
     module = compiled.qiec
     assert isinstance(module, QiecModule)
-    runtime = structural_runtime_configuration(module, compiled)
+    runtime = structural_runtime_configuration(module, compiled, "D.law")
     compiled.decoders["D"].double()
     law = run_named(
         module, "D.law", (torch.zeros(2, dtype=torch.float64),), runtime=runtime

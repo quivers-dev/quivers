@@ -51,6 +51,12 @@ posterior is computed by an [inference driver](../../guides/inference-foundation
 | `marginalize z : K <- FAMILY(...)` | sum the finite latent `z` out of the weight of the block it scopes |
 | `return expression` | the program's value |
 
+A `let` expression may apply a family's constructor: written bare, opened from an import, or
+qualified by an import's alias, as in `let xs = D.Cons(1, D.Nil)`, or a constructor a deduction
+declares for its items, as in `let item = Mix.span(0, 2, Mix.S, Mix.same)`. A step the checked
+lowering does not elaborate is refused once with `qiec-program-gap`, located at the step and naming
+the program that holds it.
+
 A program body is sequential, and a name is available to the steps after its binding. A name that
 an expression reads but no step binds is a data input of the program. A path `x.l.m` whose head `x`
 a step or a parameter binds reads the fields of the record `x`, as in a `define`, wherever a name
@@ -1208,15 +1214,24 @@ and the chain adds $\sum_{t=1}^{T} e_t = \log p(o_1, \dots, o_T)$ to the joint, 
 run, and the reference machine by running the cell's elaborated program with its block enumerated
 under a handler that keeps one weight per state. Gradients reach every parameter the cell reads.
 
-1. **The cell.** `program cell(x_t, z_prev) : X * S -> S`, with `S` a declared `FinSet`, consists of
-   `let` steps (which may read the entry, the previous state, and the cell's input labels),
-   then one `marginalize z : S <- Categorical(...)` with `probs=` or `logits=` and the default
-   `reduction=logsumexp`, then `return z`. The block holds `let` steps and observations of one value
-   per position. An observation named after the entry, as `observe symbol` above, scores the entry
-   itself. Any other name `y` is one observation per position, which the scanning program takes as
-   the sequence `y`, laid out as for any scan.
+1. **The cell.** `program cell(x_t, z_prev) : X * S -> S` consists of `let` steps (which may read
+   the entry, the previous state, and the cell's input labels), then one
+   `marginalize z : S <- Categorical(...)` with `probs=` or `logits=` and the default
+   `reduction=logsumexp`, then `return z`. `S` is a declared `FinSet` or a static binder of the
+   cell, as in `program cell[S : Nat](x_t, z_prev) : X * S -> S`; over a binder, the number of
+   states is the length of the first state's distribution, which the scanning program gives at
+   any extent, its own static binder included. The block holds `let` steps, observations of one
+   value per position, and `score` steps. An observation named after the entry, as
+   `observe symbol` above, scores the entry itself. Any other name `y` is one observation per position, which the scanning program takes as
+   the sequence `y`, laid out as for any scan. An observation draws from any family whose
+   arguments are given at one state, a [declared family](declared-distributions.md) included: with
+   `distribution Evidence(state : Int) : Real[Fin 2]`, the block may hold
+   `observe row <- Evidence(state=z)`, and $\log p(o_t \mid z_t = j)$ is its `log_density` at
+   `state = j`. A score's value at $z_t = j$ is added to $\log p(o_t \mid z_t = j)$ in
+   $\ell_t(j)$, as an observation's log density is, so `let picked = row[z]` and
+   `score e = log(picked)` weigh state $j$ by the entry's $j$-th likelihood.
 2. **The first state.** `init=p` names an input label, which the apply step binds to a probability
-   vector over `S` that the program binds before the step. It is the distribution of $z_0$, which
+   vector over `S` that the program binds before the step; its length is the number of states. It is the distribution of $z_0$, which
    emits nothing, and a vector with zeros starts the chain among the other states. A chain without
    `init=` is refused with `scan:marginal:init:<cell>`.
 3. **Order.** `reverse=true` visits the positions from the last to the first, so the chain runs
@@ -1341,12 +1356,13 @@ is a draw given the states. Drawing a sequence alone, apart from its chain, is r
 #### Refusals
 
 Forms outside a declared algebra are refused where they are written, on both runtimes, with
-`scan:marginal:<reason>:<cell>`:
+`scan:marginal:<reason>:<cell>`, as one diagnostic located at the refused step:
 
 | `<reason>` | Refused form |
 | --- | --- |
 | `state` | a cell of another type |
-| `step` | a step other than a `let` before the block, other than a `let` or an observation inside it, or any step after it |
+| `step` | a step other than a `let` before the block, other than a `let`, an observation, or a `score` inside it, or any step after it |
+| `score` | a `score` in a chain with Gaussian messages: one that reads a state multiplies the message by a factor outside the Gaussian family, so the filter has no closed form, and one that reads no state weighs its position alone, which the scanning program scores outside the chain |
 | `family` | a transition family that declares no message algebra, or a Gaussian chain's observation from a family that declares no Gaussian messages |
 | `affine` | a Gaussian location not affine in the state it reads, or a Gaussian spread or weight that reads a state |
 | `parameters` | a Gaussian draw that does not give its location and exactly one spread, or gives one in a nested form |

@@ -161,7 +161,8 @@ of `layout`, `source`, `require-main-ci`, `plan`, `publish`, `verify`.
 - `--root DIR`: the repository root (default: the nearest directory at or above the working
   directory holding `.github/qvr-ci.toml`).
 - `--member NAME`: with `source`, run one source check; a name that is not a member or a further
-  package of `[source].packages` is refused.
+  package of `[source].packages` (the root package of a workspace among them, listed as `.`) is
+  refused.
 - `--plan FILE`: with `plan` and `publish` (required by both, refused by the others), the
   publication plan to write or read.
 
@@ -299,6 +300,7 @@ configuration explicitly selects them.
 Execution failures use stable codes including `qiec-run-computation`,
 `qiec-run-config`, `qiec-run-arity`, `qiec-run-static`, `qiec-run-provider`,
 `qiec-run-validator`, `qiec-run-argument`, `qiec-run-evaluation`,
+`qiec-run-unhandled` (a request on an instance no handler of the run serves),
 `qiec-run-fuel`, and `qiec-run-result`.
 
 ## `qvr test PATHS...`

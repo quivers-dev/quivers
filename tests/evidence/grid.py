@@ -151,7 +151,6 @@ LEDGERED: dict[str, dict[str, tuple[str, ...]]] = {
             "kan-extension-detaches",
         ),
     },
-    "marginalize-ungrouped": {"Q6": ("nested-marginalize-asserts",)},
     "decoder": {"Q14": ("depth-bound-shifts-choices",)},
     "svi-laplace": {"R1": ("laplace-adds-jitter",)},
 }

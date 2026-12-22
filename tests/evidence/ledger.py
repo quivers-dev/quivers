@@ -661,50 +661,6 @@ record(
 )
 
 
-# -- the reference machine and the checked program -----------------------
-
-
-def _nested_marginalize() -> Facts:
-    """The outcome of summing out a draw inside another one.
-
-    Returns
-    -------
-    Facts
-        The exception's class.
-    """
-    source = """
-object K : FinSet 2
-object Obs : FinSet 3
-object V : Real 1
-program nested : Obs -> V
-    let prior <- sample Dirichlet(concentration=1.0) [over=K]
-    marginalize a : K <- Categorical(probs=prior) [reduction=logsumexp]
-        marginalize b : K <- Categorical(probs=prior) [reduction=logsumexp]
-            let rate = 0.125 + 0.25 * real(a) + 0.5 * real(b)
-            observe y : Obs <- Bernoulli(probs=rate)
-    return prior
-export nested
-"""
-    try:
-        loads(source)
-    except Exception as failure:
-        return {
-            "outcome": type(failure).__name__,
-            "has a message": str(bool(str(failure))),
-        }
-    return {"outcome": "compiled", "has a message": "True"}
-
-
-record(
-    "nested-marginalize-asserts",
-    "dsl/program_elaboration.py: _elaborate_marginalize",
-    "an ungrouped marginalization inside another one fails an internal "
-    "assertion without a message",
-    {"outcome": "AssertionError", "has a message": "False"},
-    {"outcome": "compiled", "has a message": "True"},
-    _nested_marginalize,
-)
-
 # -- deductions as programs ----------------------------------------------
 
 
