@@ -15,12 +15,19 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+import json
 from pathlib import Path
 from typing import Protocol
 
-from quivers.dsl.ast_nodes import Module
+import didactic.api as dx
+
+from quivers.dsl.ast_nodes import Module, Statement
 from quivers.dsl.ast_nodes.qiec import QiecRelationDecl
+from quivers.dsl.ast_nodes.testing import TestDecl
+from quivers.dsl.meta.provenance import GeneratedDeclaration, MetaProvenance
 from quivers.dsl.qiec_lowering import CheckedQvrQiec
+from quivers.qiec.module import QiecModule
+from quivers.qiec.serialization import SerializationError, exported, loads
 from quivers.qiec.content_hash import CoreJson, content_digest, tagged_digest
 
 LOWERING_TAG = "checked-lowering"
@@ -175,7 +182,130 @@ def lowering_key(
     return tagged_digest(LOWERING_TAG, form)
 
 
+LOWERING_FORMAT = "checked-lowering/v1"
+"""The layout of a stored lowering; a payload of another layout is rebuilt."""
+
+
+def encode_lowering(lowering: CheckedQvrQiec) -> bytes:
+    """The data-only stored form of a checked lowering.
+
+    The checked module and its interpretation bindings are written as one
+    canonical QIEC document (`quivers.qiec.serialization.exported`), and the
+    declarations the meta phase generated as the JSON of their surface
+    statements and provenance. Reading the form back decodes data alone; no
+    part of it names code to run.
+
+    Parameters
+    ----------
+    lowering : CheckedQvrQiec
+        The lowering, with no typed holes.
+
+    Returns
+    -------
+    bytes
+        UTF-8 JSON text.
+
+    Raises
+    ------
+    SerializationError
+        If a part does not read back as itself.
+    """
+    payload = json.dumps(
+        {
+            "format": LOWERING_FORMAT,
+            "core": exported(
+                (
+                    lowering.module,
+                    lowering.closed_interpretations,
+                    lowering.packed_interpretations,
+                )
+            ),
+            "generated": [
+                {
+                    "name": item.name,
+                    "test": isinstance(item.statement, TestDecl),
+                    "statement": json.loads(item.statement.model_dump_json()),
+                    "provenance": json.loads(item.provenance.model_dump_json()),
+                }
+                for item in lowering.generated_declarations
+            ],
+            "local_arrow_programs": list(lowering.local_arrow_programs),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    if decode_lowering(payload) != lowering:
+        raise SerializationError(
+            "a checked lowering changed during its stored serialization"
+        )
+    return payload
+
+
+def decode_lowering(payload: bytes) -> CheckedQvrQiec:
+    """Read a lowering's stored form (`encode_lowering`).
+
+    Parameters
+    ----------
+    payload : bytes
+        The stored form.
+
+    Returns
+    -------
+    CheckedQvrQiec
+        The lowering.
+
+    Raises
+    ------
+    SerializationError
+        If the payload is not a stored lowering of this layout.
+    """
+    try:
+        data = json.loads(payload)
+        if data["format"] != LOWERING_FORMAT:
+            raise SerializationError(f"a stored lowering of layout {data['format']!r}")
+        core = loads(data["core"])
+        if not isinstance(core, tuple) or len(core) != 3:
+            raise SerializationError("a stored lowering's core is not its three parts")
+        module, closed, packed = core
+        if not isinstance(module, QiecModule):
+            raise SerializationError("a stored lowering's core holds no module")
+        generated = tuple(
+            GeneratedDeclaration(
+                name=item["name"],
+                statement=(
+                    TestDecl.model_validate_json(json.dumps(item["statement"]))
+                    if item["test"]
+                    else Statement.model_validate_json(json.dumps(item["statement"]))
+                ),
+                provenance=MetaProvenance.model_validate_json(
+                    json.dumps(item["provenance"])
+                ),
+            )
+            for item in data["generated"]
+        )
+        return CheckedQvrQiec(
+            module=module,
+            closed_interpretations=closed,
+            packed_interpretations=packed,
+            generated_declarations=generated,
+            local_arrow_programs=tuple(data["local_arrow_programs"]),
+        )
+    except SerializationError:
+        raise
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        UnicodeDecodeError,
+        dx.ValidationError,
+    ) as error:
+        raise SerializationError(f"not a stored lowering: {error}") from error
+
+
 __all__ = [
+    "LOWERING_FORMAT",
+    "decode_lowering",
+    "encode_lowering",
     "CheckedLowerings",
     "DirectLowerings",
     "checked_lowerings",

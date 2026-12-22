@@ -10,6 +10,8 @@ program lower it once, and a module with typed holes is never kept.
 
 from __future__ import annotations
 
+import pickle
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -19,10 +21,15 @@ import quivers.dsl.compiler.core as compiler_core
 from quivers.cli import main
 from quivers.cli._module_cache import LOWERING_NAMESPACE, StoredCheckedLowerings
 from quivers.dsl.compiler import Compiler
-from quivers.dsl.compiler._checked_lowerings import using_checked_lowerings
+from quivers.dsl.compiler._checked_lowerings import (
+    decode_lowering,
+    encode_lowering,
+    using_checked_lowerings,
+)
 from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_lowering import CheckedQvrQiec
 from quivers.incremental import ArtifactStore
+from quivers.qiec.serialization import SerializationError
 
 ROOT = """import std.semiring
 import lib.facts as F
@@ -168,3 +175,55 @@ def test_a_program_with_holes_is_not_kept(tmp_path: Path, lowerings: list[str]) 
     module.write_text(ROOT.replace("    F.size()", "    return ?count"))
     _check(module)
     assert not _store(tmp_path).entries(LOWERING_NAMESPACE)
+
+
+class _Planted:
+    """A pickle that touches a file when it is unpickled."""
+
+    def __init__(self, marker: Path) -> None:
+        self.marker = marker
+
+    def __reduce__(self) -> tuple[Callable[..., None], tuple[Path]]:
+        return Path.touch, (self.marker,)
+
+
+def test_an_entry_is_read_as_data_and_never_runs_code(
+    tmp_path: Path, lowerings: list[str]
+) -> None:
+    """Mutation caught: a reader that unpickles would touch the marker. An
+    entry holding a pickle, stored under a matching digest, is refused as
+    data that is no stored lowering, removed, and made again."""
+    module = _project(tmp_path)
+    _check(module)
+    made = len(lowerings)
+    store = _store(tmp_path)
+    marker = tmp_path / "unpickled"
+    for entry in store.entries(LOWERING_NAMESPACE):
+        store.put(
+            LOWERING_NAMESPACE,
+            entry.key,
+            pickle.dumps(_Planted(marker)),
+            label="planted",
+        )
+    _check(module)
+    assert not marker.exists()
+    assert len(lowerings) == 2 * made
+
+
+def test_the_stored_form_reads_back_as_the_lowering() -> None:
+    flat = interpret_source(
+        ROOT.replace("import lib.facts as F\n", "").replace(
+            "    F.size()", "    return 1"
+        )
+    )
+    lowering = compiler_core._lower_qvr_with_companions(
+        flat.module, module_name="m", file_path="m.qvr"
+    )
+    payload = encode_lowering(lowering)
+    assert decode_lowering(payload) == lowering
+    assert b"pickle" not in payload
+
+
+def test_a_payload_of_another_layout_is_refused() -> None:
+    with pytest.raises(SerializationError, match="layout"):
+        decode_lowering(b'{"format": "checked-lowering/v0"}')

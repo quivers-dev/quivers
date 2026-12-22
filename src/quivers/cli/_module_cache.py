@@ -40,6 +40,8 @@ from quivers.incremental._signing import sign, verified
 from quivers.incremental.store import ArtifactStore, StoreError
 from quivers.dsl.qiec_lowering import CheckedQvrQiec, PlaceholderLowering
 from quivers.qiec.holes import has_holes
+from quivers.qiec.serialization import SerializationError
+from quivers.dsl.compiler._checked_lowerings import decode_lowering, encode_lowering
 from quivers.modeling.model import lower_once, program_digest
 from quivers.modeling.source import ProgramSource
 from quivers.qiec.content_hash import content_digest, tagged_digest
@@ -592,10 +594,12 @@ class StoredCheckedLowerings:
     A lowering is keyed by its program (`lowering_key`) and the engine, so
     two compilers of one program in a command, such as the checking program
     and the run-time program of `qvr check` when they are one term, lower it
-    once, and a later command reads it from the store. A lowering is kept
-    only after the kernel recheck of its module passed, and only when its
-    module has no typed holes; an entry that does not read, is not signed by
-    this user, or holds another class is removed and made again.
+    once, and a later command reads it from the store. The store holds the
+    data-only form of `encode_lowering`, under the BLAKE3 digest the store
+    checks on every read, so reading an entry decodes data and runs no code.
+    A lowering is kept only after the kernel recheck of its module passed,
+    and never when its module has typed holes; an entry that does not read
+    is removed and made again.
 
     Parameters
     ----------
@@ -629,8 +633,8 @@ class StoredCheckedLowerings:
 
         Raises
         ------
-        StoreError
-            If the user's signing key cannot be read or made.
+        SerializationError
+            If a lowering does not read back as itself from its stored form.
         """
         address = tagged_digest(
             LOWERING_NAMESPACE, {"engine": self.engine, "lowering": key}
@@ -639,7 +643,7 @@ class StoredCheckedLowerings:
         if made is not None:
             return made
         if self.store is not None:
-            kept = read_payload(self.store, LOWERING_NAMESPACE, address, CheckedQvrQiec)
+            kept = self._read(address)
             if kept is not None:
                 trust_validated(kept.module)
                 self._made[address] = kept
@@ -647,10 +651,41 @@ class StoredCheckedLowerings:
         made = lower()
         self._made[address] = made
         if self.store is not None and not has_holes(made.module):
-            write_payload(
-                self.store, LOWERING_NAMESPACE, address, made, "checked lowering"
+            self.store.put(
+                LOWERING_NAMESPACE,
+                address,
+                encode_lowering(made),
+                label="checked lowering",
             )
         return made
+
+    def _read(self, address: str) -> CheckedQvrQiec | None:
+        """The stored lowering at an address, or None.
+
+        Parameters
+        ----------
+        address : str
+            The entry's key.
+
+        Returns
+        -------
+        CheckedQvrQiec or None
+            The lowering, or None when there is no entry or it does not
+            match its digest or does not decode; such an entry is removed.
+        """
+        assert self.store is not None
+        try:
+            payload = self.store.get(LOWERING_NAMESPACE, address)
+        except StoreError:
+            self.store.remove(LOWERING_NAMESPACE, address)
+            return None
+        if payload is None:
+            return None
+        try:
+            return decode_lowering(payload)
+        except SerializationError:
+            self.store.remove(LOWERING_NAMESPACE, address)
+            return None
 
 
 __all__ = [
