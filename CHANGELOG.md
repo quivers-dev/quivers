@@ -4,6 +4,12 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- `qvr ci` checks a package at a workspace's root alongside the members. List `.` in `[source].packages`: the root package gets its own source check, which a release requires, and is never published. Every source check locks, fetches, and builds with `--package .`, so a package at a workspace root is locked as itself, and tests only the module files whose nearest `qvr.toml` is its own. `qvr ci layout` refuses a module file below a checked package that belongs to a package no source check runs, and parses each further package's manifest as a build does.
+- A `[bootstrap]` pin in `.github/qvr-ci.toml` takes `workspace = true` to provide every member of a pinned workspace repository whose own `qvr-ci.toml` releases the workspace of that name. `qvr ci source` links each `[workspaces]` entry, including one a `qvr-workspace.toml` adds to its members, to the pinned members after checking the entry's publisher and minimum against the pinned release, and refuses a workspace dependency without a pin, a `path` on a workspace pin, a non-boolean `workspace`, and a package two pins provide.
+- Commands of a source check see `QVR_CI_PACKAGES`, a JSON object from each staged package's name to its directory, and `QVR_CI_SOURCE_ROOT`, the original checkout with the authored manifests.
+
 ### Changed
 
 - `check_signature_laws` returns one `LawReport` per law of each matching module, naming the law in `law`. `quivers.dsl.theories.check_instance` takes each sort's carrier type and each operation's computation as two mappings.
