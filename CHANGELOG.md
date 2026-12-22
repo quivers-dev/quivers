@@ -31,6 +31,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A computation generic over an index is specialized only at the binders its function types and rows need, so it can be called at the indices a pattern on an existential constructor binds and can recurse at the indices of its subterms, and `qvr check` reports such a program by its diagnostics.
 - A function value that captures a local typed at a case branch's skolem or at the enclosing computation's static binder translates to first order, with that static variable as an existential argument of its closure constructor.
 - When the first-order translation refuses a program, the refusal names the computation and the source location of the call or function, and a program that needs the compiled runtime reports it as a located `error[compile]`; the program still runs on the reference machine.
+- Instances are named apart from a module's other declarations: a `handle`, a row entry, or a `perform` reads its instance name only among instances, so a module that also declares a computation called `score` handles its programs' `score` instance, in itself and in every module that imports it.
 
 ## [0.95.0] - 2026-12-21
 

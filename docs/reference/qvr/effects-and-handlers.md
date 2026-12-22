@@ -489,6 +489,11 @@ A downstream module adds a readout by exporting another handler for `D.Readout`;
 module is not edited. A module can install a handler only for an instance it can name, so code
 cannot intercept another module's instance that module does not export.
 
+Instances are named apart from a module's other declarations. Where a `handle`, a row entry, or a
+`perform` names an instance, the name is read only among instances: a module that exports a
+computation called `score` still handles, performs on, and lists in its rows the `score` instance
+its programs score on, and so does every module that imports it.
+
 ## Reading a computation's weight
 
 The standard library module [`std.weights`](../stdlib/weights.qvr.md) exports

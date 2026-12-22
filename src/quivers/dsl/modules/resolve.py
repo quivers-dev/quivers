@@ -39,6 +39,7 @@ from quivers.dsl.meta.library import meta_library
 from quivers.dsl.modules.loader import ModuleSource
 from quivers.dsl.parser.names import value_members
 from quivers.dsl.parser.scopes import (
+    INSTANCE_REFERENCE_POSITIONS,
     Declared,
     FileNames,
     ImportedName,
@@ -473,6 +474,25 @@ def _split_remainder(
     return remainder[: len(remainder) - members], members
 
 
+def _admits(symbol: Symbol, names_instance: bool) -> bool:
+    """Whether a reference position may name a symbol.
+
+    Parameters
+    ----------
+    symbol : Symbol
+        The symbol a name finds.
+    names_instance : bool
+        Whether the position names an effect instance.
+
+    Returns
+    -------
+    bool
+        ``True`` unless the position names an instance and the symbol is
+        declared as none.
+    """
+    return not names_instance or "instance" in symbol.kinds
+
+
 def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     if occurrence.parent_kind == "deriving_class" and occurrence.field == "name":
         # A bare built-in class belongs to the meta prelude even when
@@ -492,11 +512,18 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
             return base.with_(members=len(segments) - 1)
         return None
     head = segments[0]
+    # An instance has a namespace of its own: a position that names one
+    # reads the head only as an instance, so a computation or a type of the
+    # same name does not capture it, and a name no instance declaration
+    # carries stays the module's own implicit instance.
+    names_instance = occurrence.position == "request" or (
+        (occurrence.parent_kind, occurrence.field) in INSTANCE_REFERENCE_POSITIONS
+    )
     symbol: Symbol | None = None
     consumed = 0
     current: ModuleScope | None = scope
     while current is not None and symbol is None:
-        if current.has_own(head):
+        if current.has_own(head) and _admits(current.own_symbol(head), names_instance):
             symbol = current.own_symbol(head)
             consumed = 1
             break
@@ -540,7 +567,8 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
             symbol = _symbol(entry)
             consumed = length + 1
             break
-        symbol = current.unqualified_symbol(head, occurrence.line, occurrence.column)
+        found = current.unqualified_symbol(head, occurrence.line, occurrence.column)
+        symbol = found if found is not None and _admits(found, names_instance) else None
         consumed = 1
         current = current.parent
     if symbol is None:

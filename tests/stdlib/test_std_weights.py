@@ -12,12 +12,14 @@ instance of another interface is refused by the checker.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import pytest
 import torch
 
 from quivers._values import HeldValue
-from quivers.dsl import loads
+from quivers.dsl import loads, lower_flat_to_qiec
+from quivers.dsl.modules import interpret, load_file_graph
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import QiecModule, RuntimeConfiguration, RuntimeSelection, run_named
 from quivers.qiec.program_runtime import computation_runtime
@@ -252,3 +254,114 @@ define misplaced() : Real * LogWeight !{} =
     with pytest.raises(QiecDiagnosticError, match="std.weights:weigh") as caught:
         loads(source)
     assert caught.value.code == "qiec-kind"
+
+
+_WEIGHED = """\
+import std.weights as weights
+
+object Trial : FinSet 1
+
+program observed(y : Real) : Trial -> Trial
+    observe y <- Normal(loc=0.0, scale=1.0)
+    return y
+
+export define weighed(y : Real) : Real * LogWeight !{} =
+    handle score with weights.weigh in
+        observed(y)
+
+export define score(y : Real) : Real !{} =
+    return y + 1.0
+"""
+"""A module that reads its program's weight under its implicit ``score``
+instance and also exports a computation named ``score``."""
+
+_CLIENT = """\
+import weighed as W
+
+define gap(y : Real) : Real !{} =
+    let run <- W.weighed(y)
+    let shifted <- W.score(y)
+    return weight_value(run[1]) - shifted
+
+define pair(y : Real) : Real * LogWeight !{} =
+    W.weighed(y)
+"""
+"""A module that runs the exported ``weighed`` and calls ``score``."""
+
+
+def _expected_gap(y: float) -> float:
+    """The answer of the client's ``gap`` at ``y``.
+
+    Parameters
+    ----------
+    y : float
+        The observation.
+
+    Returns
+    -------
+    float
+        The standard Normal log density at ``y`` less ``y + 1``.
+    """
+    return _normal(0.0, 1.0, y) - (y + 1.0)
+
+
+def _gap(module: QiecModule, y: float) -> float:
+    """Run the client's ``gap`` at ``y``.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The client's checked module.
+    y : float
+        The observation.
+
+    Returns
+    -------
+    float
+        The answer of ``gap``.
+    """
+    run = run_named(module, "gap", (y,), runtime=computation_runtime(module, "gap"))
+    return float(torch.as_tensor(run.value))
+
+
+def test_weigh_in_an_imported_module_reads_its_weight(tmp_path: Path) -> None:
+    """A handle on the implicit instance survives import, beside a ``score``."""
+    (tmp_path / "weighed.qvr").write_text(_WEIGHED)
+    client = tmp_path / "client.qvr"
+    client.write_text(_CLIENT)
+    module = lower_flat_to_qiec(
+        interpret(load_file_graph(client, roots=(tmp_path,))),
+        module_name="client",
+        file_path=str(client),
+    )
+    assert _gap(module, 0.5) == pytest.approx(_expected_gap(0.5), rel=_REL)
+    value, weight = _answer(module, "pair", 1.25)
+    assert value == 1.25
+    assert weight == pytest.approx(_normal(0.0, 1.0, 1.25), rel=_REL)
+
+
+def test_weigh_in_a_module_imported_by_loads_reads_its_weight(
+    tmp_path: Path,
+) -> None:
+    """``loads`` resolves the imported module's instance as a file graph does."""
+    (tmp_path / "weighed.qvr").write_text(_WEIGHED)
+    module = loads(_CLIENT, roots=(tmp_path,)).qiec
+    assert module is not None
+    assert _gap(module, -0.75) == pytest.approx(_expected_gap(-0.75), rel=_REL)
+
+
+def test_a_handle_on_a_name_no_instance_carries_is_refused() -> None:
+    """A computation does not stand in for the instance a handle names."""
+    source = """\
+import std.weights as weights
+
+define score(y : Real) : Real !{} =
+    return y + 1.0
+
+define misplaced() : Real * LogWeight !{} =
+    handle score with weights.weigh in
+        score(0.0)
+"""
+    with pytest.raises(QiecDiagnosticError, match="score") as caught:
+        loads(source)
+    assert caught.value.code == "qiec-handler"

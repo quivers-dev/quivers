@@ -377,6 +377,18 @@ REFERENCE_POSITIONS: dict[tuple[str, str], Position] = {
 """Reference positions whose trailing segments are read as members of a value.
 Every reference position not listed is ``other``."""
 
+INSTANCE_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("qiec_handle_computation", "instance"),
+        ("experiment_handle", "instance"),
+        ("qiec_row_entry", "name"),
+        ("qiec_effect_row_literal", "lacks"),
+    }
+)
+"""Reference positions that name an effect instance, as does the head of a
+``request`` position. Instances are named apart from the module's other
+declarations, so such a position reads a name only as an instance."""
+
 OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
         ("notation_decl", "syntax"),
@@ -2100,6 +2112,7 @@ __all__ = [
     "ImportedName",
     "LABEL_POSITIONS",
     "MODULE_POSITIONS",
+    "INSTANCE_REFERENCE_POSITIONS",
     "OTHER_REFERENCE_POSITIONS",
     "MODULE_PARAMETER_KINDS",
     "REGION_BODY_FIELDS",
