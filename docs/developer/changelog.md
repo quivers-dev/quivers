@@ -21,6 +21,9 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - An exact run compares a rational with an infinity or a NaN exactly, as `torch.isfinite` does when it validates a value, so `positive_parameter` and `int` of a `Real` run in exact numbers and still refuse what they refuse in floating ones. They failed with "the float inf carries rounding". A finite float that is not an integer is still refused as an operand.
 - A program that draws from, or observes under, a law it takes as a value parameter (`program recorded(law : Sampleable[Real], ...)` with `observe time <- law`), directly or through a `let` that rebinds it, compiles as its checked computation. `qvr check` and `qvr build` refused it with "undefined morphism or distribution family" while `qvr test` ran it.
 - A program whose draw calls a law the compiled runtime cannot construct, such as `Transformed(base=..., transforms=Affine(...))` or `Truncated(base=..., ...)` of a law value a module member returns, builds as its checked computation and keeps the located reason for a fit on the compiled runtime. `qvr check` refused it with "undefined morphism or distribution family" naming the law or `Truncated`. The set of operator families the inline runtime builds is public as `quivers.continuous.inline.OPERATOR_FAMILIES`.
+- A `let` in a program with a static binder may size a comprehension by it (`let mean = for i : Fin n. 0.0` in `program law[n : Nat](...)`). It was refused with "unknown index 'n'".
+- The cell of a marginalized chain over `Real n` reads and returns one object wherever each `Real n` is written; the state check compared the two by their source positions and refused the cell.
+- A define that calls a program the checked elaboration cannot express reports the program's `qiec-program-gap` diagnostic, located in the program. It reported `[qiec-route] unknown computation` at the call.
 
 ## [0.96.0] - 2026-12-22
 

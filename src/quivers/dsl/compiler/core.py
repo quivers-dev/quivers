@@ -1060,14 +1060,22 @@ class Compiler(
                 error.line,
                 error.column,
             )
-            checked = _lower_qvr_with_companions(
-                module,
-                module_name=self._qiec_module_name,
-                file_path=self._qiec_file_path,
-                elaborate_programs=False,
-                families=self._source_family_catalog,
-                members=self._members,
-            )
+            try:
+                checked = _lower_qvr_with_companions(
+                    module,
+                    module_name=self._qiec_module_name,
+                    file_path=self._qiec_file_path,
+                    elaborate_programs=False,
+                    families=self._source_family_catalog,
+                    members=self._members,
+                )
+            except QiecDiagnosticError as unrouted:
+                # A define that calls the program has no computation to
+                # route to once programs are set aside; the program's own
+                # gap is why, so it is the error reported.
+                if unrouted.code == "qiec-route":
+                    raise error from unrouted
+                raise
             return checked.with_(module=checked.module.with_(gap=error.message))
 
     def compile(self) -> Program:
