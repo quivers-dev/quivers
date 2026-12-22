@@ -759,6 +759,20 @@ class _AxisElaboration:
             )
         if (
             isinstance(authored, surface.LetExprCall)
+            and authored.func == "int"
+            and authored.func not in self._lambda_macros
+            and authored.func not in self.computation_signatures
+            and context.local_type(authored.func) is None
+            and len(authored.args) == 1
+            and not authored.arg_names
+        ):
+            position = self._element_int(
+                authored, scope, context, static_bindings, path
+            )
+            if position is not None:
+                return position
+        if (
+            isinstance(authored, surface.LetExprCall)
             and authored.func == "unflatten"
             and authored.func not in self._lambda_macros
             and authored.func not in self.computation_signatures
@@ -770,6 +784,82 @@ class _AxisElaboration:
         return _RowElaboration._lower_value(
             self, authored, scope, context, static_bindings, path, expected
         )
+
+    def _element_int(
+        self: _Elaborator,
+        authored: surface.LetExprCall,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> Value | None:
+        """Lower ``int(v)`` for a value of a finite type, or of ``Int``.
+
+        The integer of an element of a finite type is its position on the
+        axis the type names, the position at which ``xs[v]`` reads a tensor
+        ``xs`` over that axis: an index sort's constructors in declaration
+        order, a closed family's constructors with their fields varying
+        lexicographically, products and records lexicographically, and
+        variants label by label. A binder over an axis, abstract alphabets
+        included, has its position already. On ``Int`` the conversion is
+        the identity. The numeric and truth types keep their conversions.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The call ``int(v)``.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the call.
+
+        Returns
+        -------
+        Value or None
+            The ``Int`` position, the argument itself when it is an
+            ``Int``, or None when the argument's type has a conversion of
+            its own or is not finite, which the builtin's overloads decide.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the argument is a value of an abstract alphabet that is not
+            a binder over it, whose position is not known where the
+            alphabet is abstract.
+        """
+        argument = authored.args[0]
+        if isinstance(argument, surface.LetExprVar):
+            binding = self._axis_binders.get(argument.name)
+            if binding is not None:
+                return binding.ordinal
+        value = self._lower_value(argument, scope, context, static_bindings, (*path, 0))
+        type_ = self._value_type(value, context, argument)
+        if type_ == INT:
+            return value
+        if type_ in SCALAR_TYPES.values() or tensor_shape(type_) is not None:
+            return None
+        try:
+            dimension = axis_extent(type_, self._declaration_tables())
+        except FiniteAxisError:
+            return None
+        if isinstance(dimension, AbstractAxisExtent):
+            structured = self._structured_position(
+                type_, argument, scope, context, static_bindings, path
+            )
+            if structured is not None:
+                return structured
+            self._fail(
+                argument,
+                f"{render_axis(type_)} is an abstract alphabet, whose symbols "
+                "have no known position where it is abstract; take `int` of a "
+                "binder over it",
+                code="qiec-axis",
+            )
+        return self._position_of(dimension, value, argument, path)
 
     def _lower_unflatten(
         self: _Elaborator,
