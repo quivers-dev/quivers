@@ -65,6 +65,14 @@ def plan(destination: Path) -> None:
         part, _ = find_job(suite, name)
         images = " ".join(tag for tag in part.images if tag in SCRIPTS)
         matrix.append({"index": i, "name": name, "oracles": images})
+    # Interleave groups instead of waiting for every gallery fit before
+    # starting any language, library, migration or performance check.
+    matrix.sort(
+        key=lambda job: (
+            find_job(suite, job["name"])[1],
+            -len(jobs[job["name"]]),
+        )
+    )
     print(f"{len(nodes)} native tests in {len(jobs)} jobs")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         print("matrix=" + json.dumps(matrix), file=output)
