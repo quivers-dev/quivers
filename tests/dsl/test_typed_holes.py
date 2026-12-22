@@ -19,10 +19,12 @@ import torch
 
 from quivers._values import HeldValue
 
+from quivers.cli import check as check_command
 from quivers.cli.check import check_file
 from quivers.cli.run import main as run_main
 from quivers.dsl import CompileError, ParseError, load, loads, parse
-from quivers.dsl.modules import MappingLoader, interpret_source
+from quivers.dsl.loading import check_module_language
+from quivers.dsl.modules import FlatProgram, MappingLoader, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import _lower_qvr_with_companions, lower_qvr_to_qiec
 from quivers.modeling import Model, VariationalMethod
@@ -30,6 +32,7 @@ from quivers.qiec import ExecutionFailure, invoke_entry, run_named
 from quivers.qiec.evaluator import Indeterminate
 from quivers.qiec.execution import resume_run
 from quivers.qiec.goals import hole_goals, type_hole_names
+from quivers.qiec.module import QiecModule
 from quivers.qiec.holes import HoleError, hole_sites, refuse_holes
 from quivers.qiec.serialization import SerializationError, dumps
 from quivers.qiec.terms import (
@@ -558,6 +561,27 @@ def test_a_functor_with_an_unfilled_parameter_checks_around_its_holes(
         "in generic.Discourse:world",
     ]
     assert [(d.line, d.col) for d in diagnostics] == [(13, 19), (16, 15)]
+
+
+def test_check_checks_the_checking_program_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The holes of generic code come from the one check of the checking
+    program, which lowers every dependency, rather than a second check."""
+    calls: list[str] = []
+
+    def counted(
+        flat: FlatProgram, *, module_name: str, file_path: str
+    ) -> QiecModule | None:
+        calls.append(module_name)
+        return check_module_language(flat, module_name=module_name, file_path=file_path)
+
+    monkeypatch.setattr(check_command, "check_module_language", counted)
+    path = tmp_path / "generic.qvr"
+    path.write_text(GENERIC)
+    diagnostics = check_command.check_file(path)
+    assert calls == ["generic"]
+    assert [d.code for d in diagnostics] == ["qiec-hole", "qiec-hole"]
 
 
 def test_a_functor_body_with_holes_is_refused_at_compilation(tmp_path: Path) -> None:

@@ -203,7 +203,10 @@ def hole_notes(
 
 
 def _generic_hole_notes(
-    flat: FlatProgram, path: Path | str, reported: list[CheckDiagnostic]
+    flat: FlatProgram,
+    checking: QiecModule | None,
+    path: Path | str,
+    reported: list[CheckDiagnostic],
 ) -> list[CheckDiagnostic]:
     """Report the holes of generic code that no application instantiates.
 
@@ -215,6 +218,9 @@ def _generic_hole_notes(
     ----------
     flat : FlatProgram
         The interpreted module graph.
+    checking : QiecModule | None
+        The checked checking program (`check_module_language`), which
+        `check_file` checks once; ``None`` when there is none.
     path : Path | str
         The checked file.
     reported : list[CheckDiagnostic]
@@ -224,49 +230,9 @@ def _generic_hole_notes(
     -------
     list[CheckDiagnostic]
         One ``qiec-hole`` note per hole of the checking program not already
-        reported, or one error when the checking program does not check.
+        reported.
     """
-    if flat.checking is None:
-        return []
-    try:
-        checking = check_module_language(
-            flat, module_name=qiec_module_name(path), file_path=str(path)
-        )
-    except ModuleError as error:
-        location = error.diagnostic.location
-        return [
-            CheckDiagnostic(
-                file=location.file,
-                line=location.line,
-                col=location.column,
-                severity="error",
-                code=error.code,
-                message=error.diagnostic.message,
-            )
-        ]
-    except QiecDiagnosticError as error:
-        return [
-            CheckDiagnostic(
-                file=str(path),
-                line=error.line or 0,
-                col=error.column or 0,
-                severity="error",
-                code=error.code,
-                message=error.message,
-            )
-        ]
-    except CompileError as error:
-        return [
-            CheckDiagnostic(
-                file=str(path),
-                line=error.line,
-                col=error.col,
-                severity="error",
-                code="compile",
-                message=str(error),
-            )
-        ]
-    if checking is None:
+    if checking is None or flat.checking is None:
         return []
     seen = {(note.line, note.col) for note in reported if note.code == "qiec-hole"}
     return [
@@ -425,7 +391,7 @@ def check_file(
             )
         ]
     try:
-        check_module_language(
+        checking = check_module_language(
             flat, module_name=qiec_module_name(path), file_path=str(path)
         )
     except ModuleError as e:
@@ -554,7 +520,7 @@ def check_file(
         diags.extend(hole_notes(analysis.qiec_module, module, str(path)))
         # A law's refusal is located at the match in its module's own file.
         law_diags = _law_diagnostics(flat, analysis.qiec_module)
-    diags.extend(_generic_hole_notes(flat, path, diags))
+    diags.extend(_generic_hole_notes(flat, checking, path, diags))
     if analysis.compile_error is None:
         diags.extend(
             CheckDiagnostic(
