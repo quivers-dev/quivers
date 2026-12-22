@@ -40,6 +40,7 @@ from quivers.qiec.rules import (
     evaluate_index,
     match_index,
     miller_parameters,
+    scopes_hold,
     settle,
 )
 from quivers.qiec.types import (
@@ -66,6 +67,7 @@ __all__ = [
     "index_variables_of",
     "join_order",
     "join_plans",
+    "guard_holds",
     "side_condition_holds",
 ]
 
@@ -374,9 +376,7 @@ def join_plans(
     return plans
 
 
-def side_condition_holds(
-    presentation: RulePresentation, rule: Rule, binding: Binding
-) -> bool:
+def guard_holds(presentation: RulePresentation, rule: Rule, binding: Binding) -> bool:
     """Evaluate a rule's side condition with the QIEC evaluator.
 
     Parameters
@@ -386,7 +386,7 @@ def side_condition_holds(
     rule : Rule
         The rule.
     binding : Binding
-        Its variables.
+        Its variables the condition reads.
 
     Returns
     -------
@@ -412,6 +412,34 @@ def side_condition_holds(
             computation, rule, name, parameter, binding[name]
         )
     return bool(Evaluator().evaluate(computation.body, environment))
+
+
+def side_condition_holds(
+    presentation: RulePresentation, rule: Rule, binding: Binding
+) -> bool:
+    """Check a ground instance against a rule's scopes and side condition.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The presentation, which holds the condition's computation.
+    rule : Rule
+        The rule.
+    binding : Binding
+        Its variables, ground.
+
+    Returns
+    -------
+    bool
+        Whether every scope (`quivers.qiec.rules.scopes_hold`) and the
+        condition hold; true when the rule has neither.
+
+    Raises
+    ------
+    MatchError
+        If the condition or a scope reads a variable the binding lacks.
+    """
+    return scopes_hold(rule, binding) and guard_holds(presentation, rule, binding)
 
 
 class ChartWork(ValueModel):

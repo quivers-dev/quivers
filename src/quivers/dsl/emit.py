@@ -233,6 +233,7 @@ from quivers.dsl.ast_nodes.objects import (
     ObjectSpine,
     ObjectFeatures,
     ObjectInstantiation,
+    ObjectOffset,
     ObjectScope,
     ObjectText,
     TypeName,
@@ -907,6 +908,8 @@ def _emit_object_expr(t: ObjectExpr) -> str:
         return f"{t.variable}[{values}]"
     if isinstance(t, ObjectText):
         return _emit_string(t.value)
+    if isinstance(t, ObjectOffset):
+        return f"{t.variable} + {t.offset}"
     if isinstance(t, ObjectEffectApply):
         if not t.args:
             raise EmitError(f"emit: effect apply {t.effect!r} with no arguments")

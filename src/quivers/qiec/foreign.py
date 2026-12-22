@@ -974,7 +974,8 @@ def supports_boolean_chart(presentation: RulePresentation) -> bool:
     Returns
     -------
     bool
-        Whether every rule uses the unit weight and ordinary premises.
+        Whether every rule uses the unit weight and ordinary premises, and
+        has no side condition and no scope.
     """
     return not (
         presentation.conditions
@@ -982,6 +983,7 @@ def supports_boolean_chart(presentation: RulePresentation) -> bool:
         or any(
             rule.weight is not None
             or rule.side_condition is not None
+            or rule.scopes
             or rule.values
             or any(premise.hypotheses for premise in rule.premises)
             for rule in presentation.rules

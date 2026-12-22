@@ -4361,7 +4361,8 @@ class _Elaborator(
         Raises
         ------
         QiecDiagnosticError
-            If the sort is unknown.
+            If the sort is unknown, or bounds the free variables of a term
+            outside a deduction rule.
         """
         if isinstance(sort, surface.QiecNatSort):
             return self.index_sorts.get("Nat", NAT)
@@ -4370,6 +4371,13 @@ class _Elaborator(
         if isinstance(sort, surface.QiecContextSort):
             return ContextSort(signature=sort.signature)
         if isinstance(sort, surface.QiecUserIndexSort):
+            if sort.scope is not None:
+                self._fail(
+                    sort,
+                    f"the sort {sort.name}[{sort.scope}] bounds the free variables "
+                    "of a term, which only a binder of a deduction rule does",
+                    code="qiec-index",
+                )
             resolved = self.index_sorts.get(sort.name)
             if resolved is None:
                 self._fail(sort, f"unknown index sort {sort.name!r}", code="qiec-index")

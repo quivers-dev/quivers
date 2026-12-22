@@ -63,7 +63,12 @@ from quivers.dsl.ast_nodes import (
     ObjectSlash,
 )
 from quivers.dsl.parser._helpers import _required_field, _required_text
-from quivers.dsl.ast_nodes.objects import ObjectFeatures, ObjectScope, ObjectText
+from quivers.dsl.ast_nodes.objects import (
+    ObjectFeatures,
+    ObjectOffset,
+    ObjectScope,
+    ObjectText,
+)
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_member_path
 from quivers.qiec.names import quoted_member_name, unquote_member
@@ -156,6 +161,20 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
             features=tuple(_walk_type(t, fv) for fv in t.fields(vid, "features")),
             line=line,
             col=col,
+        )
+    if k == "object_offset":
+        base_vid = t.field(vid, "base")
+        offset_vid = t.field(vid, "offset")
+        if base_vid is None or offset_vid is None:
+            raise ParseError(f"object_offset missing base/offset at {vid}")
+        base = _walk_type(t, base_vid)
+        if not isinstance(base, TypeName) or base.name.isdigit():
+            raise ParseError(
+                f"line {line}, col {col}: `+ {t.text(offset_vid)}` adds a numeral "
+                "to a variable, as in `N + 1`"
+            )
+        return ObjectOffset(
+            variable=base.name, offset=int(t.text(offset_vid)), line=line, col=col
         )
     if k == "object_scope":
         body_vid = t.field(vid, "body")

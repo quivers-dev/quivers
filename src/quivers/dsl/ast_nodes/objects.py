@@ -135,6 +135,21 @@ class ObjectText(ObjectExpr):
     kind: Literal["object_text"] = "object_text"
 
 
+class ObjectOffset(ObjectExpr):
+    """A number of a deduction item written ``N + k``: a variable plus a numeral.
+
+    It fills a slot that holds an ``Int``. In a premise it matches a number
+    of at least ``k`` and binds the variable to the number less ``k``; in a
+    conclusion it is the variable's number plus ``k``.
+    """
+
+    variable: str
+    offset: int
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_offset"] = "object_offset"
+
+
 class ObjectScope(ObjectExpr):
     """A scope ``x y. body``: an argument of a constructor that binds variables.
 

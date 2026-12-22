@@ -13739,6 +13739,10 @@
             "named": true
           },
           {
+            "type": "object_offset",
+            "named": true
+          },
+          {
             "type": "object_paren",
             "named": true
           },
@@ -13846,6 +13850,68 @@
     "type": "object_kind",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "object_offset",
+    "named": true,
+    "fields": {
+      "base": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "continuous_constructor",
+            "named": true
+          },
+          {
+            "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "object_atom",
+            "named": true
+          },
+          {
+            "type": "object_coproduct",
+            "named": true
+          },
+          {
+            "type": "object_effect_apply",
+            "named": true
+          },
+          {
+            "type": "object_features",
+            "named": true
+          },
+          {
+            "type": "object_paren",
+            "named": true
+          },
+          {
+            "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_slash",
+            "named": true
+          },
+          {
+            "type": "object_spine",
+            "named": true
+          }
+        ]
+      },
+      "offset": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "integer",
+            "named": true
+          }
+        ]
+      }
+    }
   },
   {
     "type": "object_paren",

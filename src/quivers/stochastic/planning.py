@@ -2614,15 +2614,19 @@ def _plan_elimination(
                 PlanRefusal.OPEN_PREMISES, f"{rule.name!r} has open premises"
             )
         judgments = [premise.judgment for premise in rule.premises] + [rule.conclusion]
-        if rule.side_condition is not None or not all(
-            _elimination_pattern(argument)
-            for judgment in judgments
-            for argument in judgment.arguments
+        if (
+            rule.side_condition is not None
+            or rule.scopes
+            or not all(
+                _elimination_pattern(argument)
+                for judgment in judgments
+                for argument in judgment.arguments
+            )
         ):
             raise PlanRefused(
                 PlanRefusal.ELIMINATION_FRAGMENT,
                 f"variable elimination requires independent flat patterns and no "
-                f"side condition in {rule.name!r}",
+                f"side condition or scope in {rule.name!r}",
             )
         body = body_query(rule)
         unbound = {binder.name for binder in rule.telescope} - set(body.variables)

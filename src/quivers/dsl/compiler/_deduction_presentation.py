@@ -67,7 +67,9 @@ from quivers.dsl.ast_nodes import (
     ObjectProduct,
     ObjectScope,
     ObjectSlash,
+    ObjectOffset,
     ObjectText,
+    QiecUserIndexSort,
     SequentRule,
     TEXT_FIELD,
     TypeName,
@@ -96,6 +98,7 @@ from quivers.dsl.deduction_structure import merge_structures
 from quivers.dsl.deduction_schemata import (
     SHARED_OPTION,
     SchemaError,
+    scoped_binders,
     shared_weight_key,
 )
 from quivers.qiec._deduction_guards import (
@@ -122,6 +125,7 @@ from quivers.qiec.structural_laws import (
 )
 from quivers.qiec.rules import (
     AxiomSlot,
+    Binding,
     ComputedRuleWeight,
     Judgment,
     JudgmentDecl,
@@ -129,9 +133,11 @@ from quivers.qiec.rules import (
     Rule,
     RuleError,
     RulePresentation,
+    RuleScope,
     Ground,
     SideCondition,
     evaluate_index,
+    match_index,
     miller_parameters,
     text_ground,
 )
@@ -142,6 +148,7 @@ from quivers.qiec.types import (
     IndexConstructor,
     IndexInstantiation,
     IndexLiteral,
+    IndexSum,
     IndexTerm,
     IndexVariable,
     instantiate_indices,
@@ -418,6 +425,8 @@ class DeductionPresentation(QiecModel):
             )
         if isinstance(term, IndexInstantiation):
             return _computed(term)
+        if isinstance(term, IndexSum):
+            return _offset(term)
         raise TypeError(f"a deduction writes no index term {term!r}")
 
     def _spelled(
@@ -514,6 +523,68 @@ def _computed(term: IndexInstantiation) -> Computed:
         return None if found is None else {body: chart_of_ground(found)}
 
     return Computed(key=key, names=names, compute=compute, binds=(body,), solve=solve)
+
+
+def _offset(term: IndexSum) -> Computed:
+    """The chart position of a number written ``N + k``.
+
+    Parameters
+    ----------
+    term : IndexSum
+        The sum, a variable plus a numeral.
+
+    Returns
+    -------
+    Computed
+        The position: in a conclusion the variable's number plus ``k``; in
+        a premise it matches a number of at least ``k`` and binds the
+        variable to the number less ``k``.
+    """
+    (name,) = tuple(index_variables(term))
+
+    def compute(bindings: Bindings) -> HeldValue:
+        """The sum under bindings.
+
+        Parameters
+        ----------
+        bindings : Bindings
+            The variable's value, as the chart holds it.
+
+        Returns
+        -------
+        HeldValue
+            The number.
+        """
+        return chart_of_ground(
+            evaluate_index(term, {name: ground_of_chart(bindings[name])})
+        )
+
+    def solve(value: HeldValue) -> dict[str, HeldValue] | None:
+        """The variable's number, when the value is a large enough number.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The matched value, as the chart holds it.
+
+        Returns
+        -------
+        dict of str to HeldValue or None
+            The variable bound to the value less ``k``, or ``None`` when
+            the value is below ``k``.
+        """
+        binding: Binding = {}
+        if not match_index(term, ground_of_chart(value), binding):
+            return None
+        return {name: chart_of_ground(binding[name])}
+
+    return Computed(
+        key=f"#{render_static(term)}",
+        names=(name,),
+        compute=compute,
+        binds=(name,),
+        solve=solve,
+    )
 
 
 def _hole_pattern(pattern: Pattern | Computed | Ground) -> TermPattern:
@@ -896,6 +967,26 @@ class _Reader:
                 ),
                 parameters=expr.parameters,
             )
+        if isinstance(expr, ObjectOffset):
+            if not position:
+                self.fail(
+                    f"{self.owner(node)} puts the number {render_pattern(expr)} in a "
+                    "slot that holds no number",
+                    node,
+                )
+            known = variables.setdefault(expr.variable, True)
+            if not known:
+                self.fail(
+                    f"rule {node.name!r} uses {expr.variable!r} both as a position "
+                    "and as a term",
+                    node,
+                )
+            return _Read(
+                kind="offset",
+                name=expr.variable,
+                position=True,
+                arguments=(_Read(kind="numeral", name=str(expr.offset)),),
+            )
         if isinstance(expr, ObjectText):
             self.fail(
                 f"{self.owner(node)} puts the string {render_pattern(expr)} in a "
@@ -1172,7 +1263,8 @@ class _Read(QiecModel):
     Parameters
     ----------
     kind : str
-        ``"variable"``, ``"numeral"`` (a position), ``"constant"``,
+        ``"variable"``, ``"numeral"`` (a position), ``"offset"`` (a
+        position variable plus the numeral its one argument is), ``"constant"``,
         ``"text"`` (a string), ``"application"``, ``"bound"`` (a variable a
         scope of a syntax binds) or ``"instantiation"``.
     name : str
@@ -1196,6 +1288,7 @@ class _Read(QiecModel):
     kind: Literal[
         "variable",
         "numeral",
+        "offset",
         "constant",
         "text",
         "application",
@@ -1251,6 +1344,11 @@ def _index_term(read: _Read, sort: UserIndexSort | None) -> IndexTerm:
     """
     if read.kind == "numeral":
         return IndexLiteral(value=int(read.name), sort=NAT)
+    if read.kind == "offset":
+        return IndexSum(
+            terms=(IndexVariable(name=read.name, sort=NAT),),
+            constant=int(read.arguments[0].name),
+        )
     if read.kind == "variable" and read.position:
         return IndexVariable(name=read.name, sort=NAT)
     if read.kind == "text":
@@ -1739,6 +1837,12 @@ def deduction_presentation(
                 ),
                 conclusion=judgment(*items[-1]),
                 weight=weight,
+                scopes=tuple(
+                    RuleScope(variable=binder.name, bound=binder.sort.scope)
+                    for binder in scoped_binders(rule)
+                    if isinstance(binder.sort, QiecUserIndexSort)
+                    and binder.sort.scope is not None
+                ),
             )
             rules.append(
                 DeductionRule(

@@ -72,6 +72,7 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
     ObjectFeatures,
     ObjectInstantiation,
+    ObjectOffset,
     ObjectScope,
     ObjectProduct,
     ObjectSlash,
@@ -79,11 +80,14 @@ from quivers.dsl.ast_nodes import (
     OptionEntry,
     OptionFlag,
     OptionName,
+    QiecBinder,
     QiecComputationDecl,
     QiecEffectRow,
+    QiecIndexBinder,
     QiecIndexDecl,
     QiecReturnComputation,
     QiecTypeName,
+    QiecUserIndexSort,
     QiecValueParameter,
     RuleInstantiation,
     SchemaConstraint,
@@ -124,6 +128,7 @@ from quivers.dsl.deduction_schemata import (
     index_values,
     instantiate,
     constraint_location,
+    is_schema,
     schema_parameters,
     shared_weight_key,
 )
@@ -619,7 +624,7 @@ class _Composition:
         schemata = {
             name: (rule, declared)
             for name, (rule, declared) in self.rules.items()
-            if rule.parameters
+            if is_schema(rule)
         }
         produced: dict[str, list[SequentRule]] = {}
         for instantiation, _ in (*self.instantiations, *own):
@@ -653,7 +658,7 @@ class _Composition:
         rules: list[tuple[SequentRule, str]] = []
         names: dict[str, str] = {}
         for name, (rule, declared) in self.rules.items():
-            instances = produced.get(name, []) if rule.parameters else [rule]
+            instances = produced.get(name, []) if is_schema(rule) else [rule]
             seen: dict[str, SequentRule] = {}
             for instance in instances:
                 if instance.name in names:
@@ -664,7 +669,7 @@ class _Composition:
                         instance.line,
                         instance.col,
                     )
-                if rule.parameters:
+                if is_schema(rule):
                     shape = canonical_rule(instance, self.visible(declared.origin))
                     twin = seen.get(shape)
                     if twin is not None:
@@ -862,6 +867,39 @@ def _hygienic(
     return rule.with_(
         premises=tuple(_renamed(premise, renaming) for premise in rule.premises),
         conclusion=_renamed(rule.conclusion, renaming),
+        parameters=tuple(
+            _renamed_binder(binder, renaming) for binder in rule.parameters
+        ),
+    )
+
+
+def _renamed_binder(binder: QiecBinder, renaming: Mapping[str, str]) -> QiecBinder:
+    """A scoped variable's binder under a renaming of the rule's variables.
+
+    Parameters
+    ----------
+    binder : QiecBinder
+        A binder of an instantiated rule's telescope, which declares a
+        scoped variable (`scoped_binders`).
+    renaming : Mapping[str, str]
+        The new name of each renamed variable.
+
+    Returns
+    -------
+    QiecBinder
+        The binder with its variable and its scope's bound renamed.
+    """
+    if not (
+        isinstance(binder, QiecIndexBinder)
+        and isinstance(binder.sort, QiecUserIndexSort)
+        and binder.sort.scope is not None
+    ):
+        return binder
+    return binder.with_(
+        name=renaming.get(binder.name, binder.name),
+        sort=binder.sort.with_(
+            scope=renaming.get(binder.sort.scope, binder.sort.scope)
+        ),
     )
 
 
@@ -913,6 +951,8 @@ def _identifiers(pattern: ObjectExpr) -> Iterable[str]:
         value = pending.pop()
         if isinstance(value, TypeName):
             yield value.name
+        if isinstance(value, ObjectOffset):
+            yield value.variable
         pending.extend(_parts(value))
 
 
@@ -933,6 +973,8 @@ def _renamed(pattern: ObjectExpr, renaming: Mapping[str, str]) -> ObjectExpr:
     """
     if isinstance(pattern, TypeName):
         return pattern.with_(name=renaming.get(pattern.name, pattern.name))
+    if isinstance(pattern, ObjectOffset):
+        return pattern.with_(variable=renaming.get(pattern.variable, pattern.variable))
     parts = tuple(_renamed(part, renaming) for part in _parts(pattern))
     if isinstance(pattern, ObjectEffectApply):
         return pattern.with_(args=parts)
@@ -999,7 +1041,7 @@ def _needs_composition(statement: Statement) -> bool:
             or statement.lexicons
             or statement.instantiations
             or any(
-                rule.parameters or rule.guard is not None for rule in statement.rules
+                is_schema(rule) or rule.guard is not None for rule in statement.rules
             )
         )
     return False

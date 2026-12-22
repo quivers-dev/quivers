@@ -1896,6 +1896,7 @@ class _DeductionsMixin:
                         (
                             rule_guard(presented, operated.rule, fixed_values)
                             if operated.rule.side_condition is not None
+                            or operated.rule.scopes
                             else None
                         ),
                     ),

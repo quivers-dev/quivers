@@ -320,7 +320,7 @@ def _source(
                 ),
             ),
             "rule 'loose' concludes with 'T', which no premise binds, at Stream, "
-            "which has no ground term",
+            "which has no closed term",
         ),
     ),
     ids=(
@@ -483,3 +483,52 @@ def test_a_schematic_item_under_the_laws_is_refused():
         "rule 'spill' concludes with 'Y', which no premise binds, at D.Item, "
         "which the structural laws of 'plain_view' rewrite or contain"
     ) in " ".join(str(raised.value).split())
+
+
+def two_open(theory: str) -> str:
+    """The deduction of `laws` with two schematic formulas in one context.
+
+    Parameters
+    ----------
+    theory : str
+        ``NL`` or ``NLP``.
+
+    Returns
+    -------
+    str
+        The program: ``loose`` leaves ``A`` and ``B`` open in a fork that
+        ``use`` reads in the other order, so the unifiers of the two open
+        hypotheses against the swapped fork are needed.
+    """
+    return (
+        laws(theory)
+        .replace(
+            "rule loose : start |- need(fork(plain, hyp(A), hyp(Atom(1))), Atom(2))",
+            "rule loose : start |- need(fork(plain, hyp(A), hyp(Arrow(B, Atom(2)))), "
+            "Atom(2))",
+        )
+        .replace(
+            "rule use : need(fork(plain, hyp(Atom(1)), hyp(Arrow(Atom(1), C))), C) "
+            "|- done",
+            "rule use : need(fork(plain, hyp(Arrow(Atom(1), C)), hyp(Atom(1))), C) "
+            "|- done",
+        )
+    )
+
+
+@pytest.mark.parametrize("theory", ("NL", "NLP"))
+def test_two_schematic_items_in_one_context_unify_modulo_the_laws(theory: str):
+    """Under exchange the fork's two open hypotheses meet ``use`` swapped,
+    ``A`` taking ``Atom(1)`` and ``B`` taking ``Atom(1)`` too, and the
+    certificate replays; in the written order ``Arrow(B, Atom(2))`` meets
+    ``Atom(1)``, so without exchange nothing proves ``done``.
+
+    Mutation caught: a unification modulo the laws that tries only the
+    written order of a class's members refutes under ``NLP``.
+    """
+    source = two_open(theory)
+    assert "hyp(Arrow(B, Atom(2)))" in source
+    assert "hyp(Arrow(Atom(1), C)), hyp(Atom(1))" in source
+    assert _outcomes(source) == {
+        "a schematic formula is unified under the laws": "passed"
+    }

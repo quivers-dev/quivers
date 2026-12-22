@@ -241,6 +241,29 @@ class SideCondition(QiecModel):
     arguments: tuple[str, ...] = ()
 
 
+class RuleScope(QiecModel):
+    """A bound on the free variables of a rule variable's value.
+
+    ``rule r[T : S[N]]`` declares ``T`` a variable of the rule whose
+    value, a term of a sort with binders, has every free variable below
+    the number ``N``, a variable a premise binds. In a sequent calculus
+    whose items carry the number of parameters introduced so far, this is
+    the eigenvariable condition: a witness of the left rule for a
+    universal, or of the right rule for an existential, may mention only
+    the parameters introduced before it.
+
+    Parameters
+    ----------
+    variable : str
+        The scoped variable, of a sort with variable constructors.
+    bound : str
+        The natural-number variable its free variables lie below.
+    """
+
+    variable: str
+    bound: str
+
+
 class ComputedRuleWeight(QiecModel):
     """A rule weight supplied by a named checked computation.
 
@@ -284,6 +307,9 @@ class Rule(QiecModel):
     weight : ParameterId, ComputedRuleWeight, or None
         The parameter or checked computation that weights each application,
         or ``None`` for the unit weight.
+    scopes : tuple of RuleScope
+        Bounds on the free variables of scoped variables; each instance
+        satisfies every one.
     """
 
     id: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -301,6 +327,9 @@ class Rule(QiecModel):
     )
     weight: ParameterId | ComputedRuleWeight | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    scopes: tuple[RuleScope, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
     @property
@@ -563,6 +592,85 @@ def ground_literal(term: IndexLiteral) -> Ground:
         assert isinstance(term.value, str)
         return text_ground(term.value)
     return term.value
+
+
+def scope_sort(rule: Rule, scope: RuleScope) -> UserIndexSort:
+    """The sort of a scoped variable, whose binders count its free variables.
+
+    Parameters
+    ----------
+    rule : Rule
+        The rule.
+    scope : RuleScope
+        One of its scopes.
+
+    Returns
+    -------
+    UserIndexSort
+        The sort of the scoped variable's telescope binder.
+
+    Raises
+    ------
+    RuleError
+        If the telescope does not bind the variable at a sort with
+        variable constructors, or does not bind the bound at a number.
+    """
+    binders = {binder.name: binder for binder in rule.telescope}
+    variable = binders.get(scope.variable)
+    if not (
+        isinstance(variable, IndexBinder)
+        and isinstance(variable.sort, UserIndexSort)
+        and variable.sort.variable_constructors
+    ):
+        raise RuleError(
+            f"{rule.name!r} scopes {scope.variable!r}, which its telescope does "
+            "not bind at a sort with variables"
+        )
+    bound = binders.get(scope.bound)
+    if not (isinstance(bound, IndexBinder) and isinstance(bound.sort, NatSort)):
+        raise RuleError(
+            f"{rule.name!r} scopes {scope.variable!r} below {scope.bound!r}, which "
+            "its telescope does not bind at a number"
+        )
+    return variable.sort
+
+
+def scopes_hold(rule: Rule, binding: Mapping[str, Ground]) -> bool:
+    """Whether an instance satisfies every scope of its rule.
+
+    Parameters
+    ----------
+    rule : Rule
+        The rule.
+    binding : Mapping of str to Ground
+        Ground values of its variables, including every scoped variable
+        and every bound.
+
+    Returns
+    -------
+    bool
+        True when each scoped variable's value has every free variable
+        below its bound.
+
+    Raises
+    ------
+    MatchError
+        If the binding lacks a scoped variable or a bound.
+    """
+    for scope in rule.scopes:
+        if scope.variable not in binding or scope.bound not in binding:
+            raise MatchError(
+                f"the scope of {scope.variable!r} in {rule.name!r} reads a variable "
+                "the instance does not bind"
+            )
+        bound = binding[scope.bound]
+        assert isinstance(bound, int)
+        free = _ground_binding.free_variables(
+            binding[scope.variable], scope_sort(rule, scope)
+        )
+        if any(index >= bound for index in free):
+            return False
+    return True
 
 
 def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
@@ -1830,6 +1938,7 @@ def _validate_presentation(presentation: RulePresentation) -> None:
             for argument in rule.conclusion.arguments
             for variable in _variables(argument)
         }
+        _check_scopes(rule, used, set(bound))
         # A variable of a hypothesis is fixed by the derivation that
         # discharges it, as in an introduction rule; grounding forward
         # from closed items cannot find it, and the reference
@@ -1859,6 +1968,62 @@ def _validate_presentation(presentation: RulePresentation) -> None:
     _check_laws(presentation)
     _check_groundness(presentation, schematic)
     validate_module(presentation.to_module())
+
+
+def _check_scopes(rule: Rule, used: set[str], bound: set[str]) -> None:
+    """Refuse a scope whose variable or bound a rule cannot give.
+
+    Parameters
+    ----------
+    rule : Rule
+        The rule.
+    used : set of str
+        The variables its judgments mention.
+    bound : set of str
+        The variables its premises bind.
+
+    Raises
+    ------
+    RuleError
+        If a scope repeats a variable, names a variable the rule does not
+        use or one it instantiates as a body, or bounds it by a number no
+        premise binds, which no forward search knows when the rule fires.
+    """
+    seen: set[str] = set()
+    for scope in rule.scopes:
+        if scope.variable in seen:
+            raise RuleError(f"{rule.name!r} scopes {scope.variable!r} twice")
+        seen.add(scope.variable)
+        if scope.variable not in used:
+            raise RuleError(
+                f"{rule.name!r} scopes {scope.variable!r}, which none of its "
+                "judgments mentions"
+            )
+        scope_sort(rule, scope)
+        if scope.bound not in bound:
+            raise RuleError(
+                f"{rule.name!r} scopes {scope.variable!r} below {scope.bound!r}, "
+                "which no premise binds; the bound is the number of parameters "
+                "an item has introduced, so a premise has to fix it before the "
+                "rule fires"
+            )
+        for judgment in (
+            rule.conclusion,
+            *(premise.judgment for premise in rule.premises),
+        ):
+            for argument in judgment.arguments:
+                for node in _index_nodes(argument):
+                    if (
+                        isinstance(node, IndexInstantiation)
+                        and node.values
+                        and isinstance(node.body, IndexVariable)
+                        and node.body.name == scope.variable
+                    ):
+                        raise RuleError(
+                            f"{rule.name!r} instantiates the scoped variable "
+                            f"{scope.variable!r}; a scope bounds a term, and a "
+                            "body is the variable of a scope `x. M[x]`"
+                        )
 
 
 def schematic_variables(rule: Rule) -> tuple[str, ...]:
@@ -1930,8 +2095,9 @@ def _check_schematic(
     ------
     RuleError
         If a schematic variable is a natural number, which an index sum
-        would have to solve for; or the rule has hypothetical premises,
-        whose discharge the forward search does not unify.
+        would have to solve for, or the body of a scope the conclusion
+        instantiates; or the rule has hypothetical premises, whose
+        discharge the forward search does not unify.
     """
     if not schematic:
         return
@@ -1945,6 +2111,20 @@ def _check_schematic(
                 "premise binds; a schematic variable must be a term, since an open "
                 "number cannot be solved for in an index sum"
             )
+    for argument in rule.conclusion.arguments:
+        for node in _index_nodes(argument):
+            if (
+                isinstance(node, IndexInstantiation)
+                and node.values
+                and isinstance(node.body, IndexVariable)
+                and node.body.name in schematic
+            ):
+                raise RuleError(
+                    f"the conclusion of {rule.name!r} instantiates "
+                    f"{node.body.name!r}, which no premise binds; a schematic "
+                    "variable stands for a term, and a body to instantiate "
+                    "comes from a premise"
+                )
     if any(
         premise.hypotheses for item in presentation.rules for premise in item.premises
     ):
@@ -1960,8 +2140,9 @@ def open_slots(presentation: RulePresentation) -> frozenset[tuple[FamilyId, int]
     """The judgment arguments that may hold a metavariable.
 
     An argument of a judgment is open when a rule concludes there a
-    schematic variable or a variable bound at an open argument of a
-    premise; inputs are ground. This is a mode analysis in the sense of
+    variable a match may leave a metavariable (`open_variables`): a
+    schematic variable, or one every premise occurrence of which lies in
+    an open argument; inputs are ground. This is a mode analysis in the sense of
     logic programming: sound, and coarse, since a whole argument is open
     when any part of it may be.
 
@@ -1992,7 +2173,14 @@ def open_slots(presentation: RulePresentation) -> frozenset[tuple[FamilyId, int]
 
 
 def open_variables(rule: Rule, slots: Set[tuple[FamilyId, int]]) -> set[str]:
-    """The variables of a rule's premises bound at an open argument.
+    """The variables of a rule a match may bind to a term with a metavariable.
+
+    A variable is ground once the premises are matched if one of its
+    occurrences lies in an argument that is not open: an item holds a
+    ground term there, so the match fixes the variable to a ground value
+    whatever the other occurrences meet. A variable every occurrence of
+    which lies in an open argument may be left a metavariable, and so may
+    a schematic variable.
 
     Parameters
     ----------
@@ -2006,14 +2194,16 @@ def open_variables(rule: Rule, slots: Set[tuple[FamilyId, int]]) -> set[str]:
     set of str
         The variables a match may bind to a term with a metavariable.
     """
-    opened = {
-        variable.name
-        for premise in rule.premises
-        for index, argument in enumerate(premise.judgment.arguments)
-        if (premise.judgment.family, index) in slots
-        for variable in _variables(argument)
-    }
-    return opened | set(schematic_variables(rule))
+    opened: set[str] = set()
+    closed: set[str] = set()
+    for premise in rule.premises:
+        for index, argument in enumerate(premise.judgment.arguments):
+            names = {variable.name for variable in _variables(argument)}
+            if (premise.judgment.family, index) in slots:
+                opened |= names
+            else:
+                closed |= names
+    return (opened - closed) | set(schematic_variables(rule))
 
 
 def _check_groundness(presentation: RulePresentation, schematic: bool) -> None:
@@ -2030,15 +2220,22 @@ def _check_groundness(presentation: RulePresentation, schematic: bool) -> None:
     Raises
     ------
     RuleError
-        If a rule's side condition reads a variable that a premise may bind
-        to a term with a metavariable, which it cannot decide before the
-        variable is fixed.
+        If a rule's side condition or a scope's bound reads a variable that
+        a premise may bind to a term with a metavariable, which it cannot
+        decide before the variable is fixed.
     """
     if not schematic:
         return
     slots = open_slots(presentation)
     for rule in presentation.rules:
         opened = open_variables(rule, slots)
+        for scope in rule.scopes:
+            if scope.bound in opened:
+                raise RuleError(
+                    f"the scope of {scope.variable!r} in {rule.name!r} is bounded "
+                    f"by {scope.bound!r}, which a premise may bind to a term a "
+                    "schematic rule left open; a scope is bounded by a number"
+                )
         condition = rule.side_condition
         for name in () if condition is None else condition.arguments:
             if name in opened:
@@ -4453,6 +4650,7 @@ class ReferenceInterpretation:
                     quotient, premise.judgment, item, binding
                 )
             ]
+        bindings = [binding for binding in bindings if scopes_hold(rule, binding)]
         if rule.side_condition is None:
             return bindings
         return [binding for binding in bindings if self._holds(rule, binding)]
@@ -4695,6 +4893,8 @@ __all__ = [
     "FamilyComponent",
     "Ground",
     "ground_literal",
+    "scope_sort",
+    "scopes_hold",
     "Hole",
     "HostInterpretation",
     "InterpretationDecl",
@@ -4718,6 +4918,7 @@ __all__ = [
     "ReferenceInterpretation",
     "Rule",
     "RuleError",
+    "RuleScope",
     "RulePresentation",
     "Scoped",
     "SideCondition",

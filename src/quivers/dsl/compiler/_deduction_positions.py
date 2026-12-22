@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
     ObjectInstantiation,
     ObjectProduct,
+    ObjectOffset,
     ObjectScope,
     ObjectSlash,
     SequentRule,
@@ -202,7 +203,9 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
         arguments = pattern_arguments(expr)
         flags = ensure(symbol, len(arguments))
         for index, argument in enumerate(arguments):
-            if isinstance(argument, TypeName) and argument.name.isdigit():
+            if (
+                isinstance(argument, TypeName) and argument.name.isdigit()
+            ) or isinstance(argument, ObjectOffset):
                 flags[index] = True
             register(argument)
 
@@ -239,7 +242,12 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
                 if symbol is None:
                     return
                 for index, argument in enumerate(pattern_arguments(expr)):
-                    if is_pattern_variable(argument, atoms):
+                    if isinstance(argument, ObjectOffset):
+                        occurrences.setdefault(argument.variable, []).append(
+                            (symbol, index)
+                        )
+                        positional.add(argument.variable)
+                    elif is_pattern_variable(argument, atoms):
                         assert isinstance(argument, TypeName)
                         occurrences.setdefault(argument.name, []).append(
                             (symbol, index)

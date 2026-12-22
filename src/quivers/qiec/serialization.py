@@ -253,6 +253,7 @@ from quivers.qiec.rules import (
     PresentationAnalysis,
     Rule,
     RulePresentation,
+    RuleScope,
     SideCondition,
 )
 from quivers.qiec.chain_messages import (
@@ -905,6 +906,7 @@ _NODE_CLASSES = (
     Judgment,
     Premise,
     SideCondition,
+    RuleScope,
     Rule,
     AxiomSlot,
     RulePresentation,
@@ -951,6 +953,7 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
     RationalRelationSpec: frozenset({"constants"}),
     QiecModule: frozenset({"declared_families", "declared_bijectors"}),
     RulePresentation: frozenset({"laws"}),
+    Rule: frozenset({"scopes"}),
 }
 """Default-empty additions that do not change older records' wire identities."""
 

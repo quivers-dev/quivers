@@ -176,6 +176,7 @@ from quivers.qiec.rules import (
     Ground,
     Judgment,
     RulePresentation,
+    RuleScope,
     evaluate_index,
     is_schematic,
     schematic_variables,
@@ -277,6 +278,7 @@ from quivers.qiec.types import (
     IndexConstructor,
     IndexInstantiation,
     IndexLiteral,
+    IndexSum,
     IndexTerm,
     IndexVariable,
     TypeApplication,
@@ -419,6 +421,25 @@ class _Lit(dx.Model):
     value: int
 
 
+class _Offset(dx.Model):
+    """A number variable plus a numeral, ``N + 1``, in a pattern.
+
+    Matched against a number of at least ``offset`` it binds the variable
+    to the number less ``offset``; built, it is the variable's number plus
+    ``offset``.
+
+    Parameters
+    ----------
+    variable
+        The variable.
+    offset
+        The numeral added to it.
+    """
+
+    variable: str
+    offset: int
+
+
 class _Text(dx.Model):
     """A string in a pattern, matched by equality.
 
@@ -502,13 +523,13 @@ class _App(ValueModel):
             If the arguments are not a tuple of pattern records.
         """
         if not isinstance(self.args, tuple) or not all(
-            isinstance(arg, (_Atom, _Wild, _Lit, _Text, _Bound, _Inst, _App))
+            isinstance(arg, (_Atom, _Wild, _Lit, _Offset, _Text, _Bound, _Inst, _App))
             for arg in self.args
         ):
             raise TypeError("pattern arguments must be a tuple of pattern records")
 
 
-type Pattern = _Atom | _Wild | _Lit | _Text | _Bound | _Inst | _App
+type Pattern = _Atom | _Wild | _Lit | _Offset | _Text | _Bound | _Inst | _App
 
 
 def ground_pattern(pattern: Pattern) -> LexicalField:
@@ -1319,6 +1340,9 @@ def _pattern_variables(pattern: Pattern) -> list[str]:
         if isinstance(node, _Wild):
             if node.name not in found:
                 found.append(node.name)
+        elif isinstance(node, _Offset):
+            if node.variable not in found:
+                found.append(node.variable)
         elif isinstance(node, _Inst):
             if node.variable not in found:
                 found.append(node.variable)
@@ -1454,6 +1478,9 @@ def _rule_positions(system: _System, rule: _Rule) -> list[str]:
             if isinstance(argument, _Wild):
                 if sorts[position] == "int" and argument.name not in found:
                     found.append(argument.name)
+            elif isinstance(argument, _Offset):
+                if argument.variable not in found:
+                    found.append(argument.variable)
             else:
                 walk(argument)
 
@@ -1506,6 +1533,11 @@ def _components(system: _System, pattern: Pattern) -> list[tuple[_Node, _Node]] 
             nodes.append(argument.name)
         elif isinstance(argument, _Lit):
             nodes.append(argument.value)
+        elif isinstance(argument, _Offset):
+            return (
+                f"fills a position slot of {pattern.symbol!r} with the sum "
+                f"`{argument.variable} + {argument.offset}`"
+            )
         else:
             return f"fills a position slot of {pattern.symbol!r} with a term"
     return [(nodes[index], nodes[index + 1]) for index in range(0, len(nodes), 2)]
@@ -1717,6 +1749,13 @@ def _unifiable(left: Pattern, right: Pattern) -> bool:
             # An instantiation stands for the terms substitution computes,
             # whose head no pattern fixes: it may meet any pattern.
             return True
+        if isinstance(a, _Offset) or isinstance(b, _Offset):
+            # A sum stands for every number from its offset up; it meets a
+            # literal it does not exceed and any other number pattern.
+            literal = a if isinstance(a, _Lit) else b if isinstance(b, _Lit) else None
+            offset = a if isinstance(a, _Offset) else b
+            assert isinstance(offset, _Offset)
+            return literal is None or literal.value >= offset.offset
         if isinstance(a, _App) and isinstance(b, _App):
             return (
                 a.symbol == b.symbol
@@ -3171,6 +3210,10 @@ class _DeductionElaboration:
             if term.value not in system.data_labels:
                 self._note_atom(system, term.value)
             return _Atom(name=term.value)
+        if isinstance(term, IndexSum):
+            # The presentation reads a sum only from `N + k`.
+            assert len(term.terms) == 1 and isinstance(term.terms[0], IndexVariable)
+            return _Offset(variable=term.terms[0].name, offset=term.constant)
         if isinstance(term, IndexInstantiation):
             # The presentation reads an instantiation from a pattern
             # variable, which only substitution replaces.
@@ -5788,6 +5831,10 @@ class _Context:
             return Var(local=bindings[pattern.name])
         if isinstance(pattern, _Lit):
             return _int(pattern.value)
+        if isinstance(pattern, _Offset):
+            return self.primitive(
+                "add_int", Var(local=bindings[pattern.variable]), _int(pattern.offset)
+            )
         if isinstance(pattern, _Text):
             return _string(pattern.value)
         if isinstance(pattern, _Bound):
@@ -5871,6 +5918,36 @@ class _Context:
                     "eq_int", Var(local=value), _int(pattern.value)
                 ),
                 then=continue_with(bindings),
+                otherwise=failure(),
+            )
+        if isinstance(pattern, _Offset):
+            bound = bindings.get(pattern.variable)
+            if bound is not None:
+                return If(
+                    condition=self.primitive(
+                        "eq_int",
+                        self.primitive(
+                            "add_int", Var(local=bound), _int(pattern.offset)
+                        ),
+                        Var(local=value),
+                    ),
+                    then=continue_with(bindings),
+                    otherwise=failure(),
+                )
+            return If(
+                condition=self.primitive(
+                    "le_int", _int(pattern.offset), Var(local=value)
+                ),
+                then=self.bind(
+                    "less",
+                    INT,
+                    Return(
+                        value=self.primitive(
+                            "sub_int", Var(local=value), _int(pattern.offset)
+                        )
+                    ),
+                    lambda less: continue_with({**bindings, pattern.variable: less}),
+                ),
                 otherwise=failure(),
             )
         if isinstance(pattern, _Text):
@@ -6990,7 +7067,30 @@ class _Context:
         admitted: Computation,
         rejected: Callable[[], Computation],
     ) -> Computation:
-        """Decide the presentation's guard on the complete matching bindings."""
+        """Decide the rule's scopes and guard on the complete matching bindings.
+
+        A scope ``T : S[N]`` holds when every free variable of ``T`` lies
+        below ``N``, that is when shifting the variables of ``T`` from ``N``
+        up leaves it unchanged.
+
+        Parameters
+        ----------
+        rule : _Rule
+            The rule.
+        bindings : dict[str, Local]
+            The complete bindings.
+        admitted : Computation
+            What runs when every scope and the guard hold.
+        rejected : Callable[[], Computation]
+            What runs otherwise.
+
+        Returns
+        -------
+        Computation
+            The decision.
+        """
+        for scope in reversed(rule.presented.rule.scopes):
+            admitted = self.scope_check(scope, bindings, admitted, rejected)
         condition = rule.presented.rule.side_condition
         if condition is None:
             return admitted
@@ -7017,6 +7117,53 @@ class _Context:
             ),
             lambda decision: If(
                 condition=Var(local=decision), then=admitted, otherwise=rejected()
+            ),
+        )
+
+    def scope_check(
+        self,
+        scope: RuleScope,
+        bindings: dict[str, Local],
+        admitted: Computation,
+        rejected: Callable[[], Computation],
+    ) -> Computation:
+        """Require a term's free variables to lie below its scope's bound.
+
+        Parameters
+        ----------
+        scope : RuleScope
+            The scope.
+        bindings : dict[str, Local]
+            The complete bindings, the scoped variable's and the bound's
+            among them.
+        admitted : Computation
+            What runs when the scope holds.
+        rejected : Callable[[], Computation]
+            What runs otherwise.
+
+        Returns
+        -------
+        Computation
+            The check.
+        """
+        term = bindings[scope.variable]
+        operations, sort = self.syntax_sort(term.type)
+        return self.bind(
+            "raised",
+            term.type,
+            self.operation(
+                operations.op(sort, "shift"),
+                Var(local=term),
+                Var(local=bindings[scope.bound]),
+                _int(1),
+            ),
+            lambda raised: self.bind(
+                "in_scope",
+                BOOL,
+                self.same_term(Var(local=raised), Var(local=term), term.type),
+                lambda same: If(
+                    condition=Var(local=same), then=admitted, otherwise=rejected()
+                ),
             ),
         )
 

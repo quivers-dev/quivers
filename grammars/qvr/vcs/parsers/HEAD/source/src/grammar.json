@@ -3393,6 +3393,10 @@
                       },
                       {
                         "type": "SYMBOL",
+                        "name": "object_offset"
+                      },
+                      {
+                        "type": "SYMBOL",
                         "name": "integer"
                       },
                       {
@@ -3428,6 +3432,10 @@
                             {
                               "type": "SYMBOL",
                               "name": "object_scope"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "object_offset"
                             },
                             {
                               "type": "SYMBOL",
@@ -3515,6 +3523,10 @@
                         },
                         {
                           "type": "SYMBOL",
+                          "name": "object_offset"
+                        },
+                        {
+                          "type": "SYMBOL",
                           "name": "integer"
                         },
                         {
@@ -3588,6 +3600,10 @@
                   },
                   {
                     "type": "SYMBOL",
+                    "name": "object_offset"
+                  },
+                  {
+                    "type": "SYMBOL",
                     "name": "integer"
                   },
                   {
@@ -3627,6 +3643,10 @@
                         {
                           "type": "SYMBOL",
                           "name": "object_scope"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "object_offset"
                         },
                         {
                           "type": "SYMBOL",
@@ -29188,6 +29208,35 @@
             "content": {
               "type": "SYMBOL",
               "name": "_object_expr"
+            }
+          }
+        ]
+      }
+    },
+    "object_offset": {
+      "type": "PREC_LEFT",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "base",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_object_expr"
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "+"
+          },
+          {
+            "type": "FIELD",
+            "name": "offset",
+            "content": {
+              "type": "SYMBOL",
+              "name": "integer"
             }
           }
         ]

@@ -43,6 +43,7 @@ from quivers.qiec.types import (
     IndexConstructor,
     IndexInstantiation,
     IndexLiteral,
+    IndexSum,
     IndexTerm,
     IndexVariable,
     TypeApplication,
@@ -413,18 +414,23 @@ class DeductionTerms:
         Parameters
         ----------
         term : IndexTerm
-            A variable, a literal, a constructor application, or an
-            instantiation of a term of a syntax.
+            A variable, a literal, a sum of numbers, a constructor
+            application, or an instantiation of a term of a syntax.
         expected : TypeExpr
             The position's type.
 
         Raises
         ------
         KernelError
-            If the term builds a value of another type, or instantiates a
-            term at a position that holds no term of a syntax.
+            If the term builds a value of another type, adds numbers at a
+            position that holds no number, or instantiates a term at a
+            position that holds no term of a syntax.
         """
         if isinstance(term, IndexVariable):
+            return
+        if isinstance(term, IndexSum):
+            if expected != INT:
+                raise KernelError(f"the sum {term!r} is written where no number is")
             return
         if isinstance(term, IndexInstantiation):
             if not self.is_term_type(expected) or expected == self.item_type:

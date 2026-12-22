@@ -142,7 +142,7 @@ module.exports = grammar({
 
     _sig_args: $ => bracketedList($, '(', field('sig_args', $.identifier), ')'),
 
-    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.object_scope, $.integer, $.string)), ')'),
+    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.object_scope, $.object_offset, $.integer, $.string)), ')'),
 
     _method_call_args: $ => parenthesizedList($, field('args', $.identifier)),
 
@@ -4011,6 +4011,14 @@ module.exports = grammar({
       field('left', $._object_expr),
       '*',
       field('right', $._object_expr),
+    )),
+
+    /* ``N + 1``: a number of a deduction item, a variable plus a numeral,
+     * written as an argument of an applied pattern. */
+    object_offset: $ => prec.left(PREC.object_coproduct, seq(
+      field('base', $._object_expr),
+      '+',
+      field('offset', $.integer),
     )),
 
     object_coproduct: $ => prec.left(PREC.object_coproduct, seq(

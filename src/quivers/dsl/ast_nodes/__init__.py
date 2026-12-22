@@ -388,6 +388,7 @@ if TYPE_CHECKING:
         ObjectSpine,
         ObjectFeatures,
         ObjectInstantiation,
+        ObjectOffset,
         ObjectScope,
         ObjectText,
     )
@@ -886,6 +887,7 @@ __all__ += [
     "ObjectSpine",
     "ObjectFeatures",
     "ObjectInstantiation",
+    "ObjectOffset",
     "ObjectScope",
     "ObjectText",
     "AtomFeature",

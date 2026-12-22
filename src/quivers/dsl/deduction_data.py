@@ -47,6 +47,7 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
     ObjectFeatures,
     ObjectInstantiation,
+    ObjectOffset,
     ObjectProduct,
     ObjectScope,
     ObjectSlash,
@@ -58,6 +59,7 @@ from quivers.dsl.ast_nodes import (
     QiecTypeExpr,
     QiecTypeKind,
     QiecTypeName,
+    QiecUserIndexSort,
     SequentRule,
     Statement,
     StructuralLawDecl,
@@ -72,6 +74,7 @@ from quivers.dsl.compiler._deduction_positions import (
     pattern_arguments,
     pattern_symbol,
 )
+from quivers.dsl.deduction_schemata import scoped_binders
 from quivers.qiec.names import member_name
 from quivers.qiec.types import INT, REAL, STRING
 from quivers.structural.families import data_value_type, variable_name
@@ -1126,6 +1129,20 @@ class _Typing:
             )
         ):
             self.instantiated(expr.name, 0, expected, node)
+        if isinstance(expr, ObjectOffset):
+            if expected is not None and expected != _PLAIN:
+                self.fail(
+                    f"`{expr.variable} + {expr.offset}` is a number, written where "
+                    f"{_spell(expected)} is expected",
+                    node,
+                )
+            variables[expr.variable] = self.unify(
+                variables.get(expr.variable),
+                _PLAIN,
+                f"variable {expr.variable!r}",
+                node,
+            )
+            return _PLAIN
         if isinstance(expr, ObjectText):
             if expected is not None and expected != _TEXT:
                 self.fail(
@@ -1775,6 +1792,8 @@ def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
                         "slot holds, nor a variable of the operation",
                         node,
                     )
+    for rule in deduction.rules:
+        _check_scoped(typing, rule, scopes.get(_node_key(rule), {}))
     labeler = _Labeler(typing)
     rules = tuple(
         rule.with_(
@@ -1821,6 +1840,69 @@ def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
         structure=structure,
         data_slots=_resolved_slots(typing),
     )
+
+
+def _check_scoped(
+    typing: _Typing, rule: SequentRule, kinds: Mapping[str, _Kind | None]
+) -> None:
+    """Refuse a scoped variable its rule's patterns do not type as declared.
+
+    ``rule r[T : S[N]]`` declares ``T`` a term of the sort ``S`` of a
+    syntax whose terms have variables, every free variable below ``N``.
+
+    Parameters
+    ----------
+    typing : _Typing
+        The solved typing of the deduction's patterns.
+    rule : SequentRule
+        A rule.
+    kinds : Mapping[str, tuple[str, ...] or None]
+        The kinds of its variables.
+
+    Raises
+    ------
+    DataTypeError
+        If a scoped variable or its bound is no variable of the rule, the
+        variable's positions hold another kind than the declared sort, the
+        bound's hold no number, or the sort has no variables.
+    """
+    for binder in scoped_binders(rule):
+        sort = binder.sort
+        assert isinstance(sort, QiecUserIndexSort) and sort.scope is not None
+        declared = f"{binder.name} : {sort.name}[{sort.scope}]"
+        for name in (binder.name, sort.scope):
+            if name not in kinds:
+                typing.fail(
+                    f"rule {rule.name!r} declares `{declared}`, and {name!r} is no "
+                    "variable of its premises or its conclusion",
+                    rule,
+                )
+        data = typing.types.get(sort.name)
+        if data is None or not any(item.variable for item in data.constructors):
+            typing.fail(
+                f"rule {rule.name!r} declares `{declared}`, and {sort.name!r} is "
+                "no sort of a syntax whose terms have variables; a scope bounds "
+                "the free variables of such a term",
+                rule,
+            )
+        kind = kinds[binder.name]
+        if kind != _data_kind(sort.name):
+            typing.fail(
+                f"rule {rule.name!r} declares `{declared}`, and its patterns "
+                f"write {binder.name!r} where "
+                f"{'nothing fixes a kind' if kind is None else _spell(kind)} is "
+                "expected",
+                rule,
+            )
+        if kinds[sort.scope] != _PLAIN:
+            bound = kinds[sort.scope]
+            typing.fail(
+                f"rule {rule.name!r} declares `{declared}`, and its patterns "
+                f"write {sort.scope!r} where "
+                f"{'nothing fixes a kind' if bound is None else _spell(bound)} is "
+                "expected; the bound is a number",
+                rule,
+            )
 
 
 def _holes(node: StructuralOperationDecl | StructuralLawDecl) -> tuple[str, ...]:

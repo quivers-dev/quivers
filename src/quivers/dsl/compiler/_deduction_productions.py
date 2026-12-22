@@ -45,6 +45,7 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
     ObjectProduct,
     ObjectSlash,
+    ObjectOffset,
     ObjectText,
     OptionName,
     SequentRule,
@@ -176,6 +177,8 @@ def render_pattern(expr: ObjectExpr, *, nested: bool = False) -> str:
         return expr.name
     if isinstance(expr, ObjectText):
         return f'"{expr.value}"'
+    if isinstance(expr, ObjectOffset):
+        return f"{expr.variable} + {expr.offset}"
     if isinstance(expr, ObjectEffectApply):
         inner = ", ".join(render_pattern(argument) for argument in expr.args)
         return f"{expr.effect}({inner})"

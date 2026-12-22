@@ -160,10 +160,12 @@ A family qualifies when it is first-order data of one type: it has no index
 binders, none of its constructors binds static variables or refines the
 result type, and its fields are themselves `Int`, `String`, or such data.
 Type parameters are allowed and are fixed by the slot's type. An object sort
-`Sig.S` of a term syntax qualifies when no constructor of the sort binds a
-variable and the syntax states no equations; its value is the family
-elaboration declares for the sort, with one constructor per syntax
-constructor into `S`.
+`Sig.S` of a term syntax qualifies when no equation of the syntax acts on a
+sort its terms contain, since an equation makes terms built differently
+equal; its value is the family elaboration declares for the sort, with one
+constructor per syntax constructor into `S` and the variable constructor
+`Sig.S.var`. A sort with a binding constructor qualifies, and its terms are
+written with scopes ([Terms with bound variables](#terms-with-bound-variables)).
 
 A constructor imported from another module is written through the import,
 as in a program: with `import logic as P`, the rule `need(P.Conj(A, B)) |-
@@ -184,10 +186,130 @@ so two items render alike exactly when they are one.
 | `Real` | `... has type Real, which a deduction's item cannot hold: its equality is not reflexive (NaN differs from itself), so it cannot decide which items are one; a real payload belongs in the item's weight` |
 | `Bool` | `... has type Bool, which a deduction's item cannot hold: it is a primitive value, not a constructor; declare a family with two constructors for the same data` |
 | `Nat` | `... has type Nat, which a deduction's item cannot hold: it is an index sort; use Int` |
-| a sort with a binding constructor | `... which a slot cannot hold: its constructor 'Every' binds a variable, and a slot holds a syntax term only when no constructor of its sort binds` |
 | a sort whose terms contain terms of a sort an equation of the syntax acts on | `... which a slot cannot hold: its terms contain terms of Propositional.Formula, on which an equation of syntax 'Propositional' acts, so terms built differently may be equal, and a slot tells items apart by how their terms are built` |
 | a string in a slot of another type | `the string "true" is written where a value of Formula is expected` |
 | a variable in slots of two types | `variable 'N' holds both a string and a value of Formula` |
+
+### Terms with bound variables
+
+A slot whose sort has a binding constructor holds terms with
+[de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index), so two
+items are one exactly when their terms are equal up to the names of bound
+variables. A rule writes a binding argument as a scope `x. body`, with one
+name per variable the constructor binds, and names those variables in the
+body:
+
+| Form | Meaning |
+| --- | --- |
+| `All(x. Pred("p", x, x))` | a binder whose body uses its variable |
+| `All(x. M[x])` | in a premise, matches any body and binds `M` to it, with `x` its parameter |
+| `M[t]` | the body `M` holds, its parameter replaced by `t` without capture |
+| `All(x. B)` | a body that does not mention `x`: a premise matches only such bodies, and a conclusion moves `B` under the binder |
+| `Sig.S.var(N)` | the free variable with index `N` |
+
+A premise instantiation is a [higher-order pattern](https://doi.org/10.1093/logcom/1.4.497)
+when its arguments are distinct variables the scopes around it bind, as in
+`All(x. M[x])`; it then has at most one solution, found by abstracting
+those variables. Any other premise instantiation, such as `hyp(M[T])`, is
+computed once the premises before it fix `M` and `T`, and compared. In the
+bracket `M[t]`, the brackets instantiate exactly when the position holds a
+term of a syntax; at any other position they select features.
+
+### Scoped rule variables and world numbers
+
+A rule binder `T : Sig.S[N]` declares a variable of the rule that ranges over
+the terms of `Sig.S` whose free variables all lie below the number `N`. A
+premise fixes `N`; a premise may also fix `T`, and if none does, `T` is
+schematic and certificate search picks it by unification. A number variable
+plus a numeral, `N + 1`, is written where an `Int` slot is: a premise matches
+a number of at least `1` and binds `N` to the number less one, and a
+conclusion holds `N`'s number plus one.
+
+Together they state the eigenvariable condition of a first-order sequent
+calculus. An item carries the number `N` of eigenvariables introduced so
+far, which are the free variables `0, ..., N - 1`. A rule that introduces an
+eigenvariable uses `Sig.S.var(N)` and moves to `N + 1`. A rule that picks a
+term is the one that is scoped: the term may mention only eigenvariables
+already introduced.
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+syntax Logic
+    sorts
+        Term : object
+        Formula : object
+        Name : data
+    constructors
+        Fun : Name -> Term
+        Pred : Name, Term, Term -> Formula
+        All : (x : Term).Formula -> Formula
+        Exists : (x : Term).Formula -> Formula
+
+deduction G[W = std.semiring.Boolean] : Domain -> Domain
+    constructor need : Int * Logic.Formula * Logic.Formula -> Item
+    constructor done : Int * Logic.Formula * Logic.Formula -> Item
+    constructor pick : Int * Logic.Formula * Logic.Term * Logic.Formula -> Item
+    rule identity : need(N, A, A) |- done(N, A, A)
+    rule all_right : need(N, B, All(x. M[x])) |- need(N + 1, B, M[Logic.Term.var(N)])
+    rule all_right_done : need(N, B, All(x. M[x])), done(N + 1, B, M[Logic.Term.var(N)]) |- done(N, B, All(x. M[x]))
+    rule exists_left : need(N, Exists(x. M[x]), C) |- need(N + 1, M[Logic.Term.var(N)], C)
+    rule exists_left_done : need(N, Exists(x. M[x]), C), done(N + 1, M[Logic.Term.var(N)], C) |- done(N, Exists(x. M[x]), C)
+    rule all_left[T : Logic.Term[N]] : need(N, All(x. M[x]), C) |- pick(N, All(x. M[x]), T, C)
+    rule all_left_need : pick(N, All(x. M[x]), T, C) |- need(N, M[T], C)
+    rule all_left_done : pick(N, All(x. M[x]), T, C), done(N, M[T], C) |- done(N, All(x. M[x]), C)
+    rule exists_right[T : Logic.Term[N]] : need(N, B, Exists(x. M[x])) |- pick(N, Exists(x. M[x]), T, B)
+    rule exists_right_need : pick(N, Exists(x. M[x]), T, B) |- need(N, B, M[T])
+    rule exists_right_done : pick(N, Exists(x. M[x]), T, B), done(N, B, M[T]) |- done(N, B, Exists(x. M[x]))
+
+define verdict(a : Logic.Formula, c : Logic.Formula) : String !{} =
+    let facts = G.weighted_cons(G.need(0, a, c), true, G.weighted_nil)
+    let r <- G.Certificate.search(facts, G.done(0, a, c), 2000, 200000)
+    case r
+        G.WitnessResult.Proved(_) =>
+            return "proved"
+        G.WitnessResult.Refuted =>
+            return "refuted"
+        _ =>
+            return "incomplete"
+
+test "quantifier exchange holds in one direction" =
+    let ea = Exists(All(Pred("p", Logic.Term.var(0), Logic.Term.var(1))))
+    let ae = All(Exists(Pred("p", Logic.Term.var(1), Logic.Term.var(0))))
+    expect verdict(ea, ae) == "proved"
+    expect verdict(ae, ea) == "refuted"
+```
+
+The left rule of `All` and the right rule of `Exists` carry the scope. The
+right rule of `All` and the left rule of `Exists` pick nothing: their
+eigenvariable is `var(N)`, fresh because every term at world `N` is scoped
+below `N`. Scoping those rules instead is refused, since the scoped name is
+then no variable of the rule. In the test, `∃y∀x.p(x, y) ⊢ ∀x∃y.p(x, y)`
+is proved, while its converse is refuted: proving it would need the
+existential's witness to be the eigenvariable the universal introduces
+later, and the scope rules that out. Without the two scopes the search
+proves the converse.
+
+The chart, the closure, certificate search and check, and the agenda engine
+all check a scope; the span and elimination planners and the Boolean chart
+for foreign queries refuse a scoped rule. Search carries the scope on the
+metavariable it makes for a schematic `T`: binding it to a term checks the
+bound and lowers the scope of every metavariable inside the term, as
+[Nadathur (1993)](https://doi.org/10.1007/BF00881902) does for the levels of
+logic variables.
+
+| Refused | Diagnostic |
+| --- | --- |
+| a bound the rule does not use | `` rule 'r' declares `T : Logic.Term[K]`, and 'K' is no variable of its premises or its conclusion `` |
+| a scoped variable the rule does not use | `` rule 'r' declares `T : Logic.Term[N]`, and 'T' is no variable of its premises or its conclusion `` |
+| a bound that is not a number | `` rule 'r' declares `T : Logic.Term[A]`, and its patterns write 'A' where a value of Logic.Formula is expected; the bound is a number `` |
+| a sort without variables | `` rule 'r' declares `T : Logic.Formula[N]`, and 'Logic.Formula' is no sort of a syntax whose terms have variables; ... `` |
+| a bound no premise binds | `'r' scopes 'T' below 'K', which no premise binds; the bound is the number of parameters an item has introduced, ...` |
+| a bound a schematic rule may leave open | `the scope of 'T' in 'r' is bounded by 'K', which a premise may bind to a term a schematic rule left open; ...` |
+| a scoped sort outside a rule | `the sort Logic.Term[k] bounds the free variables of a term, which only a binder of a deduction rule does` |
+| a number in a term slot | `` `A + 1` is a number, written where a value of Logic.Formula is expected `` |
 
 ## Weighted chart goals
 
@@ -334,8 +456,8 @@ unifier of its premises with them (with the occurs check), and an item is new
 unless an admitted item equals it up to a renaming of its metavariables. The
 goal is proved by the first admitted item it is an instance of. The
 certificate is that item's derivation instantiated to the goal, with every
-metavariable the goal leaves open at the least ground term of its sort: the
-first nullary constructor in declaration order, or `0`. Certificates are
+metavariable the goal leaves open at the least closed term of its sort: the
+term with the fewest constructors, `0` for a number and `""` for a string. Certificates are
 ground, so `D.Certificate.check` and `D.Certificate.check_step` replay them
 as any other, binding a schematic variable by matching the rule's conclusion.
 
@@ -356,14 +478,24 @@ quoted:
 | a guard reading a variable a premise may bind to an open term | `the side condition of 'r' reads 'X', which a premise may bind to a term a schematic rule left open; a condition is decided on ground terms only` |
 | arithmetic on such a variable | `rule 'r' does arithmetic on 'N', which may be a term a schematic rule left open; arithmetic is decided on numbers only` |
 | hypothetical premises in the same deduction | `the conclusion of 'r' uses 'T', which no premise binds, and the deduction has hypothetical premises, ...` |
-| a sort with no ground term | `rule 'r' concludes with 'T', which no premise binds, at S, which has no ground term` |
+| a sort with no closed term | `rule 'r' concludes with 'T', which no premise binds, at S, which has no closed term` |
 | under structural laws, a sort the laws rewrite or contain | `rule 'r' concludes with 'T', which no premise binds, at D.Item, which the structural laws of 'v' rewrite or contain` |
 | a chart query (`G.goals`, `G.closure`, `G.run`, `parse`) | `deduction 'G' cannot provide 'G.closure': rule 'r' concludes with 'T', which no premise binds; a chart holds ground items, ...` |
 
-The guard and arithmetic refusals follow a groundness analysis: a slot of a
-judgment is open when some rule concludes a schematic variable there, or a
-variable it read at an open slot; a variable is open when a premise binds it
-at an open slot.
+The guard, arithmetic and scope refusals follow a groundness analysis: a
+variable is open when it is schematic, or when every premise occurrence of
+it lies in an open slot, since one occurrence in a slot no item leaves open
+fixes it to a ground value; a slot of a judgment is open when some rule
+concludes an open variable there.
+
+A schematic variable may be scoped
+([Scoped rule variables and world numbers](#scoped-rule-variables-and-world-numbers)),
+and its sort may have binders, but it stands for a term, not a body: a
+conclusion that instantiates it is refused with `the conclusion of 'r'
+instantiates 'M', which no premise binds; a schematic variable stands for a
+term, and a body to instantiate comes from a premise`. The least term a
+certificate puts for an open metavariable is closed, so it satisfies every
+scope.
 
 Under [structural laws](#structural-laws), a schematic variable is admitted
 when its sort is neither rewritten by the laws nor contains a sort they
