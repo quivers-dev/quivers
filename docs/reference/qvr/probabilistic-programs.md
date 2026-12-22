@@ -696,7 +696,11 @@ it inside the computation, as `standardize` does.
 
 A program may also draw from another program with `let x <- program sub(...)`, or destructure a pair
 with `let (a, b) <- program sub(...)`. The callee's sites are prefixed by the caller's binding: `x$z` on
-the reference machine and `x__z` in rendered targets.
+the reference machine and `x__z` in rendered targets. A draw from a program runs it once, so it takes
+no plate or axis annotation, and `let xs : A <- program sub(...)` is refused at the step. Independent
+runs are a `traverse` that calls the program once per index, as in
+`let xs <- traverse(for i : Fin 100. i, i -> sub(...))`; a program with static arguments is called
+there through a program that takes none.
 
 A call or draw binds the callee's input labels explicitly after its arguments.
 The labels include free host inputs such as `group_idx` or a scale, and the labels

@@ -492,12 +492,30 @@ def check_file(
     has_family_shape_error = any(
         d.code == "family-arg-shape" and d.severity == "error" for d in family_diags
     )
-    analysis = analyze_module(
-        module,
-        module_name=qiec_module_name(path),
-        file_path=str(path),
-        compile_categorical=not has_family_shape_error,
-    )
+    try:
+        analysis = analyze_module(
+            module,
+            module_name=qiec_module_name(path),
+            file_path=str(path),
+            compile_categorical=not has_family_shape_error,
+        )
+    except CompileError as error:
+        # A module with no QIEC surface has no tooling analysis to keep a
+        # refusal the compiler raises while it is built; it is located.
+        diags.append(
+            _located(
+                flat,
+                CheckDiagnostic(
+                    file=str(path),
+                    line=error.line,
+                    col=error.col,
+                    severity="error",
+                    code=compile_error_code(error),
+                    message=str(error),
+                ),
+            )
+        )
+        return diags
     diags[:0] = [
         CheckDiagnostic(
             file=str(path),
