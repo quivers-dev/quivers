@@ -26,6 +26,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - `qvr build` and every package command report a module the QIEC checker rejects as `qvr: <file>:<line>:<column>: [<code>] <message>` and exit 1, so a call whose argument count differs from the declaration of an imported function is a located diagnostic.
 - A module that imports a declared distribution draws from it: the run serves every `Random` instance the sampler's row names, the declaring module's `random` included.
 - A plate of draws from a declared distribution draws independently at every position. A declared family's members may take a branch, or give a registered family an argument, by a value that varies with the position, such as the point being scored or one of the sampler's own draws; such a member runs at each position in turn, in programs and in `check_declared_family` alike.
+- A request that no handler of a run serves, such as a draw of a `define` with the row `!{random}` that a test calls on its own, is refused with `qiec-run-unhandled`, naming the operation, the instance, and the computation's row, and saying how to serve it.
 
 ## [0.95.0] - 2026-12-21
 

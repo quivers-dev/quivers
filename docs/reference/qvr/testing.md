@@ -86,7 +86,10 @@ test "the float computation agrees within rounding" =
 
 A test that runs a `program`, or a computation that uses an operation outside the rationals,
 declares floating numbers with `[numbers=float64]` (or `float32`). A program run draws with the
-test's `seed`.
+test's `seed`. A test calls a computation with nothing around it, so no handler serves an instance
+its row leaves to the caller: a `define` with the row `!{random}` that draws is refused with
+`qiec-run-unhandled`, naming the request, the instance, and the row. Draw in a `program`, or call
+the computation from one that handles the instance.
 
 ## Properties
 

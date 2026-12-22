@@ -51,6 +51,7 @@ from quivers.qiec.evaluator import (
     RuntimeTypeMismatch,
     RuntimeValidator,
     Resumption,
+    UnhandledEffectError,
     _instantiate_computation,
 )
 from quivers.qiec.builtins import (
@@ -73,7 +74,13 @@ from quivers.qiec.canonical import (
     tensor_shape,
 )
 from quivers.qiec.contracts import ContractNotMet, FailurePolicy
-from quivers.qiec.effects import HandlerDef, ResumptionGrade
+from quivers.qiec.effects import (
+    EffectRequest,
+    HandlerDef,
+    ResumptionGrade,
+    render_instance,
+    render_row,
+)
 from quivers.qiec._boolean_chart import boolean_chart_handler
 from quivers.qiec._boolean_deduction_outcomes import deduction_boolean_outcomes_handler
 from quivers.qiec.deduction_outcomes import (
@@ -2336,6 +2343,14 @@ def run_named(
         value = evaluator.evaluate_checked(specialized_body, registry, environment)
     except ExecutionFailure, ContractNotMet, PositionDependentControl:
         raise
+    except UnhandledEffectError as error:
+        emit("run.failed", {"error": type(error).__name__})
+        _fail(
+            "qiec-run-unhandled",
+            _unhandled_message(module, selected, error.request),
+            selected.name,
+            selected.origin,
+        )
     except FuelExhaustedError as error:
         emit("run.failed", {"error": type(error).__name__, "steps": error.steps})
         _fail(
@@ -2526,6 +2541,13 @@ def resume_run(result: ExecutionResult, fills: Mapping[str, Value]) -> Execution
         continued = continuation.evaluator.resume(value, specialized)
     except ExecutionFailure, ContractNotMet, PositionDependentControl:
         raise
+    except UnhandledEffectError as error:
+        _fail(
+            "qiec-run-unhandled",
+            _unhandled_message(continuation.module, selected, error.request),
+            selected.name,
+            selected.origin,
+        )
     except FuelExhaustedError as error:
         _fail(
             "qiec-run-fuel",
@@ -3438,6 +3460,53 @@ def _tensor_validator(
         return all(validate(item, depth + 1) for item in value)
 
     return validate
+
+
+def _unhandled_message(
+    module: QiecModule, selected: NamedComputation, request: EffectRequest
+) -> str:
+    """Explain a request that no handler of a run serves.
+
+    A computation run on its own has no caller to handle the instances its
+    row leaves open, so a request on one of them reaches no handler.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module the run evaluates.
+    selected : NamedComputation
+        The computation the run invokes.
+    request : EffectRequest
+        The request that reached no handler.
+
+    Returns
+    -------
+    str
+        The request by its interface, operation, and instance, with the
+        computation's row and the two ways to serve it when the instance
+        is one the row leaves to the caller.
+    """
+    names = {item.entry.instance: item.name for item in module.instances}
+    operations = {
+        operation.id: f"{effect.ref.name}.{operation.name}"
+        for effect in (*BUILTIN_EFFECTS, *module.effects)
+        for operation in effect.operations
+    }
+    operation = operations.get(request.operation, str(request.operation))
+    instance = render_instance(request.instance, names)
+    stated = f"computation {selected.name!r} requests {operation} on the instance "
+    if all(
+        entry.instance != request.instance for entry in selected.type.effects.entries
+    ):
+        return f"{stated}{instance!r}, which no handler in the run serves"
+    return (
+        f"{stated}{instance!r} of its row "
+        f"{render_row(selected.type.effects, names)}, which it leaves to its "
+        "caller, and a run of it alone has no handler there. Call it from "
+        f"a computation that handles the instance (`handle {instance} with HANDLER in ...`), or, "
+        "for draws, sample in a `program`, whose draws a run serves from its "
+        "seed"
+    )
 
 
 def _fail(
