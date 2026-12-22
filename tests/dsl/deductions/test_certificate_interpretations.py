@@ -228,8 +228,6 @@ def test_a_deduction_without_finite_witnesses_has_no_certificates_to_interpret()
     assert "finite witnesses require the Boolean semiring" in str(error.value)
 
 
-
-
 LAWS = """import std.semiring
 
 theory NLP
@@ -259,6 +257,10 @@ interpret steps : D -> Int
     rule split = step
     rule finish = step
     axiom fact = given
+    rule exchange = unchanged
+
+define unchanged(value : Int) : Int !{} =
+    return value
 
 define start() : Int !{} =
     return 0
@@ -277,43 +279,43 @@ define counted() : Int !{} =
         _ =>
             return -1
 
-test "a step is the identity where no operation reads an item" =
+test "a law's clause reads each of its steps" =
     expect counted() == 2
 """
 
-SWAPS = LAWS.replace(
-    "    axiom fact = given\n",
-    "    axiom fact = given\n    rule exchange = swapped\n",
-).replace(
-    "define start() : Int !{} =",
-    "define swapped(value : Int, direction : String, substitution : D.StructuralSubstitution, position : D.StructuralPosition) : Int !{} =\n"
-    "    return value + 10\n\n"
-    "define start() : Int !{} =",
-).replace(
-    "    expect counted() == 2", "    expect counted() == 12"
+SWAPS = (
+    LAWS.replace(
+        "    rule exchange = unchanged\n",
+        "    rule exchange = swapped\n",
+    )
+    .replace(
+        "define start() : Int !{} =",
+        "define swapped(value : Int, direction : String, substitution : D.StructuralSubstitution, position : D.StructuralPosition) : Int !{} =\n"
+        "    return value + 10\n\n"
+        "define start() : Int !{} =",
+    )
+    .replace("    expect counted() == 2", "    expect counted() == 12")
 )
 
 
 def test_structural_steps_are_interpreted_by_their_laws():
-    assert _outcomes(LAWS) == {
-        "a step is the identity where no operation reads an item": "passed"
-    }
-    assert _outcomes(SWAPS) == {
-        "a step is the identity where no operation reads an item": "passed"
-    }
+    assert _outcomes(LAWS) == {"a law's clause reads each of its steps": "passed"}
+    assert _outcomes(SWAPS) == {"a law's clause reads each of its steps": "passed"}
 
 
 LAW_REFUSALS = {
-    "an item reader needs every law": (
-        "    axiom fact = given\n",
-        "    axiom fact = read\n",
-        "define read(item : D.Item) : Int !{} =\n    return 100\n\n",
-        "operation 'read' takes a D.Item, which the structural law "
-        "'NLP.exchange' rewrites, so its steps need a clause `rule exchange = ...`",
+    "every law has a clause": (
+        "    rule exchange = unchanged\n",
+        "",
+        "",
+        "missing interpretation for the structural law 'NLP.exchange': a "
+        "certificate's steps by it rearrange the items its values were computed "
+        "for, so they need a clause `rule exchange = ...`, which may return the "
+        "value unchanged",
     ),
     "a law operation takes the value": (
-        "    axiom fact = given\n",
-        "    axiom fact = given\n    rule exchange = given\n",
+        "    rule exchange = unchanged\n",
+        "    rule exchange = given\n",
         "",
         "operation 'given' takes (), and rule 'exchange' offers (Int) or "
         "(Int, String, D.StructuralSubstitution, D.StructuralPosition)",
@@ -322,8 +324,10 @@ LAW_REFUSALS = {
         "    rule finish : pair(hyp(a)) |- done\n",
         "    rule finish : pair(hyp(a)) |- done\n    rule exchange : done |- done\n",
         "",
-        "'exchange' names both a rule and a structural law of 'D', so a clause "
-        "`rule exchange` would be ambiguous",
+        "deduction D: rule 'exchange', declared by deduction D (line 24), and the "
+        "structural law 'NLP.exchange' of view 'plain_view' share a name; an "
+        "interpretation's `rule` clauses name both the rules and the structural "
+        "laws, so rename the rule",
     ),
 }
 
@@ -341,3 +345,16 @@ def test_law_clauses_are_refused_where_ill_formed(
     with pytest.raises(QiecDiagnosticError) as error:
         _outcomes(source)
     assert message in str(error.value)
+
+
+def test_a_rule_named_like_a_law_is_refused_without_an_interpretation():
+    deduction = LAWS[: LAWS.index("interpret steps")]
+    source = deduction.replace(
+        "    rule finish : pair(hyp(a)) |- done\n",
+        "    rule finish : pair(hyp(a)) |- done\n    rule exchange : done |- done\n",
+    )
+    with pytest.raises(QiecDiagnosticError) as error:
+        _outcomes(source)
+    assert "rule 'exchange', declared by deduction D (line 24), and the " in str(
+        error.value
+    )

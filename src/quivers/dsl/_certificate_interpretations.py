@@ -20,15 +20,15 @@ at a constant carrier. Its slots are:
   its conclusion to the item it proves, and from each premise's item to
   the instance the rule matched; the fold applies both.
 
-A structural step without a clause leaves the value unchanged. That is the
-law's meaning in every interpretation whose operations take no argument of
-the item type: their values are built from premise values, bindings of
-other sorts and fact positions, none of which a law rewrites, so a value
-cannot tell two members of one class apart. An interpretation an operation
-of which takes an item may observe the members, and it gives every law a
-clause. The fold visits each node of a certificate once, and it reads a
-certificate without checking it; ``D.Certificate.check`` decides whether a
-certificate proves its item.
+Every structural law has a clause. A value can depend on how a step
+rearranges an item even when no operation takes an item: a fold that pairs
+its premises' values in order describes the order of the substructures the
+rule matched, and exchange reverses it. Whether a value is invariant under
+a law is not decidable from the operations' types, so the interpretation
+states each law's action, and a clause whose operation returns its value
+unchanged states that the law leaves values alone. The fold visits each
+node of a certificate once, and it reads a certificate without checking
+it; ``D.Certificate.check`` decides whether a certificate proves its item.
 """
 
 from __future__ import annotations
@@ -231,11 +231,10 @@ def lower_certificate_interpretation(
     ------
     QiecDiagnosticError
         If the declaration has options; a clause names no slot or names one
-        twice; a name is both a rule and a structural law; an operation is
+        twice; an operation is
         unknown, binds static arguments, takes none of its slot's operand
         lists, or returns other than the carrier; a slot of a rule or a leaf
-        has no clause; or an operation takes an item and a structural law
-        has no clause.
+        or a structural law has no clause.
     """
     deduction = declaration.deduction
     if declaration.options:
@@ -265,14 +264,6 @@ def lower_certificate_interpretation(
     if presentation.quotient is not None:
         for law in presentation.laws.laws:
             laws.setdefault(law.local, []).append(law)
-    for name in laws:
-        if ("rule", name) in slots:
-            elaborator._fail(
-                declaration,
-                f"{name!r} names both a rule and a structural law of "
-                f"{deduction!r}, so a clause `rule {name}` would be ambiguous",
-                code=CODE,
-            )
     conversion = (
         elaborator.families.get(member_name(deduction, "StructuralConversion"))
         if laws
@@ -393,19 +384,14 @@ def lower_certificate_interpretation(
             f"missing interpretation for {', '.join(missing)}",
             code=CODE,
         )
-    observers = sorted(
-        operation.name
-        for slot, (operation, _) in chosen.items()
-        if slot not in {("rule", name) for name in laws}
-        and system.item in operation.parameters
-    )
     unread = tuple(name for name in laws if ("rule", name) not in chosen)
-    if observers and unread:
+    if unread:
         elaborator._fail(
             declaration,
-            f"operation {observers[0]!r} takes a {render_static(system.item)}, "
-            f"which the structural law {laws[unread[0]][0].name!r} rewrites, so "
-            f"its steps need a clause `rule {unread[0]} = ...`",
+            f"missing interpretation for the structural law "
+            f"{laws[unread[0]][0].name!r}: a certificate's steps by it rearrange "
+            "the items its values were computed for, so they need a clause "
+            f"`rule {unread[0]} = ...`, which may return the value unchanged",
             code=CODE,
         )
 
