@@ -379,7 +379,9 @@ def test_large_integer_trials_survive_default_float32_heads_with_double_scores(
     if cls is ZeroInflatedBinomial:
         p = torch.tensor(0.5, requires_grad=True)
         law = cls(zero, count, p)
-        expected = stats.binom.logpmf(count // 2, count, p.item())
+        # SciPy forms n + 1 before evaluating log-gamma. NumPy infers
+        # int32 for a Python integer on wasm32, so widen n in the oracle.
+        expected = stats.binom.logpmf(count // 2, np.int64(count), p.item())
         variables, derivatives = (zero, p), (-1 / (1 - zero.item()), -2.0)
     else:
         a, b = (
@@ -388,7 +390,7 @@ def test_large_integer_trials_survive_default_float32_heads_with_double_scores(
         )
         law = cls(zero, count, a, b)
         k = count // 2
-        expected = stats.betabinom.logpmf(k, count, 2.0, 3.0)
+        expected = stats.betabinom.logpmf(k, np.int64(count), 2.0, 3.0)
         variables = (zero, a, b)
         derivatives = (
             -1 / (1 - zero.item()),
@@ -422,7 +424,7 @@ def test_closed_count_kernels_preserve_large_trials_and_poisson_center_mass(coun
     score = law.log_prob(torch.tensor([count // 2, 0]))
     assert score.dtype == torch.float64
     assert score[0].item() == pytest.approx(
-        stats.binom.logpmf(count // 2, count, 0.5), abs=8e-6
+        stats.binom.logpmf(count // 2, np.int64(count), 0.5), abs=8e-6
     )
     assert score[1].item() == pytest.approx(count * math.log(0.5), rel=1e-14)
     poisson = ClosedPoisson(count)
