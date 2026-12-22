@@ -4,8 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from quivers.cli.check import check_file
 from quivers.dsl import loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.testing import run_module
 
 
 def test_static_arguments_from_values_and_expected_results() -> None:
@@ -99,3 +101,43 @@ deduction G[W = std.semiring.Boolean] : Token -> Token [start=S]
     assert grammar.run(
         ["a"], extra_axioms=((("supplied", 0, 1), torch.tensor(1.0)),)
     ).goal_items
+
+
+BINDER_PASSING = """object Once : FinSet 1
+
+define widths[Width : Nat](scale : Real) : Real[Fin Width] !{} =
+    return for i : Fin Width. scale * real(int(i) + 1)
+
+define noise[Width : Nat](scale : Real) : Sampleable[Real] !{} =
+    let w <- widths[Width](scale)
+    return Normal(loc=sum(w), scale=1.0)
+
+program summed[Width : Nat](scale : Real) : Once -> Once
+    let w <- widths[Width](scale)
+    let total = sum(w)
+    return total
+
+program noisy[Width : Nat](scale : Real) : Once -> Once
+    let e <- sample noise[Width](scale)
+    return e
+
+define fixture() : Real !{} =
+    summed[3](2.0)
+
+test "a program passes its static binder to a call" [numbers=float64] =
+    expect fixture() == 12.0 within 1e-12
+    expect summed[4](1.0) == 10.0 within 1e-12
+"""
+
+
+def test_a_program_passes_its_static_binder_to_a_call(tmp_path: Path) -> None:
+    # a call and a draw from a computation in a program with a static
+    # binder read the binder, as the program's own lets do
+    path = tmp_path / "binders.qvr"
+    path.write_text(BINDER_PASSING, encoding="utf-8")
+    report = run_module(path)
+    assert not report.error, report.error
+    assert [result.status for result in report.results] == ["passed"], [
+        result.message for result in report.results
+    ]
+    assert check_file(path) == []

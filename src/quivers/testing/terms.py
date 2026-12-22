@@ -7,6 +7,7 @@ A test term is a let expression evaluated on the host:
 * ``+``, ``-`` and ``*`` keep integers integral, and ``/`` is exact
   division, so ``1/4`` is the rational one quarter;
 * comparisons, ``&&``, ``||`` and ``not`` are the host's;
+* ``xs[i]`` and ``xs[i, j]`` read an entry of a tuple or tensor;
 * a name is a ``let`` binding or a property's variable, and otherwise a
   constructor without fields;
 * a call ``f(...)`` runs ``f`` on the reference machine when ``f`` is a
@@ -218,8 +219,76 @@ def _number(value: TestValue, term: LetExprBinOp) -> Number:
         If the operand is not a number.
     """
     if isinstance(value, bool) or not isinstance(value, Fraction | float | int):
-        raise TermError(f"`{term.op}` applies to numbers", term.line, term.col)
+        raise TermError(
+            f"`{term.op}` applies to numbers, not {describe_value(value)}",
+            term.line,
+            term.col,
+        )
     return value
+
+
+def describe_value(value: TestValue) -> str:
+    """What kind of value a test value is, for a diagnostic.
+
+    Parameters
+    ----------
+    value : TestValue
+        The value.
+
+    Returns
+    -------
+    str
+        ``a number``, ``a truth value``, ``a string``, ``a data value``,
+        ``a record``, or ``a tuple or tensor of n entries``, which a test
+        reads alike.
+    """
+    if isinstance(value, bool):
+        return "a truth value"
+    if isinstance(value, Fraction | float | int):
+        return "a number"
+    if isinstance(value, str):
+        return "a string"
+    if isinstance(value, tuple):
+        return (
+            f"a tuple or tensor of {len(value)} entr{'y' if len(value) == 1 else 'ies'}"
+        )
+    if isinstance(value, RuntimeConstructor):
+        return "a data value"
+    if isinstance(value, RuntimeRecord):
+        return "a record"
+    return f"a {type(value).__name__}"
+
+
+def structure_mismatch(left: TestValue, right: TestValue) -> str | None:
+    """Where two compared values differ in kind, a number against a tensor.
+
+    Parameters
+    ----------
+    left : TestValue
+        One value.
+    right : TestValue
+        The other.
+
+    Returns
+    -------
+    str | None
+        ``"<left kind> with <right kind>"`` at the first entry where one
+        side is a number and the other a tuple or tensor, entries of tuples
+        of one length compared in order; ``None`` when there is none.
+    """
+    if isinstance(left, tuple) and isinstance(right, tuple):
+        if len(left) != len(right):
+            return None
+        for a, b in zip(left, right, strict=True):
+            found = structure_mismatch(a, b)
+            if found is not None:
+                return found
+        return None
+    if isinstance(left, tuple) != isinstance(right, tuple) and (
+        _is_number(left) or _is_number(right)
+    ):
+        return f"{describe_value(left)} with {describe_value(right)}"
+    return None
 
 
 def type_argument(argument: StaticArgument) -> TypeExpr | None:
@@ -414,6 +483,8 @@ class TermEvaluator:
             return -operand
         if isinstance(term, LetExprBinOp):
             return self._binary(term, scope)
+        if isinstance(term, LetExprIndex):
+            return self._entry(term, scope)
         if isinstance(term, LetExprCall):
             return self._call(term, scope, expected)
         if isinstance(term, QiecConstructorValue):
@@ -504,6 +575,52 @@ class TermEvaluator:
             name, term.fields, (), expected, scope, term, statics=arguments
         )
 
+    def _entry(self, term: LetExprIndex, scope: Mapping[str, TestValue]) -> TestValue:
+        """An entry of a tuple or tensor, ``xs[i]`` or ``xs[i, j]``.
+
+        Parameters
+        ----------
+        term : LetExprIndex
+            The indexing.
+        scope : Mapping[str, TestValue]
+            The bindings.
+
+        Returns
+        -------
+        TestValue
+            The entry, one index per axis read in order.
+
+        Raises
+        ------
+        TermError
+            If a value indexed is not a tuple or tensor, an index is not an
+            integer, or an index is outside the entries.
+        """
+        value = self.evaluate(term.array, scope)
+        for index_term in term.indices:
+            index = self.evaluate(index_term, scope)
+            if not isinstance(value, tuple):
+                raise TermError(
+                    f"indexing reads an entry of a tuple or tensor, not of "
+                    f"{describe_value(value)}",
+                    term.line,
+                    term.col,
+                )
+            if isinstance(index, bool) or not isinstance(index, int):
+                raise TermError(
+                    f"an index is an integer, not {describe_value(index)}",
+                    term.line,
+                    term.col,
+                )
+            if not 0 <= index < len(value):
+                raise TermError(
+                    f"index {index} is outside {describe_value(value)}",
+                    term.line,
+                    term.col,
+                )
+            value = value[index]
+        return value
+
     def _component_types(
         self, expected: TypeExpr | None, count: int
     ) -> tuple[TypeExpr | None, ...]:
@@ -565,6 +682,9 @@ class TermEvaluator:
             return right
         left, right = self.operands(term, scope)
         if term.op in ("==", "!="):
+            mismatch = structure_mismatch(left, right)
+            if mismatch is not None:
+                raise TermError(f"`{term.op}` compares {mismatch}", term.line, term.col)
             equal = values_equal(left, right)
             return equal if term.op == "==" else not equal
         first = _number(left, term)
@@ -1614,4 +1734,11 @@ def values_equal(left: TestValue, right: TestValue) -> bool:
     return left == right
 
 
-__all__ = ["RunSettings", "TermError", "TermEvaluator", "values_equal"]
+__all__ = [
+    "RunSettings",
+    "TermError",
+    "TermEvaluator",
+    "describe_value",
+    "structure_mismatch",
+    "values_equal",
+]

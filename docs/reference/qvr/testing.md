@@ -46,6 +46,7 @@ test runner:
 | `/`, `%` | exact division (`1/4` is one quarter) and integer remainder |
 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `not` | comparisons and truth values |
 | `(a, b)`, `[a, b]` | a tuple, or the entries of a tensor |
+| `xs[i]`, `xs[i, j]` | an entry of a tuple or tensor, one integer index per axis |
 | `name` | a `let` binding or a property's variable, else a constructor without fields |
 | `f(args)` | a run of the computation or program `f`, or the constructor `f` applied to its fields |
 | `f[S, ...](args)` | the same, with `f`'s static binders instantiated in order: a computation's or program's, or for a constructor its family's parameters and then its own binders |
@@ -57,7 +58,7 @@ the parameter it is passed to, which is how an integer literal becomes a `Real` 
 constructor of a family with parameters gets its type. A constructor applied to fields builds a
 value of its family, so `Push(true, Empty)` is a value a test can pass to a computation. A run's result is read as a
 number, a tensor, a string, a tuple, a data value, or a record, and a record compares field by
-field. A run that returns a function makes the test an error, because a test has no way to compare
+field. A tensor compares with a tensor, so a program whose result is a `Real 1` value, a tensor of one entry as a `Real 1` input is, is compared as `[0.5]` or read as `x[0]`; comparing a tensor with a number makes the test an error that names both. A run that returns a function makes the test an error, because a test has no way to compare
 two functions. A
 computation over [any deduction extending a signature](composable-deductions.md) takes its
 deduction first, as it does in a declaration: `is_sentence(Grammar, Grammar.span(0, 2, Grammar.S))`

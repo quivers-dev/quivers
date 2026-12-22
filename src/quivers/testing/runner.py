@@ -97,7 +97,13 @@ from quivers.testing.generators import (
     ListedGenerator,
     generator_for,
 )
-from quivers.testing.terms import RunSettings, TermError, TermEvaluator, values_equal
+from quivers.testing.terms import (
+    RunSettings,
+    TermError,
+    TermEvaluator,
+    structure_mismatch,
+    values_equal,
+)
 from quivers.testing.values import TestValue, canonical, render
 
 type Numbers = Literal["exact", "float64", "float32"]
@@ -684,6 +690,17 @@ class _Body:
         if isinstance(subject, LetExprBinOp) and subject.op in _COMPARISONS:
             left, right = self.evaluator.operands(subject, scope)
             if subject.op in ("==", "!="):
+                mismatch = structure_mismatch(left, right)
+                if mismatch is not None:
+                    # A tensor, even of one entry, is compared with a
+                    # tensor: `[0.5]`, not `0.5`.
+                    raise TermError(
+                        f"`{subject.op}` compares {mismatch}; compare a tensor "
+                        "with a tensor written `[a, ...]`, or read an entry, "
+                        "`xs[0]`",
+                        step.line,
+                        step.col,
+                    )
                 if step.tolerance is not None:
                     tolerance = self.evaluator.evaluate(step.tolerance, scope)
                     if not isinstance(tolerance, Fraction | float | int) or isinstance(
