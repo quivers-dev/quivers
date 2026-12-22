@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from math import factorial
 from random import Random
+from typing import cast
 
 import pytest
 
@@ -241,7 +242,10 @@ def _random_term(random: Random, leaves: list[Term]) -> Term:
     if len(leaves) == 1:
         return leaves[0]
     cut = random.randrange(1, len(leaves))
-    return fork(_random_term(random, leaves[:cut]), _random_term(random, leaves[cut:]))
+    return cast(
+        Term,
+        fork(_random_term(random, leaves[:cut]), _random_term(random, leaves[cut:])),
+    )
 
 
 def _terms(count: int) -> list[Term]:
@@ -249,7 +253,7 @@ def _terms(count: int) -> list[Term]:
     found = []
     for _ in range(count):
         size = random.randrange(2, 6)
-        leaves = [hyp(random.choice("abcd")) for _ in range(size)]
+        leaves: list[Term] = [hyp(random.choice("abcd")) for _ in range(size)]
         random.shuffle(leaves)
         found.append(_random_term(random, leaves))
     return found
@@ -318,7 +322,10 @@ def test_generated_splits_agree_with_enumeration_and_the_closure(calculus: str) 
             found = recognized.members(pattern, term)
             assert len(found) == len(enumerated.members(pattern, term))
             classes = {
-                tuple(closure(value, laws) for _, value in sorted(match.bindings))
+                tuple(
+                    closure(cast(Term, value), laws)
+                    for _, value in sorted(match.bindings)
+                )
                 for match in found
             }
             assert classes == oracle_pattern_matches(pattern, term, laws)
@@ -356,7 +363,7 @@ def test_an_unsorted_canonical_member_is_caught(
     )
     laws = [ASSOCIATE, EXCHANGE]
     quotient = StructuralQuotient(OPERATIONS, laws)
-    term = fork(hyp("b"), hyp("a"))
+    term = cast(Term, fork(hyp("b"), hyp("a")))
     assert len({quotient.canonical(member) for member in closure(term, laws)}) == 2
 
 
