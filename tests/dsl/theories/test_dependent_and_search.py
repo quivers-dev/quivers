@@ -23,6 +23,7 @@ from quivers.dsl.theories import (
     sort_parameters,
 )
 from quivers.dsl.theories.search import search_refutation
+from quivers.qiec.types import BOOL
 
 from tests.dsl.theories._sources import BOOLEAN_COMPUTATIONS, MONOID
 
@@ -265,7 +266,8 @@ def test_an_instance_is_checked_as_a_model_of_its_signature_theory() -> None:
     model = check_instance(
         theory,
         "Disjunction",
-        {"L": "Bool", "bottom": "bool_false", "join": "bool_or"},
+        {"L": BOOL},
+        {"bottom": "bool_false", "join": "bool_or"},
         program.qiec,
     )
     assert model.theory == "Lattice"
@@ -273,7 +275,8 @@ def test_an_instance_is_checked_as_a_model_of_its_signature_theory() -> None:
         check_instance(
             theory,
             "Wrong",
-            {"L": "Bool", "bottom": "bool_true", "join": "bool_or"},
+            {"L": BOOL},
+            {"bottom": "bool_true", "join": "bool_or"},
             program.qiec,
         )
 

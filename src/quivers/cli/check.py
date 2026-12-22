@@ -22,6 +22,10 @@ Each input is a ``.qvr`` file or a dotted module path resolved below the
    its goal type and the bindings in scope where it stands. Notes are not
    errors, so a module with holes checks.
 
+5. Every module that matches a signature with laws is checked as a model
+   of them by `quivers.dsl.check_signature_laws`, as loading checks it; a
+   failing or ill-formed law is a ``signature-mismatch`` error.
+
 Successful files emit no diagnostics; on success the human-readable
 mode prints ``"OK file.qvr"``.
 
@@ -47,6 +51,7 @@ from quivers.dsl import (
     CompileError,
     ParseError,
     check_module_language,
+    check_signature_laws,
     non_qiec_projection,
 )
 from quivers.dsl._hole_elaboration import surface_holes
@@ -268,6 +273,42 @@ def _generic_hole_notes(
     ]
 
 
+def _law_diagnostics(flat: FlatProgram, checked: QiecModule) -> list[CheckDiagnostic]:
+    """Check the laws of every signature a module matches, as loading does.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    checked : QiecModule
+        The checked module of its run-time program.
+
+    Returns
+    -------
+    list[CheckDiagnostic]
+        One ``signature-mismatch`` error for a law a matching module fails
+        or a law that is ill-formed, located at the match; empty when every
+        law is checked or assumed.
+    """
+    if not flat.laws:
+        return []
+    try:
+        check_signature_laws(flat, checked)
+    except ModuleError as error:
+        location = error.diagnostic.location
+        return [
+            CheckDiagnostic(
+                file=location.file,
+                line=location.line,
+                col=location.column,
+                severity="error",
+                code=error.code,
+                message=error.diagnostic.message,
+            )
+        ]
+    return []
+
+
 def check_file(
     path: Path | str,
     *,
@@ -483,6 +524,7 @@ def check_file(
             )
         )
 
+    law_diags: list[CheckDiagnostic] = []
     if analysis.qiec_module is not None:
         for experiment in module.experiments:
             if (
@@ -507,6 +549,8 @@ def check_file(
                     )
                 )
         diags.extend(hole_notes(analysis.qiec_module, module, str(path)))
+        # A law's refusal is located at the match in its module's own file.
+        law_diags = _law_diagnostics(flat, analysis.qiec_module)
     diags.extend(_generic_hole_notes(flat, path, diags))
     if analysis.compile_error is None:
         diags.extend(
@@ -541,6 +585,7 @@ def check_file(
 
     return [
         *(_located(flat, diagnostic) for diagnostic in diags),
+        *law_diags,
         *evidence_diagnostics,
     ]
 

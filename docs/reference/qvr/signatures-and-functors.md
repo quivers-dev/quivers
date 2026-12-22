@@ -162,13 +162,19 @@ reference for [tapes, weights, and queries](relation-declarations.qvr.md).
 
 ### Laws
 
-An `equations` block states laws over the signature's abstract families and the computations
-between them, in the equation syntax of [theories](theories.md). They form the signature's
-theory, and every module that matches the signature is checked as a model of it once the program
-is compiled: each law at every assignment when the module's families are finite, with a refused
-law named together with the assignment and both sides' values (`signature-mismatch`). A module
-whose families are not finite owes the laws as *assumed*, which
-[`check_signature_laws`][quivers.dsl.check_signature_laws] reports.
+An `equations` block states laws over the signature's computations, in the equation syntax of
+[theories](theories.md); a law reaches a nested module's computation as `Base.rate`. They form
+the signature's theory. A computation's parameter or result whose type applies one of the
+signature's families has that family's sort, and any other type, such as `Bool` or
+`Real[Fin 2]`, is a sort of its own, named by its head; a computation's static binders are not
+written in a law's terms. Every module that matches the signature is checked as a model of the
+theory once the program is compiled, by `load`, `loads`, and `qvr check` alike: each law at every
+assignment when the carriers it quantifies over are finite, with a refused law named together with
+the assignment and both sides' values (`signature-mismatch`). A law whose carriers are not all
+finite, such as real numbers, records of reals, or the families of types a computation with static
+binders ranges over, is owed as *assumed*, which
+[`check_signature_laws`][quivers.dsl.check_signature_laws] reports with the reason; a `property`
+test can check such a law on generated values.
 
 ```qvr
 signature Monoid

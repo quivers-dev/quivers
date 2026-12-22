@@ -6,7 +6,7 @@ trainable `Program`, `load_deduction` loads one standalone deduction,
 `check_signature_laws` reports the laws of a signature.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 
 from pathlib import Path
 
@@ -20,7 +20,8 @@ from quivers.dsl.literate.tangle import module_stem
 
 from quivers.qiec.holes import HoleError, refuse_holes
 
-from quivers.qiec.module import QiecModule
+from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.types import TypeExpr, render_static
 
 
 from quivers.dsl.modules import (
@@ -35,15 +36,23 @@ from quivers.dsl.modules import (
     module_error,
 )
 
-from quivers.dsl.modules.elaborate import mentions_abstract_item
+from quivers.dsl.ast_nodes.structural import EquationDecl
+from quivers.dsl.modules.elaborate import (
+    LawObligation,
+    LawOperation,
+    mentions_abstract_item,
+)
 
 from quivers.dsl.theories import (
     TheoryError,
     TheoryValue,
     check_instance,
     finite_values,
+    law_name,
+    law_terms,
     named_type,
     signature_theory,
+    term_operations,
 )
 
 from quivers.dsl.theories.carriers import CarrierError
@@ -255,7 +264,7 @@ def check_module_language(
 
 
 class LawReport(dx.Model):
-    """How one module met its obligation to a signature's laws.
+    """How one module met its obligation to one law of a signature.
 
     Attributes
     ----------
@@ -263,16 +272,20 @@ class LawReport(dx.Model):
         The signature.
     instance : str
         The module.
+    law : str
+        The law, as the signature names it.
     status : Literal["checked", "assumed"]
-        ``checked`` when every law held at every assignment of the
-        module's finite carriers; ``assumed`` when a carrier is not finite,
-        so the laws are recorded as assumed rather than passed.
+        ``checked`` when the law held at every assignment of the module's
+        finite carriers; ``assumed`` when a carrier the law quantifies over
+        is not finite, so the law is recorded as assumed rather than
+        passed.
     reason : str
-        For an assumed obligation, why it could not be checked.
+        For an assumed law, why it could not be checked.
     """
 
     signature: str
     instance: str
+    law: str
     status: Literal["checked", "assumed"]
     reason: str = ""
 
@@ -282,12 +295,14 @@ def check_signature_laws(
 ) -> tuple[LawReport, ...]:
     """Check each module that matches a signature with laws as a model of them.
 
-    A signature's ``equations`` form a theory over its abstract families
-    (sorts) and its computations over them (operations), composed and
-    checked like a ``theory`` declaration; each matching module is checked
-    as a finite model of it by `quivers.dsl.theories.check_instance` when
-    its families are finite, and its obligation is recorded as assumed
-    otherwise.
+    A signature's ``equations`` form a theory over its families and the
+    other types its computations take and return (sorts) and its
+    computations (operations), composed and checked like a ``theory``
+    declaration (see `quivers.dsl.modules.elaborate.LawOperation`). Each
+    law is checked in each matching module as a finite model of the law's
+    own operations and sorts, by `quivers.dsl.theories.check_instance`,
+    when every carrier it quantifies over is finite; it is recorded as
+    assumed otherwise.
 
     Parameters
     ----------
@@ -299,7 +314,8 @@ def check_signature_laws(
     Returns
     -------
     tuple[LawReport, ...]
-        One report per obligation, in match order.
+        One report per law of each obligation, in match order and then in
+        the order the signature states its laws.
 
     Raises
     ------
@@ -314,44 +330,16 @@ def check_signature_laws(
         try:
             theory = theories.get(obligation.signature)
             if theory is None:
-                theory = signature_theory(
-                    obligation.signature,
-                    obligation.sorts,
-                    [
-                        (item.name, item.inputs, item.output)
-                        for item in obligation.operations
-                    ],
+                theory = _obligation_theory(
+                    obligation,
+                    (*obligation.sorts, *obligation.types),
+                    obligation.operations,
                     obligation.equations,
-                    {},
-                    line=location.line,
-                    col=location.column,
                 )
                 theories[obligation.signature] = theory
-            carriers = [
-                item.value
-                for item in obligation.interpretations
-                if item.symbol in obligation.sorts
-            ]
-            try:
-                for carrier in carriers:
-                    finite_values(named_type(carrier, module), module)
-            except CarrierError as error:
-                reports.append(
-                    LawReport(
-                        signature=obligation.signature,
-                        instance=obligation.instance,
-                        status="assumed",
-                        reason=str(error),
-                    )
-                )
-                continue
-            check_instance(
-                theory,
-                obligation.instance,
-                {item.symbol: item.value for item in obligation.interpretations},
-                module,
-                line=location.line,
-                col=location.column,
+            reports.extend(
+                _law_report(obligation, theory, equation, module)
+                for equation in obligation.equations
             )
         except TheoryError as error:
             raise ModuleError(
@@ -362,14 +350,226 @@ def check_signature_laws(
                     location=location,
                 )
             ) from error
-        reports.append(
-            LawReport(
-                signature=obligation.signature,
-                instance=obligation.instance,
-                status="checked",
-            )
-        )
     return tuple(reports)
+
+
+def _obligation_theory(
+    obligation: LawObligation,
+    sorts: Sequence[str],
+    operations: Sequence[LawOperation],
+    equations: Sequence[EquationDecl],
+) -> TheoryValue:
+    """The theory of some of a signature's sorts, operations, and laws.
+
+    Parameters
+    ----------
+    obligation : LawObligation
+        The obligation, which names the signature and where it is owed.
+    sorts : Sequence[str]
+        The sorts.
+    operations : Sequence[LawOperation]
+        The operations, over those sorts.
+    equations : Sequence[EquationDecl]
+        The laws.
+
+    Returns
+    -------
+    TheoryValue
+        The theory.
+
+    Raises
+    ------
+    TheoryError
+        If a law is ill-sorted, or panproto refuses the composition.
+    """
+    return signature_theory(
+        obligation.signature,
+        sorts,
+        [(item.name, item.inputs, item.output) for item in operations],
+        equations,
+        {},
+        line=obligation.location.line,
+        col=obligation.location.column,
+    )
+
+
+def _law_report(
+    obligation: LawObligation,
+    theory: TheoryValue,
+    equation: EquationDecl,
+    module: QiecModule,
+) -> LawReport:
+    """Check one law of a signature in one matching module.
+
+    Parameters
+    ----------
+    obligation : LawObligation
+        The match's obligation.
+    theory : TheoryValue
+        The signature's theory, whose laws are sort-checked.
+    equation : EquationDecl
+        The law.
+    module : QiecModule
+        The compiled run-time program's checked module.
+
+    Returns
+    -------
+    LawReport
+        ``checked`` when the law holds at every assignment, ``assumed``
+        with the reason when a carrier it quantifies over is not finite.
+
+    Raises
+    ------
+    TheoryError
+        If the law fails at an assignment (naming it and both sides'
+        values), or an operation's realization is not a computation of
+        the module.
+    """
+    lhs, rhs = law_terms(theory, law_name(obligation.signature, equation.name))
+    applied = term_operations(lhs) | term_operations(rhs)
+    operations = [item for item in obligation.operations if item.name in applied]
+    realized = {item.symbol: item.value for item in obligation.interpretations}
+    try:
+        carriers = _law_carriers(obligation, operations, realized, module)
+    except CarrierError as error:
+        return LawReport(
+            signature=obligation.signature,
+            instance=obligation.instance,
+            law=equation.name,
+            status="assumed",
+            reason=str(error),
+        )
+    check_instance(
+        _obligation_theory(
+            obligation,
+            [s for s in (*obligation.sorts, *obligation.types) if s in carriers],
+            operations,
+            (equation,),
+        ),
+        obligation.instance,
+        carriers,
+        {item.name: realized[item.name] for item in operations},
+        module,
+        line=obligation.location.line,
+        col=obligation.location.column,
+    )
+    return LawReport(
+        signature=obligation.signature,
+        instance=obligation.instance,
+        law=equation.name,
+        status="checked",
+    )
+
+
+def _law_carriers(
+    obligation: LawObligation,
+    operations: Sequence[LawOperation],
+    realized: Mapping[str, str],
+    module: QiecModule,
+) -> dict[str, TypeExpr]:
+    """The finite carrier of each sort a law quantifies over.
+
+    A law quantifies over the carriers of the sorts its operations take and
+    return, and over the static binders of those operations. A family's
+    carrier is its realization; any other sort's carrier is the type the
+    realizing computations take or return there. A generic operation's
+    carriers are families of types over its binders, which are not closed.
+
+    Parameters
+    ----------
+    obligation : LawObligation
+        The match's obligation.
+    operations : Sequence[LawOperation]
+        The operations the law applies.
+    realized : Mapping[str, str]
+        What realizes each family sort and operation in the run-time program.
+    module : QiecModule
+        The compiled run-time program's checked module.
+
+    Returns
+    -------
+    dict[str, TypeExpr]
+        Each sort's carrier type, every one finite.
+
+    Raises
+    ------
+    CarrierError
+        If an operation is generic, a sort stands for more than one type,
+        or a carrier is not finite, with the reason.
+    TheoryError
+        If an operation's realization is not a computation of the module.
+    """
+    for operation in operations:
+        if operation.binders:
+            raise CarrierError(
+                f"operation {operation.name!r} is generic over its static binders "
+                f"{', '.join(operation.binders)}, so its carriers are families of "
+                "types over them rather than closed types"
+            )
+    carriers: dict[str, TypeExpr] = {}
+    for operation in operations:
+        computation = _realizing_computation(
+            module, operation.name, realized[operation.name], obligation.location
+        )
+        types = (
+            *(parameter.type for parameter in computation.parameters),
+            computation.type.result,
+        )
+        for sort, type_ in zip(
+            (*operation.inputs, operation.output), types, strict=True
+        ):
+            carrier = (
+                named_type(realized[sort], module)
+                if sort in obligation.sorts
+                else type_
+            )
+            known = carriers.setdefault(sort, carrier)
+            if known != carrier:
+                raise CarrierError(
+                    f"the sort {sort!r} stands for both {render_static(known)} and "
+                    f"{render_static(carrier)}, so it is a family of types rather "
+                    "than one closed type"
+                )
+    for carrier in carriers.values():
+        finite_values(carrier, module)
+    return carriers
+
+
+def _realizing_computation(
+    module: QiecModule, operation: str, name: str, location: SourceLocation
+) -> NamedComputation:
+    """The computation of the run-time program that realizes an operation.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The compiled run-time program's checked module.
+    operation : str
+        The operation, for the refusal.
+    name : str
+        The computation's name.
+    location : SourceLocation
+        Where the match is required.
+
+    Returns
+    -------
+    NamedComputation
+        The computation.
+
+    Raises
+    ------
+    TheoryError
+        If the module has no computation of that name.
+    """
+    for computation in module.computations:
+        if computation.name == name:
+            return computation
+    raise TheoryError(
+        f"operation {operation!r} is realized by {name!r}, which is not a "
+        "computation of the checked module",
+        location.line,
+        location.column,
+    )
 
 
 def loads(

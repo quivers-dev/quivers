@@ -249,13 +249,144 @@ def interpreted_model(
                 s_line,
                 s_col,
             ) from error
+    model = _tabulated(
+        where,
+        value,
+        carrier_types,
+        carriers,
+        {op: given[op] for op in ops},
+        module,
+    )
+    check_laws_hold(where, model, value, decl.line, decl.col)
+    return CheckedModel(
+        name=decl.name,
+        theory=value.name,
+        model=model,
+        interpretations=tuple(
+            SymbolInterpretation(symbol=s, value=given[s][0]) for s in (*sorts, *ops)
+        ),
+        line=decl.line,
+        col=decl.col,
+    )
+
+
+def typed_model(
+    where: str,
+    value: TheoryValue,
+    carrier_types: Mapping[str, TypeExpr],
+    computations: Mapping[str, str],
+    module: QiecModule,
+    *,
+    line: int = 0,
+    col: int = 0,
+) -> FiniteModel:
+    """Build and check a model whose sorts are given as QIEC types.
+
+    Parameters
+    ----------
+    where : str
+        The model, for refusals.
+    value : TheoryValue
+        The theory it interprets.
+    carrier_types : Mapping[str, TypeExpr]
+        Each sort's carrier type.
+    computations : Mapping[str, str]
+        Each operation's computation in ``module``.
+    module : QiecModule
+        The checked module the types and computations belong to.
+    line, col : int
+        Where the model is required.
+
+    Returns
+    -------
+    FiniteModel
+        The model, every law of the theory checked at every assignment.
+
+    Raises
+    ------
+    TheoryError
+        If a sort or an operation is not interpreted, a carrier is not
+        finite, a computation does not fit its operation, fails, or returns
+        a value outside its carrier, or a law fails, with the assignment.
+    """
+    refuse_dependent(where, value, line, col)
+    sorts = sorts_of(value.theory)
+    ops = operations_of(value.theory)
+    for kind, symbols, given in (
+        ("sort", sorts, carrier_types),
+        ("operation", tuple(ops), computations),
+    ):
+        for symbol in symbols:
+            if symbol not in given:
+                raise TheoryError(
+                    f"{where} does not interpret the {kind} {symbol!r}", line, col
+                )
+    carriers: dict[str, tuple[HostValue, ...]] = {}
+    for sort in sorts:
+        try:
+            carriers[sort] = finite_values(carrier_types[sort], module)
+        except CarrierError as error:
+            raise TheoryError(
+                f"{where}: sort {sort!r} is not a finite carrier: {error}", line, col
+            ) from error
+    model = _tabulated(
+        where,
+        value,
+        {sort: carrier_types[sort] for sort in sorts},
+        carriers,
+        {op: (computations[op], line, col) for op in ops},
+        module,
+    )
+    check_laws_hold(where, model, value, line, col)
+    return model
+
+
+def _tabulated(
+    where: str,
+    value: TheoryValue,
+    carrier_types: Mapping[str, TypeExpr],
+    carriers: Mapping[str, tuple[HostValue, ...]],
+    computations: Mapping[str, tuple[str, int, int]],
+    module: QiecModule,
+) -> FiniteModel:
+    """Tabulate every operation of a theory on its listed carriers.
+
+    Parameters
+    ----------
+    where : str
+        The model, for refusals.
+    value : TheoryValue
+        The theory.
+    carrier_types : Mapping[str, TypeExpr]
+        Each sort's carrier type.
+    carriers : Mapping[str, tuple[HostValue, ...]]
+        Each sort's values.
+    computations : Mapping[str, tuple[str, int, int]]
+        Each operation's computation and where its interpretation is
+        written.
+    module : QiecModule
+        The checked module.
+
+    Returns
+    -------
+    FiniteModel
+        The carriers and every operation's table, laws not yet checked.
+
+    Raises
+    ------
+    TheoryError
+        If a computation is missing, does not fit its operation, fails, or
+        returns a value outside its carrier.
+    """
+    sorts = sorts_of(value.theory)
+    ops = operations_of(value.theory)
     records = {
         sort: tuple(value_record(v, module) for v in values)
         for sort, values in carriers.items()
     }
     tables: list[OperationTable] = []
     for op, (_, inputs, output) in ops.items():
-        computation_name, o_line, o_col = given[op]
+        computation_name, o_line, o_col = computations[op]
         computation = _computation(module, computation_name)
         if computation is None:
             raise TheoryError(
@@ -299,21 +430,10 @@ def interpreted_model(
                 )
             )
         tables.append(OperationTable(op=op, entries=tuple(entries)))
-    model = FiniteModel(
+    return FiniteModel(
         theory=value.theory.name,
         carriers=tuple(Carrier(sort=s, elements=records[s]) for s in sorts),
         tables=tuple(tables),
-    )
-    check_laws_hold(where, model, value, decl.line, decl.col)
-    return CheckedModel(
-        name=decl.name,
-        theory=value.name,
-        model=model,
-        interpretations=tuple(
-            SymbolInterpretation(symbol=s, value=given[s][0]) for s in (*sorts, *ops)
-        ),
-        line=decl.line,
-        col=decl.col,
     )
 
 
@@ -597,4 +717,5 @@ __all__ = [
     "constructed_model",
     "interpreted_model",
     "laws_as_equations",
+    "typed_model",
 ]
