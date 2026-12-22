@@ -25,6 +25,7 @@ from quivers.dsl import loads, parse
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
 from quivers.inference import MCMC, NUTSKernel
 from quivers.inference.trace import trace
+from quivers.qiec.names import hidden_member_name, target_identifier
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 
 # A grammar of three-word sentences, and an adverb category no rule uses,
@@ -495,7 +496,11 @@ def test_a_graph_target_refuses_the_weighted_entry_by_name() -> None:
     # A logistic-normal prior: softmax of unconstrained draws.
     with pytest.raises(UnsupportedConstruct) as sentence:
         transpile(parse(LOGISTIC_NORMAL), target="bugs")
-    assert sentence.value.kinds == ["call:graph:PCFG.weighted_run"]
+    # The entry is a hidden member, which a graph target spells as an
+    # identifier.
+    assert sentence.value.kinds == [
+        f"call:graph:{target_identifier(hidden_member_name('PCFG', 'weighted_run'))}"
+    ]
     corpus_source = LOGISTIC_NORMAL.replace(
         "parse(PCFG, sentence,", "parse(PCFG, corpus, Sentence,"
     ).replace(

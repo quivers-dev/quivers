@@ -68,7 +68,7 @@ define holds(rows : G.WeightedItems, wanted : G.Item) : Bool !{} =
         G.weighted_nil =>
             return false
         G.weighted_cons(item, weight, tail) =>
-            let same <- G.eq(item, wanted)
+            let same = item == wanted
             if same then
                 return weight
             else

@@ -191,7 +191,7 @@ def test_a_deduction_becomes_a_checked_family_and_computations() -> None:
     assert render_static(entry.type.result) == "LogWeight"
     assert [instance.name for instance in module.instances] == [
         "params",
-        "AB.$choice",
+        "AB.choice",
         "AB.weight",
         "AB.settlement",
     ]
@@ -728,7 +728,7 @@ def test_a_premise_over_the_whole_span_is_computed_by_the_chart(semiring: str) -
         "rule bwd_app : span(I, J, Y), span(K, J, Bwd(X, Y))",
     ).replace("start=S, depth=6]", "start=S, depth=6, tolerance=0.0]")
     module = _module(source, semiring)
-    assert any(item.name == "AB.chart_lexicon" for item in module.computations)
+    assert any(item.name == "AB.$chart_lexicon" for item in module.computations)
     for sentence in ("the dog runs", "the dog", "runs"):
         tokens = sentence.split()
         classic = float(_classic(source, "AB", semiring)(tokens).goal_weight())

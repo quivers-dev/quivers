@@ -91,7 +91,7 @@ define refuted(p : Logic.Proof, a : Logic.Formula) : Bool !{} =
 define found(items : Checks.WeightedItems, goal : Checks.Item) : Bool !{} =
     case items
         Checks.weighted_cons(item, w, rest) =>
-            let same <- Checks.eq(item, goal)
+            let same = item == goal
             if same then
                 return w
             else
@@ -235,7 +235,7 @@ define facts() : Checks.WeightedItems !{} =
 define listed(items : Checks.WeightedItems, goal : Checks.Item) : Bool !{} =
     case items
         Checks.weighted_cons(item, w, rest) =>
-            let same <- Checks.eq(item, goal)
+            let same = item == goal
             if same then
                 return w
             else

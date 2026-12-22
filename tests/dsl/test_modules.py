@@ -268,20 +268,19 @@ export deduction AB : Term -> Term [start=S, depth=6]
         "runs" : Bwd(S, NP) = runs
 
 export define same(item : AB.Item) : Bool !{} =
-    let ok <- AB.eq(item, item)
-    return ok
+    return item == item
 """
     program = loads(
         "import grammars.ab as G\n\n"
         "define check(item : G.AB.Item) : Bool !{} =\n"
         "    let first <- G.same(item)\n"
-        "    let second <- G.AB.eq(item, item)\n"
+        "    let second = item == item\n"
         "    return first && second\n",
         modules={"grammars.ab": grammar},
     )
     names = {point.name for point in entry_points(program.qiec)}
     assert {
-        "grammars.ab:AB.eq",
+        "grammars.ab:AB.$eq",
         "grammars.ab:AB.run",
         "grammars.ab:same",
         "check",

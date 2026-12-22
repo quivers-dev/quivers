@@ -719,7 +719,7 @@ deduction Agreement[S = std.semiring.LogProb] : Token -> Token [start=S]
         "y" : D = lex
 
 define mass(i : Int, k : Int, left : Agreement.Item, j : Int) : LogWeight !{} =
-    let matches <- Agreement.eq(left, (Agreement.A() : Agreement.Item))
+    let matches = left == (Agreement.A() : Agreement.Item)
     if matches then
         return weight(log(0.2))
     else
@@ -1652,7 +1652,7 @@ define pack_tokens(first : String, last : String) : String[Fin 2] !{} =
 
 define to_claim(form : Reading.Item) : Prover.Item !{} =
     let accepted = (Reading.approved() : Reading.Item)
-    let matches : Bool <- Reading.eq(form, accepted)
+    let matches = form == accepted
     if matches then
         return (Prover.Accepted() : Prover.Item)
     else

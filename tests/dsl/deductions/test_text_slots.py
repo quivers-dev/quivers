@@ -63,7 +63,7 @@ define holds(rows : D.WeightedItems, wanted : D.Item) : Bool !{} =
         D.weighted_nil =>
             return false
         D.weighted_cons(item, weight, tail) =>
-            let same <- D.eq(item, wanted)
+            let same = item == wanted
             if same then
                 return weight
             else
@@ -96,8 +96,8 @@ test "the closure holds string items" =
     expect not closed(D.nil, Imp(p, p), D.need(D.named("y", p), p))
 
 test "strings a bare rendering would confuse are distinct items" =
-    expect not D.eq(D.pair("a','b", "c"), D.pair("a", "b','c"))
-    expect D.eq(D.pair("a','b", "c"), D.pair("a','b", "c"))
+    expect not (D.pair("a','b", "c") == D.pair("a", "b','c"))
+    expect D.pair("a','b", "c") == D.pair("a','b", "c")
 
 export define rendered() : String !{} =
     D.show(D.named("x", Atom("p")))
