@@ -79,6 +79,7 @@ from quivers.dsl._deduction_chart import (
     declare_chart,
     declare_quotient,
     elaborate_chart,
+    lists_facts,
 )
 from quivers.dsl._deduction_witness import (
     Query as WitnessQuery,
@@ -96,6 +97,7 @@ from quivers.dsl._deduction_outcomes import (
     OutcomeKey,
     OutcomeQuery,
     declare_lexical_proofs,
+    has_span_proofs,
     declare_outcome_key_types,
     declare_outcomes,
     elaborate_linear_goal,
@@ -1769,6 +1771,9 @@ class _DeductionElaboration:
         self._linear_goal_queries: dict[str, LinearGoalQuery] = {}
         self._proof_queries: dict[str, OutcomeQuery] = {}
         self._lexical_proofs: dict[str, RulePresentation] = {}
+        # Interpretations of a deduction whose proofs are not lexical spans
+        # fold its finite certificates, by deduction.
+        self._certificate_interpretations: dict[str, QiecInterpretationDecl] = {}
         self._reindexed_sources: dict[str, ReindexedSource] = {}
         self._reindexed_queries: dict[tuple[str, str], OutcomeQuery] = {}
         self._outcome_keys: dict[tuple[str, str], OutcomeKey] = {}
@@ -1900,7 +1905,11 @@ class _DeductionElaboration:
                     self, system, boolean, boolean=True
                 )
             proof = proof_calls.get(declaration.name)
-            proof_declaration = interpretations.get(declaration.name, proof)
+            interpretation = interpretations.get(declaration.name)
+            if interpretation is not None and not has_span_proofs(system):
+                self._certificate_interpretations[declaration.name] = interpretation
+                interpretation = None
+            proof_declaration = interpretation or proof
             if proof_declaration is None and system.name("Term") in map_sort_names:
                 proof_declaration = declaration
             if proof_declaration is not None:
@@ -3965,26 +3974,47 @@ class _DeductionElaboration:
                 ("chart_times", (carrier, carrier), carrier, pure),
             ):
                 declare(system.name(suffix), (extent,), parameters, result, effects)
-            if system.entries and not weighted:
+            if not weighted and lists_facts(self, system):
+                # The queries over facts: a lexical system reads the
+                # sentence too, and one without a lexicon iterates at
+                # extent zero, so its public queries bind no extent.
                 items = TypeApplication(
                     constructor=self.families[
                         system.name("WeightedItems")
                     ].type_constructor,
                     arguments=(),
                 )
-                for suffix, parameters, result, effects in (
-                    ("chart_with_facts", (chart, items), chart, pure),
-                    ("chart_weighted_goals", (chart,), items, pure),
+                public: tuple[TypeExpr, ...] = (tokens_type,) if system.entries else ()
+                public_extent = (extent,) if system.entries else ()
+                for suffix, telescope, parameters, result, effects in (
+                    ("chart_with_facts", (extent,), (chart, items), chart, pure),
+                    ("chart_weighted_goals", (extent,), (chart,), items, pure),
+                    ("chart_weighted_items", (extent,), (chart,), items, pure),
                     (
                         "chart_step_with_facts",
-                        (chart, tokens_type, items),
+                        (extent,),
+                        (chart, *inputs, items),
                         chart,
                         outer,
                     ),
-                    ("derive_goals", (chart, INT, tokens_type, items), items, outer),
-                    ("goals", (tokens_type, items), items, outer),
+                    (
+                        "derive_goals",
+                        (extent,),
+                        (chart, INT, *inputs, items),
+                        items,
+                        outer,
+                    ),
+                    (
+                        "derive_items",
+                        (extent,),
+                        (chart, INT, *inputs, items),
+                        items,
+                        outer,
+                    ),
+                    ("goals", public_extent, (*public, items), items, outer),
+                    ("closure", public_extent, (*public, items), items, outer),
                 ):
-                    declare(system.name(suffix), (extent,), parameters, result, effects)
+                    declare(system.name(suffix), telescope, parameters, result, effects)
             quotient = system.quotient_cell[0]
             for rule_index, rule in enumerate(system.rules):
                 for position in range(len(rule.premises) + 1):
@@ -4351,7 +4381,13 @@ class _Context:
             name, tuple(arguments), self.system.decl, (*self.path, "primitives", name)
         )
 
-    def call(self, name: str, arguments: tuple[Value, ...]) -> Call:
+    def call(
+        self,
+        name: str,
+        arguments: tuple[Value, ...],
+        *,
+        statics: tuple[IndexTerm, ...] | None = None,
+    ) -> Call:
         """Call one of the deduction's computations.
 
         Parameters
@@ -4360,23 +4396,27 @@ class _Context:
             The computation's name.
         arguments : tuple[Value, ...]
             The arguments.
+        statics : tuple[IndexTerm, ...] or None
+            The callee's static arguments; by default the caller's own
+            binders of the same names, which pass the extent along.
 
         Returns
         -------
         Call
             The call, with the extent passed along when the callee
-            binds one.
+            binds one and no static arguments are given.
         """
         signature = self.signatures[name]
         if name in self.threaded or name in self.threaded.values():
             assert self.table is not None
             name = self.threaded.get(name, name)
             arguments = (*arguments, Var(local=self.table))
-        statics = tuple(
-            IndexVariable(name=binder.name, sort=binder.sort)
-            for binder in signature.telescope
-            if isinstance(binder, IndexBinder)
-        )
+        if statics is None:
+            statics = tuple(
+                IndexVariable(name=binder.name, sort=binder.sort)
+                for binder in signature.telescope
+                if isinstance(binder, IndexBinder)
+            )
         return Call(
             callee=signature.id,
             name=name,

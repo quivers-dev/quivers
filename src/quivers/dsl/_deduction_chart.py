@@ -220,6 +220,35 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
     )
 
 
+FACT_QUERIES = ("goals", "closure")
+"""The public queries that settle a chart over weighted facts."""
+
+
+def lists_facts(elaborator: _Elaborator, system: _System) -> bool:
+    """Whether the program names a query that settles the chart over facts.
+
+    The queries over facts, `FACT_QUERIES`, and the helpers they call are
+    generated for a chart deduction only when the program names one, so a
+    deduction queried only through its entry elaborates without them.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module builder, whose demanded members include every dotted
+        name the program writes and every member requested from outside it.
+    system : _System
+        The deduction.
+
+    Returns
+    -------
+    bool
+        Whether ``goals`` or ``closure`` of the deduction is demanded.
+    """
+    return any(
+        system.name(query) in elaborator.demanded_members for query in FACT_QUERIES
+    )
+
+
 def declare_chart(
     elaborator: _Elaborator, system: _System, *, facts_only: bool = False
 ) -> None:
@@ -237,7 +266,7 @@ def declare_chart(
     layouts = (
         () if facts_only else (("Chart", "chart", (FieldDef(name="count", type=INT),)),)
     )
-    if facts_only or system.entries:
+    if facts_only or lists_facts(elaborator, system):
         layouts += (("WeightedItems", "weighted", ()),)
     for name, prefix, count_fields in layouts:
         if name == "WeightedItems":
@@ -307,6 +336,54 @@ class _Chart:
         self.inputs: tuple[str, ...] = (
             ("tokens",) if self.lexical else ("axioms", "weights")
         )
+        # A query over facts reads the sentence of a lexical system; a
+        # system without a lexicon takes its axioms from the facts alone.
+        self.public_inputs: tuple[str, ...] = ("tokens",) if self.lexical else ()
+
+    def listed(self, listing: str) -> Callable[..., Computation]:
+        """Build the public query that settles a chart over facts and lists it.
+
+        Parameters
+        ----------
+        listing : str
+            ``"goals"`` or ``"items"``, the settled chart's listing.
+
+        Returns
+        -------
+        Callable[..., Computation]
+            The body over the public inputs and the facts. A system without
+            a lexicon iterates at extent zero, with no input axioms.
+        """
+
+        def body(*arguments: Value) -> Computation:
+            *inputs, facts = arguments
+            name = self.s.name(f"derive_{listing}")
+            if self.lexical:
+                return self.call(
+                    f"derive_{listing}",
+                    self.empty(),
+                    self.integer(1),
+                    *inputs,
+                    facts,
+                )
+            none = IndexLiteral(value=0, sort=NAT)
+            return self.c.call(
+                name,
+                (
+                    self.empty(),
+                    self.integer(1),
+                    TensorValue(
+                        items=(), result_type=tensor_type(self.s.item, (none,))
+                    ),
+                    TensorValue(
+                        items=(), result_type=tensor_type(self.s.carrier, (none,))
+                    ),
+                    facts,
+                ),
+                statics=(none,),
+            )
+
+        return body
 
     def query(
         self,
@@ -1150,6 +1227,52 @@ class _Chart:
             elaborator.constructors[self.s.name("weighted_cons")],
         )
 
+    def weighted_items(self, chart: Value) -> Computation:
+        """Return every item of a chart with a nonzero weight, with that weight.
+
+        Parameters
+        ----------
+        chart : Value
+            A chart.
+
+        Returns
+        -------
+        Computation
+            The items in the chart's order, as ``WeightedItems``.
+        """
+        rows, nil, cons = self.weighted_layout()
+        c = self.c
+
+        def row(item: Value, weight: Value, _count: Value, tail: Value) -> Computation:
+            return c.bind(
+                "items",
+                rows,
+                self.call("chart_weighted_items", tail),
+                lambda rest: If(
+                    condition=c.primitive("not", self.is_zero(weight)),
+                    then=Return(
+                        value=ConstructorValue(
+                            constructor=cons.id,
+                            static_arguments=(),
+                            fields=(item, weight, Var(local=rest)),
+                            result_type=rows,
+                        )
+                    ),
+                    otherwise=Return(value=Var(local=rest)),
+                ),
+            )
+
+        return self.case(
+            chart,
+            rows,
+            Return(
+                value=ConstructorValue(
+                    constructor=nil.id, static_arguments=(), fields=(), result_type=rows
+                )
+            ),
+            row,
+        )
+
     def weighted_goals(self, chart: Value) -> Computation:
         """Return the supported goal items with their aggregate weights."""
         rows, nil, cons = self.weighted_layout()
@@ -1735,7 +1858,12 @@ class _Chart:
         )
 
     def derive(
-        self, old: Value, round_: Value, *inputs: Value, facts: Value | None = None
+        self,
+        old: Value,
+        round_: Value,
+        *inputs: Value,
+        facts: Value | None = None,
+        listing: str = "goals",
     ) -> Computation:
         """Iterate until two rounds agree, and stop at the goal's weight.
 
@@ -1756,11 +1884,18 @@ class _Chart:
             The number of the round about to be computed, from one.
         *inputs : Value
             The axioms and their weights, or the sentence.
+        facts : Value or None
+            The weighted facts added in every round; with them the
+            iteration settles a list of items rather than the goal's weight.
+        listing : str
+            With facts, which items the settled chart lists: ``"goals"``,
+            the goal items covering the input, or ``"items"``, every item
+            with a nonzero weight.
 
         Returns
         -------
         Computation
-            The stop at the goal's weight.
+            The stop at the goal's weight, or the settled list.
         """
         c = self.c
 
@@ -1799,7 +1934,7 @@ class _Chart:
                             ),
                             handlers,
                         ),
-                        lambda _: self.call("chart_weighted_goals", current),
+                        lambda _: self.call(f"chart_weighted_{listing}", current),
                     ),
                 )
 
@@ -1881,7 +2016,7 @@ class _Chart:
                                 Var(local=settled),
                             ),
                             otherwise=self.call(
-                                "derive" if facts is None else "derive_goals",
+                                "derive" if facts is None else f"derive_{listing}",
                                 Var(local=current),
                                 c.primitive("add_int", round_, self.integer(1)),
                                 *inputs,
@@ -2065,36 +2200,34 @@ def elaborate_chart(context: _Context) -> list[NamedComputation]:
         # weights: the round, the iteration and the entry, and the
         # lexicon's axioms.
         result = result[-4:] if chart.lexical else result[-3:]
-    elif chart.lexical:
+    elif lists_facts(context.elaborator, context.system):
         result.extend(
             (
                 chart.build("chart_with_facts", ("chart", "facts"), chart.with_facts),
                 chart.build("chart_weighted_goals", ("chart",), chart.weighted_goals),
+                chart.build("chart_weighted_items", ("chart",), chart.weighted_items),
                 chart.build(
                     "chart_step_with_facts",
-                    ("old", "tokens", "facts"),
-                    lambda old, tokens, facts: chart.step(old, tokens, facts=facts),
+                    ("old", *chart.inputs, "facts"),
+                    lambda old, *rest: chart.step(old, *rest[:-1], facts=rest[-1]),
                 ),
-                chart.build(
-                    "derive_goals",
-                    ("old", "round", "tokens", "facts"),
-                    lambda old, round_, tokens, facts: chart.derive(
-                        old, round_, tokens, facts=facts
-                    ),
+                *(
+                    chart.build(
+                        f"derive_{listing}",
+                        ("old", "round", *chart.inputs, "facts"),
+                        lambda old, round_, *rest, listing=listing: chart.derive(
+                            old, round_, *rest[:-1], facts=rest[-1], listing=listing
+                        ),
+                    )
+                    for listing in ("goals", "items")
                 ),
                 chart.build(
                     "goals",
-                    ("tokens", "facts"),
-                    _indexed_goals(context)
-                    or (
-                        lambda tokens, facts: chart.call(
-                            "derive_goals",
-                            chart.empty(),
-                            chart.integer(1),
-                            tokens,
-                            facts,
-                        )
-                    ),
+                    (*chart.public_inputs, "facts"),
+                    _indexed_goals(context) or chart.listed("goals"),
+                ),
+                chart.build(
+                    "closure", (*chart.public_inputs, "facts"), chart.listed("items")
                 ),
             )
         )
