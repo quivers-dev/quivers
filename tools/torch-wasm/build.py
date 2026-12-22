@@ -121,17 +121,6 @@ def fetch(cache: Path, offline: bool, *, test=False) -> list[Path]:
 def compile_extensions(work: Path) -> None:
     """Compile the wheel's existing sources against the target ABI."""
     include = work / "include"
-    grammar = ROOT / "grammars/qvr"
-    parser = runpy.run_path(str(SRC / "quivers/_grammar_build.py"))
-    library = work / (parser["_NATIVE_LIBRARY_STEM"] + ".so")
-    sources = parser["_grammar_source_files"](grammar)
-    command = parser["_compile_command"](
-        "emcc", grammar / "src", [p for p in sources if p.suffix == ".c"], library
-    )
-    subprocess.run([*command, "-sSIDE_MODULE=1"], check=True)
-    manifest = parser["_native_manifest_data"](grammar, library)
-    manifest["platform"] = "emscripten-wasm32"
-    (work / "manifest.json").write_text(json.dumps(manifest))
     special = SRC / "quivers/special"
     native = runpy.run_path(str(special / "_native_build.py"))
     (work / "incomplete_coefficients.h").write_text(native["_coefficient_header"]())
@@ -209,11 +198,24 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
         add("blake3.so", (work / "blake3.wasm").read_bytes())
         add("blake3.LICENSE", (work / "blake3.LICENSE").read_bytes())
         add("panproto/LICENSE", (work / "LICENSE").read_bytes())
-        for file in (
-            work / "manifest.json",
-            work / json.loads((work / "manifest.json").read_text())["library"],
-        ):
-            add("quivers/dsl/_grammar_native/" + file.name, file.read_bytes())
+        parser = runpy.run_path(str(SRC / "quivers/_grammar_build.py"))
+        files = parser["_bundle_parsers"](
+            ROOT / "grammars/qvr",
+            work,
+            compiler="emcc",
+            flags=("-sSIDE_MODULE=1",),
+            extension=".so",
+            platform="emscripten-wasm32",
+        )
+        # Keep the historical parser sources out of inference-only workers.
+        with tarfile.open(
+            out / "migrations.tar.gz", "w:gz", compresslevel=5
+        ) as history:
+            for source, dest in files.items():
+                if dest.startswith("quivers/cli/migrations/"):
+                    history.add(source, dest)
+                else:
+                    add(dest, Path(source).read_bytes())
         for wheel in wheels:
             with zipfile.ZipFile(wheel) as z:
                 for name in z.namelist():

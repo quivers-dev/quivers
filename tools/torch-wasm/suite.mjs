@@ -56,7 +56,11 @@ self.freshPython = async (setup, source, outputs) => {
 };
 try {
   const archives = [{url:new URL("suite.tar.gz",import.meta.url).href,path:"/repo"}];
-  const runtime = await workerRuntime.loadQuivers({beforeImport, archives});
+  const migrations = ${JSON.stringify(args.some(path =>
+    path === "tests" || path.startsWith("tests/cli/") || path.startsWith("tests/dsl/") ||
+    path.includes("migrat") || path.includes("grammar")
+  ))};
+  const runtime = await workerRuntime.loadQuivers({beforeImport, archives, migrations});
   const runner = await (await fetch("run_suite.py")).text();
   runtime.runPython(runner);
   const run = runtime.runPython("run");

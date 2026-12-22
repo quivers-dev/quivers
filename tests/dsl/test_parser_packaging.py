@@ -127,3 +127,45 @@ def test_incomplete_installed_migration_snapshot_does_not_compile(
         match="matching platform wheel",
     ):
         migration_grammar._library_for(snapshot, "v0.2.0")
+
+
+def test_bundle_binds_both_parser_generations_to_the_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grammar = tmp_path / "grammar"
+    snapshot = grammar / "vcs/parsers/previous/source"
+    for source in (grammar, snapshot):
+        (source / "src").mkdir(parents=True)
+        (source / "src/parser.c").write_text(source.name)
+
+    def compile_parser(command, *, cwd, check):
+        assert check and command[0] == "emcc" and "-sSIDE_MODULE=1" in command
+        output = Path(command[command.index("-o") + 1])
+        assert cwd == output.parent
+        output.write_bytes(output.name.encode())
+
+    monkeypatch.setattr(grammar_build.subprocess, "run", compile_parser)
+    out = tmp_path / "out"
+    files = grammar_build._bundle_parsers(
+        grammar,
+        out,
+        compiler="emcc",
+        flags=("-sSIDE_MODULE=1",),
+        extension=".so",
+        platform="emscripten-wasm32",
+    )
+    current = out / "current"
+    old = out / "migrations/previous"
+    folder = "quivers/cli/migrations/_grammar_vcs/parsers/previous"
+    assert files[str(snapshot / "src")] == f"{folder}/source/src"
+    assert files[str(old / "qvr.so")] == f"{folder}/qvr.so"
+    assert len(files) == 5
+    for source, library, manifest in (
+        (grammar, current / "qvr_grammar.so", current / "manifest.json"),
+        (snapshot, old / "qvr.so", old / "native-manifest.json"),
+    ):
+        grammar_build._validate_native_manifest(source, library, manifest)
+        assert json.loads(manifest.read_bytes())["platform"] == "emscripten-wasm32"
+        (source / "src/parser.c").write_text("changed")
+        with pytest.raises(ValueError, match="grammar_sha256"):
+            grammar_build._validate_native_manifest(source, library, manifest)

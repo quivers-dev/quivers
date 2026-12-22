@@ -159,14 +159,22 @@ def _file_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _compile_shared_lib_to(grammar_dir: Path, output: Path) -> None:
+def _compile_shared_lib_to(
+    grammar_dir: Path,
+    output: Path,
+    *,
+    compiler: str | None = None,
+    flags: tuple[str, ...] = (),
+) -> None:
     """Compile the generated parser into exactly ``output``."""
 
     source_files = _grammar_source_files(grammar_dir)
     sources = [source for source in source_files if source.suffix == ".c"]
     output.parent.mkdir(parents=True, exist_ok=True)
-    command = _compile_command(_compiler(), grammar_dir / "src", sources, output)
-    subprocess.run(command, cwd=output.parent, check=True)
+    command = _compile_command(
+        compiler or _compiler(), grammar_dir / "src", sources, output
+    )
+    subprocess.run([*command, *flags], cwd=output.parent, check=True)
     if not output.is_file():
         raise FileNotFoundError(f"QVR parser compiler did not produce {output}")
 
@@ -181,6 +189,57 @@ def _native_manifest_data(grammar_dir: Path, library: Path) -> dict[str, Any]:
         "library": library.name,
         "platform": sysconfig.get_platform(),
     }
+
+
+def _bundle_parsers(
+    grammar_dir: Path,
+    output_root: Path,
+    *,
+    compiler: str | None = None,
+    flags: tuple[str, ...] = (),
+    extension: str | None = None,
+    platform: str | None = None,
+) -> dict[str, str]:
+    """Map current and historical parser assets to installation paths."""
+    extension = extension or _shared_lib_extension()
+    files: dict[str, str] = {}
+
+    def bundle(
+        source: Path, output: Path, stem: str, manifest_name: str, package: str
+    ) -> None:
+        library = output / f"{stem}{extension}"
+        manifest = output / manifest_name
+        _compile_shared_lib_to(source, library, compiler=compiler, flags=flags)
+        payload = _native_manifest_data(source, library)
+        if platform is not None:
+            payload["platform"] = platform
+        manifest.write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        files[str(library)] = f"{package}/{library.name}"
+        files[str(manifest)] = f"{package}/{manifest.name}"
+
+    bundle(
+        grammar_dir,
+        output_root / "current",
+        _NATIVE_LIBRARY_STEM,
+        "manifest.json",
+        "quivers/dsl/_grammar_native",
+    )
+    for snapshot in sorted((grammar_dir / "vcs" / "parsers").iterdir()):
+        source = snapshot / "source"
+        if not (source / "src" / "parser.c").is_file():
+            continue
+        package = f"quivers/cli/migrations/_grammar_vcs/parsers/{snapshot.name}"
+        files[str(source / "src")] = f"{package}/source/src"
+        bundle(
+            source,
+            output_root / "migrations" / snapshot.name,
+            "qvr",
+            "native-manifest.json",
+            package,
+        )
+    return files
 
 
 def _validate_native_manifest(

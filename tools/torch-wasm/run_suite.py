@@ -8,6 +8,13 @@ import sys
 os.chdir("/repo")
 Path("src").mkdir(exist_ok=True)
 os.symlink("/lib/python3.14/site-packages/quivers", "src/quivers")
+# Expose the installed, verified parser snapshots to source-tree checks too.
+vcs = Path("grammars/qvr/vcs")
+vcs.mkdir(parents=True, exist_ok=True)
+for name in ("parsers", ".panproto"):
+    packaged = Path("src/quivers/cli/migrations/_grammar_vcs") / name
+    if packaged.is_dir() and not (vcs / name).exists():
+        (vcs / name).symlink_to(packaged.absolute(), target_is_directory=True)
 sys.path.insert(0, "/repo")
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 # tests/transpile/conftest.py otherwise provisions all Docker images even

@@ -5,7 +5,7 @@ const asset = name => new URL(name, import.meta.url).href;
 const assetsUrl = asset("package/assets/");
 let bootstrap;
 
-async function prepare({onProgress, print, printErr, archives = []}) {
+async function prepare({onProgress, print, printErr, archives = [], migrations = false}) {
   const assets = new Map();
   const fetchLocal = self.fetch.bind(self);
   // Capture the actual packages pyjs reads, including the Python standard
@@ -22,11 +22,16 @@ async function prepare({onProgress, print, printErr, archives = []}) {
     const worker = await fetchLocal(asset("chains.js"));
     if (!worker.ok) throw Error("Chain worker returned " + worker.status);
     const source = new Blob([await worker.blob()], {type: "text/javascript"});
+    const site = "/lib/python3.14/site-packages";
     const options = {
       assetsUrl, cdnFallback: false, cache: false,
       wasmModule: await compileRuntime({assetsUrl, cdnFallback: false}),
       urls: packages.map(asset),
-      archives: [{url: asset("quivers.tar.gz"), path: "/lib/python3.14/site-packages"}, ...archives],
+      archives: [
+        {url: asset("quivers.tar.gz"), path: site},
+        ...(migrations ? [{url: asset("migrations.tar.gz"), path: site}] : []),
+        ...archives,
+      ],
     };
     const runtime = await initialize({...options, onProgress, print, printErr});
     for (const [url, blob] of assets) assets.set(url, await blob);
