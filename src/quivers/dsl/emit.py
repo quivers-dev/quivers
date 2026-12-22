@@ -2767,7 +2767,9 @@ def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:
     ]
     for binder in sorted(decl.module_parameters, key=lambda item: item.position):
         signature = (
-            f"Deduction extends {binder.core}" if binder.core else binder.signature
+            _emit_deduction_bound(binder.core, binder.semiring)
+            if binder.core
+            else binder.signature
         )
         text = f"module {binder.name} : {signature}" + "".join(
             f" with family {item.name} = {_emit_qiec_type(item.type_expr)}"
@@ -2824,7 +2826,15 @@ def _emit_qiec_law_decl(
     )
 
 
+def _emit_deduction_bound(core: str, semiring: DeductionSemiring | None) -> str:
+    if semiring is None:
+        return f"Deduction extends {core}"
+    return f"Deduction{_emit_deduction_semiring(semiring)} extends {core}"
+
+
 def _emit_signature_expr(signature: SignatureExpr) -> str:
+    if signature.core:
+        return _emit_deduction_bound(signature.core, signature.semiring)
     return signature.base + "".join(
         f" with family {item.name} = {_emit_qiec_type(item.type_expr)}"
         for item in signature.constraints

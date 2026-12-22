@@ -126,6 +126,58 @@ At each call, specialization replaces $\star$ with the actual row. A deduction m
 the signature when it includes $S$ and gives each of its constructors the slots
 specified by $S$.
 
+*Provided members.* A deduction $G$ that runs in a semiring instance has a semiring
+$\mathrm{sem}(G) = (A_G, C_G)$, an algebra $A_G$ on a carrier type $C_G$, and generates over it
+the members [`DEDUCTION_INTERFACE`][quivers.dsl.deduction_interface.DEDUCTION_INTERFACE]
+states: a weight sort $W$ with $W.\mathrm{zero}, W.\mathrm{one} : W$ and
+$W.\mathrm{plus}, W.\mathrm{times} : W \times W \to W$, a fact list
+$\mathrm{WeightedItems} \cong \mathrm{List}(\mathrm{Item} \times W)$, and pure queries
+$\mathrm{goals}, \mathrm{closure} : \mathrm{WeightedItems} \to \mathrm{WeightedItems}$. At
+$G$, $W$ is $C_G$ and the operations are $A_G$'s $0$, $1$, $\oplus$ and $\otimes$. A deduction
+whose algebra is the Boolean one also has the witness part $\Omega$: the certificate, path and
+verdict families with the queries $\mathrm{search}$ and $\mathrm{check}$. Writing
+$\Sigma(S)$ for the items of `Deduction extends S` above, the two bounds are the signatures
+
+$$
+\begin{aligned}
+\texttt{Deduction extends } S &= \Sigma(S) + \Pi_W, \\
+\texttt{Deduction[W = } I\texttt{] extends } S &= \Sigma(S) + \Pi_W[W := C_I]
+  + \Omega \text{ when } A_I \text{ is Boolean},
+\end{aligned}
+$$
+
+where $\Pi_W$ is the weight and fact part over an abstract type $W$ and $\mathrm{sem}(I) =
+(A_I, C_I)$. The first holds $W$ abstract, as a signature of ML holds an opaque type
+specification [@macqueen1984modules]; the second makes it manifest, the sharing constraint
+$W = C_I$ of a translucent signature [@harper1994type; @leroy1994manifest]. Matching is
+
+$$
+\frac{G \text{ extends } S \qquad \mathrm{sem}(G) \text{ defined}}
+      {G : \texttt{Deduction extends } S}
+\qquad
+\frac{G : \texttt{Deduction extends } S \qquad \mathrm{sem}(G) = \mathrm{sem}(I)}
+      {G : \texttt{Deduction[W = } I\texttt{] extends } S}
+$$
+
+so the constraint shares the whole semiring, algebra and carrier, and not the carrier alone: two
+instances on `LogWeight`, `LogProb` and `Viterbi`, give $W$ one type and $W.\mathrm{plus}$
+two meanings, log-sum-exp and maximum, and code over one is not code over the other. A deduction generic
+over a semiring theory has no $\mathrm{sem}(G)$ and matches neither bound. A parameter bounded by
+the second passes to code over the first, forgetting the constraint and $\Omega$; the converse is
+refused, since the abstract $W$ need not be $C_I$.
+
+Generic code is checked against the bound once. Under the first, $W$ is a fresh abstract type, so
+the code holds weights as values it passes on and combines by the four operations, and its result
+at $G$ is that of the same terms read in $A_G$: `two(D) = D.W.plus(D.W.one(), D.W.one())` is
+$1 \oplus 1$, `true` in the Boolean algebra and $2$ in `Counting`. Under the second, $W$ is
+$C_I$ and the code may use $C_I$'s own values. Specialization at $G$ sends each provided member to
+$G$'s and $W$ to $C_G$. The fact queries the bound states are those of a deduction that reads its
+facts alone with fixed weights; a deduction with a lexicon takes the tokens before the facts, and
+one with learned weights carries its parameters' effect, so a call of such a query at either is
+refused at specialization, and the bound's items remain usable at both. An atom of $S$ named as a
+provided member keeps its name, and the member, with every member whose type or path mentions it,
+is left out of $\Pi_W$ and $\Omega$.
+
 *Data.* A data slot holds a value of a type $D$ that is first-order data: `String`, or a family
 whose constructors bind no static variables and return the family at its own parameters, with
 fields that are `Int`, `String`, or such data; an object sort of a term syntax qualifies when no

@@ -36,6 +36,7 @@ from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_type as _walk_object_type
 from quivers.dsl.parser.object_terms import walk_syntax_equations
+from quivers.dsl.parser.semirings import walk_deduction_semiring
 from quivers.dsl.parser.qiec import (
     _docs,
     _walk_effect_row,
@@ -73,7 +74,7 @@ _MODULE_PARAMETER_KINDS = frozenset(
 
 
 def walk_signature_expr(t: _Tree, vid: str) -> SignatureExpr:
-    """Walk a signature reference and its sharing constraints.
+    """Walk a signature reference and its sharing constraints, or a deduction bound.
 
     Parameters
     ----------
@@ -88,6 +89,14 @@ def walk_signature_expr(t: _Tree, vid: str) -> SignatureExpr:
         The reference, read through the tree's name view.
     """
     line, col = t.line_col(vid)
+    core = t.field(vid, "core")
+    if core is not None:
+        return SignatureExpr(
+            core=t.text(core),
+            semiring=walk_deduction_semiring(t, t.field(vid, "semiring")),
+            line=line,
+            col=col,
+        )
     return SignatureExpr(
         base=_field_text(t, vid, "base"),
         constraints=tuple(

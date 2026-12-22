@@ -304,6 +304,15 @@ module Discourse(G : Grammar, W : WorldModel with family Entity = G.Entity)
 An argument for `W` whose `Entity` is not the grammar's is refused (`sharing-mismatch`), naming the
 constraint and what the family is instead. Inside the body, `W.Entity` and `G.Entity` are one type.
 
+A deduction bound shares its weights the same way. `Deduction extends S` admits every deduction
+extending the deduction signature `S`, and states, besides its items, the members every deduction
+provides, over a weight sort `D.W` it holds abstract. `Deduction[W = I] extends S`, in the bracket
+a deduction's header takes, constrains `D.W` to be the carrier of the semiring instance `I` and
+admits only deductions that run in `I`'s algebra on that carrier; a Boolean instance also gives
+the finite witnesses. Both bounds type a computation's module parameter and a functor's
+parameter ([what every deduction
+provides](composable-deductions.md#what-every-deduction-provides)).
+
 ### Applicative and generative functors
 
 Whether two applications of a functor to the same arguments are the same module depends on the

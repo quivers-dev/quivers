@@ -30,6 +30,7 @@ import didactic.api as dx
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl._deduction_outcomes import _register_query_handler
 from quivers.dsl.compiler._deduction_positions import SPAN_SYMBOL
+from quivers.dsl.deduction_interface import FACT_QUERIES, WEIGHTED_ITEMS
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec._deduction_witness import weighted_items_family
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
@@ -220,11 +221,6 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
     )
 
 
-FACT_QUERIES = {"goals": "goals", "closure": "items"}
-"""The public queries that settle a chart over weighted facts, each with the
-listing of the settled chart it returns."""
-
-
 def fact_listings(elaborator: _Elaborator, system: _System) -> tuple[str, ...]:
     """The listings of the settled chart the program's queries over facts need.
 
@@ -247,10 +243,6 @@ def fact_listings(elaborator: _Elaborator, system: _System) -> tuple[str, ...]:
         for query, listing in FACT_QUERIES.items()
         if system.name(query) in elaborator.demanded_members
     )
-
-
-WEIGHTED_ITEMS = ("WeightedItems", "weighted_nil", "weighted_cons")
-"""The members of a deduction's list of weighted facts."""
 
 
 def names_weighted_items(elaborator: _Elaborator, system: _System) -> bool:

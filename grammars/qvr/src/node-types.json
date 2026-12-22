@@ -24752,6 +24752,16 @@
             "named": true
           }
         ]
+      },
+      "semiring": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "deduction_semiring",
+            "named": true
+          }
+        ]
       }
     }
   },

@@ -2570,8 +2570,11 @@ module.exports = grammar({
         field('base', choice($.identifier, alias('Deduction', $.identifier))),
         repeat(field('constraints', $.sharing_constraint)),
       ),
+      /* ``Deduction[W = I] extends S``: the header's semiring parameter
+       * fixes the weights of every deduction the bound admits. */
       seq(
         'Deduction',
+        optional(field('semiring', $.deduction_semiring)),
         'extends',
         field('core', $.identifier),
       ),

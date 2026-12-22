@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING, NoReturn
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
-from quivers.core.algebras import BOOLEAN
 from quivers.dsl._deduction_chart import declare_chart
+from quivers.dsl.deduction_interface import admits_witnesses
 from quivers.dsl._deduction_outcomes import _register_query_handler
 from quivers.qiec._deduction_witness import (
     CERTIFICATE,
@@ -214,7 +214,7 @@ def witness_queries(
     presented = system.presentation_cell[0]
     if presented is None:
         refuse("finite witnesses require a checked rule presentation")
-    if system.semiring.algebra != BOOLEAN.subject:
+    if not admits_witnesses(system.semiring):
         refuse(
             "finite witnesses require the Boolean semiring, but the deduction "
             f"is weighted in {system.semiring.algebra!r}"

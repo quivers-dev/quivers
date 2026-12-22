@@ -25,6 +25,7 @@ from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.declarations import OptionEntry, ProgramParam
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.rows import QiecRecordType
+from quivers.dsl.ast_nodes.semirings import DeductionSemiring
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.qiec import (
     QiecBinder,
@@ -59,20 +60,49 @@ class SharingConstraint(dx.Model):
 class SignatureExpr(dx.Model):
     """A signature reference refined by sharing constraints.
 
+    Exactly one of ``base`` and ``core`` is given.
+
     Attributes
     ----------
     base : str
-        The signature's name, as name resolution reads it.
+        The signature's name, as name resolution reads it; empty for
+        ``Deduction extends S``.
+    core : str
+        For ``Deduction extends S``, the deduction signature ``S``; empty
+        otherwise.
+    semiring : DeductionSemiring | None
+        For ``Deduction[W = I] extends S``, the semiring parameter fixing
+        the weights; ``None`` otherwise.
     constraints : tuple[SharingConstraint, ...]
         The ``with family`` constraints, in order.
     line, col : int
         The location of the reference.
     """
 
-    base: str
+    base: str = ""
+    core: str = ""
+    semiring: DeductionSemiring | None = None
     constraints: tuple[SharingConstraint, ...] = ()
     line: int = 0
     col: int = 0
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Require a named signature or a deduction bound, not both.
+
+        Raises
+        ------
+        ValueError
+            If both or neither of ``base`` and ``core`` are given, or a
+            semiring parameter or a constraint is given with ``base`` or
+            ``core`` respectively.
+        """
+        if bool(self.base) == bool(self.core):
+            raise ValueError("a signature expression names a signature or a core")
+        if self.base and self.semiring is not None:
+            raise ValueError("only a deduction bound takes a semiring parameter")
+        if self.core and self.constraints:
+            raise ValueError("a deduction bound takes no sharing constraints")
 
 
 class ModuleExpr(dx.TaggedUnion, discriminator="kind"):

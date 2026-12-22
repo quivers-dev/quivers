@@ -79,8 +79,13 @@ from quivers.dsl._deduction_chart import (
     declare_chart,
     declare_quotient,
     elaborate_chart,
-    FACT_QUERIES,
     fact_listings,
+)
+from quivers.dsl.deduction_interface import (
+    FACT_QUERIES,
+    WEIGHT_OPERATIONS,
+    WEIGHT_SORT,
+    WeightMonoid,
 )
 from quivers.dsl._deduction_witness import (
     Query as WitnessQuery,
@@ -4146,6 +4151,24 @@ class _DeductionElaboration:
             for data in system.data.values()
         )
         goal = declare(system.name("goal"), (), (item,), BOOL, pure)
+        # The operations of the weight semiring that the program names,
+        # each on the carrier and folded by the deduction's own handlers.
+        weight_operations = tuple(
+            (
+                monoid,
+                declare(
+                    member_name(system.decl.name, WEIGHT_SORT, operation),
+                    (),
+                    (carrier,) * arity,
+                    carrier,
+                    pure,
+                ),
+            )
+            for operation, (monoid, arity) in WEIGHT_OPERATIONS.items()
+            if not weighted
+            and member_name(system.decl.name, WEIGHT_SORT, operation)
+            in self.demanded_members
+        )
         failing = declare(
             system.name("fail"),
             (),
@@ -4471,6 +4494,10 @@ class _DeductionElaboration:
         if system.handlers_cell[0] is None:
             system.handlers_cell[0] = self._deduction_handlers(system)
         handlers = system.handlers_cell[0]
+        computations.extend(
+            context.weight_operation(monoid, signature)
+            for monoid, signature in weight_operations
+        )
         if system.chained:
             computations.append(
                 context.inside(signatures[system.name("inside")], handlers)
@@ -9315,6 +9342,45 @@ class _Context:
                 )
             ),
         )
+
+    def weight_operation(
+        self, monoid: WeightMonoid, signature: ComputationSignature
+    ) -> NamedComputation:
+        """An operation of the weight semiring: the sum or product of its operands.
+
+        Parameters
+        ----------
+        monoid : WeightMonoid
+            ``"sum"`` to fold the operands by the deduction's search,
+            ``"product"`` to fold them by its collector.
+        signature : ComputationSignature
+            The operation's registered signature, whose parameters are the
+            operands, all of the carrier.
+
+        Returns
+        -------
+        NamedComputation
+            The operation: with no operands, the identity of its monoid,
+            the semiring's zero or unit.
+        """
+        operands = tuple(
+            Local(name=f"operand{position}", type=type_)
+            for position, type_ in enumerate(self.inputs(signature))
+        )
+        values = tuple(Var(local=operand) for operand in operands)
+        semiring = self.system.semiring
+        body: Computation
+        if not values:
+            body = Return(
+                value=self.element(
+                    semiring.zero() if monoid == "sum" else semiring.unit()
+                )
+            )
+        elif monoid == "sum":
+            body = self.semiring_sum(values)
+        else:
+            body = self.semiring_product(values)
+        return self.computation(signature, operands, body)
 
     def semiring_product(self, values: tuple[Value, ...]) -> Computation:
         """The semiring product of elements in order, by the deduction's collector.

@@ -19,6 +19,7 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import OptionEntry, Statement
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
+from quivers.dsl.ast_nodes.semirings import DeductionSemiring
 
 
 # ---------------------------------------------------------------------------
@@ -553,6 +554,10 @@ class QiecModuleBinder(dx.Model):
     core
         For ``module D : Deduction extends S``, the deduction signature
         ``S`` every deduction passed for it extends; empty otherwise.
+    semiring
+        For ``module D : Deduction[W = I] extends S``, the semiring
+        instance every deduction passed for it runs in; ``None`` when the
+        bound leaves the weights abstract.
     implicit
         Whether calls leave the argument to instance resolution.
     position
@@ -571,6 +576,7 @@ class QiecModuleBinder(dx.Model):
     line: int = 0
     col: int = 0
     core: str = ""
+    semiring: DeductionSemiring | None = None
 
 
 class QiecFamilyConstructor(dx.Model):

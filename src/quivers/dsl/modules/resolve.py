@@ -34,7 +34,7 @@ from quivers.dsl.modules.errors import (
     near_misses,
 )
 from quivers.dsl.modules.identity import ModuleIdentity, module_display
-from quivers.dsl.modules.interface import InterfaceEntry, ModuleInterface
+from quivers.dsl.modules.interface import InterfaceEntry, ModuleInterface, WithheldName
 from quivers.dsl.modules.loader import ModuleSource
 from quivers.dsl.parser.names import value_members
 from quivers.dsl.parser.scopes import (
@@ -488,6 +488,8 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
     head = segments[0]
     symbol: Symbol | None = None
     consumed = 0
+    # The segments the name read occupies: one, or a member path.
+    named = 1
     current: ModuleScope | None = scope
     while current is not None and symbol is None:
         if current.has_own(head):
@@ -509,14 +511,21 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
                     f"{occurrence.text!r} names a module, not a declaration",
                     current.location(occurrence.line, occurrence.column),
                 )
-            name = segments[length]
+            interface = current.interfaces[visible.module]
+            name, stated = interface.item_named(tuple(segments[length:]))
             entry = visible.get(name)
             if entry is None:
                 name_line, name_column = (
                     occurrence.line,
                     occurrence.column + (spans[length][0] - occurrence.start),
                 )
-                interface = current.interfaces[visible.module]
+                if isinstance(stated, WithheldName):
+                    raise module_error(
+                        "name-unknown",
+                        f"module {module_display(visible.module)} exports no "
+                        f"{name!r}: {stated.reason}",
+                        current.location(name_line, name_column),
+                    )
                 if interface.get(name) is not None:
                     raise module_error(
                         "name-not-imported",
@@ -532,7 +541,8 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
                     name_column,
                 )
             symbol = _symbol(entry)
-            consumed = length + 1
+            named = len(name.split("."))
+            consumed = length + named
             break
         symbol = current.unqualified_symbol(head, occurrence.line, occurrence.column)
         consumed = 1
@@ -546,7 +556,7 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
         path, members = remainder, 0
     else:
         path, members = _split_remainder(occurrence, symbol, remainder)
-    name_start, name_end = spans[consumed - 1]
+    name_start, name_end = spans[consumed - named][0], spans[consumed - 1][1]
     return base.with_(
         symbol=symbol,
         path=path,

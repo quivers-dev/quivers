@@ -20483,6 +20483,22 @@
               "value": "Deduction"
             },
             {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "FIELD",
+                  "name": "semiring",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "deduction_semiring"
+                  }
+                },
+                {
+                  "type": "BLANK"
+                }
+              ]
+            },
+            {
               "type": "STRING",
               "value": "extends"
             },

@@ -141,7 +141,14 @@ interpreted into one ordinary deduction before anything runs, so `Grammar` has e
 of the deduction written out by hand. Generic code typed against `module D : Deduction extends S`
 works on every extension of a signature, and each extension's reification is checked natural
 along the inclusion of the core
-([Composable deductions](../reference/qvr/composable-deductions.md)).
+([Composable deductions](../reference/qvr/composable-deductions.md)). Such code can also query
+the deduction it is given: the bound states the weighted fact list, `D.goals` and `D.closure`,
+and the deduction's weights as an abstract sort `D.W` with the semiring's `D.W.zero`, `D.W.one`,
+`D.W.plus` and `D.W.times`, so one definition computes in each deduction's own semiring. The
+bound `Deduction[W = std.semiring.Boolean] extends S` fixes the weights to truth values and adds
+`D.Certificate.search` and `D.Certificate.check`, so one proof search, stated once, runs on every
+Boolean calculus extending `S`
+([what every deduction provides](../reference/qvr/composable-deductions.md#what-every-deduction-provides)).
 
 A library's rules and entries are unweighted; the deduction that extends a signature or takes a
 lexicon module chooses how to weigh them, per entry of its `extends` and `lexicon` lines:

@@ -23,7 +23,8 @@ checking. [The semantics](../../semantics/composable-deductions.md) defines the 
 | `Y \|e Z ... n` | rule pattern of a schema | `Y` taking `n` arguments through the slash `e` |
 | `e(z ... n, B)` | rule pattern of a schema | `e` applied once per name `z_1` through `z_n`, nested to the right ([name sequences](#name-sequences)) |
 | `#[shared = F(n)]` | a rule's pragma | the rule's weight is the learnable family `F` at `n` |
-| `module D : Deduction extends S` | computation parameter | any deduction extending `S` |
+| `module D : Deduction extends S` | computation or functor parameter | any deduction extending `S` that runs in a semiring instance |
+| `module D : Deduction[W = I] extends S` | computation or functor parameter | any deduction extending `S` that runs in the instance `I` |
 
 The words `extends`, `rules`, and `Deduction` are keywords only where these forms start, so each
 can still name an atom, a rule, a computation, or a signature; `lexicon` starts a lexicon module
@@ -705,9 +706,10 @@ define category(module D : Deduction extends CCGCore, item : D.Item) : D.Item !{
             return item
 ```
 
-`Deduction extends S` is the signature of every deduction extending `S`: its members are the item
+`Deduction extends S` is the signature of every deduction extending `S`: its items are the item
 family `Item` and the constructors from `S`, such as `D.span` and `D.Fwd` (and `D.bound`,
-the bound-variable item, when `S` has binders). The body is checked
+the bound-variable item, when `S` has binders), and the members every deduction provides
+([below](#what-every-deduction-provides)). The body is checked
 once against an item family with the core constructors and an unnamed constructor that
 represents extensions. A case must also cover the extension constructor. If it covers
 only the core, the checker reports `module-abstraction`. A constructor outside the core is
@@ -760,6 +762,88 @@ is refused at the second use (`module-abstraction`); a deduction giving a requir
 arity or other slot sorts is refused at the application, with the use that fixed the requirement
 (`signature-mismatch`). An open atom generic code never names is left to the wildcard over the
 extension's constructors and matches whatever arity a deduction gives it.
+
+### What every deduction provides
+
+A bound states, besides the item family and the core's constructors, the members every deduction
+generates for the programs that query it, as
+[`DEDUCTION_INTERFACE`][quivers.dsl.deduction_interface.DEDUCTION_INTERFACE] lists them. The
+deduction's weights are a model of `std.semiring`'s theory `Semiring`, so the bound names their
+carrier by that theory's sort, `D.W`, and their operations by its operations:
+
+| Member | Type | Part |
+| --- | --- | --- |
+| `D.W` | the weight sort | weights |
+| `D.W.zero`, `D.W.one` | `() -> D.W` | weights |
+| `D.W.plus`, `D.W.times` | `(D.W, D.W) -> D.W` | weights |
+| `D.WeightedItems`, `D.weighted_nil`, `D.weighted_cons(D.Item, D.W, D.WeightedItems)` | the weighted fact list | facts |
+| `D.goals`, `D.closure` | `(D.WeightedItems) -> D.WeightedItems` | facts |
+| `D.Certificate`, `D.CertificatePath`, `D.WitnessResult` and their constructors | the [finite witnesses](#finite-boolean-witnesses) | witness |
+| `D.Certificate.search` | `(D.WeightedItems, D.Item, Int, Int) -> D.WitnessResult` | witness |
+| `D.Certificate.check` | `(D.WeightedItems, D.Item, D.Certificate) -> D.WitnessResult` | witness |
+
+Every computation is pure. Without a bracket, `D.W` is abstract: generic code holds weights
+as values it can only pass on and combine with `D.W.zero`, `D.W.one`, `D.W.plus` and
+`D.W.times`, and every deduction that runs in a semiring instance matches, whatever the instance.
+The bracket `[W = I]`, which a deduction's header also takes, fixes the instance: `D.W` is then
+`I`'s carrier, `Bool` for `std.semiring.Boolean`, and only a deduction whose semiring has `I`'s
+algebra on `I`'s carrier matches. As in the header, the bracket's label names nothing, so
+`[S = I]` reads alike. The witness part belongs to a deduction whose algebra is Boolean, so only a
+bound whose bracket fixes such an instance states it; under any other bound, naming
+`D.Certificate` or a member below it is refused with that reason and the bound to write
+(`name-unknown`). One proof search stated over a core then runs on every Boolean calculus that
+extends it:
+
+<!-- compile: standalone -->
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction signature Steps
+    atoms need, done, a
+    rule finish : need(a) |- done(a)
+
+deduction B[W = std.semiring.Boolean] : Domain -> Domain
+    extends Steps
+
+deduction C[W = std.semiring.Counting] : Domain -> Domain
+    extends Steps
+    rule twice : need(a) |- done(a)
+
+define two(module D : Deduction extends Steps) : D.W !{} =
+    let o <- D.W.one()
+    D.W.plus(o, o)
+
+define proved(module D : Deduction[W = std.semiring.Boolean] extends Steps) : Bool !{} =
+    let facts = D.weighted_cons(D.need(D.a), true, D.weighted_nil)
+    let r <- D.Certificate.search(facts, D.done(D.a), 100, 1000)
+    case r
+        D.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "generic weights and witnesses" =
+    expect two(B)
+    expect two(C) == 2
+    expect proved(B)
+```
+
+`two` runs in each deduction's own semiring, so `two(B)` is `true` and `two(C)` is `2`, while
+`proved(C)` is refused, since `C` runs in `Counting` on `Int` (`signature-mismatch`). Generic code
+passes its parameter on to code over a weaker bound; passing a parameter bounded without a bracket
+to code whose bracket fixes an instance is refused. A deduction generic over a semiring theory,
+`deduction G[W : T]`, runs in no instance and matches no bound, and a bound's bracket takes an
+instance, not a theory: `Deduction[W : T] extends S` is refused (`signature-item`).
+
+The queries a bound states are those of a deduction that reads its facts alone, with fixed
+weights. A deduction with a lexicon matches, but its queries take the tokens first, so generic code
+calling one on it is refused at that deduction (`signature-mismatch`); a deduction with learned
+weights matches, but its queries carry its `Param` effect, which the pure row of the generic code
+refuses. An atom of `S` named as a provided member keeps its name, as in a deduction: the member,
+and every member stated through it (`D.W.plus` and `D.weighted_cons` when an atom is named `W`),
+is then withheld, and naming one is refused with the atom to rename (`name-unknown`).
 
 ## Reification along an extension
 
@@ -966,5 +1050,6 @@ defines the classes and the derivations.
 | `qiec-deduction` | an unknown signature or lexicon module, an atom or rule declared by two origins, an entry category using an atom its signature lacks, a lexicon for a signature the deduction does not extend, a signature rule applying an undeclared symbol, an ill-formed schema, constraint, or instance, `shared` with `parent` |
 | `qiec-deriving` | a fold over an extension's items with no clause for a constructor |
 | `module-abstraction` | generic code assuming the core's constructors are all there are, or using an open atom with two arities or one slot as an `Int` and as an item |
-| `signature-mismatch` | a deduction that does not extend the signature, a module for a deduction, other slot sorts, an open atom with another arity or other slot sorts than generic code's uses require |
-| `name-unknown` | an extension's constructor named in generic code over the core |
+| `signature-mismatch` | a deduction that does not extend the signature, a module for a deduction, other slot sorts, an open atom with another arity or other slot sorts than generic code's uses require, a deduction in another semiring than a bound's bracket fixes, a deduction generic over a semiring theory, a parameter bounded without a bracket passed to a bound with one, a fact query called on a deduction with a lexicon |
+| `signature-item` | a bound's bracket ranging over a theory, `Deduction[W : T] extends S` |
+| `name-unknown` | an extension's constructor named in generic code over the core, a witness member under a bound that fixes no Boolean instance, a provided member an atom of the core shadows |
