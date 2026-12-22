@@ -6,9 +6,9 @@ a theory, and a module that implements the signature is an instance of it:
 * `signature_theory` builds the theory of such a signature, from its sorts,
   operations, and equations, checked by the same equation checker as a
   ``theory`` declaration and composed by panproto;
-* `check_instance` checks an instance whose sorts are finite QIEC types and
-  whose operations are computations, as a model of the theory: every law
-  holds at every assignment, or the instance is refused with one;
+* `check_instance` checks an instance whose sorts are carried by finite QIEC
+  types and whose operations are computations, as a model of the theory:
+  every law holds at every assignment, or the instance is refused with one;
 * `check_instance_view` checks an instance that is another theory, as a
   view from the signature's theory: every law becomes an obligation,
   established, assumed, or refused with the equation and its image.
@@ -20,15 +20,13 @@ import json
 from collections.abc import Mapping, Sequence
 
 from quivers.dsl.ast_nodes import (
-    ModelDecl,
-    ModelInterpretationDecl,
     ViewAssumptionDecl,
     ViewDecl,
     ViewMappingDecl,
 )
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.theories.layer import TheoryLayer
-from quivers.dsl.theories.models import interpreted_model
+from quivers.dsl.theories.models import typed_model
 from quivers.dsl.theories.presentation import (
     LocalOperation,
     LocalPart,
@@ -43,10 +41,12 @@ from quivers.dsl.theories.presentation import (
 from quivers.dsl.theories.values import (
     CheckedModel,
     CheckedView,
+    SymbolInterpretation,
     TheoryError,
     TheoryValue,
 )
 from quivers.qiec.module import QiecModule
+from quivers.qiec.types import TypeExpr, render_static
 from quivers.structural.patterns import PatternSyntax
 
 
@@ -131,7 +131,8 @@ def signature_theory(
 def check_instance(
     theory: TheoryValue,
     instance: str,
-    interpretations: Mapping[str, str],
+    carriers: Mapping[str, TypeExpr],
+    computations: Mapping[str, str],
     module: QiecModule,
     *,
     line: int = 0,
@@ -145,8 +146,10 @@ def check_instance(
         The signature's theory.
     instance : str
         The instance's name, for refusals.
-    interpretations : mapping of str to str
-        Each sort's QIEC type and each operation's computation.
+    carriers : mapping of str to TypeExpr
+        Each sort's carrier type.
+    computations : mapping of str to str
+        Each operation's computation.
     module : QiecModule
         The checked module the types and computations belong to.
     line, col : int
@@ -164,17 +167,32 @@ def check_instance(
         computation does not fit its operation, or a law fails, with the
         assignment.
     """
-    declaration = ModelDecl(
+    model = typed_model(
+        f"model {instance!r} of {theory.name!r}",
+        theory,
+        carriers,
+        computations,
+        module,
+        line=line,
+        col=col,
+    )
+    return CheckedModel(
         name=instance,
         theory=theory.name,
-        interpretations=tuple(
-            ModelInterpretationDecl(symbol=symbol, value=value, line=line, col=col)
-            for symbol, value in interpretations.items()
+        model=model,
+        interpretations=(
+            *(
+                SymbolInterpretation(symbol=sort, value=render_static(type_))
+                for sort, type_ in carriers.items()
+            ),
+            *(
+                SymbolInterpretation(symbol=op, value=name)
+                for op, name in computations.items()
+            ),
         ),
         line=line,
         col=col,
     )
-    return interpreted_model(declaration, theory, module)
 
 
 def check_instance_view(

@@ -11,6 +11,11 @@ declarations, the compiler never sees them, and the content hash of the code
 has a content hash of its own ([`declaration_digest`][quivers.testing.cache.declaration_digest]),
 and `qvr test` reruns a test only when its hash, the code's hash, or its options change.
 
+A test, a property, or an example is declared at the top level of a file, which is where
+`qvr test` runs it. One declared in the body of a module, a functor, or a signature is refused
+with its location, since it would never run; a functor's instances are tested by tests of the
+modules that apply it, at the top level of the file that applies it.
+
 ## Tests
 
 A `test` has a title, optional options, and a body of steps:
@@ -85,8 +90,14 @@ test "the float computation agrees within rounding" =
 ```
 
 A test that runs a `program`, or a computation that uses an operation outside the rationals,
-declares floating numbers with `[numbers=float64]` (or `float32`). A program run draws with the
-test's `seed`.
+declares floating numbers with `[numbers=float64]` (or `float32`). A test runs a program, or calls
+a computation, as `qvr run` does. Every run draws with the test's `seed`: a `define` with the row
+`!{random}` that draws is served from it, as a program's samples are, and each call starts the
+generator afresh, so a seeded test is reproducible. No test-only program is needed to check a
+sampler, so a module that tests its own sampler this way stays importable. Any other instance a
+computation's row leaves to the caller has no handler around a test's call: a `define` with the
+row `!{score}` is refused with `qiec-run-unhandled`, naming the request, the instance, and the
+row. Call it from a computation that handles the instance.
 
 ## Properties
 

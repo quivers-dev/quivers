@@ -170,7 +170,7 @@ from quivers.qiec.distributions import (
 from quivers.qiec.families import FAMILIES, DistributionFamily, family
 from quivers.qiec.declared_families import DeclaredFamily
 from quivers.qiec.declared_runtime import DeclaredFamilyBackend, declared_family_table
-from quivers.qiec.elimination import free_locals
+from quivers.qiec.elimination import free_locals, nodes
 from quivers.qiec.scope import Scope
 from quivers.qiec.tabulation import (
     SlicedSelection,
@@ -3279,6 +3279,41 @@ def _element_type(result_type: TypeExpr) -> TypeExpr:
     return result_type if split is None else split[0]
 
 
+def _gathers_host_entries(
+    value: Comprehension, records: _RecordLayouts, *, laws: bool
+) -> bool:
+    """Whether a comprehension reads, at its index, an entry held as a host value.
+
+    A tensor of values with no tensor form (`_tabulable`) is a tuple of
+    host values, and a table cannot select from a tuple by its index. A
+    comprehension whose body selects such an entry by its index is
+    evaluated an index at a time.
+
+    Parameters
+    ----------
+    value : Comprehension
+        The comprehension.
+    records : _RecordLayouts
+        The nominal records in scope, by type.
+    laws : bool
+        Whether laws are computed in tensors.
+
+    Returns
+    -------
+    bool
+        ``True`` when a selection in the body reads a host entry at an
+        index that varies with the comprehension's.
+    """
+    axes, body = comprehension_axes(value)
+    binders = frozenset(axis.binder for axis in axes)
+    return any(
+        isinstance(node, Gather)
+        and binders & reads(node.index)
+        and not _tabulable(node.result_type, records, laws=laws)
+        for node in nodes(body)
+    )
+
+
 def _tabulable(type_: TypeExpr, records: _RecordLayouts, *, laws: bool) -> bool:
     """Whether values of a type are held by tensors of one layout at every index.
 
@@ -4890,6 +4925,9 @@ class Evaluator:
                 _element_type(value.result_type),
                 self._record_layouts(),
                 laws=self.distributions.differentiable,
+            )
+            or _gathers_host_entries(
+                value, self._record_layouts(), laws=self.distributions.differentiable
             )
         ):
             return self._entrywise(value, environment)

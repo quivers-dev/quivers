@@ -30,6 +30,7 @@ from quivers.dsl.compiler import CompileError
 from quivers.dsl.modules import ModuleError
 from quivers.dsl.modules.loader import STANDARD_LIBRARY_NAME
 from quivers.dsl.parser import ParseError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.packages.bump import BumpError
 from quivers.packages.git import GitCache, GitError
 from quivers.packages.atindex import (
@@ -97,6 +98,7 @@ _FAILURES = (
     PackageError,
     PackageIndexError,
     ParseError,
+    QiecDiagnosticError,
     ReleaseError,
     ResolutionError,
     VersionError,

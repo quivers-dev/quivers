@@ -48,15 +48,14 @@ from quivers.dsl.ast_nodes.let_expressions import (
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.dsl._row_elaboration import function_domain, match_static
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
-from quivers.qiec.entries import HostValue, entry_points, invoke_entry
+from quivers.qiec.distributions import seed_reference_rng
+from quivers.qiec.entries import HostValue, entry_points, invoke_entry, run_drawing
 from quivers.qiec.effects import EffectRow
 from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor
 from quivers.core.exact import decimal_fraction
-from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.execution import (
     ExecutionFailure,
     parse_static_arguments,
-    run_named,
 )
 from quivers.qiec.identifiers import ComputationId, FamilyId, SourceOrigin
 from quivers.qiec.module import NamedComputation, QiecModule
@@ -150,7 +149,8 @@ class RunSettings(dx.Model):
     fuel
         The step budget of each run.
     seed
-        The seed of the reference generator for each run of a program.
+        The seed of the reference generator for each run of a program and
+        each call of a computation that draws.
     """
 
     numbers: NumberDomain
@@ -672,13 +672,16 @@ class TermEvaluator:
                 continue
             value = self.evaluate(given[local.name], scope, parameter_type)
             arguments.append(self.machine_argument(value, parameter_type, term))
+        # A run of a computation draws as an entry does: the `Random`
+        # instances it leaves open are served from the test's seed, as a
+        # program's draws are.
+        seed_reference_rng(self.settings.seed)
         try:
-            result = run_named(
+            result, _ = run_drawing(
                 self.module,
                 computation.name,
                 tuple(arguments),
                 static_arguments=static_arguments,
-                runtime=computation_runtime(self.module, computation.name),
                 record_trace=False,
                 fuel=self.settings.fuel,
                 numbers=self.settings.numbers,

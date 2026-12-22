@@ -116,6 +116,8 @@ from quivers.qiec.terms import (
     LiteralValue,
     Local,
     Mask,
+    Loop,
+    Traverse,
     NewInstance,
     Perform,
     PrimitiveApplication,
@@ -172,6 +174,7 @@ type ObstacleKind = Literal[
     "growth",
     "address",
     "resumption-grade",
+    "iteration",
     "tunnel",
 ]
 """What stops a handler from being discharged."""
@@ -1885,6 +1888,14 @@ class _Discharger:
                     "address",
                     "enters an already discharged region whose restored addresses "
                     "would cross a new handler boundary",
+                    self.owner.origin,
+                )
+            elif isinstance(term, Traverse | Loop):
+                raise _Undischarged(
+                    "iteration",
+                    "runs a computation once per element of a traverse or per "
+                    "step of a loop, whose requests discharge would have to "
+                    "unroll",
                     self.owner.origin,
                 )
             elif isinstance(term, Mask):

@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 
+from quivers.dsl._import_scope import in_own_module
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.ast_nodes.rows import (
@@ -686,6 +687,7 @@ class _AxisElaboration:
     # values
     # -----------------------------------------------------------------
 
+    @in_own_module
     def _lower_value(
         self: _Elaborator,
         authored: surface.QiecValue,

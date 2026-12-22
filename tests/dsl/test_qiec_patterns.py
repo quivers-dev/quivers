@@ -33,6 +33,7 @@ from quivers.dsl.patterns.structures import (
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec import QiecModule, run_named, validate_module
+from quivers.qiec.elimination import eliminate, is_first_order
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.coverage import IndexEquation
 from quivers.qiec.identifiers import TypeId
@@ -800,6 +801,224 @@ define second[n : Nat](xs : Vec[Real](S(S(n)))) : Real !{} =
                 )
             )
         )
+
+
+REFINED = """\
+index Ty = E | T
+
+family Ar(t : Ty) : Type
+    constructor EA : Ar(E)
+    constructor TA : Ar(T)
+
+family Box(t : Ty) : Type
+    constructor Boxed[index : Ty] : Int * Ar(index) -> Box(index)
+
+family Skeleton(t : Ty) : Type
+    constructor Skeletal[index : Ty] : Int * Int * Ar(index) -> Skeleton(index)
+
+family Wrap : Type
+    constructor Pack[hidden : Ty] : Ar(hidden) -> Wrap
+
+define use[b : Ty](k : Ar(b)) : Int !{} =
+    case k
+        EA =>
+            return 1
+        TA =>
+            return 2
+"""
+
+
+def _refined(body: str) -> QiecModule:
+    """Lower the refined-index declarations and a body, validating the result.
+
+    Parameters
+    ----------
+    body : str
+        Computations written after the declarations.
+
+    Returns
+    -------
+    QiecModule
+        The checked module.
+    """
+    module = lower_qvr_to_qiec(
+        parse(REFINED + "\n" + body), module_name="refined", file_path="r.qvr"
+    )
+    validate_module(module)
+    return module
+
+
+def _main_everywhere(module: QiecModule) -> tuple[int, ...]:
+    """The value of ``main`` on the reference machine, as written and translated.
+
+    Parameters
+    ----------
+    module : QiecModule
+        A checked module with a ``main`` computation.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The value as written, then after specialization, then after
+        defunctionalization. Each translation is first order and checks.
+    """
+    modules = [module]
+    for strategy in ("specialize", "defunctionalize"):
+        translated = eliminate(module, strategy=strategy).module
+        assert is_first_order(translated)
+        validate_module(translated)
+        modules.append(translated)
+    values: list[int] = []
+    for checked in modules:
+        value = run_named(checked, "main").value
+        assert isinstance(value, torch.Tensor)
+        values.append(int(value))
+    return tuple(values)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    (
+        pytest.param(
+            """\
+define f[a : Ty](x : Box(a)) : Int !{} =
+    let Boxed(m, k) = x
+    let n <- use[a](k)
+    return m * 10 + n
+
+define main() : Int !{} =
+    let r <- f[T](Boxed(4, TA))
+    return r
+""",
+            42,
+            id="explicit-call",
+        ),
+        pytest.param(
+            """\
+define f[a : Ty](x : Box(a)) : Int !{} =
+    let Boxed(m, k) = x
+    let kk : Ar(a) = k
+    let n <- use[a](kk)
+    return m * 10 + n
+
+define main() : Int !{} =
+    let r <- f[E](Boxed(7, EA))
+    return r
+""",
+            71,
+            id="annotation",
+        ),
+        pytest.param(
+            """\
+define pick[a : Ty](x : Box(a), y : Ar(a), flag : Bool) : Ar(a) !{} =
+    let Boxed(m, k) = x
+    if flag then
+        return k
+    else
+        return y
+
+define main() : Int !{} =
+    let first <- pick[T](Boxed(1, TA), TA, true)
+    let second <- pick[E](Boxed(1, EA), EA, false)
+    let a <- use[T](first)
+    let b <- use[E](second)
+    return a * 10 + b
+""",
+            21,
+            id="if-branches",
+        ),
+    ),
+)
+def test_a_field_refined_by_its_constructor_has_the_scrutinee_index(
+    body: str, expected: int
+) -> None:
+    """A field bound at a constructor's skolem is usable at the index it equals.
+
+    Matching ``Boxed[index]`` on ``Box(a)`` establishes ``index = a``, so
+    the field ``k : Ar(index)`` is an ``Ar(a)``: it is passed to an
+    explicit instantiation at ``a``, annotated at ``Ar(a)``, and returned
+    by one branch of an ``if`` whose other branch returns an ``Ar(a)``.
+    """
+    assert _main_everywhere(_refined(body)) == (expected, expected, expected)
+
+
+def test_a_refined_field_is_passed_explicitly_to_a_generic_function() -> None:
+    """The coordination pattern: a third field goes to an explicit instance.
+
+    ``pointwise_over`` takes a function, so both strategies specialize
+    ``coordinate`` at each closed index and the call reaches the
+    specialization with an argument still typed at the branch's skolem.
+    """
+    module = _refined(
+        """\
+define pointwise_over[a : Ty](k : Ar(a), op : Int -> Int !{}) : Int !{} =
+    let n <- use[a](k)
+    let r <- op(n)
+    return r
+
+define coordinate[a : Ty](f : Skeleton(a), c : Int) : Int !{} =
+    let Skeletal(m, p, k) = f
+    let lifted <- pointwise_over[a](k, x -> x * 100 + p * 10 + c)
+    return lifted * 10 + m
+
+define main() : Int !{} =
+    let left <- coordinate[T](Skeletal(3, 4, TA), 5)
+    let right <- coordinate[E](Skeletal(6, 7, EA), 8)
+    return left * 10000 + right
+"""
+    )
+    assert not is_first_order(module)
+    assert _main_everywhere(module) == (24531786, 24531786, 24531786)
+
+
+@pytest.mark.parametrize(
+    ("body", "code", "message"),
+    (
+        pytest.param(
+            """\
+define f[a : Ty](x : Box(a)) : Int !{} =
+    let Boxed(m, k) = x
+    use[E](k)
+""",
+            "qiec-call",
+            "call to 'use' argument 0: expected Ar[E], got Ar[index]",
+            id="other-index",
+        ),
+        pytest.param(
+            """\
+define g[a : Ty](w : Wrap) : Int !{} =
+    let Pack(k) = w
+    use[a](k)
+""",
+            "qiec-call",
+            "call to 'use' argument 0: expected Ar[a], got Ar[hidden]",
+            id="existential",
+        ),
+        pytest.param(
+            """\
+define f[a : Ty](x : Box(a)) : Int !{} =
+    let Boxed(m, k) = x
+    let kk : Ar(E) = k
+    return m
+""",
+            "qiec-kind",
+            "bind expects Ar[E], got Ar[index]",
+            id="other-annotation",
+        ),
+    ),
+)
+def test_a_refined_field_converts_only_to_the_index_its_branch_establishes(
+    body: str, code: str, message: str
+) -> None:
+    """Conversion uses the branch's equations and nothing more.
+
+    ``index = a`` does not make ``Ar(index)`` an ``Ar(E)``, and a binder
+    the constructor's result does not mention is equated with nothing.
+    """
+    with pytest.raises(QiecDiagnosticError) as caught:
+        _refined(body)
+    assert caught.value.code == code
+    assert message in str(caught.value)
 
 
 def test_a_synonym_builds_the_value_it_matches() -> None:

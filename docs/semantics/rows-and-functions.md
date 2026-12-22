@@ -254,16 +254,27 @@ closures pairing a lifted body with its captured environment, sharing the call f
 named calls so that a closure's draws have stable addresses. Everything compiled or transpiled
 reads the module $\mathcal E(M)$ produced from the checked module $M$ by five passes:
 
-1. **Template specialization.** A computation with row binders, predicates, or an open effect row on
-   an arrow parameter is a template; each call is replaced by a call of its copy at the call's
-   closed static arguments. Specialization terminates because a template's copies are keyed by
-   their closed arguments; a template that calls itself at a larger row (polymorphic recursion) has
-   no finite set of copies, and the translation refuses it.
+1. **Template specialization.** A static binder is *fixed* when it is a row binder, or occurs in a
+   function type or a row predicate of its computation, or in an argument the computation passes
+   at a fixed binder of a template it calls. A computation with a fixed binder, a predicate, or an
+   open effect row on an arrow parameter is a template; each call is replaced by a call of its copy
+   at the call's closed arguments for the fixed binders. The copy keeps the template's other
+   binders, so a call may pass there the caller's own binders or the skolems a pattern on an
+   existential constructor binds, and a computation that recurses over an indexed family at the
+   indices of its subterms needs no copy per index. Specialization terminates because a template's
+   copies are keyed by their closed fixed arguments; a template that calls itself at a larger row
+   (polymorphic recursion) has no finite set of copies, and the translation refuses it.
 2. **Row desugaring.** Every record and variant operation is rewritten by its evidence (§4).
 3. **Closure conversion.** Each lambda becomes a lifted computation taking its captured values and
    its argument. For each function type, a family `__Closure_n` has one constructor per lambda of
    that type, whose fields are the lambda's captured values, and an application becomes a `case`
    on the constructor followed by a call of the lifted computation [@reynolds1972definitional].
+   A captured value's type may mention a binder of the enclosing computation or a skolem of an
+   enclosing case branch. Each such static variable becomes a binder of the lifted computation and
+   an existential binder of the constructor, whose static argument at the closure is the variable
+   itself, so the closure family stays indexed by nothing
+   [@minamide1996typed]. The lambda is first read under the most general unifier of its branches'
+   givens, under which it was checked, so the lifted computation checks with no givens.
 4. **Erasure.** Records become tuples (a single field becomes the field itself), each variant type
    becomes a generated family with one constructor per label, and each function type becomes its
    closure family, including when it instantiates a parameter of a family or computation.
@@ -284,9 +295,10 @@ requests, and the same addresses of sites, up to the renaming of generated compu
 Row desugaring replaces a label lookup in a canonically ordered map by a positional lookup at the
 label's canonical position (Proposition 2). Closure conversion is Reynolds' defunctionalization:
 the `case` on a closure constructor selects exactly the lambda that built it, and the lifted body
-receives exactly the captured values; the application allocates one call frame in both modules, so
-addresses agree. Erasure is a bijection on values of each type. Function specialization unfolds one
-`case` whose scrutinee is a known constructor. $\square$
+receives exactly the captured values and the static arguments they are typed at; the application
+allocates one call frame in both modules, so addresses agree. Erasure is a bijection on values of
+each type. Function specialization unfolds one `case` whose scrutinee is a known constructor.
+$\square$
 
 The tests in `tests/qiec/test_elimination.py` check the proposition on programs covering each
 construct: each is run on the reference machine as written and after translation with both
@@ -296,8 +308,13 @@ an independent closed form.
 
 ## 7. Limits {#7-limits}
 
-Three restrictions follow from requiring every exported program to be first order and finite.
+Four restrictions follow from requiring every exported program to be first order and finite.
 First, a template, and every iteration over labels, must reach closed rows; a row variable that
 reaches export or an iteration open is refused. Second, polymorphic recursion over rows is refused,
-since it has no finite set of copies. Third, a target without a `case` on families accepts a
-function value only when the function is known at its call.
+since it has no finite set of copies. Third, a function type must be closed once templates are
+specialized: a template called where a fixed binder's argument is a skolem a pattern binds, or a
+lambda whose own type mentions such a skolem, has no closure family, and the translation refuses
+it, naming the computation and the call or the function. Such a program still runs on the
+reference machine, and the compiler records the refusal against each program of the module, at the
+first step of its body, for the uses that need the compiled runtime. Fourth, a target without a
+`case` on families accepts a function value only when the function is known at its call.

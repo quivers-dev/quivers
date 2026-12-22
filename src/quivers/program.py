@@ -338,7 +338,7 @@ class Program(nn.Module):
             data=data,
             sites=sites,
             static_arguments=static_arguments,
-            runtime=structural_runtime_configuration(module, self),
+            runtime=structural_runtime_configuration(module, self, name),
             fuel=fuel,
             seed=seed,
             numbers=numbers,

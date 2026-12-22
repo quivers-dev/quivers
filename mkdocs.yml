@@ -413,6 +413,7 @@ nav:
       - std.semiring: reference/stdlib/semiring.qvr.md
       - std.statespace: reference/stdlib/statespace.qvr.md
       - std.strings: reference/stdlib/strings.qvr.md
+      - std.weights: reference/stdlib/weights.qvr.md
       - std.syntax.lambda: reference/stdlib/syntax/lambda.qvr.md
       - std.syntax.typed_lambda: reference/stdlib/syntax/typed_lambda.qvr.md
       - std.syntax.typed_lambda.derive: reference/stdlib/syntax/typed_lambda/derive.qvr.md

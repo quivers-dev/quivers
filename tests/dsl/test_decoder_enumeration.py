@@ -100,7 +100,7 @@ def native_decoder():
     )
     restored = loads(dumps(module))
     assert isinstance(restored, QiecModule)
-    runtime = structural_runtime_configuration(restored, compiled).with_(
+    runtime = structural_runtime_configuration(restored, compiled, "D.law").with_(
         selections=(
             RuntimeSelection(
                 provider="core",

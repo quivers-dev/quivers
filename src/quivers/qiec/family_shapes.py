@@ -9,7 +9,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import validate_shape
-from quivers.qiec.index_arithmetic import infer_index_extents, solve_index_equation
+from quivers.qiec.index_arithmetic import infer_index_extents, solve_extent
 from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.substitution import StaticSubstitution, substitute_index
 from quivers.qiec.types import (
@@ -46,19 +46,21 @@ tensor does not meet in general, so a single number never fills it."""
 
 
 def _variables(term: IndexTerm) -> tuple[IndexVariable, ...]:
-    """Collect nominal variables from a canonical Nat dimension.
+    """Collect nominal variables from a dimension.
 
     Parameters
     ----------
     term : IndexTerm
-        Natural-number dimension expression.
+        A dimension: a Nat expression, or an extent outside Nat
+        arithmetic, such as an abstract alphabet's hidden cardinality.
 
     Returns
     -------
     tuple[IndexVariable, ...]
-        Its variables, each once, rigid identities kept.
+        Its variables, each once, rigid identities kept; none for an
+        extent outside Nat arithmetic.
     """
-    return index_variables(add_indices(term))
+    return index_variables(term)
 
 
 class FamilyShapeSignature(ValueModel):
@@ -400,7 +402,7 @@ def match_family_shapes(
             if left == right:
                 continue
             for unknown in sorted(unknowns, key=lambda variable: variable.name):
-                solution = solve_index_equation(left, right, unknown)
+                solution = solve_extent(left, right, unknown)
                 if solution is None:
                     continue
                 fixed = StaticSubstitution(

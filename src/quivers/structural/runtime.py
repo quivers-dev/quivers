@@ -37,6 +37,7 @@ from quivers.qiec.execution import (
 from quivers.qiec.identifiers import TypeId
 from quivers.qiec.module import NamedEffectInstance, QiecModule
 from quivers.qiec.numbers import host_index
+from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.names import member_name
 from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.types import REAL, TypeApplication, TypeExpr
@@ -1002,30 +1003,45 @@ def structural_runtime_provider(
     return types.with_(runtimes=tuple(runtimes))
 
 
-_CORE_RUNTIME = RuntimeConfiguration()
 _HAS_STRUCTURAL: WeakKeyDictionary[QiecModule, bool] = WeakKeyDictionary()
 
 
 def structural_runtime_configuration(
     module: QiecModule,
     program: quivers.program.Program,
+    name: str,
 ) -> RuntimeConfiguration:
-    """Return the standard runtime configuration for structural entries.
+    """Return the standard runtime configuration of one entry.
+
+    A computation runs under its own default runtime
+    ([`computation_runtime`][quivers.qiec.program_runtime.computation_runtime]),
+    which serves every foreign handler it may install; a program's
+    handlers are fixed by its run, so a program runs under the core
+    provider alone. Either has the structural provider appended when the
+    module has structural runtimes.
 
     Parameters
     ----------
     module
-        The checked QIEC module whose structural entries may be invoked.
+        The checked QIEC module whose entries may be invoked.
     program
         The compiled container supplying their PyTorch attachments.
+    name
+        The name of the computation being invoked.
 
     Returns
     -------
     RuntimeConfiguration
-        A configuration selecting the structural provider when the module has
-        structural runtimes, or no providers otherwise.
+        The entry's default configuration, with the structural provider
+        among its providers when the module has structural runtimes.
     """
 
+    programs = {entry.computation for entry in module.entries}
+    default = (
+        RuntimeConfiguration()
+        if any(c.name == name and c.id in programs for c in module.computations)
+        else computation_runtime(module, name)
+    )
     # A module fixes the set of instances. Host attachments may still
     # change, so cache only whether we need to inspect those attachments.
     structural = _HAS_STRUCTURAL.get(module)
@@ -1035,11 +1051,11 @@ def structural_runtime_configuration(
         )
         _HAS_STRUCTURAL[module] = structural
     if not structural:
-        return _CORE_RUNTIME
+        return default
     provider = structural_runtime_provider(module, program)
-    return RuntimeConfiguration(
-        providers=(provider,) if provider.runtimes else (),
-    )
+    if not provider.runtimes:
+        return default
+    return default.with_(providers=(*default.providers, provider))
 
 
 def host_arguments(
@@ -1176,7 +1192,7 @@ def run_structural(
         module,
         computation.name,
         host_arguments(module, program, name, arguments),
-        runtime=structural_runtime_configuration(module, program),
+        runtime=structural_runtime_configuration(module, program, computation.name),
         fuel=fuel,
     )
 

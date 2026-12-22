@@ -1383,12 +1383,95 @@ class _Compiler:
         Raises
         ------
         LoopRefused
-            If the tensor entries have a nonnumeric type.
+            If the tensor's entries are neither numeric nor products of
+            numbers and tensors of numbers.
         """
         items = [self.value(item, ctx) for item in value.items]
         rank = _rank(value.result_type)
-        if rank is None:
-            raise LoopRefused("a compiled loop stacks only tensors of numbers")
+        if rank is not None:
+            return self.stacked(items, rank, level, ctx)
+        if _product_table(value.result_type) is None:
+            raise LoopRefused(
+                "a compiled loop stacks only tensors of numbers and tables of "
+                "their products"
+            )
+        return self.stacked_products(items, level, ctx)
+
+    def stacked_products(
+        self, items: Sequence[_Code], level: Level, ctx: _Context
+    ) -> _Code:
+        """Stack products into a table of products held field by field.
+
+        Each component of the table stacks that component of every entry,
+        so the table carries one more axis than its entries. A component
+        that is itself a product is stacked the same way, field by field.
+
+        Parameters
+        ----------
+        items : Sequence[_Code]
+            The entries, products of one shape.
+        level : Level
+            What the table reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            The table, a product whose components carry its axes first.
+
+        Raises
+        ------
+        LoopRefused
+            If the entries are not products with the same components and
+            the same table axes.
+        """
+        first = items[0]
+        if first.items is None or any(
+            item.items is None
+            or len(item.items) != len(first.items)
+            or item.table != first.table
+            for item in items
+        ):
+            raise LoopRefused("a compiled loop stacks only products of one shape")
+        components: list[_Code] = []
+        for position in range(len(first.items)):
+            column = [cast("tuple[_Code, ...]", item.items)[position] for item in items]
+            if any(component.items is not None for component in column):
+                components.append(self.stacked_products(column, level, ctx))
+                continue
+            ranks = {component.rank for component in column}
+            if len(ranks) != 1 or None in ranks:
+                raise LoopRefused(
+                    "a compiled loop stacks only products whose components are "
+                    "tensors of numbers of one rank"
+                )
+            components.append(
+                self.stacked(column, cast(int, column[0].rank) + 1, level, ctx)
+            )
+        return self.product(tuple(components), level, ctx, first.table + 1)
+
+    def stacked(
+        self, items: Sequence[_Code], rank: int, level: Level, ctx: _Context
+    ) -> _Code:
+        """Stack numeric entries along a new leading element axis.
+
+        Parameters
+        ----------
+        items : Sequence[_Code]
+            The entries, numbers or tensors of numbers of one rank.
+        rank : int
+            The rank of the stacked tensor.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            The stacked tensor's code.
+        """
         if all(item.literal is not None for item in items):
             data = [cast(Literal_, item.literal) for item in items]
             constant = torch.tensor(data, dtype=_literal_dtype(data))

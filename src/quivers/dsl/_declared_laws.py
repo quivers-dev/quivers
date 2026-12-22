@@ -29,6 +29,7 @@ from quivers.qiec.declared_families import (
     DeclaredBijector,
     DeclaredFamily,
     DeclaredMember,
+    declared_constraint,
     declared_contract,
     type_rank,
 )
@@ -220,7 +221,7 @@ def declare_laws(elaborator: _Elaborator) -> None:
                     declaration.name,
                     telescope,
                     tuple(
-                        (name, type_, options.get(name, "real"))
+                        (name, type_, options.get(name))
                         for name, type_ in zip(names, parameter_types, strict=True)
                     ),
                     value_type,
@@ -254,7 +255,9 @@ def declare_laws(elaborator: _Elaborator) -> None:
                         parameters=tuple(
                             FamilyParameter(
                                 name=name,
-                                constraint=options.get(name, "real"),
+                                constraint=declared_constraint(
+                                    declaration.name, name, type_, options.get(name)
+                                ),
                                 rank=type_rank(type_),
                             )
                             for name, type_ in zip(names, parameter_types, strict=True)

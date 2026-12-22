@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 import panproto
@@ -36,7 +37,8 @@ from quivers.dsl.parser.scopes import (
     top_level_statements,
 )
 from quivers.dsl.parser.statements import _walk_statement
-from quivers.dsl.parser.testing import TEST_KINDS, doc_examples, walk_test_decl
+from quivers.dsl.parser._test_kinds import TEST_KINDS
+from quivers.dsl.parser.testing import doc_examples, walk_test_decl
 
 # The walkers of finite axes and quotations are defined in modules that
 # import the type and expression walkers, so the tables those walkers
@@ -174,7 +176,7 @@ def file_names(
     tree: _Tree,
     file_path: str = "<source>",
     *,
-    constructors: frozenset[str] | None = None,
+    constructors: frozenset[str] | Mapping[str, frozenset[str]] | None = None,
 ) -> FileNames:
     """Collect the name occurrences of a parsed file.
 
@@ -184,9 +186,10 @@ def file_names(
         The parsed tree.
     file_path : str
         The path recorded on diagnostics.
-    constructors : frozenset[str] | None
-        The constructor names in unqualified scope; the file's own when
-        omitted.
+    constructors : frozenset[str] | Mapping[str, frozenset[str]] | None
+        The constructor names in unqualified scope, either for the whole
+        file or by region node (using the empty string for the file).
+        Defaults to the constructor names the file declares.
 
     Returns
     -------

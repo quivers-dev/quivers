@@ -20,11 +20,12 @@ from functools import cache
 from pathlib import Path
 
 import pytest
+import torch
 
 from quivers.cli import main
 from quivers.core.relations.switches import engine_options
 from quivers.dsl import loads
-from quivers.qiec import entries
+from quivers.qiec import QiecModule, entries
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.entries import invoke_entry
 from quivers.qiec.program_runtime import computation_runtime
@@ -117,12 +118,16 @@ def program_draws(request):
 
 
 @cache
-def _module():
-    return loads(_SOURCE).qiec
+def _module() -> QiecModule:
+    module = loads(_SOURCE).qiec
+    assert module is not None
+    return module
 
 
 def _draw(seed: int | None) -> float:
-    return float(invoke_entry(_module(), "draw", (0.1,), seed=seed).value)
+    return float(
+        torch.as_tensor(invoke_entry(_module(), "draw", (0.1,), seed=seed).value)
+    )
 
 
 def _project(tmp_path: Path) -> Path:
@@ -135,7 +140,7 @@ def _project(tmp_path: Path) -> Path:
 def test_a_program_calling_the_define_draws_as_before(program_draws):
     for seed, expected in program_draws.items():
         run = invoke_entry(_module(), "drawn", data={"iota": 0.1}, seed=seed)
-        assert float(run.value) == expected
+        assert float(torch.as_tensor(run.value)) == expected
 
 
 def test_the_same_seed_draws_the_same_and_another_seed_differs():
@@ -188,7 +193,7 @@ def test_an_explicit_core_runtime_keeps_its_handlers_and_draws(program_draws):
     # query handlers to be served by their declaration
     runtime = computation_runtime(module, "draw")
     run = invoke_entry(module, "draw", (0.1,), runtime=runtime, seed=7)
-    assert float(run.value) == program_draws[7]
+    assert float(torch.as_tensor(run.value)) == program_draws[7]
     # an explicit configuration is the whole runtime: one configuring no
     # handler leaves the relation's query handler unbound, and the draw
     # handler alone does not bind it
@@ -211,8 +216,12 @@ def test_a_runtime_without_a_core_selection_is_left_alone():
 
 def test_a_draw_without_the_wrapper_is_still_unhandled(monkeypatch):
     monkeypatch.setattr(entries, "_draw_wrapper", lambda module, name: None)
-    with pytest.raises(ExecutionFailure, match="unhandled QIEC operation"):
+    with pytest.raises(ExecutionFailure) as refused:
         invoke_entry(_module(), "draw", (0.1,), seed=7)
+    assert refused.value.diagnostic.code == "qiec-run-unhandled"
+    assert "requests Random.sample on the instance 'random' of its row" in str(
+        refused.value.diagnostic.message
+    )
 
 
 def test_qvr_run_with_a_seed_draws_reproducibly(tmp_path, capsys, program_draws):

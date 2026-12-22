@@ -4262,7 +4262,7 @@ def checked_module(
     checked = _checked_source(module, target, require_target_runtime)
     if require_target_runtime and checked is not None and not checked.gap:
         preparation = _TargetPreparation(checked, module, target)
-        _refuse_host_runtime_calls(preparation.module, target)
+        _refuse_host_runtime_calls(module, preparation.module, target)
     return checked
 
 
@@ -4521,16 +4521,23 @@ def _elaboration_kind(code: str, message: str) -> str:
     return f"program:elaboration:{code}: {message}"
 
 
-def _refuse_host_runtime_calls(qiec_module: QiecModule, target: str) -> None:
+def _refuse_host_runtime_calls(
+    source: Module, qiec_module: QiecModule, target: str
+) -> None:
     """Refuse computations that require an unavailable host runtime.
 
     A deduction needs the search runtime. A structural encoder, decoder,
     or loss needs its neural attachment. Neither belongs to a target's
     probabilistic runtime, so the boundary reports the exact computation
-    and capability before target-specific lowering.
+    and capability before target-specific lowering. A source construct no
+    target lowers, such as a scan over a sequence, is refused first, under
+    its own kind, since the checked computations it elaborates to are
+    refused only as its consequence.
 
     Parameters
     ----------
+    source : Module
+        The source the checked module was elaborated from.
     qiec_module : QiecModule
         The checked module.
     target : str
@@ -4539,8 +4546,10 @@ def _refuse_host_runtime_calls(qiec_module: QiecModule, target: str) -> None:
     Raises
     ------
     UnsupportedConstruct
-        If a reachable computation needs search or a neural attachment.
+        If the source has a construct no target lowers, or a reachable
+        computation needs search or a neural attachment.
     """
+    expand_composite_lets(source, target=target)
     kinds = [
         diagnostic.kind
         for diagnostic in host_runtime_capability_diagnostics(qiec_module, target)
@@ -4647,7 +4656,7 @@ class Lower(dx.Mapping[Module, IRProgram]):
         preparation = _TargetPreparation(qiec_module, module, target)
         # Resolving a pure law can turn a traversal of the law's arguments
         # into the family's batched draw. Check the operations left to render.
-        _refuse_host_runtime_calls(preparation.module, target)
+        _refuse_host_runtime_calls(module, preparation.module, target)
         has_program = any(
             isinstance(statement, ProgramDecl) for statement in module.statements
         )

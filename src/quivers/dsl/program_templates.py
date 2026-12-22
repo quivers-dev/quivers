@@ -359,6 +359,12 @@ def program_locals(template: ProgramDecl) -> frozenset[str]:
 
 
 _READ_MARKER = "$read"
+
+INLINED_SEPARATOR = "$"
+"""What joins a binder to a local of the program it inlines: ``x$z``.
+
+No source identifier holds it, so an inlined local never shares a name with
+one the caller writes."""
 """A name no source spells (``$`` is no identifier character), substituted
 for a name to tell whether a program's steps read it."""
 
@@ -584,7 +590,7 @@ def template_renaming(
                 name,
                 name
                 if preserve_names and name not in actual_names
-                else f"{prefix}${name}",
+                else f"{prefix}{INLINED_SEPARATOR}{name}",
             )
     return rename, aliases
 
@@ -1280,4 +1286,4 @@ def _rename_expr(
     return map_let_expr(substitute_let_expr(expr, substitution), substitute_objects)
 
 
-__all__ = []
+__all__ = ["INLINED_SEPARATOR"]
