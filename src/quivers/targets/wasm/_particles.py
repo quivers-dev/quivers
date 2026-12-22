@@ -34,7 +34,8 @@ class Particle(Machine):
             raise TensorCompileError("expected closed Random and Score instances")
         self.providers = {e.instance: e.effect for e in row.entries}
         self.events = []
-        self.trace = self.spec.mode == "trace"
+        self.replay = self.spec.mode == "replay"
+        self.trace = self.spec.mode in ("trace", "replay")
         if self.trace:
             self.blocks[0] = _stack.pop(trace=True)
 
@@ -74,6 +75,36 @@ class Particle(Machine):
           (f64.store {offset(addr("events", 8 * self.spec.trace_capacity), n)} {value})
           (i64.store {offset(addr("events", 16 * self.spec.trace_capacity), n)} (i64.extend_i32_u (local.get $shot)))
           (local.set $count (i32.add {n} (i32.const 1)))"""
+
+    def read_draw(self, dst, family, args=None, width=None):
+        """Consume one recorded scalar without drawing from the stream."""
+        i = "(local.get $count)"
+        x = real(offset("(local.get $given)", i))
+        code = f"""(if (i32.or (i32.ge_u {i} (i32.const {self.spec.trace_capacity}))
+               (i64.ge_u (i64.extend_i32_u {i}) (local.get $expected))) (then (return (i32.const 24))))"""
+
+        def require(test):
+            return f"(if (i32.eqz {test}) (then (return (i32.const 25))))"
+
+        code += require(f"(f64.lt (f64.abs {x}) (f64.const inf))")
+        if family == "Bernoulli":
+            code += require(
+                f"(i32.or (f64.eq {x} (f64.const 0)) (f64.eq {x} (f64.const 1)))"
+            )
+            return code + f"(i32.store8 {dst} (i32.trunc_f64_u {x}))"
+        if family == "Categorical":
+            code += require(
+                f"(i32.and (f64.eq {x} (f64.trunc {x})) (i32.and (f64.ge {x} (f64.const 0)) (f64.lt {x} (f64.const {width}))))"
+            )
+            return code + f"(i64.store {dst} (i64.trunc_f64_u {x}))"
+        if family in ("HalfNormal", "HalfCauchy", "Exponential"):
+            code += require(f"(f64.ge {x} (f64.const 0))")
+        if family == "Uniform":
+            assert args is not None
+            code += require(
+                f"(i32.and (f64.ge {x} {args['low']}) (f64.lt {x} {args['high']}))"
+            )
+        return code + f"(f64.store {dst} {x})"
 
     def code(self, c, env, ty):
         if isinstance(c, (t.Handle, t.Mask)) and c.instance in self.providers:
@@ -121,6 +152,10 @@ class Particle(Machine):
             None,
         )
         if declared is not None:
+            if self.replay:
+                raise TensorCompileError(
+                    "trace replay needs a support check for the declared family"
+                )
             member = declared.member("sample")
             if (
                 member is None
@@ -187,7 +222,11 @@ class Particle(Machine):
             idx = stride(row, width, "(local.get $j)")
             mass = real(offset(target, idx))
             dst = offset(addr("mail"), I)
-            draw = category_draw(width, mass, dst, uniform())
+            draw = (
+                self.read_draw(dst, d.name, width=width)
+                if self.replay
+                else category_draw(width, mass, dst, uniform())
+            )
             return (
                 code
                 + loop(
@@ -223,15 +262,16 @@ class Particle(Machine):
                 check = f"(if (i32.eqz (i32.and (f64.ge {p} (f64.const 0)) (f64.le {p} (f64.const 1)))) (then (return (i32.const 15))))"
                 choice = f"(f64.lt {u} {p})"
             else:
-                self.imports.add("log")
-                check = f"(local.set $acc {u})"
+                if not self.replay:
+                    self.imports.add("log")
+                    check = f"(local.set $acc {u})"
                 choice = f"(f64.lt (call $log (f64.div (local.get $acc) (f64.sub (f64.const 1) (local.get $acc)))) {args['logits']})"
             dst = offset(addr("mail"), I, 1)
             draw = f"(i32.store8 {dst} {choice})"
             value = f"(f64.convert_i32_u (i32.load8_u {dst}))"
         else:
             dst = offset(addr("mail"), I)
-            before, z = standard_noise(d.name, self.imports)
+            before, z = standard_noise(d.name, set() if self.replay else self.imports)
             if d.name == "Uniform":
                 scale = f"(f64.sub {args['high']} {args['low']})"
                 check = positive(scale)
@@ -246,9 +286,12 @@ class Particle(Machine):
                     sample = f"(f64.abs {scaled})"
                 else:
                     sample = f"(f64.add {args['loc']} {scaled})"
-            check += before
+            if not self.replay:
+                check += before
             draw = f"(f64.store {dst} {sample})"
             value = real(dst)
+        if self.replay:
+            draw = self.read_draw(dst, d.name, args)
         return (
             code
             + loop("i", prod(dims), check + draw + self.record(r, site.label, value))
@@ -260,7 +303,8 @@ def particles(driver):
     from ._module import function
 
     spec = driver.spec
-    trace = spec.mode == "trace"
+    replay = spec.mode == "replay"
+    trace = spec.mode in ("trace", "replay")
     steps = spec.steps
     symbol = driver.symbol + "_particle"
     machine = Particle(driver.module, spec, symbol, driver.imports)
@@ -327,7 +371,24 @@ def particles(driver):
             )
         )
     answers = Frame.pack(iter(outputs))
+    if replay:
+        if any(x.path[0] == "trace" for x in data.leaves):
+            raise TensorCompileError("trace is reserved by replay")
+        inputs = Frame.pack(
+            iter(
+                [
+                    *((x.path, x) for x in data.leaves),
+                    *(
+                        (("trace", *x.path), x)
+                        for x in answers.leaves
+                        if x.path[0] not in ("value", "log_weight")
+                    ),
+                ]
+            )
+        )
     src = index(inputs, "in")
+    if replay:
+        src["seed",] = src["trace", "seed"]
     staged = index(answers, "tmp")
     # The child writes only private storage. No partial trace escapes on failure.
     base = answers.size
@@ -335,6 +396,9 @@ def particles(driver):
     workspace = base + result.size + 24
     space = aligned(workspace + space)
     pre = "(local.set $seed (i64.load (local.get $out)))"
+    if replay:
+        pre += f"(local.set $expected (i64.load {src['trace', 'count']}))"
+        pre += f"(local.set $given {src['trace', 'events']})"
     if trace:
         for local, field in (("bounds", "address_ends"), ("addresses", "addresses")):
             pre += f"(local.set ${local} (i32.sub (local.get $out) (i32.const {base - src_offset(answers, field)})))"
@@ -356,7 +420,7 @@ def particles(driver):
                 if trace
                 else ""
             )
-            + "(local $weight f64)(local $count i32)(local $events i32)(local $private i32)(local $seed i64)",
+            + "(local $weight f64)(local $count i32)(local $events i32)(local $private i32)(local $given i32)(local $expected i64)(local $seed i64)",
         )
     )
     code = f"""
@@ -403,6 +467,25 @@ def particles(driver):
         code += loop(
             "i", steps, f"(f64.store {mass} (f64.div {real(mass)} (local.get $total)))"
         )
+    if replay:
+        # Compare canonical zero-padded address arrays before the atomic commit.
+        # Never dereference an offset or follow a link from the input trace.
+        for field in answers.leaves:
+            if field.path[0] in (
+                "sites",
+                "address_ends",
+                "addresses",
+                "shots",
+                "paths",
+                "count",
+            ):
+                expected = offset(src[("trace", *field.path)], I)
+                actual = offset(staged[field.path], I)
+                code += loop(
+                    "i",
+                    field.size // 8,
+                    f"(if (i64.ne (i64.load {actual}) (i64.load {expected})) (then (return (i32.const 24))))",
+                )
     code += f"(i64.store {staged['seed',]} (local.get $seed))" + copy(
         addr("out"), addr("tmp"), answers.size
     )

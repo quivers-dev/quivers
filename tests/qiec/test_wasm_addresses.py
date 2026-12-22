@@ -96,7 +96,13 @@ def test_browser_shots(tmp_path):
     original = _checked()
     discharged = discharge_module(original).module
     for module in (original, discharged):
-        art = compile_wasm(module, [Export("subject", mode="trace")])
+        art = compile_wasm(
+            module,
+            [
+                Export("subject", mode="trace"),
+                Export("subject", alias="again", mode="replay"),
+            ],
+        )
         art.write(tmp_path / "trace.wasm")
         assert 'traceEvent(name: "subject"' in art.declarations
         subprocess.run(
@@ -115,9 +121,14 @@ assert.deepEqual(event(0).resumptionPath,[0])
 assert.deepEqual(event(1).resumptionPath,[1])
 assert.equal(event(0).staticSite,event(1).staticSite)
 assert.throws(()=>event(2),RangeError)
+const again=api.bind("again",{p:0.3,q:0.6})
+const replay=again({trace})
+assert.deepEqual(replay,trace)
+assert.deepEqual(api.traceEvent("again",replay,1),event(1))
 trace.shots.data[0]=1n
 trace.paths.data[0]=1n
 assert.throws(()=>event(0),/Cyclic/)
+assert.throws(()=>again({trace}),/replay address/)
 """,
         )
 

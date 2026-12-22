@@ -47,6 +47,8 @@ STATUS = {
     21: "invalid scalar argument or integer overflow",
     22: "argument outside real domain",
     23: "no finite Gibbs conditional",
+    24: "replay address or trace length mismatch",
+    25: "replayed value outside sample support",
 }
 
 
@@ -211,18 +213,18 @@ def compile_wasm(
         if (
             type(spec.address_capacity) is not int
             or not 0 < spec.address_capacity <= MAX_BYTES // 16
-            or (spec.address_capacity != 4096 and spec.mode != "trace")
+            or (spec.address_capacity != 4096 and spec.mode not in ("trace", "replay"))
         ):
             raise TensorCompileError(
-                "address_capacity must be positive and applies only to trace"
+                "address_capacity must be positive and applies only to trace and replay"
             )
         if (
             type(spec.trace_capacity) is not int
             or not 0 < spec.trace_capacity <= 0xFFFFFFFF
-            or (spec.trace_capacity != 256 and spec.mode != "trace")
+            or (spec.trace_capacity != 256 and spec.mode not in ("trace", "replay"))
         ):
             raise TensorCompileError(
-                "trace_capacity must be positive and applies only to trace"
+                "trace_capacity must be positive and applies only to trace and replay"
             )
         if (
             type(spec.fuel) is not int
@@ -457,7 +459,7 @@ def link(
                         )
                         if isinstance(kernel, Export)
                         and isinstance(machine, _inference.Driver)
-                        and mode in ("trace", "importance")
+                        and mode in ("trace", "importance", "replay")
                         else {}
                     ),
                     **(

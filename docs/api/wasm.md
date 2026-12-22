@@ -216,6 +216,7 @@ export above. The step count defaults to one and cannot exceed `fuel`.
 | `nuts` | `position`, positive initial `rate`, `seed` | As for `chain`, plus `step_size`, `inverse_mass` and per-draw `accept_prob`, `tree_depth`, `leapfrogs` and `diverged` |
 | `svi` | `position`, `log_scale`, positive `rate`, `seed` | Fitted mean in `position`, `log_scale`, log joint and seed |
 | `search` | `position`, positive `scale`, `seed` | Best position, log joint and seed after greedy Gaussian proposals |
+| `replay` | `trace` from the same specialization | Recomputed value, scores and addresses with the recorded draws and unchanged seed |
 | `trace` | `seed` | One program value, log weight, event count, site indices, event values and final seed |
 | `importance` | `seed` | Program draws, log weights, normalized weights, event counts, starting seeds and final seed |
 | `sample` | `seed`, any conditioned sites | Program value, realized position, log joint and final seed |
@@ -327,6 +328,17 @@ The two events have the same `staticSite`. Their `resumptionPath` fields are
 `[0]` and `[1]`. Under a second such handler the path `[1, 0]` identifies the
 first inner resumption of the second outer resumption. Scalar entries of a single
 plated draw share the request address. Their order within the draw is row-major.
+
+To replay the recorded draws under different inputs, add
+`--export 'again=trial:replay'` alongside `event=trial:trace`. Use the same
+specialization and capacities for both exports. Pass the returned trace as
+`trace` to the second call. The program reads the recorded draw at each random
+request and recomputes each score. It checks the number of events, their site
+indices, dynamic addresses and resumption paths before returning. Changing a
+branch may invalidate the trace. Status 24 indicates a mismatch and status 25
+an invalid draw. This operation returns the observation and explicit score
+weight, which excludes the log densities of the draws. Replay currently
+requires built-in sample families.
 
 At the frame boundary, `sites` indexes the manifest's event table from one,
 `events` holds the scalar values and `shots` indexes the rows of `paths` from

@@ -93,7 +93,7 @@ export async function instantiate(bytes) {
   const math = Object.fromEntries(abi.imports.map(k => [k, Math[k]]));
   return {
     traceEvent(name, trace, index) {
-      if (!own(abi.exports, name) || abi.exports[name].mode !== "trace")
+      if (!own(abi.exports, name) || !["trace","replay"].includes(abi.exports[name].mode))
         throw new RangeError("Expected a trace export");
       if (!Number.isSafeInteger(index) || index < 0 || index >= trace.count)
         throw new RangeError("Event outside trace");
@@ -286,7 +286,7 @@ def declarations(manifest: str) -> str:
     for name, entry in json.loads(manifest)["exports"].items():
         inputs = _type(entry["inputs"])
         result = _type(entry["outputs"])
-        if entry["mode"] == "trace":
+        if entry["mode"] in ("trace", "replay"):
             text.append(
                 f'  traceEvent(name: "{name}", trace: {result}, index: number): '
                 "{label: string; kind: string; value: number; module: string; line: number; "

@@ -11,7 +11,16 @@ from ._kernels import loop
 from ._runtime import addr, copy
 
 
-MODES = ("trace", "joint", "sample", "transition", "gradient", "pathwise", *ITERATIVE)
+MODES = (
+    "trace",
+    "replay",
+    "joint",
+    "sample",
+    "transition",
+    "gradient",
+    "pathwise",
+    *ITERATIVE,
+)
 LOCALS = "(local $seed i64)(local $previous f64)(local $score f64)(local $status i32)(local $accepted i32)(local $u f64)(local $kinetic f64)(local $delta f64)(local $z f64)"
 
 
@@ -108,7 +117,7 @@ class Driver:
     def build(self):
         from ._module import function
 
-        if self.spec.mode in ("trace", "importance"):
+        if self.spec.mode in ("trace", "importance", "replay"):
             from ._particles import particles
 
             return particles(self)
