@@ -183,7 +183,7 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
         ),
     )
     for mode, arguments, result in modes:
-        effect_name = system.name(f"Structural_{mode}")
+        effect_name = system.interface(f"Structural_{mode}")
         effect_id = EffectId.derive(module, "effect", effect_name)
         operation = OperationDef(
             id=OperationId.derive(effect_id, "operation", "query"),
@@ -206,8 +206,8 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
             system.decl,
             EffectRef(id=effect_id, name=effect_name),
             operation,
-            system.name(f"structural_{mode}_query"),
-            system.name(f"query_structural_{mode}"),
+            system.interface(f"structural_{mode}_query"),
+            system.interface(f"query_structural_{mode}"),
             adapter,
         )
         queries.append((instance, handler, operation))
@@ -2163,7 +2163,7 @@ def _indexed_goals(context: _Context) -> Callable[[Value, Value], Computation] |
         )
     )
     term_type = tensor_type(system.item, (IndexLiteral(value=len(terms), sort=NAT),))
-    effect_name = system.name("BooleanChart")
+    effect_name = system.interface("BooleanChart")
     effect_id = EffectId.derive(elaborator.source.module_name, "effect", effect_name)
     operation = OperationDef(
         id=OperationId.derive(effect_id, "operation", "query"),
@@ -2197,8 +2197,8 @@ def _indexed_goals(context: _Context) -> Callable[[Value, Value], Computation] |
         system.decl,
         EffectRef(id=effect_id, name=effect_name),
         operation,
-        system.name("boolean_chart_query"),
-        system.name("query_boolean_chart"),
+        system.interface("boolean_chart_query"),
+        system.interface("query_boolean_chart"),
         adapter,
     )
     elaborator.registry.register_handler(handler)

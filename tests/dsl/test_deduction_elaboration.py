@@ -178,20 +178,20 @@ def test_a_deduction_becomes_a_checked_family_and_computations() -> None:
     assert constructors["AB.S"] == []
     names = [computation.name for computation in module.computations]
     assert names == [
-        "AB.eq",
+        "AB.$eq",
         "AB.show",
-        "AB.goal",
-        "AB.fail",
-        "AB.depth",
-        "AB.axiom",
-        "AB.derive",
+        "AB.$goal",
+        "AB.$fail",
+        "AB.$depth",
+        "AB.$axiom",
+        "AB.$derive",
         "AB.run",
     ]
     entry = next(item for item in module.computations if item.name == "AB.run")
     assert render_static(entry.type.result) == "LogWeight"
     assert [instance.name for instance in module.instances] == [
         "params",
-        "AB.choice",
+        "AB.$choice",
         "AB.weight",
         "AB.settlement",
     ]
@@ -250,7 +250,7 @@ deduction Choices : Token -> Token [start=S]
 """
     module = _module(source)
     derive = next(
-        item.body for item in module.computations if item.name == "Choices.derive"
+        item.body for item in module.computations if item.name == "Choices.$derive"
     )
     pending = [(derive, 0)]
     max_depth = 0
@@ -607,12 +607,12 @@ def test_schema_chart_parser_elaborates_as_a_checked_deduction() -> None:
     assert loads(dumps(module)) == module
     assert [family.name for family in module.families] == ["lp_parser.Item"]
     assert [computation.name for computation in module.computations] == [
-        "lp_parser.eq",
+        "lp_parser.$eq",
         "lp_parser.show",
-        "lp_parser.goal",
-        "lp_parser.fail",
-        "lp_parser.axiom",
-        "lp_parser.derive",
+        "lp_parser.$goal",
+        "lp_parser.$fail",
+        "lp_parser.$axiom",
+        "lp_parser.$derive",
         "lp_parser.run",
     ]
     assert [handler.name for handler in module.handlers] == [

@@ -140,11 +140,45 @@ from quivers.qiec.types import (
     VariantType,
 )
 from quivers.qiec.canonical import TENSOR_CONSTRUCTOR
-from quivers.qiec.names import split_module
+from quivers.qiec.names import is_hidden_name, split_module
 
 
 class ReflectionError(ValueError):
     """A declaration or a quoted value has no reflection in the other stratum."""
+
+
+def _read_name(value: object) -> str:
+    """Read a ``String`` field that names a declaration, a binder or a label.
+
+    A quoted name is read as an identifier written in the module would be,
+    so it cannot name what no identifier names: a member a declaration
+    generates with a hidden name (`quivers.qiec.names.hidden_member_name`).
+
+    Parameters
+    ----------
+    value : object
+        The field.
+
+    Returns
+    -------
+    str
+        The name.
+
+    Raises
+    ------
+    MetaValueError
+        If the field is not a string.
+    ReflectionError
+        If it names a hidden member.
+    """
+    name = read_string(value)
+    if is_hidden_name(name):
+        raise ReflectionError(
+            f"{name!r} is hidden: no source names a helper a declaration "
+            "generates, and a program reaches it through the members the "
+            "declaration exposes"
+        )
+    return name
 
 
 # ----------------------------------------------------------------------
@@ -1122,7 +1156,7 @@ class _Reader:
         tuple[str, ...]
             The strings.
         """
-        return tuple(read_string(item) for item in self.seq(value))
+        return tuple(_read_name(item) for item in self.seq(value))
 
     def declaration(self, value: object) -> Statement | TestDecl:
         """Read one ``SynDecl``.
@@ -1154,7 +1188,7 @@ class _Reader:
                 body,
             ) = fields
             return QiecComputationDecl(
-                name=read_string(decl_name),
+                name=_read_name(decl_name),
                 binders=tuple(self.binder(b) for b in self.seq(binders)),
                 parameters=tuple(self.parameter(p) for p in self.seq(parameters)),
                 result_type=self.type_(result),
@@ -1172,7 +1206,7 @@ class _Reader:
                     raise ReflectionError("a family index must be an index binder")
                 index_binders.append(read)
             return QiecFamilyDecl(
-                name=read_string(decl_name),
+                name=_read_name(decl_name),
                 parameters=tuple(self.binder(b) for b in self.seq(parameters)),
                 indices=tuple(index_binders),
                 result_kind=QiecTypeKind(line=self.line, col=self.col),
@@ -1183,7 +1217,7 @@ class _Reader:
         if name == "DeclIndex":
             decl_name, constructors = fields
             return QiecIndexDecl(
-                name=read_string(decl_name),
+                name=_read_name(decl_name),
                 constructors=tuple(
                     self.index_constructor(c) for c in self.seq(constructors)
                 ),
@@ -1193,7 +1227,7 @@ class _Reader:
         if name == "DeclPattern":
             decl_name, binders, parameters, pattern = fields
             return QiecPatternSynonymDecl(
-                name=read_string(decl_name),
+                name=_read_name(decl_name),
                 static_binders=tuple(
                     QiecTypeName(name=binder, line=self.line, col=self.col)
                     for binder in self.strings(binders)
@@ -1252,7 +1286,7 @@ class _Reader:
             raise ReflectionError(f"{name} is not an index constructor signature")
         constructor, arguments = fields
         return QiecIndexConstructor(
-            name=read_string(constructor),
+            name=_read_name(constructor),
             arguments=tuple(self.sort(a) for a in self.seq(arguments)),
             line=self.line,
             col=self.col,
@@ -1286,7 +1320,7 @@ class _Reader:
         if name == "RowOpen":
             return QiecEffectRow(
                 entries=entries,
-                tail=read_string(fields[1]),
+                tail=_read_name(fields[1]),
                 line=self.line,
                 col=self.col,
             )
@@ -1309,7 +1343,7 @@ class _Reader:
             value, "ConstructorSig", 4
         )
         return QiecFamilyConstructor(
-            name=read_string(name),
+            name=_read_name(name),
             binders=tuple(self.binder(b) for b in self.seq(binders)),
             arguments=tuple(self.type_(a) for a in self.seq(arguments)),
             result=self.type_(result),
@@ -1332,7 +1366,7 @@ class _Reader:
         """
         name, type_ = self.universe.fields_of(value, "Param", 2)
         return QiecValueParameter(
-            name=read_string(name),
+            name=_read_name(name),
             type_expr=self.type_(type_),
             line=self.line,
             col=self.col,
@@ -1359,18 +1393,18 @@ class _Reader:
         name, fields = self._case(value)
         if name == "BindType":
             return QiecTypeBinder(
-                name=read_string(fields[0]),
+                name=_read_name(fields[0]),
                 binder_kind=QiecTypeKind(line=self.line, col=self.col),
                 line=self.line,
                 col=self.col,
             )
         if name == "BindEffect":
             return QiecEffectBinder(
-                name=read_string(fields[0]), line=self.line, col=self.col
+                name=_read_name(fields[0]), line=self.line, col=self.col
             )
         if name == "BindIndex":
             return QiecIndexBinder(
-                name=read_string(fields[0]),
+                name=_read_name(fields[0]),
                 sort=self.sort(fields[1]),
                 line=self.line,
                 col=self.col,
@@ -1404,11 +1438,11 @@ class _Reader:
             return QiecShapeSort(rank=read_int(fields[0]), line=self.line, col=self.col)
         if name == "SortContext":
             return QiecContextSort(
-                signature=read_string(fields[0]), line=self.line, col=self.col
+                signature=_read_name(fields[0]), line=self.line, col=self.col
             )
         if name == "SortNamed":
             return QiecUserIndexSort(
-                name=read_string(fields[0]), line=self.line, col=self.col
+                name=_read_name(fields[0]), line=self.line, col=self.col
             )
         raise ReflectionError(f"{name} is not an index sort")
 
@@ -1433,7 +1467,7 @@ class _Reader:
         name, fields = self._case(value)
         if name == "IndexName":
             return QiecIndexName(
-                name=read_string(fields[0]), line=self.line, col=self.col
+                name=_read_name(fields[0]), line=self.line, col=self.col
             )
         if name == "IndexLiteral":
             return QiecIndexLiteral(
@@ -1441,7 +1475,7 @@ class _Reader:
             )
         if name == "IndexApply":
             return QiecIndexApplication(
-                constructor=read_string(fields[0]),
+                constructor=_read_name(fields[0]),
                 arguments=tuple(self.index(a) for a in self.seq(fields[1])),
                 line=self.line,
                 col=self.col,
@@ -1475,11 +1509,11 @@ class _Reader:
         name, fields = self._case(value)
         if name == "TypeName":
             return QiecTypeName(
-                name=read_string(fields[0]), line=self.line, col=self.col
+                name=_read_name(fields[0]), line=self.line, col=self.col
             )
         if name == "TypeApply":
             return QiecTypeApplication(
-                constructor=read_string(fields[0]),
+                constructor=_read_name(fields[0]),
                 static_arguments=tuple(self.static(s) for s in self.seq(fields[1])),
                 indices=tuple(self.index(i) for i in self.seq(fields[2])),
                 line=self.line,
@@ -1557,7 +1591,7 @@ class _Reader:
         if name == "TypeRowClosed":
             return self.labeled(fields[0]), None
         if name == "TypeRowOpen":
-            return self.labeled(fields[0]), read_string(fields[1])
+            return self.labeled(fields[0]), _read_name(fields[1])
         raise ReflectionError(f"{name} is not a row of types")
 
     def labeled(self, value: object) -> tuple[QiecRowField, ...]:
@@ -1585,7 +1619,7 @@ class _Reader:
                 raise ReflectionError(f"{name} is not a labelled type")
             entries.append(
                 QiecRowField(
-                    label=read_string(fields[0]),
+                    label=_read_name(fields[0]),
                     type=self.type_(fields[1]),
                     line=self.line,
                     col=self.col,
@@ -1650,7 +1684,7 @@ class _Reader:
         """
         name, fields = self._case(value)
         if name == "ValueVar":
-            return LetExprVar(name=read_string(fields[0]), line=self.line, col=self.col)
+            return LetExprVar(name=_read_name(fields[0]), line=self.line, col=self.col)
         if name == "ValueInt":
             return LetExprLiteral(
                 value=read_int(fields[0]), integral=True, line=self.line, col=self.col
@@ -1687,7 +1721,7 @@ class _Reader:
             )
         if name == "ValueCall":
             return LetExprCall(
-                func=read_string(fields[0]),
+                func=_read_name(fields[0]),
                 args=tuple(self.value(a) for a in self.seq(fields[1])),
                 line=self.line,
                 col=self.col,
@@ -1701,7 +1735,7 @@ class _Reader:
         if name == "ValueField":
             return LetExprProjection(
                 record=self.value(fields[0]),
-                label=read_string(fields[1]),
+                label=_read_name(fields[1]),
                 line=self.line,
                 col=self.col,
             )
@@ -1723,7 +1757,7 @@ class _Reader:
             constructor, statics, arguments, result = fields
             return QiecAnnotatedValue(
                 value=QiecConstructorValue(
-                    constructor=read_string(constructor),
+                    constructor=_read_name(constructor),
                     static_arguments=tuple(self.static(s) for s in self.seq(statics)),
                     fields=tuple(self.value(a) for a in self.seq(arguments)),
                     line=self.line,
@@ -1735,7 +1769,7 @@ class _Reader:
             )
         if name == "ValueLambda":
             return LetExprLambda(
-                param=read_string(fields[0]),
+                param=_read_name(fields[0]),
                 body=self.value(fields[1]),
                 line=self.line,
                 col=self.col,
@@ -1808,7 +1842,7 @@ class _Reader:
         name, fields = self._case(value)
         if name == "PatternConstructor":
             return QiecConstructorPattern(
-                constructor=read_string(fields[0]),
+                constructor=_read_name(fields[0]),
                 static_binders=tuple(
                     QiecTypeName(name=binder, line=self.line, col=self.col)
                     for binder in self.strings(fields[1])
@@ -1819,7 +1853,7 @@ class _Reader:
             )
         if name == "PatternName":
             return QiecNamePattern(
-                name=read_string(fields[0]), line=self.line, col=self.col
+                name=_read_name(fields[0]), line=self.line, col=self.col
             )
         if name == "PatternWildcard":
             return QiecWildcardPattern(line=self.line, col=self.col)
@@ -1856,7 +1890,7 @@ class _Reader:
         if name == "CompLet":
             return QiecPureBinding(
                 binder=QiecLocalBinding(
-                    name=read_string(fields[0]), line=self.line, col=self.col
+                    name=_read_name(fields[0]), line=self.line, col=self.col
                 ),
                 value=self.value(fields[1]),
                 then=self.computation(fields[2]),
@@ -1871,7 +1905,7 @@ class _Reader:
                 )
             return QiecBindComputation(
                 binder=QiecLocalBinding(
-                    name=read_string(fields[0]), line=self.line, col=self.col
+                    name=_read_name(fields[0]), line=self.line, col=self.col
                 ),
                 first=first,
                 then=self.computation(fields[2]),
@@ -1880,7 +1914,7 @@ class _Reader:
             )
         if name == "CompCall":
             return QiecCallComputation(
-                callee=read_string(fields[0]),
+                callee=_read_name(fields[0]),
                 static_arguments=tuple(self.static(s) for s in self.seq(fields[1])),
                 arguments=tuple(self.value(a) for a in self.seq(fields[2])),
                 line=self.line,
@@ -1889,8 +1923,8 @@ class _Reader:
         if name == "CompPerform":
             return QiecPerformComputation(
                 request=QiecEffectRequest(
-                    instance=read_string(fields[0]),
-                    operation=read_string(fields[1]),
+                    instance=_read_name(fields[0]),
+                    operation=_read_name(fields[1]),
                     static_arguments=tuple(self.static(s) for s in self.seq(fields[2])),
                     arguments=tuple(self.value(a) for a in self.seq(fields[3])),
                     line=self.line,

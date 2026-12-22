@@ -179,7 +179,7 @@ literals, labels, and keyword-argument names are content.
 ### Deductions in the core
 
 A deduction is a structure declaration and a set of computations. The
-computations (`G.run`, `G.derive`, the chart operations, and one computation per
+computations (`G.run`, the hidden `G.$derive`, the chart operations, and one computation per
 rule instance) are how the reference machine searches the deduction; the
 structure declaration records the deduction as written: its domain and
 codomain, its options, its atoms, and its rules, each with the weighting the

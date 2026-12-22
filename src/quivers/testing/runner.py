@@ -36,6 +36,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.notation.rendering import shown_value
+from quivers.qiec.names import shown_names
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.dsl import Compiler, CompileError, ParseError
 from quivers.dsl.ast_nodes import Module
@@ -984,7 +985,7 @@ def run_test(
     try:
         settings = settings_of(test)
     except TestDeclarationError as error:
-        return TestResult(status="error", message=str(error), **base)
+        return TestResult(status="error", message=shown_names(str(error)), **base)
     key = (digest, module.digest, settings.model_dump_json())
     if cache is not None and cache.passed(*key):
         return TestResult(
@@ -1053,7 +1054,7 @@ def _evaluate(
             return TestResult(
                 status="error",
                 numbers=settings.numbers,
-                message=str(error),
+                message=shown_names(str(error)),
                 cases=1,
                 **placeholder,
             )
@@ -1085,7 +1086,10 @@ def _evaluate(
         assignments, count, exhaustive = _assignments(generators, names, settings)
     except (TermError, GenerationError) as error:
         return TestResult(
-            status="error", numbers=settings.numbers, message=str(error), **placeholder
+            status="error",
+            numbers=settings.numbers,
+            message=shown_names(str(error)),
+            **placeholder,
         )
     checked = 0
     last: tuple[ExpectationResult, ...] = ()
@@ -1115,7 +1119,7 @@ def _evaluate(
             return TestResult(
                 status="error",
                 numbers=settings.numbers,
-                message=str(error),
+                message=shown_names(str(error)),
                 cases=checked,
                 exhaustive=exhaustive,
                 counterexample={
@@ -1470,7 +1474,7 @@ def run_module(
     try:
         flat = load_program(path, roots=roots)
     except (OSError, ParseError, ModuleError, ValueError) as error:
-        return ModuleReport(path=str(path), error=str(error))
+        return ModuleReport(path=str(path), error=shown_names(str(error)))
     try:
         parsed = expand_meta(
             flat.module, module_name=path.stem, file_path=str(path)
@@ -1492,6 +1496,24 @@ def run_module(
 
 
 def _reported(error: Exception, flat: FlatProgram) -> str:
+    """A failure to load a module, located, with hidden members reworded.
+
+    Parameters
+    ----------
+    error : Exception
+        The failure.
+    flat : FlatProgram
+        The program whose load failed.
+
+    Returns
+    -------
+    str
+        `_located`'s report, through `quivers.qiec.names.shown_names`.
+    """
+    return shown_names(_located(error, flat))
+
+
+def _located(error: Exception, flat: FlatProgram) -> str:
     """A failure to load a module, at the file and line it concerns.
 
     The flat program holds every module of the graph, so a diagnostic's

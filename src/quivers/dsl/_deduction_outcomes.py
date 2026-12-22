@@ -241,7 +241,7 @@ def _declare_key(
 ) -> OutcomeKey:
     """Declare one weighted row type and reducer for a named projection."""
     module = elaborator.source.module_name
-    stem = system.name(node.name)
+    stem = system.declared(node.name)
     name = member_name(stem, "Outcomes")
     family_id = FamilyId.derive(module, "family", name)
     empty_id = ConstructorId.derive(family_id, "empty")
@@ -326,7 +326,7 @@ class _KeyProjection:
         self.elaborator = elaborator
         self.key = key
         self.module = elaborator.source.module_name
-        self.stem = system.name(selector)
+        self.stem = system.declared(selector)
         self.path = ("deductions", system.decl.name, "outcomes", selector)
         self.selector = elaborator.computation_signatures[selector]
         queries = (
@@ -804,7 +804,7 @@ def register_linear_goal(
         REAL,
         (IndexLiteral(value=len(semantics.lexicon) + len(rule_indices), sort=NAT),),
     )
-    effect_name = system.name("LinearGoal")
+    effect_name = system.interface("LinearGoal")
     effect_id = EffectId.derive(module, "effect", effect_name)
     extent = IndexVariable(name="n", sort=NAT)
     operation = OperationDef(
@@ -823,8 +823,8 @@ def register_linear_goal(
         system.decl,
         EffectRef(id=effect_id, name=effect_name),
         operation,
-        system.name("linear_goal_query"),
-        system.name("query_linear_goal"),
+        system.interface("linear_goal_query"),
+        system.interface("query_linear_goal"),
         semantics,
     )
     return LinearGoalQuery(instance, handler, weights, rule_indices)

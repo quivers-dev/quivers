@@ -1178,6 +1178,57 @@ class _Typing:
             self.fail(f"{what} holds both {_spell(known)} and {_spell(found)}", node)
         return known
 
+    def lexical(
+        self, expr: ObjectExpr, expected: _Kind | None, node: DeductionDecl
+    ) -> None:
+        """Refuse a part of a lexical category that is no atom's application.
+
+        A lexical category is a closed term built from the deduction's atoms,
+        so its labels name atoms and nothing else: no string, no constructor
+        of a data type, and no variable. A label is read as the deduction's
+        vocabulary first, so an atom keeps its name beside a constructor.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            A part of the category.
+        expected : tuple[str, ...] | None
+            The kind of the slot it fills, when known.
+        node : DeductionDecl
+            The deduction whose lexicon writes it.
+
+        Raises
+        ------
+        DataTypeError
+            If the part is a string, fills a slot that holds data, or is a
+            variable.
+        """
+        written = (
+            f"the string {_quoted(expr)}"
+            if isinstance(expr, ObjectText)
+            else f"{_written(expr)}, a value of {_spell(expected)},"
+            if expected is not None and expected != _PLAIN
+            else None
+        )
+        if written is not None:
+            self.fail(
+                f"the lexicon of {node.name!r} writes {written} in a category; a "
+                "lexical category is built from the deduction's atoms and holds "
+                "no data, so a rule states the data an entry's item carries",
+                node,
+            )
+        if (
+            isinstance(expr, TypeName)
+            and not expr.name.isdigit()
+            and is_pattern_variable(expr, self.atoms)
+        ):
+            self.fail(
+                f"the lexicon of {node.name!r} writes {expr.name!r}, which is no "
+                "atom of the deduction; a lexical category is a closed term "
+                "built from its atoms",
+                node,
+            )
+
     def walk(
         self,
         expr: ObjectExpr,
@@ -1213,6 +1264,8 @@ class _Typing:
                 "constructor binds a variable",
                 node,
             )
+        if isinstance(node, DeductionDecl):
+            self.lexical(expr, expected, node)
         if isinstance(expr, TypeName):
             found = next(
                 (kind for name, kind in reversed(bound) if name == expr.name), None

@@ -81,7 +81,7 @@ from quivers.qiec.types import (
     product_type,
     render_static,
 )
-from quivers.qiec.names import member_name
+from quivers.qiec.names import hidden_member_name, member_name
 
 #: The names of the wrapper's handlers, which no source may declare.
 REPLAY_HANDLER = "__program_replay"
@@ -1339,7 +1339,7 @@ def run_deduction(
     ExecutionFailure
         If the run fails.
     """
-    entry_name = member_name(name, "derive")
+    entry_name = hidden_member_name(name, "derive")
     if not any(item.name == entry_name for item in module.computations):
         raise KeyError(f"module {module.module!r} has no deduction {name!r}")
     computation = next(

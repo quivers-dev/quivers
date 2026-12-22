@@ -184,7 +184,7 @@ def test_the_agenda_engine_agrees_on_the_weighted_chart():
         (
             'rule truth : need(G, Atom("true"))',
             'rule truth : need(G, Imp("true", G))',
-            "the string \"true\" is written where a value of Formula is expected",
+            'the string "true" is written where a value of Formula is expected',
         ),
         (
             'rule imp_right : need(G, Imp(A, B)) |- need(named("x", A), B)',

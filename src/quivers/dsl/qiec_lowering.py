@@ -10077,9 +10077,9 @@ class _Elaborator(
         ):
             self._fail(
                 authored,
-                f"{authored.callee!r} names a constructor, which is read before the "
-                "computation the declaration generates under that name; a "
-                f"constructor builds a value, as in `let x = {authored.callee}(...)`",
+                f"{authored.callee!r} names a constructor, which a value reads "
+                "before a computation of that name; a constructor builds a value, "
+                f"as in `let x = {authored.callee}(...)`",
                 code="qiec-route",
             )
         if signature is None:

@@ -229,6 +229,44 @@ calculus that means substitution there writes the variable through a rule variab
 binds, `M[T]`, which is computed and compared
 ([Terms with bound variables](../reference/qvr/composable-deductions.md#terms-with-bound-variables)).
 
+The bound variables of every sort of a syntax share one de Bruijn index space: an index counts the
+binders between the variable and its binder whatever their sorts, innermost first
+([Contexts and terms](../semantics/structural.md#12-contexts-and-terms)). In a syntax whose
+derivations bind hypotheses and whose formulas bind terms, the body `P` of
+`Implication(A, h. P)` sees the hypothesis `h` as `Derivation.var(0)` and a term variable bound
+just outside as `Term.var(1)`, not `Term.var(0)`; in `Unpack(E, x h. P)`, `x` is `Term.var(1)`
+and `h` is `Derivation.var(0)`. A rule written with named binders, `x h. P[x, h]`, never spells
+these indices. A rule that writes an index, such as `Logic.Term.var(N)` above, counts the
+variables of every sort in scope, so a world entered under a hypothesis binder counts that
+hypothesis too.
+
+### Names below a deduction
+
+A deduction's atoms, binders and item constructors share the names below it with the members it
+generates. A program reads a name there by its position. A type position, or a path below a
+family such as `D.Certificate.search`, reads the families `Item`, `W`, `WeightedItems`,
+`Certificate`, `CertificatePath`, `WitnessResult`, `SpanProof`, `Term`, `Chart`, `Outcomes`,
+`Proofs` and `BooleanOutcomes`. A handler position reads `search`, `collect` and `settle`. A value
+position reads a local binder first, then a constructor, then a computation, so `D.need` is the
+atom's constructor. The values a program names, `closure`, `goals`, `run`, `show`, the
+constructors of the fact list (`weighted_nil`, `weighted_cons`) and of the chart (`chart_nil`,
+`chart_cons`), and the row constructors (`outcome_end`, `outcome_entry`, `proof_end`,
+`proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry`), are reserved: an atom of one of
+these names is refused where it is declared. An atom named as a family, such as `W`, stands beside
+it, the atom where a value is read and the family in a type. Every other computation the
+deduction generates, such as its derivation, its goal test and the equality `==` calls, has a
+hidden name that no source can write, so an atom `goal`, `derive` or `eq` is only the atom.
+
+A rule, a view's template and the image of an equation read a label in the module that writes
+them, in this order: a variable of the view's operation, a symbol of the deduction's vocabulary
+(a signature's atoms included, wherever it is declared), a constructor the module declares, a
+constructor that one `open` brings into scope, and, in a rule, a pattern variable. With
+`import logic as P` and `open P (Conj)`, the rule `need(Conj(A, B)) |- need(A)` names the
+constructor `Conj` of `logic`, as `P.Conj` and `P.Formula.Conj` do. A bare label that two opens
+bring in as different constructors is ambiguous and refused with both named; a qualified spelling
+resolves it
+([Names below a deduction](../reference/qvr/composable-deductions.md#names-below-a-deduction)).
+
 ## Charts as first-class differentiable values
 
 Running a deduction returns a

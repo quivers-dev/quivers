@@ -24,13 +24,19 @@ constructor of the view's module, and the deduction composing the view was
 refused, so no released file that compiles spells one, and the hop leaves
 those positions alone.
 
-A bare pattern label that an ``open`` or a selection list resolves to an
-imported constructor, such as ``Plain`` under ``open C (Plain)``, is refused
-by the working compiler where it is written, since a capitalized label is
-also a pattern variable; at v0.95.0 the same label was a variable. Whether a
-label is such a constructor depends on the imported module's interface,
-which a hop does not read, so the compiler's refusal at the position, which
-names the constructor and the qualified spelling, is the diagnostic.
+A bare pattern label that one ``open`` or selection list resolves to an
+imported constructor, such as ``Plain`` under ``open C (Plain)``, is that
+constructor in the working compiler, after the deduction's own atoms,
+binders and item constructors. At v0.95.0 the same label was a pattern
+variable when nullary and was refused as no atom when applied, so only a
+nullary one changes meaning. Whether a label is such a constructor depends
+on the imported module's interface, which a hop does not read. A search of
+the repository corpus, its fenced documentation blocks and the package
+workspaces found every file that opens an import and states a deduction or
+a view; in each, the bare labels that an open reaches are atoms the
+deduction declares, which keep their meaning, and the remaining bare
+labels are single-letter variables no opened module declares as
+constructors. The hop leaves those positions alone.
 """
 
 from quivers.cli.migrations._common import SchemaView

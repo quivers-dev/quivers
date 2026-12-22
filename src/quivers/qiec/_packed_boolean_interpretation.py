@@ -40,7 +40,7 @@ from quivers.qiec.terms import (
     Var,
 )
 from quivers.qiec.types import BOOL, REAL, STRING, IndexLiteral, IndexVariable
-from quivers.qiec.names import member_name
+from quivers.qiec.names import hidden_member_name, member_name
 
 
 class PackedBooleanInterpretationBinding(QiecModel):
@@ -355,7 +355,7 @@ def check_packed_boolean_bindings(
         wrapper_name = member_name(
             name, f"{prefix}{root.name}", "packed_boolean_outcomes"
         )
-        query_name = member_name(name, f"{prefix}boolean_outcomes")
+        query_name = hidden_member_name(name, f"{prefix}boolean_outcomes")
         path = (
             "deductions",
             name,

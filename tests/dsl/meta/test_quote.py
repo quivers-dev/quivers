@@ -141,7 +141,7 @@ def test_derived_item_equality_agrees_with_the_deduction_s_own(grammar) -> None:
     for left, right in zip(items, [*items[1:], items[0]], strict=True):
         for x, y in ((left, right), (left, left)):
             assert bool(run(grammar, "CCG.Item.eq", x, y)) == bool(
-                run(grammar, "CCG.eq", x, y)
+                run(grammar, "CCG.$eq", x, y)
             )
 
 

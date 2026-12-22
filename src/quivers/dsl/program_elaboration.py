@@ -341,6 +341,7 @@ from quivers.dsl.step_resolution import (
     prior_draw_refusal,
     resolve_step_dist,
 )
+from quivers.dsl.deduction_interface import deduction_member_name
 from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
@@ -6277,7 +6278,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             extra = (*extra, self._production_table(parse, scope, state, node))
             members = (f"weighted_{members[0]}", *members[1:])
         target = parse.proof_interpretation or name
-        signature = self.computation_signatures[member_name(target, *members)]
+        callee = (
+            deduction_member_name(name, members[0])
+            if parse.proof_interpretation is None and parse.packed_boolean is None
+            else member_name(target, *members)
+        )
+        signature = self.computation_signatures[callee]
         params = self.instances.get(PARAMS_INSTANCE)
         if params is not None and any(
             entry.instance == params.entry.instance

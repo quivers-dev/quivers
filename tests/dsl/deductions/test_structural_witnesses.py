@@ -293,7 +293,9 @@ def unsorted() -> QiecModule:
 
 def _conclusion(module: QiecModule, proof: RuntimeConstructor) -> RuntimeConstructor:
     (seed,) = [
-        node for node in _nodes(proof) if _label(module, node) == "D.Certificate.rule.seed"
+        node
+        for node in _nodes(proof)
+        if _label(module, node) == "D.Certificate.rule.seed"
     ]
     _, normal = seed.fields
     assert isinstance(normal, RuntimeConstructor)

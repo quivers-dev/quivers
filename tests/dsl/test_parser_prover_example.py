@@ -38,7 +38,7 @@ def test_example_scores_a_response_from_the_proved_readings() -> None:
     public = compiled.run("assess", data=observed)
     response = torch.tensor((2 * yes + no) / 3, dtype=torch.float64)
     assert public.log_joint == pytest.approx(response.log().item())
-    boundaries = {"pack_tokens", "Reading.outcomes", "to_claim", "Prover.run"}
+    boundaries = {"pack_tokens", "Reading.$outcomes", "to_claim", "Prover.run"}
     calls = [
         event.detail["computation"]
         for event in public.result.trace
@@ -46,7 +46,7 @@ def test_example_scores_a_response_from_the_proved_readings() -> None:
     ]
     assert calls == [
         "pack_tokens",
-        "Reading.outcomes",
+        "Reading.$outcomes",
         "to_claim",
         "Prover.run",
         "to_claim",
@@ -179,7 +179,7 @@ def test_neural_observation_backpropagates_through_parser_and_prover() -> None:
             assert initial.log_joint == pytest.approx(float(expected.detach()))
             boundaries = {
                 "pack_tokens",
-                "Reading.outcomes",
+                "Reading.$outcomes",
                 "read_network",
                 "to_claim",
                 "Prover.run",
@@ -193,7 +193,7 @@ def test_neural_observation_backpropagates_through_parser_and_prover() -> None:
             ]
             assert calls == [
                 "pack_tokens",
-                "Reading.outcomes",
+                "Reading.$outcomes",
                 "read_network",
                 "to_claim",
                 "Prover.run",

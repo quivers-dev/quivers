@@ -86,6 +86,7 @@ from quivers.dsl.deduction_interface import (
     WEIGHT_OPERATIONS,
     WEIGHT_SORT,
     WeightMonoid,
+    deduction_member_name,
     vocabulary_refusal,
 )
 from quivers.dsl._deduction_witness import (
@@ -296,7 +297,7 @@ from quivers.qiec.types import (
 )
 from quivers.qiec.axes import constructor_field_types
 from quivers.dsl._signature_operations import SignatureOperations
-from quivers.qiec.names import member_name
+from quivers.qiec.names import hidden_member_name, member_name
 from quivers.dsl.semirings.instances import (
     SemiringError,
     declared_instances,
@@ -1102,9 +1103,9 @@ class _System(QiecModel):
         Returns
         -------
         str
-            ``<deduction>.Data<index>.<suffix>``.
+            ``<deduction>.$Data<index>.<suffix>``.
         """
-        return member_name(self.decl.name, f"Data{data.index}", suffix)
+        return member_name(self.hidden(f"Data{data.index}"), suffix)
 
     def term_names(self, type_: TypeExpr, suffix: str) -> str:
         """The computation of a term type for a purpose: its rendering, say.
@@ -1255,19 +1256,76 @@ class _System(QiecModel):
         )
 
     def name(self, suffix: str) -> str:
-        """A module-level name derived from the deduction's.
+        """The name of a family, constructor or computation the deduction
+        generates.
+
+        Named by `deduction_member_name`: ``<deduction>.<suffix>`` for a
+        member a program names, hidden (``<deduction>.$<suffix>``) for
+        every other.
 
         Parameters
         ----------
         suffix : str
-            What the name is for.
+            What the declaration is for.
 
         Returns
         -------
         str
-            ``<deduction>.<suffix>``.
+            The declaration's name.
         """
-        return member_name(self.decl.name, suffix)
+        return deduction_member_name(self.decl.name, suffix)
+
+    def declared(self, name: str) -> str:
+        """The name below the deduction of a name its source declares.
+
+        A vocabulary symbol's item constructor and a selector's outcomes are
+        named by what the source wrote.
+
+        Parameters
+        ----------
+        name : str
+            The declared name.
+
+        Returns
+        -------
+        str
+            ``<deduction>.<name>``.
+        """
+        return member_name(self.decl.name, name)
+
+    def interface(self, name: str) -> str:
+        """The name of a generated effect, instance or handler.
+
+        These live in their own namespaces, which a vocabulary symbol never
+        enters, and a runtime configuration names a handler to serve it
+        (``Linear.query_linear_goal``), so they are named in the open.
+
+        Parameters
+        ----------
+        name : str
+            What the effect, instance or handler is for.
+
+        Returns
+        -------
+        str
+            ``<deduction>.<name>``.
+        """
+        return member_name(self.decl.name, name)
+
+    def hidden(self, suffix: str) -> str:
+        """The hidden name of a generated declaration, whatever its suffix.
+
+        Parameters
+        ----------
+        suffix : str
+            What the declaration is for.
+
+        Returns
+        -------
+        str
+            ``<deduction>.$<suffix>``.
+        """
+        return hidden_member_name(self.decl.name, suffix)
 
     def local(self, hint: str, type_: TypeExpr) -> Local:
         """A fresh local.
@@ -3674,7 +3732,7 @@ class _DeductionElaboration:
         family_id = FamilyId.derive(self.source.module_name, "family", family_name)
         names = tuple(system.symbols)
         constructor_ids = tuple(
-            ConstructorId.derive(family_id, "constructor", system.name(symbol))
+            ConstructorId.derive(family_id, "constructor", system.declared(symbol))
             for symbol in names
         )
         family = FamilyDecl(
@@ -3705,7 +3763,7 @@ class _DeductionElaboration:
             constructor = ConstructorDecl(
                 id=identity,
                 family=family_id,
-                name=system.name(symbol),
+                name=system.declared(symbol),
                 telescope=(),
                 fields=fields,
                 result_indices=(),
@@ -3793,7 +3851,7 @@ class _DeductionElaboration:
             The system.
         """
         search = self.effects[SEARCH_EFFECT]
-        choice_name = system.name("choice")
+        choice_name = system.interface("choice")
         entry = instantiate_effect(
             search.ref,
             module=self.source.module_name,
@@ -3809,7 +3867,7 @@ class _DeductionElaboration:
         self.instances[choice_name] = system.choice_cell[0]
         weight_effect = self._effect("Weight")
         assert weight_effect is not None
-        weight_name = system.name("weight")
+        weight_name = system.interface("weight")
         entry = instantiate_effect(
             weight_effect.apply((system.carrier,)),
             module=self.source.module_name,
@@ -3823,7 +3881,7 @@ class _DeductionElaboration:
             ),
         )
         self.instances[weight_name] = system.weight_cell[0]
-        settle_name = system.name("settlement")
+        settle_name = system.interface("settlement")
         entry = instantiate_effect(
             self.effects[SETTLE_EFFECT].ref,
             module=self.source.module_name,

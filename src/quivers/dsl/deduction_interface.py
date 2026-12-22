@@ -28,19 +28,16 @@ finite witnesses, which only a deduction whose algebra is Boolean has
 (`admits_witnesses`).
 
 A deduction's vocabulary (its atoms, binders and item constructors, declared
-or applied) and its generated members share the names below the deduction,
-so `PROGRAM_MEMBERS` states, for every generated member a program names,
-which namespace it lives in and how a program reaches it. A family is a
-type, and a generated path below it (``D.W.plus``, ``D.Certificate.search``)
-is read through the family; a vocabulary symbol is a value, so the two
-never meet. A handler is named only where a handler is. A generated value
-that a program reaches by its name alone is reserved: a vocabulary symbol
-of that name is refused where it is declared (`vocabulary_refusal`). Every
-other generated value gives way to the vocabulary, which is read first
-wherever a value is (`quivers.qiec.names.value_reading`): structural
-equality, ``D.eq``, is still reached by ``==``, and the remaining generated
-computations implement the members above and are not part of the
-interface.
+or applied) and its generated members share the names below the deduction.
+`PROGRAM_MEMBERS` lists every generated family, constructor and computation a
+program names, with the namespace it lives in; the deduction names each of
+them ``D.<name>``, and every other declaration it generates is hidden,
+``D.$<name>``, which no source can spell. A family is a type, and a
+generated path below it (``D.W.plus``, ``D.Certificate.search``) is read
+through the family; a vocabulary symbol is a value, so the two never meet. A
+handler is named only where a handler is. Every generated value in the table
+is reserved: a vocabulary symbol of its name is refused where it is declared
+(`vocabulary_refusal`), so a name below a deduction denotes one value.
 """
 
 from __future__ import annotations
@@ -67,7 +64,7 @@ from quivers.qiec._deduction_witness import (
     WITNESS_RESULT,
 )
 from quivers.qiec.foreign import KernelSemiring
-from quivers.qiec.names import member_name
+from quivers.qiec.names import hidden_member_name, member_name
 
 WEIGHT_SORT = "W"
 """The member naming a deduction's weights: the sort of `std.semiring`'s
@@ -318,15 +315,11 @@ class ProgramMember(dx.Model):
         Where it is read.
     description : str
         What it is, as a diagnostic names it.
-    route : str
-        For a value a program also reaches without its name, how; empty
-        when the name is the only way, which reserves the name.
     """
 
     name: str
     namespace: MemberNamespace
     description: str
-    route: str = ""
 
     @property
     def reserved(self) -> bool:
@@ -335,9 +328,10 @@ class ProgramMember(dx.Model):
         Returns
         -------
         bool
-            Whether it is a value that a program reaches by its name alone.
+            Whether it is a value, which a vocabulary symbol would share
+            the name with.
         """
-        return self.namespace == "value" and not self.route
+        return self.namespace == "value"
 
 
 PROGRAM_MEMBERS: Mapping[str, ProgramMember] = MappingProxyType(
@@ -388,11 +382,35 @@ PROGRAM_MEMBERS: Mapping[str, ProgramMember] = MappingProxyType(
             ProgramMember(
                 name="show", namespace="value", description="rendering of an item"
             ),
-            ProgramMember(
-                name="eq",
-                namespace="value",
-                description="structural equality",
-                route="`==` on items",
+            ProgramMember(name="Chart", namespace="type", description="chart"),
+            *(
+                ProgramMember(
+                    name=f"chart_{tag}", namespace="value", description=f"chart {role}"
+                )
+                for tag, role in (("nil", "end"), ("cons", "cell"))
+            ),
+            *(
+                ProgramMember(
+                    name=family, namespace="type", description=f"family of {rows}"
+                )
+                for family, rows in (
+                    ("Outcomes", "outcome rows"),
+                    ("Proofs", "proof rows"),
+                    ("BooleanOutcomes", "Boolean outcome rows"),
+                )
+            ),
+            *(
+                ProgramMember(
+                    name=f"{stem}_{tag}",
+                    namespace="value",
+                    description=f"{rows} {role}",
+                )
+                for stem, rows in (
+                    ("outcome", "outcome row"),
+                    ("proof", "proof row"),
+                    ("boolean_outcome", "Boolean outcome row"),
+                )
+                for tag, role in (("end", "end"), ("entry", "entry"))
             ),
             *(
                 ProgramMember(name=handler, namespace="handler", description="handler")
@@ -402,20 +420,49 @@ PROGRAM_MEMBERS: Mapping[str, ProgramMember] = MappingProxyType(
     }
 )
 """Every generated member a program names below a deduction, by name: the
-families, which are types; the values, reserved unless a program reaches
-them otherwise; and the handlers. Paths below a family (``W.plus``,
-``Certificate.search``, ``WitnessResult.Proved``) are read through it."""
+families, which are types; the values, which are reserved; and the
+handlers. Paths below a family (``W.plus``, ``Certificate.search``,
+``WitnessResult.Proved``) are read through it. Nothing else the deduction
+generates has a name source can spell."""
+
+
+def deduction_member_name(deduction: str, suffix: str) -> str:
+    """The name of a family, constructor or computation a deduction generates.
+
+    A member a program names (`PROGRAM_MEMBERS`) is ``<deduction>.<suffix>``;
+    every other is hidden, ``<deduction>.$<suffix>``, a name no source can
+    spell (`quivers.qiec.names.hidden_member_name`). This is the one place
+    that decides which of a deduction's generated declarations source
+    reaches, so a helper is hidden without being listed, and the
+    deduction's vocabulary never shares a name with one.
+
+    Parameters
+    ----------
+    deduction : str
+        The deduction's name.
+    suffix : str
+        What the declaration is for.
+
+    Returns
+    -------
+    str
+        The declaration's name.
+    """
+    if suffix in PROGRAM_MEMBERS:
+        return member_name(deduction, suffix)
+    return hidden_member_name(deduction, suffix)
 
 
 def vocabulary_refusal(introduced: str, symbol: str) -> str | None:
     """Why a vocabulary symbol may not take its name, if it may not.
 
     A deduction's atoms, binders and item constructors are values below the
-    deduction, as its reserved generated values are (`PROGRAM_MEMBERS`).
-    Were a symbol to take such a name, the program would reach only one of
-    the two, so the symbol is refused where it is declared. A symbol named
-    as a family or a handler is read where a value is and the family where
-    a type is, and one named as any other generated value is read first.
+    deduction, as the generated values a program names are
+    (`PROGRAM_MEMBERS`). Were a symbol to take such a name, the program
+    would reach only one of the two, so the symbol is refused where it is
+    declared. A symbol named as a family or a handler is read where a value
+    is and the family where a type is; every other generated declaration
+    is hidden, so it shares no name with a symbol.
 
     Parameters
     ----------
@@ -437,9 +484,8 @@ def vocabulary_refusal(introduced: str, symbol: str) -> str | None:
         return None
     return (
         f"{introduced} {symbol!r}, which is the name of the {member.description} "
-        f"`{symbol}` every deduction provides; both are values below the "
-        "deduction and a program reaches that member by its name alone, so "
-        "rename the symbol"
+        f"`{symbol}` a deduction provides; both are values below the "
+        "deduction, so rename the symbol"
     )
 
 
@@ -458,6 +504,7 @@ __all__ = [
     "WEIGHT_SORT",
     "WeightMonoid",
     "admits_witnesses",
+    "deduction_member_name",
     "interface_members",
     "vocabulary_refusal",
 ]

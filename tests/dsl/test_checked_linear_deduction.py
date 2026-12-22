@@ -364,7 +364,7 @@ def test_raw_entry_requires_the_declared_runtime_attachment() -> None:
     ) as refusal:
         run_named(
             module,
-            "Linear.linear_goal",
+            "Linear.$linear_goal",
             (("seed",), 64),
             static_arguments=(IndexLiteral(value=1, sort=NAT),),
         )
@@ -381,10 +381,10 @@ def test_the_default_runtime_serves_the_raw_entry_by_its_declaration() -> None:
     with pytest.raises(ExecutionFailure, match="the closure diverges"):
         run_named(
             module,
-            "Linear.linear_goal",
+            "Linear.$linear_goal",
             (("seed",), 64),
             static_arguments=(IndexLiteral(value=1, sort=NAT),),
-            runtime=computation_runtime(module, "Linear.linear_goal"),
+            runtime=computation_runtime(module, "Linear.$linear_goal"),
         )
 
 

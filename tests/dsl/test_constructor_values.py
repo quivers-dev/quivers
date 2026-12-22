@@ -1,10 +1,12 @@
 """A value names a constructor before a computation of the same name.
 
-A deduction's atom ``goal`` is the constructor ``G.goal``, and the
-deduction also generates a computation of that name. A call already reads
-the constructor; a value reads it too, so ``G.goal`` is the same item in
-``G.need(G.goal)`` and in ``let x = G.goal``. Where no constructor has the
-name, the value is the computation, as a function.
+A deduction's atom ``goal`` is the constructor ``G.goal``, beside the
+hidden goal test the deduction generates. A call reads the constructor and
+a value reads it too, so ``G.goal`` is the same item in ``G.need(G.goal)``
+and in ``let x = G.goal``. Where no constructor has the
+name, the value is the computation, as a function; a helper the deduction
+generates for itself, such as its goal test, has a hidden name and is no
+value a program can name.
 """
 
 from __future__ import annotations
@@ -37,13 +39,17 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
     atoms need, done, a
     rule r : need(a) |- done
 
-define applied(f : G.Item -> Bool, x : G.Item) : Bool !{} =
+define applied(f : G.Item -> String, x : G.Item) : String !{} =
     f(x)
 
 test "a value names the computation where no constructor does" =
-    expect applied(G.goal, G.done)
-    expect not applied(G.goal, G.need(G.a))
+    expect applied(G.show, G.done) == G.show(G.done)
 """
+
+HIDDEN = COMPUTATION.replace(
+    "expect applied(G.show, G.done) == G.show(G.done)",
+    "expect applied(G.goal, G.done) == G.show(G.done)",
+)
 
 
 def _outcomes(source: str) -> dict[str, str]:
@@ -64,3 +70,13 @@ def test_a_value_names_the_computation_when_no_constructor_does() -> None:
     assert _outcomes(COMPUTATION) == {
         "a value names the computation where no constructor does": "passed"
     }
+
+
+def test_a_helper_is_no_value_a_program_names() -> None:
+    flat = interpret_source(HIDDEN, loader=MappingLoader({}))
+    expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
+    checked = check_module(expansion.module, "main.qvr")
+    (result,) = [run_test(checked, test) for test in expansion.module.tests]
+    assert result.status == "error"
+    assert "names a computation or a constructor of the module" in result.message
+    assert "$" not in result.message

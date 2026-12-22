@@ -209,7 +209,7 @@ def test_supplied_nested_keys_sum_occurrences_and_keep_first_key_order(
     assert phase_times[Phase.EXECUTION] == "1 + N + S" + shift
     assert phase_times[Phase.DIFFERENTIATION] == "1 + N + D" + shift
     assert all(
-        entry.detail.get("computation") not in {"Mix.outcomes", "classify"}
+        entry.detail.get("computation") not in {"Mix.$outcomes", "classify"}
         for entry in result.trace
     )
 

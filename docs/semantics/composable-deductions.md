@@ -179,12 +179,13 @@ refused at specialization, and the bound's items remain usable at both.
 *Names.* The names below a deduction $G$ fall into three namespaces: the types (the item family,
 $W$, the fact list and the witness families), the handlers, and the values. The vocabulary $V$ of
 $G$, its atoms, binders and item constructors, lives among the values, beside the provided values
-$P$ (`closure`, `goals`, `run`, `show` and the two fact-list constructors) and the computations
-the elaboration generates. Each name a program writes below $G$ is read by its position: a type
-position or a path below a family reads the type namespace, and a value position reads a local
-binder, then a constructor (so $V$), then a computation. Since a program reaches a member of $P$
-by its name alone, $V \cap P = \emptyset$ is required, and a symbol of $V$ in $P$ is refused where
-it is declared or applied; the equality is reached by `==`, so `eq` is not in $P$. A symbol of $V$
+$P$ (`closure`, `goals`, `run`, `show`, the constructors of the fact list and of the chart, and
+the constructors of the outcome and proof rows). Every other value the elaboration generates is a
+helper with a hidden name, $G.\$h$, which no identifier spells, so it shares no name with $V$. Each
+name a program writes below $G$ is read by its position: a type position or a path below a family
+reads the type namespace, and a value position reads a local binder, then a constructor (so $V$),
+then a computation. Since a program reaches a member of $P$ by its name, $V \cap P = \emptyset$ is
+required, and a symbol of $V$ in $P$ is refused where it is declared or applied. A symbol of $V$
 named as a type, such as an atom `W` or `Certificate`, leaves the type and every member below it
 in place, so under a bound every member stays in $\Pi_W$ and $\Omega$.
 
@@ -192,9 +193,10 @@ in place, so under a bound every member stays in $\Pi_W$ and $\Omega$.
 that writes them. A label there is a variable of the template, a symbol of $V$, or a constructor
 $c$ of a data type $D$ written by one of its spellings in $M$: $c$ or $D.c$ when $M$ declares $D$,
 and otherwise the flat name of $c$ or of $D.c$, which name resolution gives a label written through
-an import or an imported type. A bare label that an `open` of $M$ resolves to an imported
-constructor and that $M$ does not declare in $V$ is refused, since it could equally be an atom of
-a signature declared elsewhere or an implicit variable.
+an import or an imported type, or the bare name of a constructor that exactly one `open` of $M$
+brings into scope. The reading order is the template's variables, then $V$, then the constructors
+$M$ declares, then the opened constructors, then, in a rule, a fresh variable; a bare label that
+two opens bring in as different constructors is ambiguous and refused.
 
 *Data.* A data slot holds a value of a type $D$ that is first-order data: `String`, or a family
 whose constructors bind no static variables and return the family at its own parameters, with
