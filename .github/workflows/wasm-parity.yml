@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 75
     outputs:
       matrix: ${{ steps.inventory.outputs.matrix }}
+      bundle: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -74,6 +75,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload
         with:
           name: wasm-bundle
           path: ${{ runner.temp }}/bundle/
@@ -81,8 +83,22 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+      # Give fast feedback on worker transports before the longer jobs.
+      # The matrix still runs every ID and counts it exactly once.
+      - name: Exercise offline parallel chains and compiler probes
+        run: |
+          node tools/torch-wasm/suite.mjs "$RUNNER_TEMP/bundle/runtime" "$RUNNER_TEMP/bundle/suite" --runslow \
+            tests/formulas/test_parallel_chain_processes.py \
+            tests/formulas/test_parallel_chains.py::test_model_interface_chains_in_two_processes_equal_the_serial_run \
+            tests/transpile/test_stan_scalar_intervals.py::test_compiler_rejects_an_undeclared_model_variable \
+            'tests/transpile/test_boolean_unary_render.py::test_actual_webppl_scalar_and_lifted_not_match_piecewise_law[source0]' \
+            'tests/transpile/test_bernoulli_logits_numeric.py::test_target_scores_the_reference_joint[drawn-pyro]' \
+            'tests/transpile/test_bernoulli_logits_numeric.py::test_target_scores_the_reference_joint[drawn-pymc]' \
+            'tests/transpile/test_bernoulli_logits_numeric.py::test_target_scores_the_reference_joint[drawn-webppl]'
+
   browser:
     needs: build
+    if: always() && !cancelled() && needs.build.outputs.bundle != ''
     runs-on: ubuntu-latest
     name: Browser (${{ matrix.job.name }})
     timeout-minutes: 300
@@ -119,7 +135,7 @@ jobs:
 
   parity:
     needs: [build, browser]
-    if: always() && !cancelled() && needs.build.result == 'success'
+    if: always() && !cancelled() && needs.build.outputs.bundle != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -141,7 +157,8 @@ jobs:
       - name: Account for every native test
         shell: bash
         env:
+          BUILD_RESULT: ${{ needs.build.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
         run: |
           python tools/torch-wasm/ci.py summarize "$RUNNER_TEMP/bundle/plan.json" "$RUNNER_TEMP/results" | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$BROWSER_RESULT" = success
+          test "$BUILD_RESULT" = success && test "$BROWSER_RESULT" = success
