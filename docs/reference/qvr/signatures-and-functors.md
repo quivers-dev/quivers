@@ -172,16 +172,34 @@ theory once the program is compiled, by `load`, `loads`, `qvr check`, `qvr test`
 [`check_signature_laws`][quivers.dsl.check_signature_laws] alike, so a module whose instances
 break a law runs none of its tests.
 
-A law is checked only when every carrier it quantifies over is a closed finite type: `Bool`,
-`Unit`, or a data family of the module, reached through the signature's families or through the
-other types its computations take. The law is then evaluated at every assignment of those
-carriers, and a law that fails is refused with the assignment and both sides' values
-(`signature-mismatch`). Any other law is refused at the match as one the check cannot establish,
-with the reason: a carrier that is not finite, such as `Int`, real numbers, or a record of reals;
-a sort that stands for more than one type; or an operation generic over static binders, named
-together with them, whose carriers are families of types over the binders. Such a law is
-written instead as a [`property`](testing.md#properties) over the module's computations, which
-`qvr test` runs on generated values and, for a computation with static binders, at the
+A law whose every carrier is a closed finite type, `Bool`, `Unit`, or a data family of the
+module, reached through the signature's families or through the other types its computations
+take, and whose operations take no static binders, is checked at every assignment of those
+carriers. A law that fails is refused with the assignment and both sides' values
+(`signature-mismatch`).
+
+Any other law, over `Int`, real numbers, tensors or records of them, over a sort that stands for
+more than one type, or over computations generic in static binders, is tested at the module.
+The law is typed there: each of its applications is the computation that realizes the operation,
+its static binders are solved from the types of its arguments and of the place it fills, and each
+variable takes the type of the parameters it fills. A `Nat` binder that nothing solves is
+instantiated at 1, 2 and 3, so the law is tested at every combination of sizes of its free
+binders. Each variable then ranges over the values a [`property`](testing.md#properties) variable
+of its type ranges over: every assignment when all are finite and there are at most 10,000, and
+otherwise 100 assignments drawn from seed 0 with sizes growing to 20, divided over the
+instantiations (at least 10 each). Both sides run in exact numbers and are compared exactly. A
+failing assignment is shrunk, and the module is refused with the instantiation, the assignment
+and both sides' values. [`check_signature_laws`][quivers.dsl.check_signature_laws] reports each
+law as `checked` or `tested`, with the cases, the seed and the instantiations, and `qvr test`
+prints the same before the module's tests.
+
+A law that can be neither checked nor tested is refused at the match with the reason: a variable
+that stands for two types at the module, a free static binder that is not a `Nat`, sides of two
+types, a variable whose type has no generated values (a function type, an opaque family without
+`F__arbitrary`), an operation that performs effects, or a side with no exact value, such as one
+that runs `exp` or a floating-point tensor kernel. Such a law is written instead as a
+[`property`](testing.md#properties) over the module's computations, which `qvr test` runs at the
+values and in the numbers it declares, and, for a computation with static binders, at the
 instances the property names.
 
 <!-- compile: standalone -->

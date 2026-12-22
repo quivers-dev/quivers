@@ -35,9 +35,17 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers.dsl.literate.tangle import LITERATE_SUFFIX
 from quivers.dsl.notation.rendering import shown_value
+from quivers.literate.examples import literate_source
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.dsl import Compiler, CompileError, ParseError, check_signature_laws
+from quivers.dsl import (
+    Compiler,
+    CompileError,
+    LawReport,
+    ParseError,
+    check_signature_laws,
+)
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes._shared import OptionName, OptionNumber, OptionString
 from quivers.dsl.ast_nodes.let_expressions import (
@@ -385,12 +393,16 @@ class ModuleReport(dx.Model):
     error
         Why the module could not be tested (a parse or compile error);
         empty otherwise.
+    laws
+        The laws of the signatures the module's modules match, each
+        checked or tested before the tests ran.
     """
 
     path: str
     digest: str = ""
     results: tuple[TestResult, ...] = ()
     error: str = ""
+    laws: tuple[LawReport, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -409,7 +421,7 @@ class ModuleReport(dx.Model):
         Returns
         -------
         dict
-            Its path, digest, verdict, error, and results.
+            Its path, digest, verdict, error, results, and laws.
         """
         data: dict[str, str | bool | list] = {
             "path": self.path,
@@ -417,6 +429,8 @@ class ModuleReport(dx.Model):
             "ok": self.ok,
             "results": [item.to_data() for item in self.results],
         }
+        if self.laws:
+            data["laws"] = [item.model_dump() for item in self.laws]
         if self.error:
             data["error"] = self.error
         return data
@@ -1141,7 +1155,10 @@ type SourceLoader = Callable[[Path], tuple[bytes, tuple[TestDecl, ...]]]
 """Read one module file: its QVR source, and any tests its format carries
 beyond the source (the checked examples of a literate module)."""
 
-_LOADERS: dict[str, SourceLoader] = {}
+_LOADERS: dict[str, SourceLoader] = {LITERATE_SUFFIX: literate_source}
+"""Each registered file suffix's loader; a literate ``.qvr.md`` module is
+tested as the module it tangles to, with the examples its ``qvr example``
+fences declare."""
 
 
 def register_source_loader(suffix: str, loader: SourceLoader) -> None:
@@ -1487,13 +1504,14 @@ def run_module(
         checked = check_module(parsed, str(path))
         # a module that loads checks the laws of the signatures its modules
         # match, so a module whose instances break them has no tests to run
-        check_signature_laws(flat, checked.checked)
+        laws = check_signature_laws(flat, checked.checked)
     except Exception as error:  # noqa: BLE001 - every compile failure is reported
         return ModuleReport(path=str(path), error=_reported(error, flat))
     return ModuleReport(
         path=str(path),
         digest=checked.digest,
         results=tuple(run_test(checked, test, cache) for test in tests),
+        laws=laws,
     )
 
 

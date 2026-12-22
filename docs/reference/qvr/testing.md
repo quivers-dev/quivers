@@ -131,8 +131,8 @@ property "a posterior is a probability" forall (p : Real in [0, 1/3, 1/2, 1], h 
 The first property checks four assignments and the third checks eight. Whenever
 every variable has finite support, the checker enumerates each assignment.
 The support comes from an explicit `in [...]` list or a finite type such as
-`Bool`, `Unit`, a product of finite types, or a tensor with finite elements and
-a literal shape. A closed family also qualifies if it has neither parameters
+`Bool`, `Unit`, a product or a closed record of finite types, or a tensor with
+finite elements and a literal shape. A closed family also qualifies if it has neither parameters
 nor indices and its constructors are nonrecursive. If the assignment count
 exceeds `limit`, the exhaustive check refuses to run.
 
@@ -140,7 +140,7 @@ Otherwise the property draws `cases` assignments from the seeded source, with si
 `size`, in the manner of QuickCheck [@claessen2000quickcheck]. A variable of a finite type is drawn
 uniformly. `Int` ranges over `[-size, size]`, `Real` over rationals `p/q` with `|p| <= size²` and
 `q <= size`, `String` over lowercase words of length at most `size`, and a recursive family over
-values at most `size` constructors deep. Every family has a generator built from its constructors
+values at most `size` constructors deep. A record is drawn and shrunk field by field. Every family has a generator built from its constructors
 alone, so no generator is written by hand. A family whose module declares a computation
 `F__arbitrary(size : Int) : F` draws its values by running it instead, which is the form a derived
 `Arbitrary` instance takes.
@@ -247,11 +247,13 @@ below it. A module within a package is tested in its package's build, including 
 pins. For a module outside a package, imports are relative to the module file's directory.
 Repeat `--root` to declare the directories to search explicitly, including with `--mutate`.
 
-The plain output prints one line per test, then the counterexample and the failing expectation of
-each failure, and a summary. `--json` prints the report of
+The plain output prints one line per law the module satisfies
+([signatures and functors §laws](signatures-and-functors.md#laws)), saying whether it was checked at
+every assignment or tested and at how many cases, then one line per test, then the counterexample
+and the failing expectation of each failure, and a summary. `--json` prints the report of
 [`TestReport.to_data`][quivers.testing.runner.TestReport.to_data]: `ok`, the counts by status
 (`passed`, `failed`, `error`, `cached`, `modules_failed`), the same counts per package, and per
-module its path, the content hash of its code, and one record per test. A test record holds its
+module its path, the content hash of its code, its law reports, and one record per test. A test record holds its
 kind, title, line, status, number domain, case count, whether it was exhaustive, its expectations
 with both sides rendered, its message, its counterexample and shrink count, its content hash, and
 whether its pass came from the cache. A test that fails reports `failed`. A test that cannot be

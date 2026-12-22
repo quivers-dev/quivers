@@ -51,7 +51,7 @@ from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.entries import HostValue, entry_points, invoke_entry, run_drawing
 from quivers.qiec.effects import EffectRow
-from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor
+from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor, RuntimeRecord
 from quivers.core.exact import decimal_fraction
 from quivers.qiec.execution import (
     ExecutionFailure,
@@ -88,6 +88,7 @@ from quivers.testing.values import (
     TestValue,
     UnreadableValue,
     _machine_held,
+    field_value,
     read_value,
 )
 
@@ -1370,8 +1371,19 @@ def values_equal(left: TestValue, right: TestValue) -> bool:
     -------
     bool
         Numbers by exact value, tuples componentwise, data values by
-        constructor and fields, anything else by ``==``.
+        constructor and fields, records by labels and fields, anything else
+        by ``==``.
     """
+    if isinstance(left, RuntimeRecord) or isinstance(right, RuntimeRecord):
+        return (
+            isinstance(left, RuntimeRecord)
+            and isinstance(right, RuntimeRecord)
+            and left.labels == right.labels
+            and all(
+                values_equal(field_value(a), field_value(b))
+                for a, b in zip(left.values, right.values, strict=True)
+            )
+        )
     if isinstance(left, RuntimeConstructor) and isinstance(right, RuntimeConstructor):
         if left.constructor != right.constructor or len(left.fields) != len(
             right.fields

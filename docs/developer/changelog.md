@@ -4,6 +4,12 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- A signature law over carriers whose values cannot all be listed (`Int`, real numbers, tensors and records of them), over a sort that stands for more than one type, or over computations generic in static binders is tested at each matching module. The law is typed at the module, each free `Nat` binder is instantiated at 1, 2 and 3, and both sides run in exact numbers at the values a `property` variable of each type ranges over: every assignment when all are finite and number at most 10,000, otherwise 100 assignments drawn from seed 0 and divided over the instantiations. A failing law is refused with `signature-mismatch`, naming the instantiation, the shrunk assignment and both sides' values. A law that can be neither checked nor tested is refused with the reason: a variable of two types at the module, a free binder that is not a `Nat`, sides of two types, a variable with no generated values, an effectful operation, or a side with no exact value. `load`, `loads`, `qvr check`, `qvr test` and `check_signature_laws` decide alike.
+- `LawReport` has `status` (`checked` for a law decided at every assignment of finite carriers, `tested` otherwise), `cases`, `exhaustive`, `seed` and `instantiations`. `qvr test` prints one line per law before a module's tests, and `ModuleReport.laws` and the `laws` entry of `qvr test --json` carry the reports. `quivers.testing.law_at_instance` tests one law at a module.
+- A `property` variable may have a closed record type, generated, enumerated and shrunk field by field (`RecordGenerator`); a record value prints as `{a = x, b = y}` and compares by its fields.
+
 ## [0.96.0] - 2026-12-22
 
 ### Added
