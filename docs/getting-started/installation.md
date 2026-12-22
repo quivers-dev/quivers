@@ -8,7 +8,8 @@ Use Python 3.14 or later with Quivers.
 pip install quivers
 ```
 
-This installs PyTorch, [didactic](https://pypi.org/project/didactic/),
+This installs PyTorch, NumPy, [SciPy](https://scipy.org/),
+[didactic](https://pypi.org/project/didactic/),
 [panproto](https://pypi.org/project/panproto/), `panproto-grammars-all`,
 Pygments, and the tree-sitter bindings as dependencies, along with the `qvr`
 command. To run on a GPU, install the [PyTorch build](https://pytorch.org/get-started/locally/)
@@ -37,7 +38,7 @@ not need. Extras combine, as in `pip install 'quivers[repl,lsp]'`.
 | `data` | data frame adapters | [narwhals](https://narwhals-dev.github.io/narwhals/), [scikit-learn](https://scikit-learn.org/) |
 | `diagnostics` | posterior diagnostics and trace files | NumPy, [ArviZ](https://python.arviz.org/), [xarray](https://docs.xarray.dev/), [netCDF4](https://unidata.github.io/netcdf4-python/) |
 | `formulas` | R-style formulas | everything in `data` and `diagnostics`, plus [formulae](https://bambinos.github.io/formulae/) |
-| `targets` | running programs transpiled to Pyro or PyMC | [Pyro](https://pyro.ai/), [PyMC](https://www.pymc.io/), SciPy |
+| `targets` | running programs transpiled to Pyro or PyMC | [Pyro](https://pyro.ai/), [PyMC](https://www.pymc.io/) |
 
 For instance:
 

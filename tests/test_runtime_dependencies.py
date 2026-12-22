@@ -4,7 +4,9 @@ A plain ``pip install quivers`` provides the distributions named in
 ``[project] dependencies`` and what they require in turn. The test imports
 every module of the source tree in one fresh interpreter in which any other
 top-level package cannot be imported, the way it cannot be on a plain
-install. A module may fail there only if it is listed below: an optional
+install; the standard library, including platform modules such as the
+``_sysconfigdata`` one that ``sys.stdlib_module_names`` omits, stays
+importable. A module may fail there only if it is listed below: an optional
 integration with the extra that provides the package it needs, or a target
 runtime source that runs inside a target's environment. Each listing is
 exact, so a module that newly needs an optional package fails, and so does
@@ -67,32 +69,45 @@ Each is completed from shared fragments and imports the target's own
 library, so none is a module of the installed package.
 """
 
-CORE_WITHOUT_A_PROVIDER: dict[str, str] = {
-    "quivers.continuous._sparse_factor": "scipy",
-}
-"""Core modules that need a package no runtime dependency or extra provides.
-
-The sparse factorization behind the Gaussian Markov random field laws, the
-stationary laws and the sparse kernels reads SciPy's SuperLU and LAPACK
-bindings; those callers reach it on first use, so importing them succeeds.
-"""
-
 _IMPORT_ALL = textwrap.dedent(
     """
     import importlib
     import importlib.abc
+    import importlib.machinery
     import json
     import sys
+    import sysconfig
+    from pathlib import Path
 
-    allowed = frozenset(json.loads(sys.argv[1]))
+    allowed = set(json.loads(sys.argv[1]))
     modules = json.loads(sys.argv[2])
+    paths = sysconfig.get_paths()
+    standard = [Path(paths[key]).resolve() for key in ("stdlib", "platstdlib")]
+    installed = [Path(paths[key]).resolve() for key in ("purelib", "platlib")]
+
+    def in_standard_library(top):
+        spec = importlib.machinery.PathFinder.find_spec(top)
+        if spec is None:
+            return False
+        origin = spec.origin
+        if spec.submodule_search_locations:
+            origin = next(iter(spec.submodule_search_locations))
+        if origin is None:
+            return False
+        location = Path(origin).resolve()
+        return any(location.is_relative_to(root) for root in standard) and not any(
+            location.is_relative_to(root) for root in installed
+        )
 
     class Uninstalled(importlib.abc.MetaPathFinder):
         def find_spec(self, fullname, path=None, target=None):
             top = fullname.partition(".")[0]
-            if top not in allowed:
-                raise ModuleNotFoundError(f"No module named {top!r}", name=top)
-            return None
+            if top in allowed:
+                return None
+            if in_standard_library(top):
+                allowed.add(top)
+                return None
+            raise ModuleNotFoundError(f"No module named {top!r}", name=top)
 
     sys.meta_path.insert(0, Uninstalled())
     failures = {}
@@ -262,9 +277,7 @@ def test_a_plain_install_imports_every_module_it_provides() -> None:
     unlisted = {
         name: failure
         for name, failure in failures.items()
-        if _listing(name) is None
-        and name not in TARGET_RUNTIME_SOURCES
-        and name not in CORE_WITHOUT_A_PROVIDER
+        if _listing(name) is None and name not in TARGET_RUNTIME_SOURCES
     }
     assert not unlisted, (
         "modules a plain install cannot import; import the optional package "
@@ -282,12 +295,8 @@ def test_a_plain_install_imports_every_module_it_provides() -> None:
             f"{name} fails without {failure}, which the {extra!r} extra "
             "does not provide"
         )
-    for name, package in CORE_WITHOUT_A_PROVIDER.items():
-        assert failures.get(name) == ["missing", package], (name, failures.get(name))
 
-    stale = (
-        {listed for listed in OPTIONAL_INTEGRATIONS if listed not in failures}
-        | (TARGET_RUNTIME_SOURCES - failures.keys())
-        | (CORE_WITHOUT_A_PROVIDER.keys() - failures.keys())
+    stale = {listed for listed in OPTIONAL_INTEGRATIONS if listed not in failures} | (
+        TARGET_RUNTIME_SOURCES - failures.keys()
     )
     assert not stale, f"listed modules a plain install imports: {sorted(stale)}"

@@ -2816,6 +2816,7 @@ dependencies = [
     { name = "panproto" },
     { name = "panproto-grammars-all" },
     { name = "pygments" },
+    { name = "scipy" },
     { name = "tomlkit" },
     { name = "torch" },
     { name = "tree-sitter" },
@@ -2845,7 +2846,6 @@ dev = [
     { name = "pytest-xdist" },
     { name = "roc-validator" },
     { name = "ruff" },
-    { name = "scipy" },
 ]
 diagnostics = [
     { name = "arviz" },
@@ -2887,7 +2887,6 @@ repl = [
 targets = [
     { name = "pymc" },
     { name = "pyro-ppl" },
-    { name = "scipy" },
 ]
 
 [package.dev-dependencies]
@@ -2946,8 +2945,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.15,<0.16" },
     { name = "scikit-learn", marker = "extra == 'data'", specifier = ">=1.6" },
     { name = "scikit-learn", marker = "extra == 'formulas'", specifier = ">=1.6" },
-    { name = "scipy", marker = "extra == 'dev'", specifier = ">=1.14" },
-    { name = "scipy", marker = "extra == 'targets'", specifier = ">=1.14" },
+    { name = "scipy", specifier = ">=1.14" },
     { name = "textual", marker = "extra == 'repl'", specifier = ">=0.83" },
     { name = "tomlkit", specifier = ">=0.13,<1" },
     { name = "torch", specifier = ">=2.11" },
