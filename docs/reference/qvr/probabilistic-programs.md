@@ -696,7 +696,11 @@ it inside the computation, as `standardize` does.
 
 A program may also draw from another program with `let x <- program sub(...)`, or destructure a pair
 with `let (a, b) <- program sub(...)`. The callee's sites are prefixed by the caller's binding: `x$z` on
-the reference machine and `x__z` in rendered targets.
+the reference machine and `x__z` in rendered targets. A draw from a program runs it once, so it takes
+no plate or axis annotation, and `let xs : A <- program sub(...)` is refused at the step. Independent
+runs are a `traverse` that calls the program once per index, as in
+`let xs <- traverse(for i : Fin 100. i, i -> sub(...))`; a program with static arguments is called
+there through a program that takes none.
 
 A call or draw binds the callee's input labels explicitly after its arguments.
 The labels include free host inputs such as `group_idx` or a scale, and the labels
@@ -768,7 +772,9 @@ or by two calls, is `noise@0`, `noise@1`, and so on in run order.
 When a well-typed call cannot be expressed as a chain of steps, the program becomes a
 [`CheckedProgram`][quivers.effects.checked_program.CheckedProgram] and runs on tensors on the
 reference machine. This includes recursive calls, case analysis, and handlers that remain
-in the computation. MCMC and SVI read site types and addresses from a trace and use the
+in the computation. A draw `let y <- program sub(...)` inlines `sub`'s body with its calls lowered
+as they are when `sub` is compiled. When one of them has no chain of steps, the drawing program
+becomes a `CheckedProgram` too, keeping the reason located at the call in `sub`. MCMC and SVI read site types and addresses from a trace and use the
 program's differentiable log joint. A call scores or draws its runs in one pass when the runs
 follow the same control flow and the active handlers permit it. The program reports the number
 of passes and the reason for separate runs. A sampling run that reaches a different set of sites

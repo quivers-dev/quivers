@@ -2591,6 +2591,7 @@ class _ProgramsMixin:
     _output_expr: Expr | None
     _groups: dict[str, list[str]]
     _program_templates: dict[str, ProgramDecl]
+    _program_decls: dict[str, ProgramDecl]
     _instantiated_program_contracts: dict[str, tuple[ProgramEntry, StaticSubstitution]]
     _call_refusals: dict[str, CompileError]
     _qiec_gaps: dict[str, ProgramGapError]
@@ -3347,6 +3348,11 @@ class _ProgramsMixin:
                     self._program_templates.get(step.morphism)
                     or self._program_decls[step.morphism]
                 )
+                if _first_call_step(tmpl.draws) is not None:
+                    # The inlined body runs the callee's calls as compiling
+                    # the callee runs them: lowered to steps where they can
+                    # be, else refused at the call by `_instantiate_template`.
+                    tmpl = tmpl.with_(draws=self._inline_pure_calls(tmpl))
                 try:
                     refuse_standalone_cell(tmpl, step.line)
                 except StepResolutionError as error:
@@ -3769,6 +3775,69 @@ class _ProgramsMixin:
         self._lowered_site_plates[program] = site_plates
         self._lowered_value_extents[program] = extents
         return lowered
+
+    def _drawn_program_refusal(
+        self,
+        steps: tuple[ProgramStep, ...],
+        visited: frozenset[str] = frozenset(),
+    ) -> CompileError | None:
+        """Why a body's draws from programs keep a call the runtime cannot run.
+
+        A ``let x <- program sub(...)`` step inlines ``sub``'s body with
+        its calls lowered as compiling ``sub`` lowers them. When a call
+        stays (``sub`` itself runs as its checked computation), the
+        inlined body has no compiled step for it, so the drawing program
+        runs as its checked computation too, as a program that writes the
+        call itself does.
+
+        Parameters
+        ----------
+        steps : tuple[ProgramStep, ...]
+            The body, whose marginalization scopes are searched too.
+        visited : frozenset[str]
+            The programs whose bodies enclose these steps, which are not
+            searched again.
+
+        Returns
+        -------
+        CompileError | None
+            The located reason the first such call cannot be fit, or
+            ``None`` when every drawn program's calls are lowered.
+        """
+        for step in steps:
+            if isinstance(step, MarginalizeStep):
+                found = self._drawn_program_refusal(step.scope, visited)
+                if found is not None:
+                    return found
+                continue
+            if not (
+                isinstance(step, SampleStep)
+                and step.operation == "program"
+                and step.morphism not in visited
+            ):
+                continue
+            callee = self._program_templates.get(
+                step.morphism
+            ) or self._program_decls.get(step.morphism)
+            if callee is None:
+                continue
+            draws = callee.draws
+            if _first_call_step(draws) is not None:
+                draws = self._inline_pure_calls(callee)
+            call = _first_call_step(draws)
+            if call is not None:
+                return self._call_refusals.get(callee.name) or CompileError(
+                    f"program {callee.name!r} cannot be fit on the compiled "
+                    f"runtime: `let {call.name} <- {call.call.callee}(...)` has "
+                    f"no compiled step. The program still runs on the reference "
+                    f"machine",
+                    call.line,
+                    call.col,
+                )
+            found = self._drawn_program_refusal(draws, visited | {callee.name})
+            if found is not None:
+                return found
+        return None
 
     def _refuse_computation_calls(
         self, program: str, steps: tuple[ProgramStep, ...]
@@ -5044,6 +5113,12 @@ class _ProgramsMixin:
                 set(decl.params or ()) | {p.name for p in decl.value_parameters},
             )
         )
+        if not step_program and decl.name not in self._call_refusals:
+            drawn_refusal = self._drawn_program_refusal(
+                decl.draws, frozenset({decl.name})
+            )
+            if drawn_refusal is not None:
+                self._call_refusals[decl.name] = drawn_refusal
         if not step_program and (
             any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))

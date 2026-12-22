@@ -232,6 +232,11 @@ A named computation given to `fold` or `scan` takes the accumulator and the item
 parameters. A `fold` or `scan` applying a function value is one loop at any extent, the function
 applied once per step ([Loops](#loops)); a `map` or `logsumexp_over` applying one is expanded at its
 literal leading extent, one application per item, since the function is not known until the call.
+At an extent the data fixes, a static binder or an open `FinSet _` object, such a `map` is refused;
+`let ys <- traverse(xs, f)` applies the function once per item at any extent
+([data-sized collections](#data-sized-collections)), and `logsumexp(ys)` then takes the place of
+`logsumexp_over`. A lambda's body is a pure expression, so it cannot call a named computation:
+`map(xs, x -> f(x, c))` is refused, and the traversal `traverse(xs, x -> f(x, c))` is its form.
 A pure operation refuses a computation whose row is not empty, pointing to `traverse`.
 
 ## Fold and derived reductions

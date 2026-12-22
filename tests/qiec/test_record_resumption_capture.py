@@ -5,9 +5,10 @@ continuation reads. A record and a variant are never mutated once built, so a
 copy shares a field with the original exactly when the field is shared: the
 record is duplicable when its fields are. The tests run a record kept live
 across a draw whose handler resumes once per outcome, a record read inside a
-`marginalize` block, and a variant kept live in the same way, and check that a
-record whose field is a law, which has no copy permission, is still refused
-before either shot.
+`marginalize` block, a variant kept live in the same way, and a tensor of laws
+the program constructs before a `marginalize` block, whose parameters are
+tensors, and check that a record whose field is a finite law a host supplies,
+which has no copy permission, is still refused before either shot.
 """
 
 from __future__ import annotations
@@ -142,6 +143,34 @@ test "a record read inside the block" [numbers=float64] =
     expect probability(true) == 0.5 within 1e-15
 """
 
+_LAWS = """\
+import std.weights as Weights
+
+object Trial : FinSet 1
+object Target : FinSet 2
+
+define centered(center : Real) : Sampleable[Real] !{} =
+    return Normal(loc=center, scale=1.0)
+
+program lands(laws : (Sampleable[Real])[Fin 2], observed : Real) : Trial -> Trial
+    marginalize target : Target <- Categorical(logits=[0.0, 0.0])
+        let law = laws[target]
+        observe observed <- law
+    return observed
+
+define run() : Real * LogWeight !{} =
+    let laws <- traverse([0.0, 6.0], center -> centered(center))
+    handle score with Weights.weigh[Real] in
+        lands(laws, 2.0)
+
+define log_evidence() : Real !{} =
+    let result <- run()
+    return weight_value(result[1])
+
+test "a tensor of constructed laws read inside the block" [numbers=float64] =
+    expect log_evidence() == -3.6096100286268875 within 1e-12
+"""
+
 
 def _statuses(source: str, tmp_path: Path) -> list[tuple[str, str, str]]:
     """Run a module's tests.
@@ -173,8 +202,9 @@ def _statuses(source: str, tmp_path: Path) -> list[tuple[str, str, str]]:
         (_NESTED, "a nested record with a tensor field"),
         (_VARIANT, "a variant kept across the draw"),
         (_MARGINALIZE, "a record read inside the block"),
+        (_LAWS, "a tensor of constructed laws read inside the block"),
     ],
-    ids=["record", "nested-record", "variant", "marginalize"],
+    ids=["record", "nested-record", "variant", "marginalize", "laws"],
 )
 def test_an_immutable_value_of_duplicable_parts_is_captured(
     source: str, name: str, tmp_path: Path

@@ -4143,10 +4143,22 @@ class _NormalForm:
         source_type = elaborator._value_type(source, self.context, authored.args[0])
         shape = tensor_shape(source_type)
         if shape is None or not shape[1] or not isinstance(shape[1][0], IndexLiteral):
+            remedy = (
+                "; at an extent the data fixes, bind the applications with "
+                "`let ys <- traverse(xs, f)`, which checks the call once"
+                + (
+                    " and take `logsumexp(ys)`"
+                    if authored.func == "logsumexp_over"
+                    else ""
+                )
+                if shape is not None and shape[1]
+                else ""
+            )
             elaborator._fail(
                 authored,
                 f"{authored.func} applying a function value expands at a literal "
-                f"leading extent, but its source has type {render_static(source_type)}",
+                f"leading extent, but its source has type "
+                f"{render_static(source_type)}{remedy}",
                 code="qiec-primitive",
             )
         count = int(shape[1][0].value)

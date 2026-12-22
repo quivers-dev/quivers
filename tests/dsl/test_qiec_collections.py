@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 
 import pytest
 import torch
 
+from quivers.cli import main
 from quivers.dsl import parse
 from quivers.dsl.ast_nodes import QiecComputationDecl, QiecReturnComputation
 from quivers.dsl.compiler.programs import _ProgramsMixin
@@ -25,6 +27,7 @@ from quivers.qiec import (
 )
 from quivers.qiec.execution import run_named
 from quivers.qiec.numbers import host_value
+from quivers.qiec.terms import Computation
 
 
 def _module(source: str):
@@ -302,3 +305,84 @@ define repeated(xs : Real[Fin 3]) : Real[Fin 3, Fin 3] !{} =
         (2.0, 4.0, 6.0),
     )
     assert host_value(run_named(module, "repeated", xs).value) == ((2.0, 3.0, 4.0),) * 3
+
+
+_LONG_TRAVERSAL = """object Once : FinSet 1
+
+define draw(i : Int) : Real !{random} =
+    let u <- perform random.sample[Real](site("u"), Uniform(low=0.0, high=1.0))
+    return u
+
+define doubled(i : Int) : Real !{} =
+    return 2.0 * real(i)
+
+define all_doubled() : Real[Fin 400] !{} =
+    let ys <- traverse(for i : Fin 400. i, i -> doubled(i))
+    return ys
+
+program drawn() : Once -> Once
+    let us <- traverse(for i : Fin 400. i, i -> draw(i))
+    let spread = max(us) - min(us)
+    return spread
+
+test "four hundred independent uniform draws span most of the unit interval" [numbers=float64, seed=5] =
+    expect drawn() > 0.9
+"""
+
+
+def _binds(computation: Computation) -> Iterator[Computation]:
+    """Every computation reachable from one through binds.
+
+    Parameters
+    ----------
+    computation : Computation
+        The root.
+
+    Yields
+    ------
+    Computation
+        The root, then the nodes under each bind's first and rest, in order.
+    """
+    yield computation
+    if isinstance(computation, Bind):
+        yield from _binds(computation.first)
+        yield from _binds(computation.then)
+
+
+def _depth(computation: Computation) -> int:
+    """The number of binds on the longest path through a computation.
+
+    Parameters
+    ----------
+    computation : Computation
+        The root.
+
+    Returns
+    -------
+    int
+        The bind depth.
+    """
+    if isinstance(computation, Bind):
+        return 1 + max(_depth(computation.first), _depth(computation.then))
+    return 0
+
+
+def test_a_long_literal_traversal_checks_runs_and_stays_shallow(tmp_path) -> None:
+    # one bind per call would make the checked term 400 binds deep, past
+    # what checking, serialization and evaluation can recurse through
+    module = _module(_LONG_TRAVERSAL)
+    assert host_value(run_named(module, "all_doubled", ()).value) == tuple(
+        2.0 * index for index in range(400)
+    )
+    for name in ("all_doubled", "drawn"):
+        computation = next(item for item in module.computations if item.name == name)
+        sites = [
+            node.origin.site_id()
+            for node in _binds(computation.body)
+            if isinstance(node, Call)
+        ]
+        assert len(sites) == len(set(sites)) == 400
+        assert _depth(computation.body) < 80
+    path = tmp_path / "long.qvr"
+    path.write_text(_LONG_TRAVERSAL, encoding="utf-8")
+    assert main(["test", "--no-cache", str(path)]) == 0
