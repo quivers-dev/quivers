@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 import textwrap
 
 import pytest
+
+from tests._fresh_python import fresh_python
 
 
 _BLOCK_DEPENDENCY = """
@@ -67,12 +68,8 @@ def _run_isolated(blocked: str, checks: str) -> subprocess.CompletedProcess[str]
     subprocess.CompletedProcess[str]
         The child interpreter's status and diagnostic output.
     """
-    return subprocess.run(
-        [sys.executable, "-c", f"blocked = {blocked!r}\n" + _BLOCK_DEPENDENCY + checks],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
+    return fresh_python(
+        f"blocked = {blocked!r}\n" + _BLOCK_DEPENDENCY + checks, timeout=30
     )
 
 

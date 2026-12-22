@@ -3,8 +3,6 @@
 import math
 import os
 from pathlib import Path
-import subprocess
-import sys
 from unittest.mock import patch
 
 import arviz as az
@@ -18,6 +16,7 @@ from quivers.diagnostics import PosteriorAnalysis, PosteriorSummary, WAICResult,
 from quivers.formulas import fit
 from quivers.inference import MCMCResult
 from quivers.modeling import Model, ModelFit, VariationalMethod
+from tests._fresh_python import fresh_python
 
 SOURCE = """object Row : FinSet _
 object Out : Real 1
@@ -396,11 +395,5 @@ else:
     environment["PYTHONPATH"] = os.pathsep.join(
         (str(Path(__file__).parents[1] / "src"), environment.get("PYTHONPATH", ""))
     )
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        env=environment,
-        text=True,
-        capture_output=True,
-        timeout=45,
-    )
+    result = fresh_python(script, env=environment, timeout=45)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -13,11 +13,11 @@ import ast
 import os
 from pathlib import Path
 import subprocess
-import sys
 
 import pytest
 
 import quivers
+from tests._fresh_python import fresh_python
 
 SOURCE = Path(quivers.__file__).resolve().parents[1]
 
@@ -33,13 +33,7 @@ PACKAGES = (
 
 def _fresh(code: str) -> subprocess.CompletedProcess[str]:
     environment = dict(os.environ, PYTHONPATH=str(SOURCE))
-    return subprocess.run(
-        [sys.executable, "-c", code],
-        capture_output=True,
-        text=True,
-        env=environment,
-        check=False,
-    )
+    return fresh_python(code, env=environment)
 
 
 def test_the_language_layer_loads_neither_upper_layer() -> None:

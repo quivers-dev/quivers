@@ -312,10 +312,9 @@ def test_structural_coordinate_record_survives_copy_and_serialization():
 
 
 def test_covariance_does_not_require_optional_arviz_packages():
-    import os
     from pathlib import Path
-    import subprocess
-    import sys
+
+    from tests._fresh_python import fresh_python
 
     code = """import sys
 import torch
@@ -331,11 +330,5 @@ assert result.covariance.item() == 1.0
 assert result.correlation.item() == 1.0
 assert 'arviz' not in sys.modules and 'xarray' not in sys.modules
 """
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=Path(__file__).resolve().parents[1],
-        env=os.environ,
-        capture_output=True,
-        text=True,
-    )
+    result = fresh_python(code, cwd=Path(__file__).resolve().parents[1])
     assert result.returncode == 0, result.stderr
