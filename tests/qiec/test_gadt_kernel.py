@@ -704,3 +704,22 @@ def test_family_lookup_enforces_canonical_type_constructor_metadata() -> None:
     )
     with pytest.raises(KernelError, match="conflicting telescope metadata"):
         registry.family_for_type(TypeApplication(constructor=conflicting))
+
+
+def test_conversion_reads_types_under_the_branch_givens() -> None:
+    """A skolem converts to the index its branch equates it with, and only there."""
+    _, family, _, _, any_constructor = _registry_with_expr()
+    (skolem,) = constructor_skolems(any_constructor, _scope("conversion"))
+    refinement = refine_branch(family, any_constructor, _expr(family, BOOL), (skolem,))
+    outside = CheckContext()
+    inside = outside.with_givens(refinement.givens)
+
+    assert not outside.converts(skolem, BOOL)
+    assert not outside.converts(_expr(family, skolem), _expr(family, BOOL))
+    assert inside.converts(skolem, BOOL)
+    assert inside.converts(_expr(family, skolem), _expr(family, BOOL))
+    assert not inside.converts(skolem, INT)
+    assert not inside.converts(_expr(family, skolem), _expr(family, INT))
+    assert inside.converts_each((skolem, INT), (BOOL, INT))
+    assert not inside.converts_each((skolem, BOOL), (BOOL, INT))
+    assert not inside.converts_each((skolem,), (BOOL, INT))

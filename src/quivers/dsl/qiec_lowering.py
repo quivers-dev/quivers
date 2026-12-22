@@ -5240,13 +5240,17 @@ class _Elaborator(
             element, shape = self._broadcast_element(
                 authored, authored.op, (left_type, right_type)
             )
-            if authored.op in ("==", "!=") and left_type == right_type == UNIT:
+            if (
+                authored.op in ("==", "!=")
+                and context.converts(left_type, UNIT)
+                and context.converts(right_type, UNIT)
+            ):
                 # Unit has one value, so its two operands, which are pure,
                 # are always equal.
                 return LiteralValue(value=authored.op == "==", type=BOOL)
             if (
                 authored.op in ("==", "!=")
-                and left_type == right_type
+                and context.converts(left_type, right_type)
                 and isinstance(element, TypeApplication)
                 and shape is None
                 and element not in _BINARY_PRIMITIVES[authored.op]
@@ -6067,7 +6071,7 @@ class _Elaborator(
         current: Value = initial
         peeled = 0
         state, position, body, body_type = step(state_type, None)
-        while body_type != state_type:
+        while not context.converts(body_type, state_type):
             if collect or count is None or peeled == count:
                 self._fail(
                     authored,
@@ -6563,7 +6567,7 @@ class _Elaborator(
             self._value_type(item, context, source)
             for item, source in zip(items, authored.items, strict=True)
         )
-        if any(item_type != types[0] for item_type in types[1:]):
+        if any(not context.converts(item_type, types[0]) for item_type in types[1:]):
             self._fail(
                 authored,
                 "list literal entries have types "
@@ -9515,7 +9519,7 @@ class _Elaborator(
                 (*path, "condition"),
             )
             condition_type = self._value_type(condition, context, authored.condition)
-            if condition_type != BOOL:
+            if not context.converts(condition_type, BOOL):
                 self._fail(
                     authored.condition,
                     f"if condition has type {self._render(condition_type)}; it "
@@ -9537,7 +9541,7 @@ class _Elaborator(
                 otherwise_type = infer_computation(otherwise, self.registry, context)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
                 self._fail_kernel(authored, error)
-            if then_type.result != otherwise_type.result:
+            if not context.converts(otherwise_type.result, then_type.result):
                 self._fail(
                     authored,
                     "if branches return "
@@ -10422,7 +10426,7 @@ class _Elaborator(
         peeled = 0
         position = self._shared_local(f"{name}_position", INT, base)
         state, body, body_type = step(state_type, position)
-        while body_type != state_type:
+        while not context.converts(body_type, state_type):
             if collect or count is None or peeled == count:
                 self._fail(
                     authored,
@@ -10736,7 +10740,7 @@ class _Elaborator(
                 self._fail_kernel(applied, error)
             if result_type is None:
                 result_type = inferred.result
-            elif inferred.result != result_type:
+            elif not context.converts(inferred.result, result_type):
                 self._fail(
                     applied,
                     "traverse calls return inconsistent types",

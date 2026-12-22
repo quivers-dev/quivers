@@ -10,6 +10,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A module reached only through `meta import` contributes its `meta` declarations to the meta phase as well as its computations, families and index sorts, so a `meta define` handler in such a module serves deriving requests, splices and static assertions.
 - `qvr check` reports a target as `OK` only when checking it, including the modules it imports, gives no diagnostics.
 - A module that builds or exports a Boolean deduction's `D.WeightedItems` facts without issuing a certificate query declares that fact list, so the module checks on its own and another module can pass the facts to `D.Certificate.search`. The declaration is refused when a name it generates is already taken by a declaration of the deduction.
+- A field bound by an indexed constructor pattern has the index its branch establishes wherever a type is checked, so it may be passed to an explicit instantiation, bound by an annotated `let`, or returned beside a value of the enclosing index.
 
 ## [0.95.0] - 2026-12-21
 

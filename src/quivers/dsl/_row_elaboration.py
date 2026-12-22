@@ -62,7 +62,6 @@ from quivers.qiec.rows import (
     RowTheory,
     concatenated,
     entails,
-    entails_containment,
     overlapping_labels,
     render_predicate,
     render_type_row,
@@ -2491,8 +2490,10 @@ class _RowElaboration:
             actual = infer_value(lowered, self.registry, context)
             if (
                 isinstance(actual, VariantType)
-                and actual != expected
-                and entails_containment(actual.row, expected.row, context.rows)
+                and not context.converts(actual, expected)
+                and context.entails_row(
+                    RowContainment(smaller=actual.row, larger=expected.row)
+                )
             ):
                 return VariantEmbed(variant=lowered, result_type=expected)
         if isinstance(expected, RecordType) and expected.row.closed:
@@ -3167,7 +3168,7 @@ class _RowElaboration:
                     f"{render_static(right_type)}",
                     code="qiec-row",
                 )
-            if right_type.result != left_type.result:
+            if not context.converts(right_type.result, left_type.result):
                 self._fail(
                     authored,
                     f"`++` joins case functions returning {render_static(left_type.result)} "
@@ -3294,8 +3295,8 @@ class _RowElaboration:
         )
         if (
             isinstance(expected, FunctionType)
-            and expected.parameter == result_type.parameter
-            and expected.result == result_type.result
+            and context.converts(expected.parameter, result_type.parameter)
+            and context.converts(expected.result, result_type.result)
         ):
             result_type = expected
         parameter = Local(
