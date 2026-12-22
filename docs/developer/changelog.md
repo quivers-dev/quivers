@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Fixed
+
+- A custom deriving handler resolves in the module that requests it, also when that module is imported by another, including a handler from a meta-imported module. A bare built-in class such as `Eq` keeps its meta prelude meaning when the module also declares a run-time computation of that name.
+
 ## [0.95.0] - 2026-12-21
 
 ### Added
