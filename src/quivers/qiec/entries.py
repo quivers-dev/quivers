@@ -32,6 +32,7 @@ from quivers.qiec.execution import (
     _TensorEntry,
     _TENSOR_ENTRIES,
     _tensor_compile,
+    _unhandled_message,
     ExecutionDiagnostic,
     ExecutionFailure,
     ExecutionResult,
@@ -61,6 +62,7 @@ from quivers.qiec.evaluator import (
     RuntimeConstructor,
     RuntimeRecord,
     RuntimeVariant,
+    UnhandledEffectError,
 )
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.host_values import ExactJson
@@ -519,6 +521,40 @@ def _build_draw_wrapper(module: QiecModule, name: str) -> tuple[QiecModule, str]
     return extended, wrapper_name
 
 
+def _unhandled_by_entry(
+    module: QiecModule,
+    name: str,
+    failure: ExecutionFailure,
+    unhandled: UnhandledEffectError,
+) -> ExecutionFailure:
+    """Restate a draw wrapper's unhandled request as the entry's refusal.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module declaring the entry.
+    name : str
+        The computation run as the entry.
+    failure : ExecutionFailure
+        The wrapper's ``qiec-run-unhandled`` failure.
+    unhandled : UnhandledEffectError
+        The request that reached no handler.
+
+    Returns
+    -------
+    ExecutionFailure
+        The failure naming the entry, its row, and its location.
+    """
+    computation = next(item for item in module.computations if item.name == name)
+    return ExecutionFailure(
+        failure.diagnostic.with_(
+            computation=name,
+            message=_unhandled_message(module, computation, unhandled.request),
+            origin=computation.origin,
+        )
+    )
+
+
 def _with_draw_handler(runtime: RuntimeConfiguration) -> RuntimeConfiguration | None:
     """Add the draw wrapper's handler to a runtime's core selection.
 
@@ -759,17 +795,28 @@ def invoke_entry(
                 (target, target_name), runtime = wrapped, drawing
         if runtime is None:
             runtime = computation_runtime(module, name)
-        result = run_named(
-            target,
-            target_name,
-            tuple(arguments),
-            static_arguments=statics,
-            runtime=runtime,
-            observer=observer,
-            fuel=fuel,
-            numbers=numbers,
-            distributions=distributions,
-        )
+        try:
+            result = run_named(
+                target,
+                target_name,
+                tuple(arguments),
+                static_arguments=statics,
+                runtime=runtime,
+                observer=observer,
+                fuel=fuel,
+                numbers=numbers,
+                distributions=distributions,
+            )
+        except ExecutionFailure as failure:
+            if target_name == name or not isinstance(
+                failure.__cause__, UnhandledEffectError
+            ):
+                raise
+            # the draw wrapper serves only the `Random` instances, so a
+            # request on another instance is refused as the entry's own
+            raise _unhandled_by_entry(
+                module, name, failure, failure.__cause__
+            ) from failure.__cause__
         if target_name != name:
             result = result.with_(computation=name)
         run = EntryRun(

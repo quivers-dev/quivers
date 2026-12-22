@@ -2106,7 +2106,9 @@ def run_named(
         an argument or result type, ``qiec-run-argument`` or
         ``qiec-run-result`` when a value fails validation,
         ``qiec-run-module`` when the module fails validation,
-        ``qiec-run-fuel`` when the step budget runs out, and
+        ``qiec-run-fuel`` when the step budget runs out,
+        ``qiec-run-unhandled`` when a request reaches no handler, with the
+        unhandled request's error as its cause, and
         ``qiec-run-evaluation`` when evaluation or a runtime clause fails.
     """
 
@@ -2345,12 +2347,16 @@ def run_named(
         raise
     except UnhandledEffectError as error:
         emit("run.failed", {"error": type(error).__name__})
-        _fail(
-            "qiec-run-unhandled",
-            _unhandled_message(module, selected, error.request),
-            selected.name,
-            selected.origin,
-        )
+        # the request stays on the failure as its cause, so a caller that
+        # ran the computation for another can restate the refusal
+        raise ExecutionFailure(
+            ExecutionDiagnostic(
+                code="qiec-run-unhandled",
+                message=_unhandled_message(module, selected, error.request),
+                computation=selected.name,
+                origin=selected.origin,
+            )
+        ) from error
     except FuelExhaustedError as error:
         emit("run.failed", {"error": type(error).__name__, "steps": error.steps})
         _fail(

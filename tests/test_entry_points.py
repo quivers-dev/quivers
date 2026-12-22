@@ -321,7 +321,7 @@ def test_cli_reports_refusals_with_the_shared_codes(source_path: Path, capsys) -
         ),
         (
             _run_args(source_path, computation="noisy", arguments=["1.0"]),
-            "qiec-run-evaluation",
+            "qiec-run-unhandled",
         ),
     ]
     for args, code in failing:
@@ -329,6 +329,13 @@ def test_cli_reports_refusals_with_the_shared_codes(source_path: Path, capsys) -
         payload = json.loads(capsys.readouterr().out)
         assert payload["ok"] is False
         assert payload["diagnostics"][0]["code"] == code
+    # Run alone, `noisy` has its draws served and its score left open.
+    assert run_main(_run_args(source_path, computation="noisy", arguments=["1.0"])) == 1
+    message = json.loads(capsys.readouterr().out)["diagnostics"][0]["message"]
+    assert message.startswith(
+        "computation 'noisy' requests Score.add on the instance 'score' of its "
+        "row !{random : Random, score : Score}"
+    )
 
 
 def test_repl_run_matches_the_cli_and_python(source_path: Path) -> None:
