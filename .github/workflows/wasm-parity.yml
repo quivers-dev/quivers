@@ -91,6 +91,10 @@ jobs:
             'tests/test_doc_blocks.py::test_literate_document_examples_pass[docs/reference/qvr/relation-declarations.qvr.md]' \
             'tests/transpile/test_complex_laws.py::test_complex_normal_draws_score_as_the_runtime_does[0-factored-pymc]' \
             tests/transpile/test_expected_offsets.py::test_probe_scratch_root_differs_between_processes \
+            tests/test_stan_image_installation.py \
+            tests/dsl/meta/test_library_store.py::test_a_later_process_reuses_the_persisted_library \
+            tests/dsl/test_scan_initial_binding.py::test_qvr_check_reports_an_unbound_initial_state_without_a_traceback \
+            tests/cli/test_ci_cli.py::test_runs_as_python_module \
             tests/kernel/test_protocol.py \
             tests/lsp/test_protocol.py \
             tests/test_rational_algebra.py::test_exact_index_select_accepts_long_indices_without_truncating \

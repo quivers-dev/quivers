@@ -55,8 +55,21 @@ async function runPython(options, {setup, source, outputs}, services) {
   }
   py.runPython(setup);
   try {
-    const execute = py.runPython("lambda code: exec(code, globals())");
-    await execute.callPromising(source);
+    py.runPython(`
+def execute_script(code):
+    import sys
+    try:
+        exec(code, globals())
+    except SystemExit as exc:
+        if exc.code is None:
+            return 0
+        if isinstance(exc.code, int):
+            return exc.code & 255
+        print(exc.code, file=sys.stderr)
+        return 1
+    return 0
+`);
+    returncode = await py.runPython("execute_script").callPromising(source);
   } catch (error) {
     returncode = 1;
     stderr += String(error);

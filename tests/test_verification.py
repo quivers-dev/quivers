@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._fresh_python import fresh_python
+
 from tools import verification
 from tools.import_graph import ImportGraph, module_name
 from tools.verification import (
@@ -587,12 +589,11 @@ def test_the_graph_contains_every_module_a_process_imports() -> None:
         "import json, sys; import quivers.formulas, quivers.modeling;"
         "print(json.dumps([m for m in sys.modules if m.split('.')[0] == 'quivers']))"
     )
-    printed = verification.subprocess.check_output(
-        [verification.sys.executable, "-c", code],
-        cwd=ROOT,
-        env={**verification.os.environ, "PYTHONPATH": "src"},
-        text=True,
+    printed = fresh_python(
+        code, cwd=ROOT, env={**verification.os.environ, "PYTHONPATH": "src"}
     )
+    printed.check_returncode()
+    printed = printed.stdout
     loaded = set(verification.json.loads(printed.splitlines()[-1]))
     reached = suite.graph.reachable(["quivers.formulas", "quivers.modeling"])
     assert loaded - reached == set()

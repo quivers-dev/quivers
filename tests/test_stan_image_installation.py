@@ -2,10 +2,10 @@
 
 from pathlib import Path
 import shlex
-import subprocess
-import sys
 
 import pytest
+
+from tests._fresh_python import fresh_python
 
 
 @pytest.mark.parametrize("installed", (False, True))
@@ -34,7 +34,5 @@ def test_stan_image_build_requires_successful_installation(installed: bool) -> N
         "sys.modules['cmdstanpy'] = module\n"
         f"exec({code!r})\n"
     )
-    result = subprocess.run(
-        [sys.executable, "-c", bootstrap], capture_output=True, text=True, check=False
-    )
+    result = fresh_python(bootstrap)
     assert result.returncode == (0 if installed else 1), result.stderr

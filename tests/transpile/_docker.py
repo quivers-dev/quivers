@@ -183,23 +183,18 @@ def _browser_result(scratch: pathlib.Path, entry: str, timeout: float) -> dict |
     """Mount the probe inputs under /io in an isolated CPython interpreter."""
     from tests._fresh_python import fresh_python
 
-    files = {
-        path.relative_to(scratch).as_posix(): path.read_bytes()
-        for path in scratch.rglob("*")
-        if path.is_file()
-    }
     bootstrap = f"""
 import os, runpy, sys
-from pathlib import Path
 os.symlink(os.getcwd(), "/io")
-for path, data in {files!r}.items():
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_bytes(data)
 sys.path[:0] = ["/io", "/repo"]
 runpy.run_path({("/io/" + entry)!r}, run_name="__main__")
 """
     proc = fresh_python(
-        bootstrap, cwd=scratch.resolve(), outputs=("result.json",), timeout=timeout
+        bootstrap,
+        cwd=scratch.resolve(),
+        inputs=(scratch,),
+        outputs=("result.json",),
+        timeout=timeout,
     )
     result = scratch / "result.json"
     if proc.returncode or not result.is_file():

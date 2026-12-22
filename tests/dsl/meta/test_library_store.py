@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import subprocess
-import sys
 import textwrap
 
 import pytest
+
+from tests._fresh_python import fresh_python
 
 import quivers
 import quivers.dsl.meta.phase as phase
@@ -106,12 +106,8 @@ def test_a_later_process_reuses_the_persisted_library(
     _checked(store)
     source = Path(quivers.__file__).resolve().parents[1]
     environment = dict(os.environ, PYTHONPATH=str(source))
-    completed = subprocess.run(
-        [sys.executable, "-c", LATER_PROCESS, str(store.root)],
-        capture_output=True,
-        text=True,
-        env=environment,
-        check=False,
+    completed = fresh_python(
+        LATER_PROCESS, str(store.root), env=environment, inputs=(store.root,)
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.strip() == "Box(2, 3)"
