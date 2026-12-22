@@ -691,7 +691,7 @@ def judgment_matches(
     quotient: StructuralQuotient | None,
     pattern: Judgment,
     item: Item,
-    binding: Binding | None = None,
+    binding: Mapping[str, Ground] | None = None,
 ) -> list[tuple[Binding, StructuralMatch | None]]:
     """Every match of a judgment pattern against an item.
 
@@ -709,7 +709,7 @@ def judgment_matches(
         The pattern.
     item : Item
         The item.
-    binding : Binding or None
+    binding : Mapping[str, Ground] or None
         Variables already bound; each match must agree with them.
 
     Returns
