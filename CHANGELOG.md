@@ -23,6 +23,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A field bound by an indexed constructor pattern has the index its branch establishes wherever a type is checked, so it may be passed to an explicit instantiation, bound by an annotated `let`, or returned beside a value of the enclosing index.
 - Signature laws over computations that take arguments of other types than the signature's families, take static binders, or belong to nested modules load. Each law is checked at every assignment when the carriers it quantifies over are finite and is otherwise reported as assumed with its reason, and `qvr check` runs the same law check as `load`.
 - A bare nullary constructor pattern in a nested module or an applied functor keeps its meaning when the file opens an import: pattern resolution follows the enclosing module scopes and the selections and exclusions of imports and opens, so such a pattern matches its constructor rather than binding a variable.
+- `qvr build` and every package command report a module the QIEC checker rejects as `qvr: <file>:<line>:<column>: [<code>] <message>` and exit 1, so a call whose argument count differs from the declaration of an imported function is a located diagnostic.
 
 ## [0.95.0] - 2026-12-21
 
