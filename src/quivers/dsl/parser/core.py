@@ -436,9 +436,13 @@ def _reject_malformed(tree: _Tree, file_path: str) -> None:
     vertices, so a zero-width one leaves no trace. Those recoveries
     pass this check and parse as if the closer were present.
 
-    When several damaged vertices exist, the innermost (smallest-span)
-    one is reported, preferring leaves, so the error points at the
-    most specific offending token.
+    When several damaged vertices exist, the report goes to the earliest
+    innermost one: among the damaged vertices that enclose no other
+    damage, the one that starts first, preferring the smaller span and
+    then a leaf at one position. Recovery from the first error tends to
+    leave damage further on, such as a missing name at a later
+    declaration, so the earliest innermost damage is where the source
+    stopped conforming.
     """
     findings: list[tuple[int, int, int, str, bool]] = []
     for vid in tree.vertices:
@@ -455,8 +459,19 @@ def _reject_malformed(tree: _Tree, file_path: str) -> None:
             findings.append((0, sb, _leaf_rank(tree, vid), vid, True))
     if not findings:
         return
-    findings.sort(key=lambda f: (f[0], f[1], f[2]))
-    _, _, _, vid, is_missing = findings[0]
+    innermost = [
+        finding
+        for finding in findings
+        if not any(
+            other[3] != finding[3]
+            and finding[1] <= other[1]
+            and other[1] + other[0] <= finding[1] + finding[0]
+            and (other[0], other[1]) != (finding[0], finding[1])
+            for other in findings
+        )
+    ]
+    innermost.sort(key=lambda f: (f[1], f[0], f[2]))
+    _, _, _, vid, is_missing = innermost[0]
     raise ParseError(_syntax_error_message(tree, vid, is_missing, file_path))
 
 
