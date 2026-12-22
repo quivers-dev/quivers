@@ -396,8 +396,11 @@ export define is_sentence(module D : Deduction extends English, item : D.Item) :
             return false
 ```
 
-A slot is an item where a use puts a value of type `D.Item` there, `Int` where it puts a value of
-type `Int`, and otherwise an open class that generic code passes on unchanged. A value has the type
+A slot of an open atom is an item where a use puts a value of type `D.Item` there, `Int` where it
+puts a value of type `Int`, and otherwise an open class that generic code passes on unchanged. Uses
+fix only an open atom's slots: an open class of an atom `S`'s rules apply keeps the sort each
+extension gives it, so generic code passes a value of that slot on but cannot put an item or an
+`Int` there (`module-abstraction`). A value has the type
 its declarations give it: a parameter's or binder's annotation, a callee's declared result type,
 the declared type of a constructor's field at the type arguments of the value it matches, or the
 type a callee's parameter expects. With `std.data` imported as `Data`, the pattern
