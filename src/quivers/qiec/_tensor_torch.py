@@ -517,6 +517,7 @@ def emit(
                     "log1p",
                     "log2",
                     "log10",
+                    "digamma",
                     "asin",
                     "acos",
                     "acosh",
@@ -601,6 +602,8 @@ def emit(
                 }[x.op],
                 args,
             )
+        elif x.op == "trigamma":
+            node = graph.call_function(torch.polygamma, (1, args[0]))
         elif x.op == "positive_log":
             node = graph.call_function(_positive_log, args)
         elif x.op == "log_weights":

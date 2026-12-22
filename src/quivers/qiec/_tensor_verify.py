@@ -241,7 +241,7 @@ def _shape(x: Instruction, args: tuple[Instruction, ...]) -> Shape:
             return a.shape
         case "bernoulli_log_prob", (a, b) if kinds == ("truth", "real"):
             return _broadcast(a.shape, b.shape)
-        case (("positive_log" | "abs" | "log_weights"), (a,)) if real:
+        case (("positive_log" | "abs" | "log_weights" | "trigamma"), (a,)) if real:
             return a.shape
         case "scatter_columns", (a, i, g) if (
             kinds == ("real", "integer", "real")

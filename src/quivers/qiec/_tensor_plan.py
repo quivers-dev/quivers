@@ -51,7 +51,18 @@ ACTIVATIONS = frozenset(
     }
 )
 ELEMENTARY = frozenset(
-    {"floor", "ceil", "round", "trunc", "square", "sign", "erf", "erfc"}
+    {
+        "floor",
+        "ceil",
+        "round",
+        "trunc",
+        "square",
+        "sign",
+        "erf",
+        "erfc",
+        "lgamma",
+        "digamma",
+    }
 )
 COMPARISONS = frozenset(
     {"eq_real", "ne_real", "lt_real", "le_real", "gt_real", "ge_real"}

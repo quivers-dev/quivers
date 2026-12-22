@@ -281,6 +281,18 @@ class Region:
                 15,
             )
             value = logarithm("log", at(a))
+        elif op in ("lgamma", "digamma", "trigamma"):
+            order = ("lgamma", "digamma", "trigamma").index(op)
+            self.imports.update(
+                ("log", "tan" if order == 1 else "sin", f"_gamma{order}")
+            )
+            if order == 1:
+                check = fail(
+                    f"(i32.and (f64.lt {at(a)} (f64.const 0)) (f64.eq {at(a)} (f64.trunc {at(a)})))",
+                    self.base + n,
+                    22,
+                )
+            value = f"(call $gamma{order} {at(a)})"
         elif op == "positive_log":
             self.imports.add("log")
             check = fail(f"(i32.eqz (f64.gt {at(a)} (f64.const 0)))", self.base + n, 11)

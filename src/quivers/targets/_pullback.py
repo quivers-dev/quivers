@@ -102,7 +102,9 @@ def _pad_first(g, target, start):
 
 
 _DIFFERENTIABLE = (
-    TRANSCENDENTAL | ACTIVATIONS | {"square", "rsqrt", "reciprocal", "erf", "erfc"}
+    TRANSCENDENTAL
+    | ACTIVATIONS
+    | {"square", "rsqrt", "reciprocal", "erf", "erfc", "lgamma", "digamma"}
 )
 
 
@@ -128,6 +130,10 @@ def _slope(op, a, x):
     def neg(v):
         return apply("neg_real", v)
 
+    if op == "lgamma":
+        return apply("digamma")
+    if op == "digamma":
+        return apply("trigamma")
     if op == "square":
         return scale(2.0, a)
     if op == "rsqrt":

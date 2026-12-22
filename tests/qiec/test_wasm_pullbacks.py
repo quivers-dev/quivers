@@ -228,3 +228,38 @@ def test_math_domain(module, op, status, x):
     engine.call("check", dict(x=[0.5, x]), failure=status)
     with pytest.raises((ValueError, ZeroDivisionError)):
         emit(tree, reference=False, real_input=0)(torch.tensor([0.5, x]))
+
+
+@pytest.mark.parametrize("op", ["lgamma", "digamma"])
+def test_gamma(module, op):
+    values = torch.tensor(
+        [
+            -42.5,
+            -6.001,
+            -5.9,
+            -1.5,
+            -0.25,
+            -0.01,
+            0.001,
+            0.1,
+            0.5,
+            1.0,
+            1.5,
+            2.0,
+            3.0,
+            8.0,
+            10.0,
+            14.0,
+            1e4,
+        ],
+        dtype=torch.float64,
+        requires_grad=True,
+    )
+    arg = _Expr("parameter", tuple(values.shape))
+    compare(
+        module,
+        dict(x=arg),
+        _Expr(op, arg.shape, (arg,)),
+        getattr(torch, op),
+        dict(x=values),
+    )

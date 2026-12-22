@@ -516,6 +516,13 @@ def link(
             raise TensorCompileError(
                 f"{alias} ({kernel.name}, {origin.module}:{origin.line}): {exc}"
             ) from exc
+    for order in range(3):
+        key = f"_gamma{order}"
+        if key in imports:
+            from ._gamma import kernel as gamma_kernel
+
+            imports.remove(key)
+            text.append(gamma_kernel(order))
     if "_gauss" in imports:
         imports.remove("_gauss")
         text.append(_activations.GAUSS)
