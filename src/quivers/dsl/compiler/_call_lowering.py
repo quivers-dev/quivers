@@ -231,6 +231,10 @@ class _Lowering:
         a let, by name; each tensor this call binds joins it.
     families : Mapping[str, DistributionFamily]
         The distribution families by name.
+    declared : frozenset[str]
+        The families the module declares with `distribution`, which the
+        compiled runtime constructs through the compilation's family
+        catalog but a let expression cannot build.
     """
 
     def __init__(
@@ -244,10 +248,12 @@ class _Lowering:
         site_plates: dict[str, PlateShape],
         extents: dict[str, tuple[int, ...]],
         families: Mapping[str, DistributionFamily] = FAMILIES,
+        declared: frozenset[str] = frozenset(),
     ) -> None:
         self.extents = extents
         self.computations = computations
         self.families = families
+        self.declared = declared
         self.cards = cards
         self.occupied = occupied
         self.program = program
@@ -947,11 +953,10 @@ class _Lowering:
         # The compiled runtime constructs a built-in family it has a wrapper
         # for, an operator family, and every family the module declares,
         # which the compilation's family catalog builds.
-        declared = value.name in self.families and value.name not in FAMILIES
         if (
             value.name not in _get_family_registry()
             and value.name not in OPERATOR_FAMILIES
-            and not declared
+            and value.name not in self.declared
         ):
             raise CallNotLowered(
                 f"draws from a {value.name} law, a family the compiled "
@@ -1704,13 +1709,13 @@ class CallLowering:
         self.local_types = _local_types(module, program)
         module = first_order_module(module)
         self.module = module
-        # The module's families are those it was given and those it declares,
-        # as the kernel registry reads them.
         self.families = {
             **FAMILIES,
             **{item.name: item for item in module.distribution_families},
-            **{item.contract.name: item.contract for item in module.declared_families},
         }
+        self.declared = frozenset(
+            item.contract.name for item in module.declared_families
+        )
         self.cards = cards
         self.occupied = occupied
         self.computations = Callees(discharge_module(module), module)
@@ -1989,6 +1994,7 @@ class CallLowering:
                 self.site_plates,
                 self.extents,
                 families=self.families,
+                declared=self.declared,
             )
             arguments = tuple(
                 replace_locals(argument, self.sampleables)
@@ -2008,6 +2014,7 @@ class CallLowering:
                 self.site_plates,
                 self.extents,
                 families=self.families,
+                declared=self.declared,
             )
         construction = lowering.law(law, f"{site}_law")
         return (
@@ -2364,6 +2371,7 @@ class CallLowering:
             self.site_plates,
             self.extents,
             families=self.families,
+            declared=self.declared,
         )
         if specialized_call is not None:
             # Passing checked arguments keeps a known constructor visible to
@@ -2498,6 +2506,7 @@ class CallLowering:
             self.site_plates,
             self.extents,
             families=self.families,
+            declared=self.declared,
         )
         item_type: TypeExpr | None = None
         if isinstance(source, LetExprVar) and "." not in source.name:
