@@ -408,6 +408,12 @@ class ItemTable:
     Each lookup hashes the supplied ground arguments and may compare them
     structurally. The returned item compares to itself by identity and saves
     its own hash on first hashing.
+
+    Parameters
+    ----------
+    quotient : StructuralQuotient or None
+        The structural laws items are taken modulo, whose canonical forms
+        are interned; None for items compared as built.
     """
 
     def __init__(self, quotient: StructuralQuotient | None = None) -> None:

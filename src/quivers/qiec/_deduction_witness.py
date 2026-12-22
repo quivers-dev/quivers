@@ -1333,7 +1333,24 @@ class _WitnessQuery:
         """
         constructors = self.layout.constructors
 
-        def node(value: object, label: str, arity: int) -> bool:
+        def node(value: HeldValue, label: str, arity: int) -> bool:
+            """Whether a value applies a step constructor at its arity.
+
+            Parameters
+            ----------
+            value : HeldValue
+                The value read from a conversion.
+            label : str
+                The constructor's label in the certificate layout.
+            arity : int
+                Its number of fields.
+
+            Returns
+            -------
+            bool
+                True when the value applies that constructor, with no static
+                arguments, to ``arity`` fields.
+            """
             declaration = constructors[label]
             return (
                 isinstance(value, RuntimeConstructor)
@@ -1628,6 +1645,12 @@ class _WitnessQuery:
             item the goal is an instance of, or an incomplete result when a
             limit cuts the closure off or a rule left the instances of an
             item underived (`SchematicSearch.generalize`).
+
+        Raises
+        ------
+        _Malformed
+            If the derivation instantiated from an admitted item proves an
+            item other than the goal.
         """
         sorts = self.bridge.sorts
         assert sorts is not None
@@ -1968,6 +1991,12 @@ def witness_handler(
         -------
         TailResume
             The result of the requested operation or a query diagnostic.
+
+        Raises
+        ------
+        _Malformed
+            If a step names an unknown rule or its premises are not the
+            ordered premise items; the caller reports it as a diagnostic.
         """
         try:
             if adapter.mode == "check_step":

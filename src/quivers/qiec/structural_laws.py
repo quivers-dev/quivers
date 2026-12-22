@@ -214,10 +214,7 @@ class _Structure(QiecModel):
 class StructuralClassLimit(ValueError):
     """A class has more decompositions than the declared limit.
 
-    Parameters
-    ----------
-    message : str
-        The diagnostic, naming the class and the limit.
+    Its message names the class and the limit.
     """
 
 
@@ -947,6 +944,19 @@ class StructuralQuotient:
         """
 
         def node(shape: _Shape | None) -> tuple[_Shape, _Shape] | None:
+            """The two sides of a shape headed by the operation.
+
+            Parameters
+            ----------
+            shape : _Shape or None
+                A side's shape.
+
+            Returns
+            -------
+            tuple of _Shape or None
+                Its left and right shapes, or None when the operation does
+                not head it.
+            """
             if isinstance(shape, tuple) and shape[0] == operation:
                 left, right = shape[1]
                 return left, right
@@ -1085,6 +1095,21 @@ class StructuralQuotient:
         assert image is not None and image[0] == operation
 
         def admits(part: _Part, size: int) -> bool:
+            """Whether a pattern part admits a member of a size.
+
+            Parameters
+            ----------
+            part : _Part
+                What the pattern's argument requires there.
+            size : int
+                The member's number of leaves.
+
+            Returns
+            -------
+            bool
+                True for ``"any"``, and for a leaf part exactly when the
+                member is one leaf.
+            """
             return part == "any" or (part == "leaf") == (size == 1)
 
         if structure.associativity is None:
@@ -1179,6 +1204,20 @@ class StructuralQuotient:
             return None
 
         def part(argument: TermPattern) -> _Part:
+            """What a pattern argument requires of the member it matches.
+
+            Parameters
+            ----------
+            argument : TermPattern
+                The pattern's argument at one side of the operation.
+
+            Returns
+            -------
+            _Part
+                ``"any"`` for a hole or an argument that may unify with an
+                application, ``"compound"`` for an application of the
+                operation, and ``"leaf"`` otherwise.
+            """
             if isinstance(argument, PatternHole):
                 return "any"
             if _template_arguments(template, argument) is not None:
@@ -1904,6 +1943,20 @@ class StructuralQuotient:
         counter = count()
 
         def walk(value: Term, in_hole: bool) -> Term:
+            """Label each member of an operation's class in a term.
+
+            Parameters
+            ----------
+            value : Term
+                The term.
+            in_hole : bool
+                Whether the term is a member of an enclosing class.
+
+            Returns
+            -------
+            Term
+                The term with each member wrapped in a numbered occurrence.
+            """
             image = self.image(value)
             if image is not None:
                 return self.build(
