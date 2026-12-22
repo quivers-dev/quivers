@@ -302,6 +302,11 @@ def _qvr_qiec_string_hash(text):
     return value & 0x7FFFFFFF
 
 
+def _qvr_qiec_quote_string(text):
+    """The string between double quotes, a backslash or quote escaped."""
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _qvr_qiec_string_compare(left, right):
     """-1, 0, or 1 as ``left`` precedes, equals, or follows ``right``."""
     a, b = left.encode("utf-8"), right.encode("utf-8")
@@ -390,6 +395,7 @@ _qvr_qiec_primitives = {
     "concat": lambda a, b: a + b,
     "string_hash": _qvr_qiec_string_hash,
     "string_compare": _qvr_qiec_string_compare,
+    "quote_string": _qvr_qiec_quote_string,
     "int_to_real": float,
     "int_to_string": str,
     "real_to_int": _qvr_qiec_math.trunc,

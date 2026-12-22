@@ -108,6 +108,14 @@
                         4294967296))))))
 (define (_qvr-qiec-string-compare left right)
   (cond ((string<? left right) -1) ((string<? right left) 1) (else 0)))
+(define (_qvr-qiec-quote-string text)
+  (string-append
+    "\""
+    (list->string
+      (apply append
+        (map (lambda (c) (if (or (char=? c #\\) (char=? c #\")) (list #\\ c) (list c)))
+             (string->list text))))
+    "\""))
 (define _qvr-qiec-primitives
   (list
     (cons "add_int" +)
@@ -153,6 +161,7 @@
     (cons "concat" string-append)
     (cons "string_hash" _qvr-qiec-string-hash)
     (cons "string_compare" _qvr-qiec-string-compare)
+    (cons "quote_string" _qvr-qiec-quote-string)
     (cons "int_to_real" exact->inexact)
     (cons "int_to_string" number->string)
     (cons "real_to_int" (lambda (a) (exact (truncate a))))
