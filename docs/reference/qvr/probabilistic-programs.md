@@ -856,6 +856,11 @@ The reductions are:
 | `sum` | the arithmetic sum of the block's weights |
 | `mean` | the arithmetic mean of the block's weights |
 
+Under `logsumexp` a value of zero prior probability adds nothing to the marginal, and the block's
+body is not run at it, so a body may be undefined off the support, as when it divides by a quantity
+that is zero exactly where the prior is. `sum` and `mean` weight every value alike and run the body
+at each.
+
 A response of the block has a log likelihood per row when each row's latent belongs to that row
 alone, and the joint log likelihood of the rows of one latent exists in every case
 ([units and row scores](../../semantics/programs.md#271-units-and-row-scores)). A run that is given no

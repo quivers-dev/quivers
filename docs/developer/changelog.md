@@ -10,6 +10,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - `LawReport` has `status` (`checked` for a law decided at every assignment of finite carriers, `tested` otherwise), `cases`, `exhaustive`, `seed` and `instantiations`. `qvr test` prints one line per law before a module's tests, and `ModuleReport.laws` and the `laws` entry of `qvr test --json` carry the reports. `quivers.testing.law_at_instance` tests one law at a module.
 - A `property` variable may have a closed record type, generated, enumerated and shrunk field by field (`RecordGenerator`); a record value prints as `{a = x, b = y}` and compares by its fields.
 
+### Fixed
+
+- Enumeration under the `logsumexp` and `table` reductions resumes only the support values of positive prior probability. A value of zero prior contributes nothing to the marginal, so its continuation no longer runs, and a body that is undefined off the support, such as one dividing by a quantity that is zero exactly there, no longer fails the run. The marginal and its gradients with respect to the prior are unchanged (bitwise for `probs`, to within 1e-16 for `logits`), and enumerating a latent whose every support value has zero prior is refused with `InvalidHandlerError`. The `sum` and `mean` reductions, which weight every value equally, still resume every value.
+
 ## [0.96.0] - 2026-12-22
 
 ### Added
