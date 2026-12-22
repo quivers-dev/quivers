@@ -89,15 +89,27 @@ def demanded_witness_members(elaborator: _Elaborator, system: _System) -> list[s
     -------
     list[str]
         The demanded names, sorted, that are one of the witness families or
-        lie below one of them.
+        lie below one of them; an interpretation of the deduction's
+        certificates demands the certificate family.
     """
     roots = tuple(member_name(system.decl.name, family) for family in WITNESS_FAMILIES)
+    interpreted = (
+        (member_name(system.decl.name, CERTIFICATE),)
+        if system.decl.name in elaborator._certificate_interpretations
+        else ()
+    )
     return sorted(
-        name
-        for name in elaborator.demanded_members
-        if any(
-            name == root or name.startswith(root + MEMBER_SEPARATOR) for root in roots
-        )
+        {
+            *interpreted,
+            *(
+                name
+                for name in elaborator.demanded_members
+                if any(
+                    name == root or name.startswith(root + MEMBER_SEPARATOR)
+                    for root in roots
+                )
+            ),
+        }
     )
 
 
@@ -190,6 +202,8 @@ def witness_queries(
             Always, located at the first source reference to the surface.
         """
         node = _reference(elaborator, demanded)
+        if node is None:
+            node = elaborator._certificate_interpretations.get(system.decl.name)
         elaborator._fail(
             system.decl if node is None else node,
             f"deduction {system.decl.name!r} cannot provide "

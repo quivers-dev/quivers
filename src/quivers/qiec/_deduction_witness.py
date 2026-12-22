@@ -538,16 +538,24 @@ def witness_layout(
         )
         structural = (position, substitution, conversion)
         conversion_fields = (("conversion", _type(conversion)),)
+    # A lexical leaf records a lexicon entry, so only a deduction with a
+    # lexicon has one.
+    leaves: tuple[tuple[str, tuple[tuple[str, TypeExpr], ...]], ...] = (
+        (local(FACT), (("item", item), ("index", INT))),
+        *(
+            ((local(LEXICAL), (("item", item), ("position", INT), ("entry", INT))),)
+            if adapter.lexicon
+            else ()
+        ),
+    )
     certificate = family(
         CERTIFICATE,
         (
-            local(FACT),
-            local(LEXICAL),
+            *(name for name, _ in leaves),
             *(local(rule_member(rule)) for rule in presentation.rules),
         ),
         (
-            (("item", item), ("index", INT)),
-            (("item", item), ("position", INT), ("entry", INT)),
+            *(fields for _, fields in leaves),
             *(
                 (
                     ("item", item),
@@ -571,7 +579,10 @@ def witness_layout(
             ),
         ),
         recursive="premise",
-        recursive_count=(0, 0, *(rule.arity for rule in presentation.rules)),
+        recursive_count=(
+            *(0 for _ in leaves),
+            *(rule.arity for rule in presentation.rules),
+        ),
     )
     path = family(
         CERTIFICATE_PATH,

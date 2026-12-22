@@ -14,6 +14,9 @@ from quivers.dsl.ast_nodes import (
     QiecHandlerDecl,
     QiecInterpretationDecl,
 )
+from quivers.dsl._certificate_interpretations import (
+    lower_certificate_interpretation,
+)
 from quivers.dsl._schema_prefix import _schema_prefix_option
 from quivers.dsl._reindexed_interpretations import lower_reindexed_interpretation
 from quivers.dsl._scoped_interpretations import (
@@ -94,7 +97,9 @@ def declare_interpretations(
             )
         source = scoped.get(declaration.deduction)
         reindexed = elaborator._reindexed_sources.get(declaration.name)
-        if reindexed is not None:
+        if declaration.deduction in elaborator._certificate_interpretations:
+            definitions = (lower_certificate_interpretation(elaborator, declaration),)
+        elif reindexed is not None:
             definitions = lower_reindexed_interpretation(
                 elaborator, declaration, reindexed
             )
@@ -118,8 +123,6 @@ def declare_interpretations(
             generated.append(computation)
 
     for fold in generated:
-        if fold.id in elaborator.registry.computations:
-            continue
         signature = ComputationSignature(
             id=fold.id,
             name=fold.name,
@@ -128,7 +131,10 @@ def declare_interpretations(
             result=fold.type.result,
             effects=fold.type.effects,
         )
-        elaborator.registry.register_computation(signature)
+        # A fold that calls itself, as a certificate fold does, registered
+        # its signature before its body was checked.
+        if fold.id not in elaborator.registry.computations:
+            elaborator.registry.register_computation(signature)
         elaborator.computation_signatures[signature.name] = signature
     return tuple(generated)
 

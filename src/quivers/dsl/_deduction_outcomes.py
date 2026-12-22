@@ -497,15 +497,37 @@ class _KeyProjection:
         )
 
 
+def has_span_proofs(system: _System) -> bool:
+    """Whether a deduction's proofs are lexical spans, with indexed proof types.
+
+    Parameters
+    ----------
+    system : _System
+        The deduction, with its checked rule presentation.
+
+    Returns
+    -------
+    bool
+        ``True`` for a deduction with a lexicon whose one judgment is the
+        span; its interpretations fold the indexed span proofs. The
+        interpretations of any other deduction fold its certificates.
+    """
+    presented = system.presentation_cell[0]
+    return (
+        presented is not None
+        and bool(system.entries)
+        and tuple(judgment.name for judgment in presented.presentation.judgments)
+        == (_SPAN,)
+    )
+
+
 def declare_lexical_proofs(
     elaborator: _Elaborator, system: _System, node: object
 ) -> RulePresentation:
     """Expose indexed constructors without making a claim about chart finiteness."""
     presented = system.presentation_cell[0]
     assert presented is not None
-    if not system.entries or tuple(
-        judgment.name for judgment in presented.presentation.judgments
-    ) != (_SPAN,):
+    if not has_span_proofs(system):
         elaborator._fail(
             node, "proof types require a lexical span deduction", code=OUTCOME_CODE
         )
