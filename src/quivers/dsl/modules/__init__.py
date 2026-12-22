@@ -41,6 +41,7 @@ if TYPE_CHECKING:
         render_slots,
     )
     from quivers.dsl.modules.graph import (
+        names_with_constructor_scope,
         LoadedModule,
         ModuleGraph,
         load_graph,
@@ -218,6 +219,7 @@ __all__ = [
     "source_module",
     "symbol_flat_name",
     "visible_constructors",
+    "names_with_constructor_scope",
     "CheckSite",
     "MODULE_SUFFIXES",
     "AppliedModule",

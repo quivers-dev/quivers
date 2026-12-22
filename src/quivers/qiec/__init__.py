@@ -99,6 +99,7 @@ if TYPE_CHECKING:
         exact_normal_checkpointed_gradient,
     )
     from quivers.qiec.checking import (
+        validate_outcome_key,
         CheckContext,
         ComputationSignature,
         KernelError,
@@ -1706,6 +1707,7 @@ __all__ = [
     "JvpLimit",
     "JvpUnsupported",
     "KernelError",
+    "validate_outcome_key",
     "KernelMatrix",
     "KernelOption",
     "TensorKernel",
