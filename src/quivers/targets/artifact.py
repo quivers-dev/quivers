@@ -38,6 +38,8 @@ class Export:
     warmup, max_tree_depth, target_accept
         Discarded adaptation iterations, doubling limit and target acceptance
         probability for NUTS. Set warmup to zero to fix the step size.
+    string_bytes
+        Maximum encoded UTF-8 bytes per string in a residual computation.
     address_capacity
         Maximum number of dynamic path components across all recorded events.
     tape_bytes
@@ -62,6 +64,7 @@ class Export:
     max_tree_depth: int = 10
     target_accept: float = 0.8
     address_capacity: int = 4096
+    string_bytes: int = 4096
 
 
 @dataclass(frozen=True, slots=True)

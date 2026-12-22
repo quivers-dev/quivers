@@ -132,11 +132,7 @@ class Driver:
             for x in frame.leaves
             if x.path[0] == "position"
         ]
-        data = [
-            (x.path, _Expr("parameter", x.shape, kind=x.kind))
-            for x in frame.leaves
-            if x.path[0] != "position"
-        ]
+        data = [(x.path, x) for x in frame.leaves if x.path[0] != "position"]
         if mode != "sample":
             data.extend(position)
             output.extend(position)
@@ -148,10 +144,7 @@ class Driver:
             output.append((("seed",), seed))
         if mode == "sample":
             data.extend((k, v) for k, v in position if k[1] in self.spec.condition)
-            output.extend(
-                (x.path, _Expr("parameter", x.shape, kind=x.kind))
-                for x in result.leaves
-            )
+            output.extend((x.path, x) for x in result.leaves)
         if mode in ("fit", "hmc", "nuts", "svi"):
             settings.append((("rate",), scalar))
         if mode == "svi":

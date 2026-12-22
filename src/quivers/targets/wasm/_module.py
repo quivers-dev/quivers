@@ -17,7 +17,7 @@ from quivers.qiec.serialization import fingerprint
 from quivers.targets.artifact import Export, WasmArtifact
 
 from ._runtime import Machine
-from . import _inference
+from . import _inference, _text
 from ._kernels import I, Region, fail, loop
 from ._layout import MAX_BYTES, PAGE, Frame, input_frame, outputs
 from ._loader import loader, declarations
@@ -43,6 +43,8 @@ STATUS = {
     17: "no finite importance weight",
     18: "logarithm outside real domain",
     19: "reverse tape exhausted",
+    20: "invalid UTF-8 or string capacity exceeded",
+    21: "invalid scalar argument or integer overflow",
 }
 
 
@@ -77,6 +79,12 @@ def _guards(inputs: Frame, result: Frame, scratch: int) -> str:
             )
         ranges.append((ptr, end))
     for i, v in enumerate(inputs.leaves):
+        if v.kind == "string":
+            code.append(
+                _text.validate(
+                    f"(i32.add (local.get $in) (i32.const {v.offset}))", v.size - 4
+                )
+            )
         if v.kind == "truth":
             value = f"(i32.load8_u offset={v.offset} (i32.add (local.get $in) {I}))"
             code.append(
@@ -194,6 +202,11 @@ def compile_wasm(
         ):
             raise TensorCompileError("expected aligned tape_bytes >= 8")
         if (
+            type(spec.string_bytes) is not int
+            or not 0 < spec.string_bytes <= MAX_BYTES - 8
+        ):
+            raise TensorCompileError("string_bytes must fit the wasm32 address limit")
+        if (
             type(spec.address_capacity) is not int
             or not 0 < spec.address_capacity <= MAX_BYTES // 16
             or (spec.address_capacity != 4096 and spec.mode != "trace")
@@ -301,6 +314,7 @@ def compile_wasm(
                 spec.leapfrog_steps,
                 spec.trace_capacity,
                 spec.address_capacity,
+                spec.string_bytes,
                 spec.tape_bytes,
                 spec.unconstrained,
                 spec.warmup,

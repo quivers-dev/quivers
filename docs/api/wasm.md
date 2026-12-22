@@ -394,6 +394,16 @@ storage. The browser binding accepts a scalar directly or a tensor as `{shape, d
 | Real | f64 | number | Float64Array |
 | Int | signed i64 | bigint | BigInt64Array |
 | Bool | byte, 0 or 1 | boolean | Uint8Array |
+| String | u32 byte count followed by UTF-8 | string | string[] for importance draws |
+
+Use `Export("f", string_bytes=4096)` to set the maximum number of UTF-8 bytes
+in each string, including intermediate results. Each slot occupies four bytes
+plus this capacity, with padding between frame leaves for alignment. The
+loader preserves leading byte order marks and embedded zeros. It rejects
+unpaired surrogates. The module checks the encoding and length of raw input
+slots before running the program. A string that exceeds the limit returns
+status 20. A record with both strings and reals has cotangents only for
+its real fields.
 
 A zero return commits all results. For a nonzero status, look up the low byte in
 `status`. The upper bits give the instruction number plus one, or zero for a frame

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from math import prod
 from quivers.qiec import terms as t
 from quivers.qiec._tensor_plan import Element, TensorCompileError, _Expr, build_plan
@@ -16,7 +17,7 @@ from quivers.qiec.types import REAL
 from quivers.targets._laws import Scoring
 from . import _addresses, _stack
 from ._runtime import Machine, addr, copy
-from ._layout import Frame, aligned
+from ._layout import Frame, Leaf, aligned
 from ._kernels import I, broadcast, loop, stride
 from ._inference import standard_noise, uniform, positive, real, index
 
@@ -279,15 +280,12 @@ def particles(driver):
     inputs = Frame.pack(
         iter(
             [
-                *(
-                    (x.path, _Expr("parameter", x.shape, kind=x.kind))
-                    for x in data.leaves
-                ),
+                *((x.path, x) for x in data.leaves),
                 (("seed",), seed),
             ]
         )
     )
-    outputs: list[tuple[tuple[str, ...], _Expr]] = [(("seed",), seed)]
+    outputs: list[tuple[tuple[str, ...], _Expr | Leaf]] = [(("seed",), seed)]
     if trace:
         outputs.extend(
             [
@@ -329,9 +327,9 @@ def particles(driver):
         outputs.append(
             (
                 (("value" if trace else "draws"), *x.path),
-                _Expr(
-                    "parameter", x.shape if trace else (steps, *x.shape), kind=x.kind
-                ),
+                x
+                if trace
+                else replace(x, shape=(steps, *x.shape), size=x.size * steps),
             )
         )
     answers = Frame.pack(iter(outputs))

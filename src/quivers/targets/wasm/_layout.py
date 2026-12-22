@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 from math import prod
 from collections.abc import Iterator
 
@@ -55,7 +56,7 @@ class Leaf:
     """
 
     path: tuple[str, ...]
-    kind: Element
+    kind: Element | Literal["string"]
     shape: Shape
     offset: int
     size: int
@@ -76,7 +77,7 @@ class Frame:
 
     @classmethod
     def pack(
-        cls, items: Iterator[tuple[tuple[str, ...], Instruction | _Expr]]
+        cls, items: Iterator[tuple[tuple[str, ...], Instruction | _Expr | Leaf]]
     ) -> Frame:
         """Pack leaves in compiler order.
 
@@ -102,7 +103,7 @@ class Frame:
                 raise TensorCompileError("excessive number of leaves or axes")
             if x.kind == "record":
                 raise TensorCompileError("unflattened frame product")
-            size = prod(x.shape) * WIDTH[x.kind]
+            size = x.size if isinstance(x, Leaf) else prod(x.shape) * WIDTH[x.kind]
             leaves.append(Leaf(path, x.kind, x.shape, offset, size))
             offset = aligned(offset + size)
         return cls(tuple(leaves), offset)

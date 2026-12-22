@@ -135,6 +135,9 @@ class Tape:
                     x.size,
                 )
 
+    def constant(self, dst):
+        return _point(dst, None, 8)
+
     def transfer(self, dst, src, width):
         return _stack.transfer(_shadow(dst), _shadow(src), width)
 

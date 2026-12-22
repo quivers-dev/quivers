@@ -18,11 +18,19 @@ from quivers.qiec.execution import parse_static_arguments
 from quivers.qiec.loops import _value_type
 from quivers.qiec.module import QiecModule, _return_observes_address
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
-from quivers.qiec.types import UNIT, TypeExpr, TypeApplication, VariantType
+from quivers.qiec.primitives import primitive
+from quivers.qiec.types import (
+    STRING,
+    RecordType,
+    UNIT,
+    TypeExpr,
+    TypeApplication,
+    VariantType,
+)
 from quivers.qiec.axes import product_components
 from quivers.targets.artifact import Export
-from . import _addresses, _stack
-from ._layout import Frame, aligned, input_frame
+from . import _addresses, _discrete, _stack, _text
+from ._layout import Frame, Leaf, aligned, input_frame
 from ._stack import jump
 
 type Env = dict[t.Local, int]
@@ -37,8 +45,17 @@ def copy(dst: str, src: str, size: int) -> str:
 
 
 @lru_cache(maxsize=512)
-def shape(ty: TypeExpr) -> Frame:
+def shape(ty: TypeExpr, string_bytes: int = 4096) -> Frame:
     """Give every internal product a canonical order independent of metadata."""
+    if ty == STRING:
+        return Frame(
+            (Leaf((), "string", (), 0, string_bytes + 4),), aligned(string_bytes + 4)
+        )
+    if isinstance(ty, RecordType) and ty.row.tail is None:
+        return _fields(
+            ((x.label, x.type) for x in sorted(ty.row.fields, key=lambda f: f.label)),
+            string_bytes,
+        )
     if ty == UNIT:
         return Frame((), 0)
     env, inputs, _, _ = flatten_inputs((t.Local(name="v", type=ty),), scalar_reals=True)
@@ -51,7 +68,22 @@ def shape(ty: TypeExpr) -> Frame:
     return Frame(tuple(leaves), off)
 
 
-def move(frame: Frame, ty: TypeExpr, name: str, dst: str) -> str:
+def _fields(fields, string_bytes):
+    leaves = []
+    off = 0
+    for name, ty in fields:
+        child = shape(ty, string_bytes)
+        leaves.extend(
+            replace(v, path=(name, *v.path), offset=off + v.offset)
+            for v in child.leaves
+        )
+        off = aligned(off + child.size)
+    return Frame(tuple(leaves), off)
+
+
+def move(
+    frame: Frame, ty: TypeExpr, name: str, dst: str, string_bytes: int = 4096
+) -> str:
     sources = {x.path[1:]: x for x in frame.leaves if x.path[0] == name}
     return "".join(
         copy(
@@ -59,7 +91,7 @@ def move(frame: Frame, ty: TypeExpr, name: str, dst: str) -> str:
             addr("in", sources[leaf.path].offset),
             leaf.size,
         )
-        for leaf in shape(ty).leaves
+        for leaf in shape(ty, string_bytes).leaves
     )
 
 
@@ -114,7 +146,7 @@ class Machine:
         components = product_components(ty)
         if components is not None:
             return aligned(sum(self.width(part) for part in components))
-        return shape(ty).size
+        return shape(ty, self.spec.string_bytes).size
 
     def variant(self, label: str) -> int:
         return self.tags.setdefault(label, len(self.tags) + 1)
@@ -248,6 +280,58 @@ class Machine:
         ty = _value_type(v)
         if ty is None:
             raise TensorCompileError(f"unsupported runtime value {v.tag}")
+        if isinstance(v, t.LiteralValue) and ty == STRING:
+            return _text.literal(v.value, dst, self.spec.string_bytes)
+        if isinstance(v, (t.PrimitiveApplication, t.RecordValue, t.FieldProjection)):
+            try:
+                return self.region(t.Return(value=v), env, ty, dst)
+            except TensorCompileError:
+                # Split only where the shared numerical compiler cannot lower
+                # the whole expression. Keep the original fast path intact.
+                pass
+        if isinstance(v, t.PrimitiveApplication):
+            if v.primitive != primitive(v.name).id:
+                raise TensorCompileError("nonstandard primitive")
+            start, _, code = self.pack(v.arguments, env)
+            ptrs = []
+            slots = {}
+            for i, arg in enumerate(v.arguments):
+                argtype = _value_type(arg)
+                assert argtype is not None
+                ptrs.append(addr("regs", start))
+                slots[t.Local(name=f"arg{i}", type=argtype)] = start
+                start += self.width(argtype)
+            if v.name in _text.OPS:
+                return code + _text.emit(v.name, ptrs, dst, self.spec.string_bytes)
+            if v.name in _discrete.OPS and all(
+                not shape(p.type).leaves[0].shape for p in slots
+            ):
+                code += _discrete.emit(v.name, ptrs, dst)
+                if self.tape is not None and v.name in ("int_to_real", "bool_to_real"):
+                    code += self.tape.constant(dst)
+                return code
+            single = t.PrimitiveApplication(
+                name=v.name,
+                primitive=v.primitive,
+                result_type=ty,
+                origin=v.origin,
+                arguments=tuple(t.Var(local=p) for p in slots),
+            )
+            return code + self.region(t.Return(value=single), slots, ty, dst)
+        if isinstance(v, t.RecordValue):
+            fields = sorted(v.fields, key=lambda f: f.label)
+            start, size, code = self.pack(tuple(f.value for f in fields), env)
+            return code + self.copy(dst, addr("regs", start), size)
+        if isinstance(v, t.FieldProjection):
+            source = _value_type(v.record)
+            if isinstance(source, RecordType) and source.row.tail is None:
+                start, _, code = self.pack((v.record,), env)
+                for field in sorted(source.row.fields, key=lambda f: f.label):
+                    if field.label == v.label:
+                        return code + self.copy(
+                            dst, addr("regs", start), self.width(ty)
+                        )
+                    start += self.width(field.type)
         if isinstance(v, t.LiteralValue) and ty == UNIT:
             return ""
         if isinstance(v, t.ConstructorValue):
@@ -638,10 +722,10 @@ class Machine:
             self.module, self.spec.name, self.spec.static_arguments
         )
         ps, _ = _instantiate_computation(f, static)
-        roots, inputs, _, _ = flatten_inputs(ps, scalar_reals=True)
-        frame = input_frame({p.name: x for p, x in roots.items()}, inputs)
+        frame = _fields(((p.name, p.type) for p in ps), self.spec.string_bytes)
         result = shape(
-            substitute_type(f.type.result, instantiate_telescope(f.telescope, static))
+            substitute_type(f.type.result, instantiate_telescope(f.telescope, static)),
+            self.spec.string_bytes,
         )
         if self.spec.mode == "vjp" or (
             potential and len(result.leaves) == 1 and not result.leaves[0].path
@@ -651,9 +735,11 @@ class Machine:
         init = ""
         size = 0
         for p in ps:
-            init += move(frame, p.type, p.name, addr("mail", size))
+            init += move(
+                frame, p.type, p.name, addr("mail", size), self.spec.string_bytes
+            )
             if self.tape is not None:
-                self.tape.bind(p.name, shape(p.type), size)
+                self.tape.bind(p.name, shape(p.type, self.spec.string_bytes), size)
             size += self.width(p.type)
         return self.assemble(frame, result, start, init)
 

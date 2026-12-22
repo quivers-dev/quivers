@@ -23,6 +23,18 @@ function setInput(buffer, leaf, args) {
     if (!own(v, field)) throw new TypeError("Missing input " + leaf.path.join("."));
     v = v[field];
   }
+  if (leaf.kind === "string") {
+    if (typeof v !== "string") throw new TypeError("Expected a string");
+    const bytes = new TextEncoder().encode(v);
+    if (bytes.length > leaf.size-4) throw new RangeError("String exceeds string_bytes");
+    if (new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes) !== v)
+      throw new TypeError("Unpaired surrogate");
+    new DataView(buffer).setUint32(leaf.offset,bytes.length,true);
+    const slot = new Uint8Array(buffer,leaf.offset+4,leaf.size-4);
+    slot.fill(0);
+    slot.set(bytes);
+    return;
+  }
   const A = arrays[leaf.kind];
   const target = new A(buffer, leaf.offset, leaf.size / A.BYTES_PER_ELEMENT);
   if (!leaf.shape.length) {
@@ -40,10 +52,26 @@ function setInput(buffer, leaf, args) {
 function read(buffer, entry) {
   const result = Object.create(null);
   for (const leaf of entry.outputs.leaves) {
-    const A = arrays[leaf.kind];
-    const raw = new A(buffer, entry.inputs.size + leaf.offset, leaf.size / A.BYTES_PER_ELEMENT);
-    const value = leaf.shape.length ? {shape: leaf.shape.slice(), data: raw.slice()}
-      : leaf.kind === "truth" ? Boolean(raw[0]) : raw[0];
+    const offset = entry.inputs.size + leaf.offset;
+    let value;
+    if (leaf.kind === "string") {
+      const count = leaf.shape[0] ?? 1;
+      const stride = leaf.size/count;
+      const view = new DataView(buffer);
+      const decoder = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
+      function decode(i) {
+        const pos = offset+i*stride;
+        const n = view.getUint32(pos,true);
+        if (n > stride-4) throw new RangeError("Invalid string length");
+        return decoder.decode(new Uint8Array(buffer,pos+4,n));
+      }
+      value = leaf.shape.length ? {shape:leaf.shape.slice(),data:Array.from({length:count},(_,i)=>decode(i))} : decode(0);
+    } else {
+      const A = arrays[leaf.kind];
+      const raw = new A(buffer,offset,leaf.size / A.BYTES_PER_ELEMENT);
+      value = leaf.shape.length ? {shape: leaf.shape.slice(), data: raw.slice()}
+        : leaf.kind === "truth" ? Boolean(raw[0]) : raw[0];
+    }
     if (!leaf.path.length) return value;
     let parent = result;
     for (const field of leaf.path.slice(0, -1)) parent = parent[field] ??= Object.create(null);
@@ -193,12 +221,18 @@ def _type(frame: dict) -> str:
     root: dict = {}
     for v in frame["leaves"]:
         k = v["kind"]
-        rep = {"integer": "bigint", "truth": "boolean", "real": "number"}[k]
+        rep = {
+            "integer": "bigint",
+            "truth": "boolean",
+            "real": "number",
+            "string": "string",
+        }[k]
         if v["shape"]:
             array = {
                 "integer": "BigInt64Array",
                 "truth": "Uint8Array",
                 "real": "Float64Array",
+                "string": "string[]",
             }[k]
             rep = (
                 "{data: " + array + ", shape: readonly " + json.dumps(v["shape"]) + "}"
