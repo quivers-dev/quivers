@@ -42,6 +42,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- A program that calls a computation building a law of a family the module declares, such as `weight_value(log_prob(Flat(width=2.0), x))` with `distribution Flat(...)` declared in the module, loads and passes `qvr check`, as `qvr test` already ran it. A let step cannot build such a law, since the family's member computations build it, so the program runs as its checked computation and keeps the reason, `qiec:declared-family:Flat:<program>`, located at the call, for a fit. Loading failed with `KeyError` naming the family.
 - A syntax error is reported at the first damage the parser finds, the earliest of the innermost damaged spans, rather than at damage that recovery leaves further on: `let a <- one()` in a test body, which binds with `=`, is reported at the `<-` rather than at a missing name in the next declaration.
 - `qvr check` checks a program's checking program once, rather than once for the module layer and again for the holes of generic code.
 - Every computation body is inferred once, by the kernel recheck of the lowered module: code a deduction generates is not inferred again where it is built, and the goals of typed holes are the holes that recheck meets, with the contexts it checks them in.

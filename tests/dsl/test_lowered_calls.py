@@ -1178,3 +1178,42 @@ def test_a_scan_over_a_checked_cell_runs_checked(tmp_path) -> None:
     path = tmp_path / "scanned.qvr"
     path.write_text(SCANNED_CHECKED_CELL, encoding="utf-8")
     assert check_file(path) == []
+
+
+DECLARED_DENSITY_CALL = """
+object Once : FinSet 1
+
+distribution Flat(width : Real) [support=positive] : Real
+    define log_density(x : Real) : Real !{} =
+        return 0.0 - log(width)
+    define sample() : Real !{random} =
+        let u <- perform random.sample[Real](site("u"), Uniform(low=0.0, high=1.0))
+        return width * u
+
+define density(x : Real) : Real !{} =
+    return weight_value(log_prob(Flat(width=2.0), x))
+
+program scored() : Once -> Once
+    let d <- density(1.0)
+    return d
+
+export scored
+"""
+
+
+def test_a_call_reading_a_declared_law_density_runs_checked(tmp_path) -> None:
+    # a let expression cannot build a law of a family the module declares,
+    # since its member computations build it, so the program runs as its
+    # checked computation and keeps the reason, located at the call
+    program = loads(DECLARED_DENSITY_CALL).morphism
+    assert isinstance(program, CheckedProgram)
+    line = DECLARED_DENSITY_CALL.splitlines().index("    let d <- density(1.0)") + 1
+    message = str(program.refusal)
+    assert message.startswith(f"line {line}, col 4: program 'scored' cannot be fit")
+    assert "qiec:declared-family:Flat:scored" in message
+    value = program.rsample(torch.zeros(1, dtype=torch.long))
+    # float32, torch's default dtype, to its rounding
+    assert float(value.reshape(())) == pytest.approx(-math.log(2.0), abs=1e-6)
+    path = tmp_path / "declared.qvr"
+    path.write_text(DECLARED_DENSITY_CALL, encoding="utf-8")
+    assert check_file(path) == []
