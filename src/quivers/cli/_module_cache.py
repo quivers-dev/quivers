@@ -26,7 +26,7 @@ removed, and rebuilt, and never unpickled.
 from __future__ import annotations
 
 import pickle
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import didactic.api as dx
@@ -38,7 +38,8 @@ from quivers.dsl.modules import FlatProgram
 from quivers.dsl.modules.sites import SiteTies, site_ties
 from quivers.incremental._signing import sign, verified
 from quivers.incremental.store import ArtifactStore, StoreError
-from quivers.dsl.qiec_lowering import PlaceholderLowering
+from quivers.dsl.qiec_lowering import CheckedQvrQiec, PlaceholderLowering
+from quivers.qiec.holes import has_holes
 from quivers.modeling.model import lower_once, program_digest
 from quivers.modeling.source import ProgramSource
 from quivers.qiec.content_hash import content_digest, tagged_digest
@@ -581,7 +582,80 @@ class StoredLowerings:
         return made
 
 
+LOWERING_NAMESPACE = "checked-lowering"
+"""The store namespace of compilers' checked lowerings."""
+
+
+class StoredCheckedLowerings:
+    """Compilers' checked lowerings, kept for the process and in a store.
+
+    A lowering is keyed by its program (`lowering_key`) and the engine, so
+    two compilers of one program in a command, such as the checking program
+    and the run-time program of `qvr check` when they are one term, lower it
+    once, and a later command reads it from the store. A lowering is kept
+    only after the kernel recheck of its module passed, and only when its
+    module has no typed holes; an entry that does not read, is not signed by
+    this user, or holds another class is removed and made again.
+
+    Parameters
+    ----------
+    store : ArtifactStore or None
+        The project's store, or None to keep lowerings for the process
+        only, as ``--no-cache`` asks.
+    engine : str
+        The engine identity.
+    """
+
+    def __init__(self, store: ArtifactStore | None, engine: str) -> None:
+        self.store = store
+        self.engine = engine
+        self._made: dict[str, CheckedQvrQiec] = {}
+
+    def lowered(self, key: str, lower: Callable[[], CheckedQvrQiec]) -> CheckedQvrQiec:
+        """The lowering a key names, made and kept when there is none.
+
+        Parameters
+        ----------
+        key : str
+            The program's lowering key.
+        lower : Callable[[], CheckedQvrQiec]
+            Makes the lowering; its exceptions propagate, and nothing is
+            kept for a lowering that raises.
+
+        Returns
+        -------
+        CheckedQvrQiec
+            The lowering.
+
+        Raises
+        ------
+        StoreError
+            If the user's signing key cannot be read or made.
+        """
+        address = tagged_digest(
+            LOWERING_NAMESPACE, {"engine": self.engine, "lowering": key}
+        )
+        made = self._made.get(address)
+        if made is not None:
+            return made
+        if self.store is not None:
+            kept = read_payload(self.store, LOWERING_NAMESPACE, address, CheckedQvrQiec)
+            if kept is not None:
+                trust_validated(kept.module)
+                self._made[address] = kept
+                return kept
+        made = lower()
+        self._made[address] = made
+        if self.store is not None and not has_holes(made.module):
+            write_payload(
+                self.store, LOWERING_NAMESPACE, address, made, "checked lowering"
+            )
+        return made
+
+
 __all__ = [
+    "LOWERING_NAMESPACE",
+    "StoredCheckedLowerings",
     "MODEL_NAMESPACE",
     "StoredExperimentModules",
     "StoredLowerings",

@@ -22,7 +22,7 @@ from quivers.qiec.checking import (
     infer_value,
 )
 from quivers.qiec.declarations import FamilyDecl
-from quivers.qiec.holes import HOLE_SIGIL, type_holes_in
+from quivers.qiec.holes import HOLE_SIGIL, holes_in, type_holes_in
 from quivers.qiec.identifiers import SourceOrigin
 from quivers.qiec.module import QiecModule, hole_observations
 from quivers.qiec.names import split_module
@@ -99,7 +99,8 @@ def hole_goals(module: QiecModule) -> tuple[HoleGoal, ...]:
 
     The holes are the ones the module's kernel recheck meets
     (`hole_observations`), each reported with the context it is checked
-    in, so the goals cost no inference beyond the recheck.
+    in, so the goals cost no inference beyond the recheck; a module with
+    no value hole has no goal and is not rechecked for one.
 
     Parameters
     ----------
@@ -117,6 +118,8 @@ def hole_goals(module: QiecModule) -> tuple[HoleGoal, ...]:
     KernelError
         If the module does not check.
     """
+    if not holes_in(module):
+        return ()
     seen: dict[tuple[str, SourceOrigin], HoleGoal] = {}
     for declaration, hole, context in hole_observations(module):
         key = (hole.name, hole.origin)

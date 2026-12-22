@@ -79,6 +79,7 @@ from quivers.dsl.compiler._prelude import (
     _build_default_trans_constructors,
     _build_default_trans_singletons,
 )
+from quivers.dsl.compiler._checked_lowerings import checked_lowerings, lowering_key
 from quivers.dsl.compiler.declarations import _DeclarationsMixin
 from quivers.dsl.compiler.programs import _ProgramsMixin
 from quivers.dsl.compiler.structural import _StructuralMixin
@@ -1041,8 +1042,38 @@ class Compiler(
         self._distribution_families = catalog
 
     def _lower_qiec_with_companions(self, module: Module) -> CheckedQvrQiec:
-        """Keep source interpretation contracts alongside the checked module."""
-        try:
+        """Keep source interpretation contracts alongside the checked module.
+
+        A lowering is a function of the program, its names, the tables it
+        reads, and the compiler, so without a compilation-local family
+        catalog (which holds native code by identity) it comes from the
+        provider of checked lowerings (`checked_lowerings`), which a command
+        backs with the project cache.
+
+        Parameters
+        ----------
+        module : Module
+            The program lowered.
+
+        Returns
+        -------
+        CheckedQvrQiec
+            The checked module with its source companions.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the program fails to lower other than by a program gap.
+        """
+
+        def lower() -> CheckedQvrQiec:
+            """Lower the program.
+
+            Returns
+            -------
+            CheckedQvrQiec
+                The checked module with its source companions.
+            """
             return _lower_qvr_with_companions(
                 module,
                 module_name=self._qiec_module_name,
@@ -1050,6 +1081,18 @@ class Compiler(
                 families=self._source_family_catalog,
                 members=self._members,
             )
+
+        try:
+            if self._source_family_catalog is not None:
+                return lower()
+            key = lowering_key(
+                module,
+                module_name=self._qiec_module_name,
+                file_path=self._qiec_file_path,
+                members=self._members,
+                elaborate_programs=True,
+            )
+            return checked_lowerings().lowered(key, lower)
         except QiecDiagnosticError as error:
             if error.code != GAP_CODE:
                 raise
