@@ -40,3 +40,31 @@ node tools/torch-wasm/check.mjs .venv/browser
 With Chrome installed, set `CHROME_CHANNEL=chrome` to use it instead. Run `python tools/torch-wasm/check.py` in the native Quivers development environment for the same theory, effect, special function and attention checks. The attention check compares the forward computation and every floating-point input gradient with the repository's PyTorch reference.
 
 This build uses a prerelease Emscripten port of PyTorch. It does not include GPU execution, distributed workers, the full Panproto grammar catalogue or arbitrary native Python extensions. Applications that import additional QVR packages need to make them available in the worker filesystem. The checks cover a single chain and a small variational fit. They do not establish parity across all native inference methods, browsers or model sizes.
+
+## Run the repository tests in a browser
+
+Use one checkout for the native environment, browser build and test archive. The test archive includes the local tests and their fixtures, optional dependencies and a snapshot of the file lists that the grammar and documentation checks obtain from Git. Keep it local. The gallery examples use the lockfiles and extracted packages that Quivers prepares before the worker goes offline. Run the gallery command in a disposable checkout if you need to preserve existing example locks.
+
+```sh
+python tools/fetch_gallery_packages.py
+python tools/torch-wasm/suite.py .venv/browser-tests --gallery docs/examples/source
+python -m pytest --runslow --collect-only --color=no -q tests > .venv/native.txt
+node tools/torch-wasm/suite.mjs .venv/browser .venv/browser-tests \
+    --runslow --collect-only -p no:terminal tests > .venv/collection.log 2>&1
+python tools/torch-wasm/report.py --collect-only .venv/native.txt \
+    .venv/collection.log .venv/collection.json
+```
+
+The launcher accepts pytest arguments after the two directories. With no arguments it runs the whole suite, including the slow tests. A single worker runs the tests in order. For a shorter run, pass individual files or pytest node IDs.
+
+```sh
+node tools/torch-wasm/suite.mjs .venv/browser .venv/browser-tests \
+    tests/qiec/test_computation_substitution.py \
+    tests/test_formulas.py::TestDataFrameLibraryParity
+node tools/torch-wasm/suite.mjs .venv/browser .venv/browser-tests > .venv/browser.log 2>&1
+python tools/torch-wasm/report.py .venv/native.txt .venv/browser.log .venv/browser.json
+```
+
+Run the report even if pytest exits with an error. Each worker writes its collection and results to the log as it runs. The report compares node IDs and lists missing, additional, interrupted, unstarted, skipped, failed and passing cases. A missing exit event indicates an incomplete run. The collection check says only which cases pytest discovered. It makes no claim about execution.
+
+The worker can execute QVR cells with `QuiversKernel(publish=callback)`. The callback receives the message kind and content. Jupyter process startup and socket transport require a separate host. The standalone export tests use the native Wasmtime engine. Keep those tests in the native run and record their browser skips. The same distinction applies to tests that execute external language tools. A missing host executable remains a failure when a test invokes it.

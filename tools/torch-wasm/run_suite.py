@@ -1,0 +1,69 @@
+"""Run real pytest in the same browser interpreter that loaded Quivers."""
+
+import json
+import os
+from pathlib import Path
+import sys
+
+os.chdir("/repo")
+Path("src").mkdir(exist_ok=True)
+os.symlink("/lib/python3.14/site-packages/quivers", "src/quivers")
+sys.path[:0] = ["/repo", "/repo/vendor"]
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+sys.dont_write_bytecode = True
+import pytest  # noqa: E402  # pytest is in the unpacked test dependencies.
+
+
+def event(*record):
+    print("\nQVRTEST " + json.dumps(record), file=sys.__stdout__, flush=True)
+
+
+class Results:
+    def pytest_collectstart(self, collector):
+        if isinstance(collector, pytest.Module):
+            event("file", collector.nodeid)
+
+    def pytest_collectreport(self, report):
+        if report.failed or report.skipped:
+            event(
+                "collection",
+                report.nodeid,
+                report.outcome,
+                str(report.longrepr)[-2000:],
+            )
+
+    def pytest_collection_finish(self, session):
+        event("count", len(session.items))
+        for i in range(0, len(session.items), 100):
+            event("items", [it.nodeid for it in session.items[i : i + 100]])
+
+    def pytest_runtest_logstart(self, nodeid):
+        event("start", nodeid)
+
+    def pytest_runtest_logreport(self, report):
+        if report.when == "call" or not report.passed:
+            event(
+                report.when,
+                report.nodeid,
+                report.outcome,
+                str(report.longrepr)[-1800:] if report.longrepr else "",
+            )
+
+
+def run(args):
+    options = json.loads(args)
+    status = int(
+        pytest.main(
+            [
+                "-p",
+                "no:faulthandler",
+                "--capture=sys",
+                "--continue-on-collection-errors",
+                *([] if "no:terminal" in options else ["-q", "--tb=short"]),
+                *options,
+            ],
+            plugins=[Results()],
+        )
+    )
+    event("exit", status)
+    return status

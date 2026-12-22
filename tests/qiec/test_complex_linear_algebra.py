@@ -82,7 +82,10 @@ def _run(compiled, name: str, *arguments) -> torch.Tensor:
         ("dagger", (_rows(_G),), _G.conj().T, False),
         ("product", (_rows(_G), _rows(_H)), _G @ _H, False),
         ("mixed", (_rows(_G), tuple(_V.tolist())), _G @ _V, False),
-        ("determinant", (_rows(_G),), np.linalg.det(_G), False),
+        # LAPACK builds can differ in the final digit of the reference.
+        pytest.param(
+            "determinant", (_rows(_G),), np.linalg.det(_G), False, id="determinant"
+        ),
     ],
 )
 def test_complex_kernels_match_numpy(compiled, name, arguments, expected, real):

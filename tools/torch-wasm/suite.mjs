@@ -1,0 +1,76 @@
+import {createRequire} from "node:module";
+import {readFile} from "node:fs/promises";
+import {resolve, sep} from "node:path";
+const require = createRequire(new URL("../package-index/package.json", import.meta.url));
+const {chromium} = require("playwright");
+const [build, suite, ...args] = process.argv.slice(2);
+if (!build || !suite) throw Error("Usage: node suite.mjs BUILD SUITE [pytest arguments]");
+if (!args.length) args.push("--runslow", "tests");
+const origin = "http://127.0.0.1:8075";
+const files = JSON.parse(await readFile(resolve(suite, "suite.json")));
+const worker = `
+import {loadQuivers} from "./runtime.js";
+try {
+  const runtime = await loadQuivers();
+  await runtime.unpackArchive({url:new URL("suite.tar.gz",import.meta.url).href,path:"/repo"});
+  runtime.runPython(await (await fetch("run_suite.py")).text());
+  const run = runtime.runPython("run");
+  self.onmessage = ({data}) => {
+    try {postMessage({code:run(JSON.stringify(data))})}
+    catch(e){postMessage({error:String(e)+" "+e.stack})}
+  };
+  postMessage({ready:true});
+} catch(e) {postMessage({error:String(e)+" "+e.stack})}
+`;
+const browser = await chromium.launch({
+  channel: process.env.CHROME_CHANNEL || undefined,
+  args: ["--disable-gpu", "--disable-background-networking"],
+});
+try {
+  const page = await browser.newPage();
+  page.on("console", (m) => console.log(m.text()));
+  page.on("pageerror", (e) => console.error(e));
+  const ctx = page.context();
+  await ctx.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    const name = url.pathname.slice(1);
+    if (!name)
+      return route.fulfill({
+        contentType: "text/html",
+        body: "<!doctype html><title>Quivers tests</title>",
+      });
+    if (name === "suite.js") return route.fulfill({contentType: "text/javascript", body: worker});
+    if (name === "run_suite.py")
+      return route.fulfill({body: await readFile(new URL(name, import.meta.url), "utf8")});
+    if (name === "packages.json")
+      return route.fulfill({json: [...JSON.parse(await readFile(resolve(build, name))), ...files]});
+    const dir = resolve(files.includes(name) || name === "suite.tar.gz" ? suite : build);
+    const path = resolve(dir, name);
+    if (!path.startsWith(dir + sep)) return route.abort();
+    return route.fulfill({path});
+  });
+  await page.goto(origin);
+  await page.evaluate(
+    () =>
+      new Promise((ok, fail) => {
+        const w = (window.worker = new Worker("./suite.js", {type: "module"}));
+        w.onerror = (e) => fail(Error(e.message));
+        w.onmessage = ({data}) => (data.ready ? ok() : fail(Error(data.error)));
+      }),
+  );
+  await ctx.setOffline(true);
+  await ctx.route("**/*", (r) => r.abort());
+  process.exitCode = await page.evaluate(
+    (args) =>
+      new Promise((ok, fail) => {
+        const w = window.worker;
+        w.onerror = (e) => fail(Error(e.message));
+        w.onmessage = ({data}) => (data.error ? fail(Error(data.error)) : ok(data.code));
+        w.postMessage(args);
+      }),
+    args,
+  );
+} finally {
+  await browser.close();
+}

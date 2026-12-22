@@ -1,8 +1,7 @@
 """Build Panproto's PyO3 APIs against the browser's CPython ABI.
 
-The full Python wheel also links Git, system I/O and all the grammar bundles.
-This build uses the published release's parser, schema and GAT crates and the
-parts of its Python bindings which depend only on those crates.
+The worker uses the upstream parser, schema, theory and repository bindings.
+The grammar selection and PyO3 registrations live in this build directory.
 """
 
 from __future__ import annotations
@@ -22,12 +21,17 @@ CRATES = (
     "panproto-expr",
     "panproto-expr-parser",
     "panproto-parse",
+    "panproto-grammars",
     "panproto-protocols",
     "panproto-lens",
     "panproto-mig",
     "panproto-inst",
     "panproto-schema",
+    "panproto-check",
+    "panproto-vcs",
+    "panproto-project",
 )
+GRAMMARS = ("bugs", "jags", "javascript", "julia", "python", "scheme", "stan")
 BRIDGE = Path(__file__).with_name("bridge")
 
 
@@ -43,6 +47,8 @@ def _workspace(repo: Path, root: Path) -> None:
             "Cargo.toml",
             "Cargo.lock",
             "LICENSE",
+            "grammars.toml",
+            *("grammars/" + name for name in GRAMMARS),
             *("crates/" + name for name in CRATES),
             "crates/panproto-theory-dsl/src/compile_theory.rs",
             "crates/panproto-py/src",
@@ -62,12 +68,20 @@ def _workspace(repo: Path, root: Path) -> None:
     manifest.write_text(text.replace('features = ["fancy"]', 'features = ["derive"]'))
     for name in CRATES:
         manifest = root / "crates" / name / "Cargo.toml"
-        text = manifest.read_text().split("[dev-dependencies]")[0]
-        if name == "panproto-parse":
-            text = text.replace(
-                "panproto-grammars = { workspace = true, optional = true }", ""
+        text = manifest.read_text()
+        if name in ("panproto-parse", "panproto-grammars"):
+            features = text[
+                text.index(
+                    "[build-dependencies]"
+                    if name == "panproto-grammars"
+                    else "[features]"
+                ) :
+            ]
+            text = text.split("[dev-dependencies]")[0] + features.replace(
+                'default = ["group-core"]', "default = []"
             )
-            text += "\n[features]\ndefault = []\ngrammars = []\n"
+        else:
+            text = text.split("[dev-dependencies]")[0]
         manifest.write_text(
             text.replace(
                 'features = ["pratt"]',
@@ -77,7 +91,7 @@ def _workspace(repo: Path, root: Path) -> None:
 
 
 def _bindings(root: Path) -> None:
-    """Select the release's theory bindings and its term parser verbatim."""
+    """Select the upstream bindings for the linked crates."""
     dest = root / "bridge/src"
     dest.mkdir(parents=True, exist_ok=True)
     (dest.parent / "Cargo.toml").write_bytes((BRIDGE / "Cargo.toml.in").read_bytes())
@@ -92,7 +106,16 @@ def _bindings(root: Path) -> None:
             text.replace("panproto_core::gat", "panproto_gat")
             .replace("panproto_gat::{\n    self,", "panproto_gat::{\n    self as gat,")
             .replace("panproto_core::expr_parser", "panproto_expr_parser")
+            .replace("panproto_core::expr::{self,", "panproto_expr::{self as expr,")
+            .replace("panproto_core::check::", "panproto_check::")
+            .replace("panproto_core::vcs::", "panproto_vcs::")
+            .replace("panproto_core::protocols::", "panproto_protocols::")
             .replace("panproto_core::schema", "panproto_schema")
+            .replace("panproto_check::{self,", "panproto_check::{self as check,")
+            .replace("panproto_core::inst::{self,", "panproto_inst::{self as inst,")
+            .replace(
+                "use panproto_core::protocols;", "use panproto_protocols as protocols;"
+            )
             .replace("self, Constraint, Edge,", "self as schema, Constraint, Edge,")
         )
         return text
@@ -108,11 +131,22 @@ def _bindings(root: Path) -> None:
         .replace("{Name, OpAssignment", "{OpAssignment")
     )
     (dest / "error.rs").write_text(select("error", (1, None)))
-    # Compile the standard parser registry with the QVR grammar loaded by
-    # Quivers. Omit the built-in grammar catalogue and AT Protocol adapters.
-    (dest / "parse.rs").write_text(select("parse", (1, 343), (356, 484), (486, None)))
-    (dest / "schema.rs").write_text(select("schema", (1, 591), (593, 776), (798, None)))
-    for name in ("convert", "compose", "grammar_boundary"):
+    # Keep the full PyO3 modules for the linked crates. Cargo features
+    # select the bundled grammars, and Quivers registers its QVR grammar.
+    for name in (
+        "convert",
+        "compose",
+        "grammar_boundary",
+        "check",
+        "inst",
+        "parse",
+        "expr",
+        "protocols",
+        "schema",
+        "theory_identity",
+        "vcs",
+        "lexicon",
+    ):
         (dest / f"{name}.rs").write_text(select(name, (1, None)))
     term = root / "crates/panproto-theory-dsl/src/compile_theory.rs"
     (dest / "term.rs").write_text(
@@ -121,7 +155,13 @@ def _bindings(root: Path) -> None:
 
 
 def compile_extension(
-    root: Path, target: Path, offline: bool, name: str, profile: str, *options: str
+    root: Path,
+    target: Path,
+    offline: bool,
+    name: str,
+    profile: str,
+    *options: str,
+    init: str | None = None,
 ) -> Path:
     """Cross-compile a PyO3 side module, exporting only its CPython entry point."""
     arch = "wasm32-unknown-emscripten"
@@ -134,7 +174,7 @@ def compile_extension(
         CARGO_TARGET_DIR=str(target),
         CARGO_PROFILE_RELEASE_WASM_LTO="false",
         CARGO_PROFILE_RELEASE_WASM_CODEGEN_UNITS="12",
-        RUSTFLAGS=f"-C relocation-model=pic -C link-arg=-sSIDE_MODULE=2 -C link-arg=-sEXPORTED_FUNCTIONS=_PyInit_{name} -C link-arg=-O2",
+        RUSTFLAGS=f"-C relocation-model=pic -C link-arg=-sSIDE_MODULE=2 -C link-arg=-sEXPORTED_FUNCTIONS=_PyInit_{init or name} -C link-arg=-O2",
     )
     subprocess.run(
         [
@@ -196,5 +236,13 @@ def compile_panproto(repo: Path, root: Path, target: Path, offline: bool) -> Pat
     _bindings(root)
     _use_emscripten_libc(root, offline)
     return compile_extension(
-        root, target, offline, "_native", "release-wasm", "-p", "qvr-panproto"
+        root,
+        target,
+        offline,
+        "_native",
+        "release-wasm",
+        "-p",
+        "qvr-panproto",
+        "--features",
+        ",".join("panproto-parse/lang-" + name for name in GRAMMARS),
     )

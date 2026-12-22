@@ -45,6 +45,10 @@ def _extension() -> str:
         return ".dylib"
     if sys.platform == "win32":
         return ".dll"
+    if sys.platform == "emscripten":
+        # This side module registers Torch operators. A .so suffix makes
+        # CPython discover it as an importable Python extension.
+        return ".wasm"
     return ".so"
 
 

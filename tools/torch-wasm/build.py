@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SRC = ROOT / "src"
 FORGE = "https://repo.prefix.dev/emscripten-forge/6x/emscripten-wasm32/"
+PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/"
 NPM = "https://registry.npmjs.org/@derthorsten/pyjs/-/"
 PURE = {
     "networkx",
@@ -41,19 +42,35 @@ PURE = {
 }
 
 
-def dependencies() -> dict[str, tuple[str, str]]:
+def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
     """Pin platform archives separately and follow the repository lock for Python."""
     deps = {}
     for name, digest in json.loads((HERE / "lock.json").read_bytes()).items():
         host = NPM if name.endswith(".tgz") else FORGE
         deps[name] = (host + name, digest)
     needed = PURE.copy()
+    if test:
+        for name, digest in json.loads((HERE / "test-lock.json").read_bytes()).items():
+            host = PYODIDE if name.endswith(".whl") else FORGE
+            deps[name] = (host + name, digest)
+        needed.update(
+            """pytest iniconfig pluggy sortedcontainers attrs cattrs pygls
+        lsprotocol jsonschema referencing jsonschema-specifications narwhals python-dateutil
+        tzdata cloudpickle joblib threadpoolctl xarray pyro-api pyro-ppl opt-einsum tqdm
+        requests certifi urllib3 idna lairs anyio bases dnspython h11 httpcore httpx markdown-it-py
+        mdit-py-plugins mdurl multiformats multiformats-config platformdirs rich textual
+        typing-validation websockets charset-normalizer formulae arviz arviz-base arviz-plots
+        arviz-stats lazy-loader requests-cache url-normalize mne decorator pooch pymc
+        pytensor better-optimize cachetools prompt-toolkit wcwidth xarray-einstats pytest-xdist execnet traitlets
+        click colorama colorlog enum-tools inquirerpy owlrl pfzy prettytable pyparsing
+        pyshacl rdflib rich-click roc-validator toml""".split()
+        )
     for pkg in tomllib.loads((ROOT / "uv.lock").read_text())["package"]:
-        if pkg["name"] == "blake3":
+        if pkg["name"] == "blake3" or (test and pkg["name"] == "libipld"):
             source = pkg["sdist"]
             url = source["url"]
             deps[url.split("/")[-1]] = (url, source["hash"].removeprefix("sha256:"))
-        if pkg["name"] in PURE:
+        if pkg["name"] in needed:
             needed.remove(pkg["name"])
             (wheel,) = [w for w in pkg["wheels"] if w["url"].endswith("-none-any.whl")]
             url = wheel["url"]
@@ -63,7 +80,7 @@ def dependencies() -> dict[str, tuple[str, str]]:
     return deps
 
 
-def fetch(cache: Path, offline: bool) -> list[Path]:
+def fetch(cache: Path, offline: bool, *, test=False) -> list[Path]:
     """Verify cached files too, before unpacking or compiling anything."""
     cache.mkdir(parents=True, exist_ok=True)
 
@@ -86,7 +103,7 @@ def fetch(cache: Path, offline: bool) -> list[Path]:
         return path
 
     with ThreadPoolExecutor(4) as pool:
-        return list(pool.map(get, dependencies().items()))
+        return list(pool.map(get, dependencies(test=test).items()))
 
 
 def compile_extensions(work: Path) -> None:
@@ -144,15 +161,32 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
         info = f"quivers-{version}.dist-info"
         add(info + "/METADATA", metadata.encode())
         add(info + "/LICENSE", (ROOT / "LICENSE").read_bytes())
-        for file in sorted((SRC / "quivers").rglob("*")):
-            if file.is_file() and (
-                file.suffix in (".py", ".json", ".qvr", ".md", ".toml")
-                or "stdlib" in file.parts
-                and "__pycache__" not in file.parts
-            ):
+        # Follow the wheel's package selection, including transpiler runtimes.
+        for path in (
+            subprocess.check_output(["git", "ls-files", "-z", "src/quivers"], cwd=ROOT)
+            .decode()
+            .rstrip("\0")
+            .split("\0")
+        ):
+            file = ROOT / path
+            if file.is_file():
                 add(file.relative_to(SRC).as_posix(), file.read_bytes())
+        wheel = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["hatch"][
+            "build"
+        ]["targets"]["wheel"]
+        for path, dest in wheel["force-include"].items():
+            source = ROOT / path
+            if source.is_file():
+                add(dest, source.read_bytes())
+            else:
+                for file in sorted(source.rglob("*")):
+                    if file.is_file():
+                        add(
+                            dest + "/" + file.relative_to(source).as_posix(),
+                            file.read_bytes(),
+                        )
         add(
-            "quivers/special/_incomplete_torch.so",
+            "quivers/special/_incomplete_torch.wasm",
             (work / "_incomplete_torch.so").read_bytes(),
         )
         add("panproto/__init__.py", b"from ._native import *\n")
@@ -160,13 +194,6 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
         add("blake3.so", (work / "blake3.wasm").read_bytes())
         add("blake3.LICENSE", (work / "blake3.LICENSE").read_bytes())
         add("panproto/LICENSE", (work / "LICENSE").read_bytes())
-        for file in (ROOT / "grammars/qvr/src").rglob("*"):
-            if file.is_file():
-                add(
-                    "quivers/dsl/_grammar_data/"
-                    + file.relative_to(ROOT / "grammars/qvr").as_posix(),
-                    file.read_bytes(),
-                )
         for file in (
             work / "manifest.json",
             work / json.loads((work / "manifest.json").read_text())["library"],
