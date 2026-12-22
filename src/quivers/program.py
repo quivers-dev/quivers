@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn as nn
@@ -38,6 +38,9 @@ from quivers.structural.runtime import (
     structural_runtime_configuration,
 )
 
+if TYPE_CHECKING:
+    from quivers.stochastic.agenda import DeductionSystem
+
 
 class Program(nn.Module):
     """Wraps a morphism expression as a trainable nn.Module.
@@ -63,7 +66,14 @@ class Program(nn.Module):
     >>> f = morphism(X, Y)
     >>> prog = Program(f)
     >>> out = prog()  # shape (3, 4)
+
+    Attributes
+    ----------
+    deductions : dict[str, DeductionSystem]
+        A compiled program's deductions by name, each run as a chart.
     """
+
+    deductions: dict[str, DeductionSystem]
 
     def __init__(
         self,

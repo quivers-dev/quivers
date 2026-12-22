@@ -214,6 +214,18 @@ class IRQiecNatSort(IRQiecIndexSort):
     kind: Literal["nat"] = "nat"
 
 
+class IRQiecTextSort(IRQiecIndexSort):
+    """The sort of string indices.
+
+    Parameters
+    ----------
+    kind
+        The discriminator; always ``"text"``.
+    """
+
+    kind: Literal["text"] = "text"
+
+
 class IRQiecShapeSort(IRQiecIndexSort):
     """The sort of shapes, optionally restricted to a fixed rank.
 
@@ -258,7 +270,9 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
         ``constructors``.
     nat_fields
         Strictly increasing pairs of zero-based constructor and argument
-        indices for natural-number fields. Other fields recurse at this sort.
+        indices for natural-number fields.
+    text_fields
+        The same pairs for string fields. Other fields recurse at this sort.
     kind
         The discriminator; always ``"user"``.
     """
@@ -267,6 +281,7 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     constructors: tuple[str, ...]
     arities: tuple[int, ...]
     nat_fields: tuple[tuple[int, ...], ...] = ()
+    text_fields: tuple[tuple[int, ...], ...] = ()
     kind: Literal["user"] = "user"
 
 
@@ -2452,7 +2467,7 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             domain=cast(IRQiecKind, _convert(value.domain)),
             codomain=cast(IRQiecKind, _convert(value.codomain)),
         )
-    sort_map = {k.NatSort: IRQiecNatSort}
+    sort_map = {k.NatSort: IRQiecNatSort, k.TextSort: IRQiecTextSort}
     if type(value) in sort_map:
         return sort_map[type(value)]()
     if isinstance(value, k.ShapeSort):
@@ -2465,6 +2480,7 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             constructors=value.constructors,
             arities=value.arities,
             nat_fields=value.nat_fields,
+            text_fields=value.text_fields,
         )
     if isinstance(value, k.TypeBinder):
         return IRQiecTypeBinder(
@@ -4801,6 +4817,7 @@ __all__ = [
     "IRQiecArrowKind",
     "IRQiecIndexSort",
     "IRQiecNatSort",
+    "IRQiecTextSort",
     "IRQiecShapeSort",
     "IRQiecContextSort",
     "IRQiecUserIndexSort",

@@ -34,6 +34,7 @@ from quivers.qiec.kinds import (
     NatSort,
     ShapeSort,
     Telescope,
+    TextSort,
     TypeBinder,
     UserIndexSort,
 )
@@ -81,8 +82,8 @@ class IndexLiteral(QiecModel):
     Parameters
     ----------
     value
-        A natural number for the nat sort, or a nullary constructor name for
-        a user-defined index sort.
+        A natural number for the nat sort, a string for the text sort, or a
+        nullary constructor name for a user-defined index sort.
     sort
         The sort the literal inhabits.
     tag
@@ -100,8 +101,9 @@ class IndexLiteral(QiecModel):
         Raises
         ------
         ValueError
-            If a `Nat` literal is not a nonnegative integer, if a user
-            sort's literal names a constructor that sort does not
+            If a `Nat` literal is not a nonnegative integer, a text literal
+            is not a string, if a user sort's literal names a constructor
+            that sort does not
             declare, or if it names one that takes arguments. The last is
             the subtle case: a nullary constructor is a literal, while
             one with arguments has to be applied.
@@ -110,6 +112,8 @@ class IndexLiteral(QiecModel):
         if isinstance(self.sort, NatSort):
             if not isinstance(self.value, int) or self.value < 0:
                 raise ValueError("Nat literals must be nonnegative integers")
+        if isinstance(self.sort, TextSort) and not isinstance(self.value, str):
+            raise ValueError("text literals must be strings")
         if (
             isinstance(self.sort, UserIndexSort)
             and self.value not in self.sort.constructors

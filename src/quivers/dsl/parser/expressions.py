@@ -63,7 +63,7 @@ from quivers.dsl.ast_nodes import (
     ObjectSlash,
 )
 from quivers.dsl.parser._helpers import _required_field, _required_text
-from quivers.dsl.ast_nodes.objects import ObjectFeatures
+from quivers.dsl.ast_nodes.objects import ObjectFeatures, ObjectText
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_member_path
 from quivers.qiec.names import quoted_member_name, unquote_member
@@ -95,6 +95,10 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
     line, col = t.line_col(vid)
     if k == "integer":
         return TypeName(name=t.text(vid), line=line, col=col)
+    if k == "string":
+        # A string keeps its inner text verbatim, escapes included, as a
+        # program's string literal does, so the two denote one value.
+        return ObjectText(value=t.text(vid)[1:-1], line=line, col=col)
     if k == "object_atom":
         kids = t.positional(vid)
         if not kids:

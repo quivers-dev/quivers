@@ -142,7 +142,7 @@ module.exports = grammar({
 
     _sig_args: $ => bracketedList($, '(', field('sig_args', $.identifier), ')'),
 
-    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.integer)), ')'),
+    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.integer, $.string)), ')'),
 
     _method_call_args: $ => parenthesizedList($, field('args', $.identifier)),
 

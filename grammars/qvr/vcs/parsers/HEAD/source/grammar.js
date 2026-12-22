@@ -142,7 +142,7 @@ module.exports = grammar({
 
     _sig_args: $ => bracketedList($, '(', field('sig_args', $.identifier), ')'),
 
-    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.integer)), ')'),
+    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.integer, $.string)), ')'),
 
     _method_call_args: $ => parenthesizedList($, field('args', $.identifier)),
 
@@ -2842,7 +2842,9 @@ module.exports = grammar({
       $._newline,
     ),
 
-    deduction_item_slot: _ => choice('Int', 'Item'),
+    /* A slot holds a position (``Int``), an item (``Item``), or a value of
+     * a first-order data type such as ``Formula`` or ``F.Formula``. */
+    deduction_item_slot: $ => choice('Int', 'Item', field('type', $._qiec_value_type)),
 
     /* ``NP[num : Num]``: an atom that carries features, each ranging over a
      * declared category set; a refinement adds them to its base's atoms. */

@@ -825,6 +825,10 @@ def _checked(scope: ModuleScope, names: FileNames) -> CheckedModule:
                     else "reference"
                 )
                 resolutions.append(resolution.with_(role=role))
+        elif occurrence.role == "label" and _names_an_import(scope, occurrence):
+            resolution = _resolve_reference(scope, occurrence.with_(position="value"))
+            if resolution is not None:
+                resolutions.append(resolution)
     resolutions.extend(_list_resolutions(scope))
     resolutions.sort(key=lambda item: item.start)
     _check_exports(scope)
@@ -837,6 +841,53 @@ def _checked(scope: ModuleScope, names: FileNames) -> CheckedModule:
         interface=interface,
         module_identity=None if scope.parent is None else scope.identity,
     )
+
+
+PATTERN_HEADS: frozenset[tuple[str, str]] = frozenset(
+    {("object_effect_apply", "effect"), ("object_atom", "<child>")}
+)
+"""The label positions of a deduction's patterns: an applied head and an atom."""
+
+
+def _names_an_import(scope: _Scope, occurrence: Occurrence) -> bool:
+    """Whether a label of a deduction's own language is a qualified reference.
+
+    A deduction's patterns are its own language of labels (atoms, item
+    constructors, pattern variables), and none of them is a dotted path
+    through an import. A dotted head or atom of a pattern (`PATTERN_HEADS`)
+    whose first segment names an import,
+    an alias or an import path not shadowed by the module's own name or a
+    local binder, therefore names the imported declaration, as it does in
+    any other position: ``K.Slash(A, B)`` in a rule is the constructor
+    ``Slash`` of the module imported as ``K``.
+
+    Parameters
+    ----------
+    scope : _Scope
+        The scope the label is read in.
+    occurrence : Occurrence
+        A label.
+
+    Returns
+    -------
+    bool
+        Whether the label is a path through an import.
+    """
+    segments = occurrence.segments
+    if (
+        len(segments) < 2
+        or occurrence.local
+        or (occurrence.parent_kind, occurrence.field) not in PATTERN_HEADS
+    ):
+        return False
+    current: ModuleScope | None = scope
+    while current is not None:
+        if current.has_own(segments[0]):
+            return False
+        if current.module_prefix(segments) is not None:
+            return True
+        current = current.parent
+    return False
 
 
 def file_scope(

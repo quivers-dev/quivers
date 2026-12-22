@@ -123,6 +123,18 @@ class ObjectSequence(ObjectExpr):
     kind: Literal["object_sequence"] = "object_sequence"
 
 
+class ObjectText(ObjectExpr):
+    """A string literal written as an argument of a rule's term, ``Atom("p")``.
+
+    It fills a slot that holds a `String`, and stands for that string.
+    """
+
+    value: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_text"] = "object_text"
+
+
 class ObjectFeatures(ObjectExpr):
     """An atom at feature values, ``NP[sg]`` or ``NP[n]``, in a refined deduction.
 

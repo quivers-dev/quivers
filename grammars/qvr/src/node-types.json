@@ -13757,6 +13757,10 @@
           {
             "type": "object_spine",
             "named": true
+          },
+          {
+            "type": "string",
+            "named": true
           }
         ]
       },

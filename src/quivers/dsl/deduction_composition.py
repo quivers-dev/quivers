@@ -53,7 +53,6 @@ from collections.abc import Callable, Iterable, Mapping
 
 
 from quivers.dsl.ast_nodes import (
-    DataSlot,
     DeductionCore,
     DeductionDecl,
     DeductionExtension,
@@ -80,7 +79,6 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     QiecComputationDecl,
     QiecEffectRow,
-    QiecFamilyDecl,
     QiecIndexDecl,
     QiecReturnComputation,
     QiecTypeName,
@@ -99,7 +97,13 @@ from quivers.dsl.compiler._deduction_positions import (
     position_slots,
     rule_position_variables,
 )
-from quivers.dsl.deduction_data import DataTypeError, data_constructors, describe_data
+from quivers.dsl.deduction_data import (
+    DataFamilies,
+    DataTypeError,
+    data_constructors,
+    data_families,
+    describe_data,
+)
 from quivers.dsl.deduction_reification import ReificationError, reify_cores
 from quivers.dsl.deduction_structure import (
     StructureError,
@@ -166,7 +170,7 @@ class _Composition:
         sorts: Mapping[str, QiecIndexDecl],
         views: Mapping[str, ViewDecl],
         domains: Callable[[ViewDecl], TheoryValue],
-        families: Mapping[str, QiecFamilyDecl],
+        families: DataFamilies,
     ) -> None:
         self.owner = owner
         self.views = views
@@ -1034,11 +1038,10 @@ def compose_deductions(module: Module) -> Module:
     }
     views = structural_views(module)
     domains = structural_theories(module)
-    families = {
-        statement.name: statement
-        for statement in module.statements
-        if isinstance(statement, QiecFamilyDecl)
-    }
+    try:
+        families = data_families(module.statements)
+    except DataTypeError as error:
+        raise CompositionError(str(error), error.line, error.col) from error
     for signature in signatures.values():
         _check_signature(
             signature, signatures, lexicons, deductions, sorts, views, domains, families
@@ -1088,8 +1091,8 @@ def _described(module: Module) -> Module:
     -------
     Module
         The module with `describe_data` applied to every deduction not
-        yet described, so composing a composed module changes nothing;
-        the module itself when no deduction declares a data slot.
+        yet described; the module itself when that changes nothing, so
+        composing a composed module returns it.
 
     Raises
     ------
@@ -1097,27 +1100,20 @@ def _described(module: Module) -> Module:
         If a data slot's type is not first-order data.
     """
     statements = module.statements
-    if not any(
-        isinstance(statement, DeductionDecl)
-        and any(
-            isinstance(slot, DataSlot)
-            for constructor in statement.item_constructors
-            for slot in constructor.slots
-        )
-        for statement in statements
-    ):
-        return module
     try:
-        return module.with_(
-            statements=tuple(
-                describe_data(statements, statement)
-                if isinstance(statement, DeductionDecl) and not statement.data
-                else statement
-                for statement in statements
-            )
+        described = tuple(
+            describe_data(statements, statement)
+            if isinstance(statement, DeductionDecl)
+            and not statement.data
+            and not statement.data_slots
+            else statement
+            for statement in statements
         )
     except DataTypeError as error:
         raise CompositionError(str(error), error.line, error.col) from error
+    if described == statements:
+        return module
+    return module.with_(statements=described)
 
 
 def _lower_inline_guards(
@@ -1190,7 +1186,7 @@ def _check_signature(
     sorts: Mapping[str, QiecIndexDecl],
     views: Mapping[str, ViewDecl],
     domains: Callable[[ViewDecl], TheoryValue],
-    families: Mapping[str, QiecFamilyDecl],
+    families: DataFamilies,
 ) -> None:
     """Compose a signature on its own, so its errors surface even unused."""
     composition = _Composition(
@@ -1220,7 +1216,7 @@ def _compose(
     sorts: Mapping[str, QiecIndexDecl],
     views: Mapping[str, ViewDecl],
     domains: Callable[[ViewDecl], TheoryValue],
-    families: Mapping[str, QiecFamilyDecl],
+    families: DataFamilies,
 ) -> DeductionDecl:
     """Compose one deduction (see `compose_deductions`)."""
     composition = _Composition(

@@ -133,6 +133,22 @@ class ShapeSort(QiecModel):
             raise ValueError("shape rank cannot be negative")
 
 
+class TextSort(QiecModel):
+    """The sort of string indices.
+
+    A string is an index value compared by equality, as a number is, so a
+    deduction's items may hold one and a rule may match one. It has no
+    arithmetic and no constructors.
+
+    Parameters
+    ----------
+    tag
+        The serialization discriminator; always ``"text"``.
+    """
+
+    tag: Literal["text"] = "text"
+
+
 class ContextSort(QiecModel):
     """A logic-program context indexed by a stable signature name.
 
@@ -168,7 +184,11 @@ class UserIndexSort(QiecModel):
         `constructors`. Empty defaults to all-nullary.
     nat_fields : tuple[tuple[int, int], ...]
         Strictly increasing pairs of zero-based constructor and argument
-        indices for natural-number fields. Other fields recurse at this sort.
+        indices for natural-number fields.
+    text_fields : tuple[tuple[int, int], ...]
+        Strictly increasing pairs of zero-based constructor and argument
+        indices for string fields, disjoint from `nat_fields`. Other fields
+        recurse at this sort.
     tag : Literal["user"]
         Discriminator for the index-sort union.
     """
@@ -177,6 +197,9 @@ class UserIndexSort(QiecModel):
     constructors: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     arities: tuple[int, ...] = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
     nat_fields: tuple[tuple[int, int], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    text_fields: tuple[tuple[int, int], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     tag: Literal["user"] = "user"
@@ -190,8 +213,8 @@ class UserIndexSort(QiecModel):
         ValueError
             If the name is empty, there are no constructors, a
             constructor name repeats, the arities do not align with the
-            constructors, an arity is negative, or Nat fields are out of
-            order, repeated or outside a constructor.
+            constructors, an arity is negative, Nat or text fields are out
+            of order, repeated or outside a constructor, or a field is both.
         """
         if not self.name:
             raise ValueError("user index sort name cannot be empty")
@@ -205,14 +228,19 @@ class UserIndexSort(QiecModel):
             raise ValueError("index constructor arities must align with constructors")
         if any(arity < 0 for arity in self.arities):
             raise ValueError("index constructor arities cannot be negative")
-        if tuple(sorted(set(self.nat_fields))) != self.nat_fields:
-            raise ValueError("Nat fields must be distinct and in constructor order")
-        for constructor, argument in self.nat_fields:
-            if not (
-                0 <= constructor < len(self.constructors)
-                and 0 <= argument < self.arities[constructor]
-            ):
-                raise ValueError("Nat field outside index constructor layout")
+        for label, fields in (("Nat", self.nat_fields), ("text", self.text_fields)):
+            if tuple(sorted(set(fields))) != fields:
+                raise ValueError(
+                    f"{label} fields must be distinct and in constructor order"
+                )
+            for constructor, argument in fields:
+                if not (
+                    0 <= constructor < len(self.constructors)
+                    and 0 <= argument < self.arities[constructor]
+                ):
+                    raise ValueError(f"{label} field outside index constructor layout")
+        if set(self.nat_fields) & set(self.text_fields):
+            raise ValueError("a field cannot be both a Nat and a text field")
 
     def constructor_arity(self, name: str) -> int:
         """The number of arguments one constructor takes.
@@ -243,7 +271,7 @@ class UserIndexSort(QiecModel):
 
     def argument_sorts(
         self, name: str, count: int
-    ) -> tuple[NatSort | UserIndexSort, ...]:
+    ) -> tuple[NatSort | TextSort | UserIndexSort, ...]:
         """Return a constructor's field sorts in argument order.
 
         Parameters
@@ -256,7 +284,7 @@ class UserIndexSort(QiecModel):
 
         Returns
         -------
-        tuple of NatSort or UserIndexSort
+        tuple of NatSort, TextSort or UserIndexSort
             One sort per field.
 
         Raises
@@ -269,20 +297,26 @@ class UserIndexSort(QiecModel):
             raise ValueError(
                 f"index constructor {name!r} expects {arity} arguments, got {count}"
             )
-        if not self.nat_fields:
+        if not self.nat_fields and not self.text_fields:
             return (self,) * arity
         constructor = self.constructors.index(name)
         return tuple(
-            NAT if (constructor, index) in self.nat_fields else self
+            NAT
+            if (constructor, index) in self.nat_fields
+            else TEXT
+            if (constructor, index) in self.text_fields
+            else self
             for index in range(arity)
         )
 
 
-type IndexSort = NatSort | ShapeSort | ContextSort | UserIndexSort
-"""The sort of an index binder: naturals, shapes, contexts, or a declared sort."""
+type IndexSort = NatSort | TextSort | ShapeSort | ContextSort | UserIndexSort
+"""The sort of an index binder: naturals, strings, shapes, contexts, or a declared sort."""
 
 NAT = NatSort()
 """The sort of natural-number indices."""
+TEXT = TextSort()
+"""The sort of string indices."""
 SHAPE = ShapeSort()
 """The sort of static tensor shapes."""
 
@@ -395,9 +429,11 @@ __all__ = [
     "RowKind",
     "SHAPE",
     "ShapeSort",
+    "TEXT",
     "TYPE",
     "Telescope",
     "TelescopeBinder",
+    "TextSort",
     "TypeBinder",
     "TypeKind",
     "UserIndexSort",

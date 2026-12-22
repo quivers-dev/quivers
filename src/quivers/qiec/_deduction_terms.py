@@ -27,12 +27,19 @@ from quivers.qiec.checking import KernelError
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import ConstructorId, FamilyId
-from quivers.qiec.kinds import NAT, IndexBinder
+from quivers.qiec.kinds import NAT, TEXT, IndexBinder
 from quivers.qiec.names import member_name
 from quivers.qiec.numbers import NumberDomain, host_index
-from quivers.qiec.rules import Ground, Rule, RulePresentation
+from quivers.qiec.rules import (
+    Ground,
+    Rule,
+    RulePresentation,
+    ground_text,
+    text_ground,
+)
 from quivers.qiec.types import (
     INT,
+    STRING,
     IndexConstructor,
     IndexLiteral,
     IndexTerm,
@@ -224,11 +231,11 @@ class DeductionTerms:
                         f"the data term {label!r} is not a constructor of its type"
                     )
                 reached.setdefault(type_, set()).add(declaration.id)
-                allowed = {INT, *(self.types[other] for other in self.data)}
+                allowed = {INT, STRING, *(self.types[other] for other in self.data)}
             else:
                 if declaration.name != member_name(owner, label):
                     raise KernelError(f"invalid deduction item constructor {label!r}")
-                allowed = {INT, self.item_type}
+                allowed = {INT, STRING, self.item_type}
                 allowed.update(self.types[other] for other in self.data)
             if any(field not in allowed for field in self.fields(label)):
                 raise KernelError(
@@ -270,7 +277,8 @@ class DeductionTerms:
             )
             if len(fields) != len(binders) or any(
                 (binder.sort == NAT) != (field == INT)
-                or (field != INT and not self.is_term_type(field))
+                or (binder.sort == TEXT) != (field == STRING)
+                or (field not in (INT, STRING) and not self.is_term_type(field))
                 for binder, field in zip(binders, fields, strict=True)
             ):
                 raise KernelError(
@@ -390,6 +398,13 @@ class DeductionTerms:
                 if expected != INT:
                     raise KernelError(f"the numeral {term.value} is not a term")
                 return
+            if term.sort == TEXT:
+                if expected != STRING:
+                    raise KernelError(
+                        f"the string {term.value!r} is written where a value of "
+                        "another type is expected"
+                    )
+                return
             label, arguments = term.value, ()
         elif isinstance(term, IndexConstructor):
             label, arguments = term.name, term.arguments
@@ -429,6 +444,10 @@ class DeductionTerms:
         """
         if expected == INT:
             return host_index(value, "deduction item coordinate")
+        if expected == STRING:
+            if not isinstance(value, str):
+                raise MalformedTerm("expected a string")
+            return text_ground(value)
         if (
             not isinstance(value, RuntimeConstructor)
             or value.static_arguments
@@ -451,6 +470,45 @@ class DeductionTerms:
             ),
         )
 
+    def write_value(
+        self, value: Ground, type_: TypeExpr, numbers: NumberDomain
+    ) -> HeldValue:
+        """Build the runtime value of a ground value at a position's type.
+
+        Parameters
+        ----------
+        value : Ground
+            The ground value.
+        type_ : TypeExpr
+            The type the position declares: ``Int``, ``String``, the item
+            type, or a data type.
+        numbers : NumberDomain
+            The numeric domain integer fields are built in.
+
+        Returns
+        -------
+        HeldValue
+            An integer of the machine, a string, or the value of a term.
+
+        Raises
+        ------
+        MalformedTerm
+            If the value is not one of the type: a term where a number or
+            a string belongs, or the reverse.
+        """
+        if type_ == INT:
+            if not isinstance(value, int):
+                raise MalformedTerm(f"the integer field holds the term {value!r}")
+            return numbers.number("integer", value)
+        if type_ == STRING:
+            text = ground_text(value)
+            if text is None:
+                raise MalformedTerm(f"the string field holds the term {value!r}")
+            return text
+        if isinstance(value, int) or ground_text(value) is not None:
+            raise MalformedTerm(f"the term field holds the value {value!r}")
+        return self.write(value, numbers)
+
     def write(self, term: Ground, numbers: NumberDomain) -> RuntimeConstructor:
         """Build the runtime value of a ground term.
 
@@ -472,40 +530,8 @@ class DeductionTerms:
             constructor=self.by_name[label],
             static_arguments=(),
             fields=tuple(
-                self._write_field(argument, field, numbers)
+                self.write_value(argument, field, numbers)
                 for argument, field in zip(arguments, fields, strict=True)
             ),
             result_type=self.types[label],
         )
-
-    def _write_field(
-        self, argument: Ground, field: TypeExpr, numbers: NumberDomain
-    ) -> HeldValue:
-        """Build one field of a ground term's value.
-
-        Parameters
-        ----------
-        argument : Ground
-            The field's ground value.
-        field : TypeExpr
-            The field's type.
-        numbers : NumberDomain
-            The numeric domain integer fields are built in.
-
-        Returns
-        -------
-        HeldValue
-            An integer of the machine, or the value of a subterm.
-
-        Raises
-        ------
-        MalformedTerm
-            If an integer field holds a term or a term field an integer.
-        """
-        if field == INT:
-            if not isinstance(argument, int):
-                raise MalformedTerm(f"the integer field holds the term {argument!r}")
-            return numbers.number("integer", argument)
-        if isinstance(argument, int):
-            raise MalformedTerm(f"the term field holds the integer {argument}")
-        return self.write(argument, numbers)

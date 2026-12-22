@@ -65,7 +65,9 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
     ObjectProduct,
     ObjectSlash,
+    ObjectText,
     SequentRule,
+    TEXT_FIELD,
     TypeName,
 )
 from quivers.dsl.compiler._deduction_positions import (
@@ -100,7 +102,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import ParameterId, PresentationId
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.identifiers import ConstructorId, FamilyId
-from quivers.qiec.kinds import NAT, IndexBinder, IndexSort, UserIndexSort
+from quivers.qiec.kinds import NAT, TEXT, IndexBinder, IndexSort, UserIndexSort
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.structural_laws import (
     Hole,
@@ -120,6 +122,7 @@ from quivers.qiec.rules import (
     RuleError,
     RulePresentation,
     SideCondition,
+    text_ground,
 )
 from quivers.qiec.types import (
     INT,
@@ -373,6 +376,8 @@ class DeductionPresentation(QiecModel):
         if isinstance(term, IndexLiteral):
             if isinstance(term.value, int):
                 return term.value
+            if term.sort == TEXT:
+                return text_ground(term.value)
             return self._spelled(term.value, ())
         if isinstance(term, IndexConstructor):
             if term.name == BOUND_SYMBOL:
@@ -470,6 +475,21 @@ class _Reader:
             for data in decl.data
             for constructor in data.constructors
         }
+        # The slots that hold a string: an item slot the data inference
+        # typed `String`, and a `String` field of a data constructor.
+        self.text_slots = frozenset(
+            {
+                (slot.symbol, slot.slot)
+                for slot in decl.data_slots
+                if slot.key == TEXT_FIELD
+            }
+            | {
+                (label, index)
+                for label, constructor in labels.items()
+                for index, field in enumerate(constructor.fields)
+                if field == TEXT_FIELD
+            }
+        )
         declared = {item.name for item in decl.item_constructors} | set(labels)
         pending = [
             argument
@@ -692,6 +712,7 @@ class _Reader:
         variables: dict[str, bool],
         node: SequentRule | DeductionDecl,
         scope: tuple[str, ...] = (),
+        text: bool = False,
     ) -> _Read:
         """The argument as read.
 
@@ -707,6 +728,8 @@ class _Reader:
             The rule, or the declaration for a lexicon category.
         scope : tuple of str
             The names the binders around the argument bind, innermost last.
+        text : bool
+            Whether its slot holds a string.
 
         Returns
         -------
@@ -716,9 +739,19 @@ class _Reader:
         Raises
         ------
         DeductionPresentationError
-            If a variable is both a position and a term, or the argument
-            has a form the pattern language does not cover.
+            If a variable is both a position and a term, a string slot
+            holds something other than a string or a variable, a string is
+            written in a slot that holds none, or the argument has a form
+            the pattern language does not cover.
         """
+        if text:
+            return self.text(expr, variables, node, scope)
+        if isinstance(expr, ObjectText):
+            self.fail(
+                f"{self.owner(node)} puts the string {render_pattern(expr)} in a "
+                "slot that holds no string",
+                node,
+            )
         if is_pattern_variable(expr, self.atoms):
             assert isinstance(expr, TypeName)
             if expr.name in scope:
@@ -738,14 +771,9 @@ class _Reader:
                 )
             return _Read(kind="variable", name=expr.name, position=position)
         if position and not (isinstance(expr, TypeName) and expr.name.isdigit()):
-            owner = (
-                f"rule {node.name!r}"
-                if isinstance(node, SequentRule)
-                else "a lexicon category"
-            )
             self.fail(
-                f"{owner} puts {render_pattern(expr)!r} in a chart position slot, "
-                "which takes a position variable or a natural number",
+                f"{self.owner(node)} puts {render_pattern(expr)!r} in a chart "
+                "position slot, which takes a position variable or a natural number",
                 node,
             )
         if isinstance(expr, TypeName):
@@ -784,6 +812,7 @@ class _Reader:
                         variables,
                         node,
                         (*scope, name.name),
+                        (symbol, index) in self.text_slots,
                     )
                     for index, argument in enumerate(written[1:], 1)
                 ),
@@ -796,11 +825,83 @@ class _Reader:
                     variables,
                     node,
                     scope,
+                    (symbol, index) in self.text_slots,
                 )
                 for index, argument in enumerate(written)
             )
         self._arity(symbol, len(arguments), node)
         return _Read(kind="application", name=symbol, arguments=arguments)
+
+    @staticmethod
+    def owner(node: SequentRule | DeductionDecl) -> str:
+        """Name the rule or lexicon category a diagnostic blames.
+
+        Parameters
+        ----------
+        node : SequentRule or DeductionDecl
+            The rule, or the declaration for a lexicon category.
+
+        Returns
+        -------
+        str
+            ``rule 'NAME'`` or ``a lexicon category``.
+        """
+        return (
+            f"rule {node.name!r}"
+            if isinstance(node, SequentRule)
+            else ("a lexicon category")
+        )
+
+    def text(
+        self,
+        expr: ObjectExpr,
+        variables: dict[str, bool],
+        node: SequentRule | DeductionDecl,
+        scope: tuple[str, ...],
+    ) -> _Read:
+        """An argument in a slot that holds a string, as read.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The argument as written.
+        variables : dict of str to bool
+            Whether each of the rule's variables is a position, extended in
+            place.
+        node : SequentRule or DeductionDecl
+            The rule, or the declaration for a lexicon category.
+        scope : tuple of str
+            The names the binders around the argument bind.
+
+        Returns
+        -------
+        _Read
+            The string, or a variable over strings.
+
+        Raises
+        ------
+        DeductionPresentationError
+            If the argument is neither a string nor a pattern variable, or
+            names a bound name or a position.
+        """
+        if isinstance(expr, ObjectText):
+            return _Read(kind="text", name=expr.value)
+        if not is_pattern_variable(expr, self.atoms) or (
+            isinstance(expr, TypeName) and expr.name in scope
+        ):
+            self.fail(
+                f"{self.owner(node)} puts {render_pattern(expr)!r} in a slot that "
+                "holds a string, which takes a string or a variable",
+                node,
+            )
+        assert isinstance(expr, TypeName)
+        if variables.setdefault(expr.name, False):
+            self.fail(
+                f"{self.owner(node)} uses {expr.name!r} both as a position and "
+                "as a string",
+                node,
+            )
+        return _Read(kind="variable", name=expr.name, text=True)
 
     def arguments(
         self,
@@ -829,7 +930,13 @@ class _Reader:
         """
         flags = self.slots.get(symbol, [])
         return tuple(
-            self.term(argument, index < len(flags) and flags[index], variables, node)
+            self.term(
+                argument,
+                index < len(flags) and flags[index],
+                variables,
+                node,
+                text=(symbol, index) in self.text_slots,
+            )
             for index, argument in enumerate(pattern_arguments(expr))
         )
 
@@ -915,19 +1022,23 @@ class _Read(QiecModel):
     Parameters
     ----------
     kind : str
-        ``"variable"``, ``"numeral"`` (a position), ``"constant"`` or
-        ``"application"``.
+        ``"variable"``, ``"numeral"`` (a position), ``"constant"``,
+        ``"text"`` (a string) or ``"application"``.
     name : str
-        The variable, the digits, the constant or the applied symbol.
+        The variable, the digits, the constant, the string or the applied
+        symbol.
     position : bool
         Whether a variable is a position.
+    text : bool
+        Whether a variable ranges over strings.
     arguments : tuple of _Read
         An application's arguments.
     """
 
-    kind: Literal["variable", "numeral", "constant", "application"]
+    kind: Literal["variable", "numeral", "constant", "text", "application"]
     name: str
     position: bool = False
+    text: bool = False
     arguments: tuple[_Read, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -967,13 +1078,17 @@ def _index_term(read: _Read, sort: UserIndexSort | None) -> IndexTerm:
     Returns
     -------
     IndexTerm
-        The term: a position is a natural number, anything else a
-        ``Term``.
+        The term: a position is a natural number, a string or a variable
+        over strings is at the text sort, and anything else is a ``Term``.
     """
     if read.kind == "numeral":
         return IndexLiteral(value=int(read.name), sort=NAT)
     if read.kind == "variable" and read.position:
         return IndexVariable(name=read.name, sort=NAT)
+    if read.kind == "text":
+        return IndexLiteral(value=read.name, sort=TEXT)
+    if read.kind == "variable" and read.text:
+        return IndexVariable(name=read.name, sort=TEXT)
     assert sort is not None
     if read.kind == "variable":
         return IndexVariable(name=read.name, sort=sort)
@@ -984,6 +1099,29 @@ def _index_term(read: _Read, sort: UserIndexSort | None) -> IndexTerm:
         arguments=tuple(_index_term(item, sort) for item in read.arguments),
         sort=sort,
     )
+
+
+def _text_names(items: list[tuple[str, tuple[_Read, ...]]]) -> set[str]:
+    """The variables over strings among items.
+
+    Parameters
+    ----------
+    items : list of tuple of str and tuple of _Read
+        A rule's premises and conclusion as read.
+
+    Returns
+    -------
+    set of str
+        The names of the variables that fill a string slot.
+    """
+    found: set[str] = set()
+    pending = [argument for _head, arguments in items for argument in arguments]
+    while pending:
+        read = pending.pop()
+        if read.kind == "variable" and read.text:
+            found.add(read.name)
+        pending.extend(read.arguments)
+    return found
 
 
 def _bare_names(items: list[tuple[str, tuple[_Read, ...]]]) -> set[str]:
@@ -1104,7 +1242,14 @@ def _instantiated(
     for slot, position in enumerate(reader.families[form]):
         name = f"{bare.name}.{slot}"
         telescope[name] = position
-        fresh.append(_Read(kind="variable", name=name, position=position))
+        fresh.append(
+            _Read(
+                kind="variable",
+                name=name,
+                position=position,
+                text=(form, slot) in reader.text_slots,
+            )
+        )
     return form, tuple(fresh)
 
 
@@ -1247,6 +1392,12 @@ def deduction_presentation(
                 for index in range(reader.term_arities[name])
                 if (name, index) in reader.term_positions
             ),
+            text_fields=tuple(
+                (constructor, index)
+                for constructor, name in enumerate(constructors)
+                for index in range(reader.term_arities[name])
+                if (name, index) in reader.text_slots
+            ),
         )
         if constructors
         else None
@@ -1278,7 +1429,11 @@ def deduction_presentation(
             id=family_ids[head],
             name=head,
             indices=tuple(
-                IndexBinder(name=f"x{index}", sort=sort_of(flag), refinable=True)
+                IndexBinder(
+                    name=f"x{index}",
+                    sort=TEXT if (head, index) in reader.text_slots else sort_of(flag),
+                    refinable=True,
+                )
                 for index, flag in enumerate(flags)
             ),
         )
@@ -1372,6 +1527,7 @@ def deduction_presentation(
                 _instantiated(reader, item, choice, telescope)
                 for item in (*premises, conclusion)
             ]
+            texts = _text_names(items)
             suffix = (
                 tuple(choice[key] for key in sorted(choice)) if len(choices) > 1 else ()
             )
@@ -1379,7 +1535,9 @@ def deduction_presentation(
                 id=ConstructorId.derive(decl.name, "rule", rule.name, *suffix),
                 name="@".join((rule.name, *suffix)),
                 telescope=tuple(
-                    IndexBinder(name=name, sort=sort_of(position))
+                    IndexBinder(
+                        name=name, sort=TEXT if name in texts else sort_of(position)
+                    )
                     for name, position in telescope.items()
                 ),
                 premises=tuple(

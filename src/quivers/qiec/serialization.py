@@ -342,6 +342,7 @@ from quivers.qiec.kinds import (
     NatSort,
     RowKind,
     ShapeSort,
+    TextSort,
     TypeBinder,
     TypeKind,
     UserIndexSort,
@@ -613,6 +614,7 @@ _NODE_CLASSES = (
     RowKind,
     ArrowKind,
     NatSort,
+    TextSort,
     ShapeSort,
     ContextSort,
     UserIndexSort,
@@ -941,7 +943,7 @@ _NODES: dict[str, type[dx.Model]] = {
 
 
 _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
-    UserIndexSort: frozenset({"nat_fields"}),
+    UserIndexSort: frozenset({"nat_fields", "text_fields"}),
     RationalRelationSpec: frozenset({"constants"}),
     QiecModule: frozenset({"declared_families", "declared_bijectors"}),
     RulePresentation: frozenset({"laws"}),

@@ -72,7 +72,7 @@ from quivers.qiec.content_hash import (
     module_hashes,
     tagged_digest,
 )
-from quivers.qiec.kinds import NAT, UserIndexSort
+from quivers.qiec.kinds import NAT, TEXT, UserIndexSort
 from quivers.qiec.module import QiecModule
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.terms import PlateAxis
@@ -141,7 +141,7 @@ def index_constructor_shape(sort: UserIndexSort, sort_hash: str, name: str) -> s
     -------
     str
         The digest of the sort, the arity, and the positions of any
-        natural-number fields.
+        natural-number fields and of any string fields.
 
     Raises
     ------
@@ -150,9 +150,11 @@ def index_constructor_shape(sort: UserIndexSort, sort_hash: str, name: str) -> s
     """
     arity = sort.constructor_arity(name)
     layout: list[CoreJson] = [sort_hash, arity]
-    if sort.nat_fields:
-        fields = sort.argument_sorts(name, arity)
+    fields = sort.argument_sorts(name, arity)
+    if sort.nat_fields or sort.text_fields:
         layout.append([index for index, field in enumerate(fields) if field == NAT])
+    if sort.text_fields:
+        layout.append([index for index, field in enumerate(fields) if field == TEXT])
     return tagged_digest("interface-index-constructor-shape", layout)
 
 

@@ -3390,6 +3390,10 @@
                       {
                         "type": "SYMBOL",
                         "name": "integer"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "string"
                       }
                     ]
                   }
@@ -3420,6 +3424,10 @@
                             {
                               "type": "SYMBOL",
                               "name": "integer"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "string"
                             }
                           ]
                         }
@@ -3496,6 +3504,10 @@
                         {
                           "type": "SYMBOL",
                           "name": "integer"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "string"
                         }
                       ]
                     }
@@ -3561,6 +3573,10 @@
                   {
                     "type": "SYMBOL",
                     "name": "integer"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "string"
                   }
                 ]
               }
@@ -3595,6 +3611,10 @@
                         {
                           "type": "SYMBOL",
                           "name": "integer"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "string"
                         }
                       ]
                     }

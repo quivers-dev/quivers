@@ -232,6 +232,7 @@ from quivers.dsl.ast_nodes.objects import (
     ObjectSequence,
     ObjectSpine,
     ObjectFeatures,
+    ObjectText,
     TypeName,
 )
 from quivers.dsl.ast_nodes.program_steps import (
@@ -895,6 +896,8 @@ def _emit_object_expr(t: ObjectExpr) -> str:
     if isinstance(t, ObjectFeatures):
         features = ", ".join(_emit_object_expr(f) for f in t.features)
         return f"{t.atom}[{features}]"
+    if isinstance(t, ObjectText):
+        return _emit_string(t.value)
     if isinstance(t, ObjectEffectApply):
         if not t.args:
             raise EmitError(f"emit: effect apply {t.effect!r} with no arguments")

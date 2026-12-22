@@ -666,8 +666,8 @@ def _fields(value: dx.Model) -> Iterator[tuple[str, QiecDatum]]:
             continue
         if (
             isinstance(value, UserIndexSort)
-            and name == "nat_fields"
-            and not value.nat_fields
+            and name in ("nat_fields", "text_fields")
+            and not getattr(value, name)
         ):
             # Preserve the canonical encoding of homogeneous index sorts.
             continue

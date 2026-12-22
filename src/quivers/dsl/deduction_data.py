@@ -1,14 +1,15 @@
 """Describe the first-order data types a deduction's items hold.
 
 An item constructor's slot holds a chart position (``Int``), an item
-(``Item``), or a value of a declared data type, such as a logic's
-``Formula`` or a functor parameter's ``F.Formula``. A data slot's type
-must be *first-order data*: a closed application of a declared family
-without indices, whose constructors bind nothing locally, return the family
-at its own parameters, and have fields that are ``Int`` or first-order data
-again. Such a value is a finite tree of constructors and integers, so
-equality, hashing and rendering are determined by the description, and a
-rule can match it by its constructors as it matches an item.
+(``Item``), a string (``String``), or a value of a declared data type, such
+as a logic's ``Formula`` or a functor parameter's ``F.Formula``. A data
+slot's type must be *first-order data*: a closed application of a declared
+family without indices, whose constructors bind nothing locally, return the
+family at its own parameters, and have fields that are ``Int``, ``String``
+or first-order data again. Such a value is a finite tree of constructors,
+integers and strings, so equality, hashing and rendering are determined by
+the description, and a rule can match it by its constructors, and a string
+by its text, as it matches an item.
 
 `describe_data` resolves every data slot of a deduction once, on the flat
 program, and records the description closed under field types on the
@@ -18,19 +19,23 @@ checked elaboration types the item family's fields and derives equality
 from it, and the witness bridge reads and writes values by it.
 
 Every other type is refused, with the property it lacks: ``Real`` (its
-equality is not reflexive), ``String`` (it has no constructor description,
-so no rule presentation holds it as a term), ``Bool`` (a value, not a
-constructor; a two-constructor family states the same data), and function,
-tensor, record, variant, and indexed types.
+equality is not reflexive, so it cannot decide which items are one), ``Bool``
+(a value, not a constructor; a two-constructor family states the same data),
+and function, tensor, record, variant, and indexed types. A real-valued
+payload belongs in an item's weight, which is compared by its semiring, not
+in a slot that decides the item's identity.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import NoReturn
+
+import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     INT_FIELD,
+    TEXT_FIELD,
     DataSlot,
     DeductionDataConstructor,
     DeductionDataSlot,
@@ -42,20 +47,29 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
     ObjectProduct,
     ObjectSlash,
+    ObjectText,
+    QiecFamilyConstructor,
     QiecFamilyDecl,
     QiecTypeApplication,
     QiecTypeBinder,
     QiecTypeExpr,
+    QiecTypeKind,
     QiecTypeName,
     SequentRule,
     Statement,
+    SyntaxDecl,
     TypeName,
 )
+from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl.compiler.structural import _signature_from_declaration
 from quivers.dsl.compiler._deduction_positions import (
     is_pattern_variable,
     pattern_arguments,
     pattern_symbol,
 )
+from quivers.qiec.names import member_name
+from quivers.qiec.types import INT, REAL, STRING
+from quivers.structural.families import data_value_type
 
 
 class DataTypeError(ValueError):
@@ -122,10 +136,10 @@ def type_key(type_expr: QiecTypeExpr, where: _Where) -> str:
 
 
 _REFUSED_PRIMITIVES: Mapping[str, str] = {
-    "Real": "its equality is not reflexive (NaN differs from itself)",
-    "String": (
-        "it has no constructor description, so the checked rule presentation "
-        "cannot hold it as a term"
+    "Real": (
+        "its equality is not reflexive (NaN differs from itself), so it "
+        "cannot decide which items are one; a real payload belongs in the "
+        "item's weight"
     ),
     "Bool": (
         "it is a primitive value, not a constructor; declare a family with two "
@@ -135,17 +149,198 @@ _REFUSED_PRIMITIVES: Mapping[str, str] = {
 }
 
 
-class _Describer:
-    """Resolve data types against one flat program's family declarations.
+class DataRefusal(dx.Model):
+    """A presented family a slot cannot hold, with the reason.
+
+    Attributes
+    ----------
+    family : str
+        The family's name.
+    reason : str
+        Why no slot holds it.
+    """
+
+    family: str
+    reason: str
+
+
+class DataFamilies(dx.Model):
+    """The families a deduction's data slots may name, in one flat program.
+
+    Attributes
+    ----------
+    families : tuple[QiecFamilyDecl, ...]
+        Every declared family, and every object sort of a term syntax
+        presented as the family elaboration declares for it
+        (`syntax_families`).
+    refusals : tuple[DataRefusal, ...]
+        Each presented family a slot cannot hold, with the reason.
+    """
+
+    families: tuple[QiecFamilyDecl, ...] = ()
+    refusals: tuple[DataRefusal, ...] = ()
+
+
+def data_families(statements: Iterable[Statement]) -> DataFamilies:
+    """Collect the families a flat program's deductions may hold.
 
     Parameters
     ----------
-    families : Mapping[str, QiecFamilyDecl]
-        The program's families by name.
+    statements : Iterable[Statement]
+        The flat program's statements.
+
+    Returns
+    -------
+    DataFamilies
+        Its families, with each term syntax's object sorts presented as
+        families (`syntax_families`).
+
+    Raises
+    ------
+    DataTypeError
+        If a term syntax does not build (a duplicate or unknown sort).
+    """
+    families: list[QiecFamilyDecl] = []
+    refusals: list[DataRefusal] = []
+    for statement in statements:
+        if isinstance(statement, QiecFamilyDecl):
+            families.append(statement)
+        elif (
+            isinstance(statement, SyntaxDecl)
+            and not statement.vertex_kinds
+            and not statement.edge_kinds
+        ):
+            presented, refused = syntax_families(statement)
+            families.extend(presented)
+            refusals.extend(refused)
+    return DataFamilies(families=tuple(families), refusals=tuple(refusals))
+
+
+def syntax_families(
+    syntax: SyntaxDecl,
+) -> tuple[tuple[QiecFamilyDecl, ...], tuple[DataRefusal, ...]]:
+    """Present a term syntax's object sorts as the families they elaborate to.
+
+    Elaboration declares each object sort ``S`` of a syntax ``Sig`` as the
+    closed family ``Sig.S`` (`quivers.structural.families`), with one
+    constructor per syntax constructor into ``S`` and one field per
+    argument: an object argument is a field of its sort's family, a data
+    argument a field of the data sort's value type, and an index argument
+    an ``Int``. A slot reads that family as it reads a declared one, so
+    an item holds a syntax term and two items are one exactly when their
+    terms are built alike.
+
+    Parameters
+    ----------
+    syntax : SyntaxDecl
+        A term syntax, with no vertex or edge kinds.
+
+    Returns
+    -------
+    tuple[QiecFamilyDecl, ...]
+        One family per object sort.
+    tuple[DataRefusal, ...]
+        The families a slot cannot hold, each with the reason: every sort
+        of a syntax that states equations, and a sort with a constructor
+        that binds variables.
+
+    Raises
+    ------
+    DataTypeError
+        If the syntax does not build.
+    """
+    try:
+        signature = _signature_from_declaration(syntax)
+    except CompileError as error:
+        raise DataTypeError(error.message, error.line, error.col) from error
+    kinds = {sort.name: sort.kind for sort in syntax.sorts}
+
+    def field(sort: str) -> QiecTypeExpr:
+        if kinds[sort] == "object":
+            return QiecTypeName(name=member_name(syntax.name, sort))
+        value = data_value_type(signature, sort)
+        if value == STRING:
+            return QiecTypeName(name=TEXT_FIELD)
+        if value == INT:
+            return QiecTypeName(name=INT_FIELD)
+        if value == REAL:
+            return QiecTypeName(name="Real")
+        return QiecTypeName(name=member_name(syntax.name, sort))
+
+    families: list[QiecFamilyDecl] = []
+    refusals: list[DataRefusal] = []
+    for sort in syntax.sorts:
+        if sort.kind != "object":
+            continue
+        name = member_name(syntax.name, sort.name)
+        constructors = tuple(
+            constructor
+            for constructor in syntax.constructors
+            if constructor.codomain == sort.name
+        )
+        binding = next(
+            (
+                constructor
+                for constructor in constructors
+                if any(argument.binds for argument in constructor.arguments)
+            ),
+            None,
+        )
+        if syntax.equations:
+            refusals.append(
+                DataRefusal(
+                    family=name,
+                    reason=f"syntax {syntax.name!r} states equations, so terms built "
+                    "differently may be equal, and a slot tells items apart by how "
+                    "their terms are built",
+                )
+            )
+        elif binding is not None:
+            refusals.append(
+                DataRefusal(
+                    family=name,
+                    reason=f"its constructor {binding.name!r} binds a variable, and "
+                    "a slot holds a syntax term only when no constructor of its "
+                    "sort binds",
+                )
+            )
+        families.append(
+            QiecFamilyDecl(
+                name=name,
+                result_kind=QiecTypeKind(),
+                constructors=tuple(
+                    QiecFamilyConstructor(
+                        name=constructor.name,
+                        arguments=tuple(
+                            field(argument.sort) for argument in constructor.arguments
+                        ),
+                        result=QiecTypeName(name=name),
+                        line=constructor.line,
+                        col=constructor.col,
+                    )
+                    for constructor in constructors
+                ),
+                line=sort.line,
+                col=sort.col,
+            )
+        )
+    return tuple(families), tuple(refusals)
+
+
+class _Describer:
+    """Resolve data types against one flat program's families.
+
+    Parameters
+    ----------
+    families : DataFamilies
+        The program's families.
     """
 
-    def __init__(self, families: Mapping[str, QiecFamilyDecl]) -> None:
-        self.families = families
+    def __init__(self, families: DataFamilies) -> None:
+        self.families = {family.name: family for family in families.families}
+        self.refusals = {
+            refusal.family: refusal.reason for refusal in families.refusals
+        }
         self.described: dict[str, DeductionDataType] = {}
 
     def field_key(self, type_expr: QiecTypeExpr, culprit: str, where: _Where) -> str:
@@ -163,15 +358,18 @@ class _Describer:
         Returns
         -------
         str
-            ``"Int"``, or the key of a described data type.
+            ``"Int"``, ``"String"``, or the key of a described data type.
 
         Raises
         ------
         DataTypeError
             If the type is not first-order data.
         """
-        if isinstance(type_expr, QiecTypeName) and type_expr.name == INT_FIELD:
-            return INT_FIELD
+        if isinstance(type_expr, QiecTypeName) and type_expr.name in (
+            INT_FIELD,
+            TEXT_FIELD,
+        ):
+            return type_expr.name
         if (
             isinstance(type_expr, QiecTypeName)
             and type_expr.name in _REFUSED_PRIMITIVES
@@ -221,6 +419,12 @@ class _Describer:
             else ()
         )
         family = self.families.get(name)
+        if name in self.refusals:
+            raise DataTypeError(
+                f"{culprit} has type {key}, which a slot cannot hold: "
+                f"{self.refusals[name]}",
+                *where,
+            )
         if family is None:
             raise DataTypeError(
                 f"{culprit} has type {key}, which is not a declared family; a "
@@ -379,8 +583,9 @@ def describe_data(
     -------
     DeductionDecl
         The deduction with ``data`` describing every data type its slots
-        reach, in the order a depth-first walk from the slots reaches them;
-        the deduction itself when no slot holds data.
+        reach, in the order a depth-first walk from the slots reaches them,
+        and its patterns typed (`type_patterns`), which also finds the
+        implicit slots a string fills.
 
     Raises
     ------
@@ -394,15 +599,7 @@ def describe_data(
         for position, slot in enumerate(constructor.slots, 1)
         if isinstance(slot, DataSlot)
     ]
-    if not data_slots:
-        return deduction
-    describer = _Describer(
-        {
-            statement.name: statement
-            for statement in statements
-            if isinstance(statement, QiecFamilyDecl)
-        }
-    )
+    describer = _Describer(data_families(statements))
     for constructor, position, slot in data_slots:
         describer.field_key(
             _substituted(slot, {}),
@@ -413,15 +610,15 @@ def describe_data(
 
 
 def data_constructors(
-    families: Mapping[str, QiecFamilyDecl],
+    families: DataFamilies,
     constructors: tuple[DeductionItemConstructor, ...],
 ) -> frozenset[str]:
     """The names of the constructors of the data item constructors hold.
 
     Parameters
     ----------
-    families : Mapping[str, QiecFamilyDecl]
-        The program's families by name.
+    families : DataFamilies
+        The program's families (`data_families`).
     constructors : tuple[DeductionItemConstructor, ...]
         Item constructors.
 
@@ -476,9 +673,31 @@ def slot_data_keys(constructor: DeductionItemConstructor) -> tuple[str | None, .
 
 type _Kind = tuple[str, ...]
 """A slot's kind in the data inference: ``("data", key)`` for a data type,
-``("plain",)`` for a position or an item."""
+``("text",)`` for a string, ``("plain",)`` for a position or an item."""
 
 _PLAIN: _Kind = ("plain",)
+
+_TEXT: _Kind = ("text",)
+
+
+def _field_kind(field: str) -> _Kind:
+    """The kind of a slot or field of a resolved type key.
+
+    Parameters
+    ----------
+    field : str
+        ``"Int"``, ``"String"``, or a data type's key.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Plain for an integer, text for a string, data otherwise.
+    """
+    if field == INT_FIELD:
+        return _PLAIN
+    if field == TEXT_FIELD:
+        return _TEXT
+    return _data_kind(field)
 
 
 def _data_kind(key: str) -> _Kind:
@@ -519,7 +738,7 @@ class _Typing:
         self.types = {data.key: data for data in deduction.data}
         self.items: dict[str, list[_Kind | None]] = {
             constructor.name: [
-                _data_kind(slot_key(slot.type, (constructor.line, constructor.col)))
+                _field_kind(slot_key(slot.type, (constructor.line, constructor.col)))
                 if isinstance(slot, DataSlot)
                 else _PLAIN
                 for slot in constructor.slots
@@ -648,6 +867,19 @@ class _Typing:
         tuple[str, ...] | None
             The pattern's own kind, when it determines one.
         """
+        if isinstance(expr, ObjectText):
+            if expected is not None and expected != _TEXT:
+                self.fail(
+                    f"the string {_quoted(expr)} is written where "
+                    f"{_spell(expected)} is expected",
+                    node,
+                )
+            return _TEXT
+        if expected == _TEXT and not is_pattern_variable(expr, self.atoms):
+            self.fail(
+                f"{_written(expr)} is written where a string is expected",
+                node,
+            )
         if isinstance(expr, TypeName):
             if expected is not None and expected[0] == "data":
                 key = expected[1]
@@ -751,7 +983,7 @@ class _Typing:
         for index, (argument, field) in enumerate(
             zip(arguments, constructor.fields, strict=True), 1
         ):
-            kind = _PLAIN if field == INT_FIELD else _data_kind(field)
+            kind = _field_kind(field)
             found = self.walk(argument, kind, variables, node)
             if found is not None:
                 self.unify(
@@ -808,9 +1040,48 @@ def _spell(kind: _Kind) -> str:
     Returns
     -------
     str
-        ``a value of KEY`` or ``a position or an item``.
+        ``a value of KEY``, ``a string``, or ``a position or an item``.
     """
-    return f"a value of {kind[1]}" if kind[0] == "data" else "a position or an item"
+    if kind[0] == "data":
+        return f"a value of {kind[1]}"
+    if kind == _TEXT:
+        return "a string"
+    return "a position or an item"
+
+
+def _quoted(expr: ObjectText) -> str:
+    """Write a string pattern as source writes it.
+
+    Parameters
+    ----------
+    expr : ObjectText
+        The string.
+
+    Returns
+    -------
+    str
+        The string between double quotes.
+    """
+    return f'"{expr.value}"'
+
+
+def _written(expr: ObjectExpr) -> str:
+    """Name a pattern that is not a string in a diagnostic.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The pattern.
+
+    Returns
+    -------
+    str
+        The identifier quoted, or the applied symbol's application.
+    """
+    if isinstance(expr, TypeName):
+        return f"{expr.name!r}"
+    symbol = pattern_symbol(expr)
+    return f"an application of {symbol!r}" if symbol else f"a {expr.kind}"
 
 
 class _Labeler:
@@ -877,9 +1148,7 @@ class _Labeler:
             return ObjectEffectApply(
                 effect=typing.types[key].label(symbol),
                 args=tuple(
-                    self.rewrite(
-                        argument, _PLAIN if field == INT_FIELD else _data_kind(field)
-                    )
+                    self.rewrite(argument, _field_kind(field))
                     for argument, field in zip(
                         arguments, constructor.fields, strict=True
                     )
@@ -912,13 +1181,16 @@ def _resolved_slots(typing: _Typing) -> tuple[DeductionDataSlot, ...]:
     Returns
     -------
     tuple[DeductionDataSlot, ...]
-        One entry per slot that holds data, in symbol then slot order.
+        One entry per slot that holds data or a string, in symbol then slot
+        order; a string slot's key is ``"String"``.
     """
     return tuple(
-        DeductionDataSlot(symbol=symbol, slot=index, key=kind[1])
+        DeductionDataSlot(
+            symbol=symbol, slot=index, key=TEXT_FIELD if kind == _TEXT else kind[1]
+        )
         for symbol, kinds in typing.items.items()
         for index, kind in enumerate(kinds)
-        if kind is not None and kind[0] == "data"
+        if kind is not None and kind[0] in ("data", "text")
     )
 
 
@@ -936,8 +1208,7 @@ def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
         The deduction with each rule and fixed lexical category rewritten so
         that a data constructor is applied under its label, and with
         ``data_slots`` recording every item slot, declared or implicit, that
-        holds a value of a data type; the deduction itself when it has no
-        data.
+        holds a value of a data type or a string.
 
     Raises
     ------
@@ -946,8 +1217,6 @@ def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
         applied at the wrong arity or names no constructor of the type its
         slot holds, or a constructor name is ambiguous between two types.
     """
-    if not deduction.data:
-        return deduction
     typing = _Typing(deduction)
     typing.solve()
     labeler = _Labeler(typing)
@@ -977,7 +1246,11 @@ def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
 
 __all__ = [
     "DataTypeError",
+    "DataFamilies",
+    "DataRefusal",
+    "data_families",
     "describe_data",
+    "syntax_families",
     "slot_data_keys",
     "slot_key",
     "type_key",

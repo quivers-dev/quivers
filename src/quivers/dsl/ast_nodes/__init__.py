@@ -387,6 +387,7 @@ if TYPE_CHECKING:
         ObjectSlash,
         ObjectSpine,
         ObjectFeatures,
+        ObjectText,
     )
     from quivers.dsl.ast_nodes.lexical import (
         AtomFeature,
@@ -404,6 +405,7 @@ if TYPE_CHECKING:
     from quivers.dsl.ast_nodes.plans import AgendaPlan
     from quivers.dsl.ast_nodes.deduction_parts import (
         INT_FIELD,
+        TEXT_FIELD,
         LABEL_SEPARATOR,
         DataSlot,
         DeductionCore,
@@ -869,6 +871,7 @@ __all__ += [
     "DeductionDataType",
     "DeductionItemConstructor",
     "INT_FIELD",
+    "TEXT_FIELD",
     "LABEL_SEPARATOR",
     "DataSlot",
     "IntSlot",
@@ -880,6 +883,7 @@ __all__ += [
     "ObjectSequence",
     "ObjectSpine",
     "ObjectFeatures",
+    "ObjectText",
     "AtomFeature",
     "AtomImage",
     "AtomFeatures",

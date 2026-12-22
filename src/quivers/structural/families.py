@@ -94,7 +94,7 @@ def variable_name(signature: str, sort: str) -> str:
     return member_name(signature, sort, VARIABLE_MEMBER)
 
 
-def _data_type(signature: Signature, sort: str) -> TypeExpr:
+def data_value_type(signature: Signature, sort: str) -> TypeExpr:
     """The value type of a data or index argument.
 
     Parameters
@@ -243,7 +243,7 @@ class SignatureFamilies(ValueModel):
         """
         if self.signature.sorts[sort].kind == "object":
             return self.type_of(sort)
-        return _data_type(self.signature, sort)
+        return data_value_type(self.signature, sort)
 
     @cached_property
     def constructors(self) -> Mapping[str, ConstructorDecl]:
@@ -446,7 +446,7 @@ class SignatureFamilies(ValueModel):
             return self.syntax(argument, sort)
         if isinstance(argument, Term):
             raise SignatureFamilyError(f"sort {sort!r} takes a value, not a term")
-        value_type = _data_type(self.signature, sort)
+        value_type = data_value_type(self.signature, sort)
         if value_type == STRING and not isinstance(argument, str):
             raise SignatureFamilyError(f"data sort {sort!r} holds strings")
         if value_type == INT and (
@@ -540,7 +540,7 @@ class SignatureFamilies(ValueModel):
                     )
                 arguments.append(self.term(field, field_sort))
                 continue
-            value_type = _data_type(self.signature, field_sort)
+            value_type = data_value_type(self.signature, field_sort)
             if value_type == STRING:
                 if not isinstance(field, str):
                     raise SignatureFamilyError(

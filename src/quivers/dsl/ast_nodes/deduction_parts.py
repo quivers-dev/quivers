@@ -146,6 +146,10 @@ class DeductionItemConstructor(dx.Model):
 #: The field type of a data constructor's integer fields.
 INT_FIELD = "Int"
 
+#: The field type of a data constructor's string fields, and the key of an
+#: item slot that holds a string.
+TEXT_FIELD = "String"
+
 #: The separator between a data type's key and a constructor's name in the
 #: label of the constructor's term; no identifier contains it.
 LABEL_SEPARATOR = "::"
@@ -208,7 +212,7 @@ class DeductionDataType(dx.Model):
 
 
 class DeductionDataSlot(dx.Model):
-    """An item slot, declared or implicit, that holds a value of a data type.
+    """An item slot, declared or implicit, that holds data or a string.
 
     Parameters
     ----------
@@ -217,7 +221,7 @@ class DeductionDataSlot(dx.Model):
     slot
         The slot's index, from zero.
     key
-        The key of the data type it holds.
+        The key of the data type it holds, or ``"String"``.
     """
 
     symbol: str
@@ -434,6 +438,7 @@ class DeductionStructure(dx.Model):
 
 __all__ = [
     "INT_FIELD",
+    "TEXT_FIELD",
     "LABEL_SEPARATOR",
     "DataSlot",
     "DeductionCore",

@@ -75,6 +75,7 @@ from quivers.qiec.kinds import (
     IndexSort,
     NatSort,
     Telescope,
+    TextSort,
     UserIndexSort,
     validate_telescope,
 )
@@ -111,8 +112,12 @@ from quivers.qiec.names import member_name
 
 type Ground = int | str | tuple[Ground, ...]
 """A ground index value: a natural number, a nullary constructor of a
-closed sort by name, or a constructor application as ``(name, *arguments)``.
+closed sort by name, a constructor application as ``(name, *arguments)``,
+or a string as ``(TEXT_HEAD, string)``.
 """
+
+TEXT_HEAD = '"'
+"""The head of a string's ground value, which no constructor is named."""
 
 type Binding = dict[str, Ground]
 """Values of the schematic variables of a rule."""
@@ -545,6 +550,49 @@ class MatchError(RuleError):
     """A pattern cannot be matched or evaluated with the variables bound."""
 
 
+def text_ground(value: str) -> Ground:
+    """The ground value of a string.
+
+    A string is the application of `TEXT_HEAD` to the string, so that it is
+    never mistaken for a nullary constructor, which is a bare label, and
+    every walk over ground terms compares two strings by their contents.
+
+    Parameters
+    ----------
+    value : str
+        The string.
+
+    Returns
+    -------
+    Ground
+        ``(TEXT_HEAD, value)``.
+    """
+    return (TEXT_HEAD, value)
+
+
+def ground_text(value: Ground) -> str | None:
+    """The string a ground value holds, if it is one.
+
+    Parameters
+    ----------
+    value : Ground
+        The value.
+
+    Returns
+    -------
+    str or None
+        The string of a `text_ground` value, ``None`` for any other value.
+    """
+    if (
+        isinstance(value, tuple)
+        and len(value) == 2
+        and value[0] == TEXT_HEAD
+        and isinstance(value[1], str)
+    ):
+        return value[1]
+    return None
+
+
 def _ground_literal(term: IndexLiteral) -> Ground:
     """The ground value of a literal.
 
@@ -556,8 +604,12 @@ def _ground_literal(term: IndexLiteral) -> Ground:
     Returns
     -------
     Ground
-        Its value.
+        Its value: the number, the constructor's label, or the string as a
+        `text_ground` value.
     """
+    if isinstance(term.sort, TextSort):
+        assert isinstance(term.value, str)
+        return text_ground(term.value)
     return term.value
 
 
@@ -3120,14 +3172,19 @@ def _static(value: Ground, sort: IndexSort) -> IndexTerm:
     Returns
     -------
     IndexTerm
-        A literal for a number or a nullary constructor, an application
-        otherwise.
+        A literal for a number, a string or a nullary constructor, an
+        application otherwise.
 
     Raises
     ------
     RuleError
         If the value does not fit the sort.
     """
+    text = ground_text(value)
+    if isinstance(sort, TextSort):
+        if text is None:
+            raise RuleError(f"{value!r} is not a string")
+        return IndexLiteral(value=text, sort=sort)
     if isinstance(value, tuple):
         if not isinstance(sort, UserIndexSort) or not value:
             raise RuleError(f"{value!r} is not a constructor application")

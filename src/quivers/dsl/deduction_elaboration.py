@@ -142,7 +142,7 @@ from quivers.dsl.ast_nodes import (
     TypeFreeResiduated,
     TypeName,
 )
-from quivers.dsl.ast_nodes.deduction_parts import DataSlot, IntSlot
+from quivers.dsl.ast_nodes.deduction_parts import TEXT_FIELD, DataSlot, IntSlot
 from quivers.dsl.ast_nodes.lexical import SpecializedWeight
 from quivers.dsl.compiler._options import (
     find_option,
@@ -179,6 +179,7 @@ from quivers.qiec.rules import (
     evaluate_index,
     is_schematic,
     schematic_variables,
+    text_ground,
 )
 from quivers.stochastic.categories import (
     AtomicCategory,
@@ -236,7 +237,7 @@ from quivers.qiec.identifiers import (
     OperationId,
     StaticScopeId,
 )
-from quivers.qiec.kinds import NAT
+from quivers.qiec.kinds import NAT, TEXT
 from quivers.qiec.module import (
     NamedComputation,
     NamedEffectInstance,
@@ -345,7 +346,8 @@ class _DataSort(dx.Model):
     key: str
 
 
-type Sort = Literal["int", "item"] | _DataSort
+type Sort = Literal["int", "text", "item"] | _DataSort
+"""A slot's sort: a position or integer, a string, an item, or data."""
 
 
 class _DataType(QiecModel):
@@ -414,6 +416,18 @@ class _Lit(dx.Model):
     value: int
 
 
+class _Text(dx.Model):
+    """A string in a pattern, matched by equality.
+
+    Parameters
+    ----------
+    value
+        The string.
+    """
+
+    value: str
+
+
 class _Bound(dx.Model):
     """A bound variable of a logical form, by de Bruijn index.
 
@@ -454,12 +468,13 @@ class _App(ValueModel):
             If the arguments are not a tuple of pattern records.
         """
         if not isinstance(self.args, tuple) or not all(
-            isinstance(arg, (_Atom, _Wild, _Lit, _Bound, _App)) for arg in self.args
+            isinstance(arg, (_Atom, _Wild, _Lit, _Text, _Bound, _App))
+            for arg in self.args
         ):
             raise TypeError("pattern arguments must be a tuple of pattern records")
 
 
-type Pattern = _Atom | _Wild | _Lit | _Bound | _App
+type Pattern = _Atom | _Wild | _Lit | _Text | _Bound | _App
 
 
 def ground_pattern(pattern: Pattern) -> LexicalField:
@@ -473,8 +488,9 @@ def ground_pattern(pattern: Pattern) -> LexicalField:
     Returns
     -------
     LexicalField
-        An atom's name, a literal's value, a bound variable as
-        ``(BOUND, index)``, or an application's symbol and arguments.
+        An atom's name, a literal's value, a string as `text_ground`
+        writes it, a bound variable as ``(BOUND, index)``, or an
+        application's symbol and arguments.
 
     Raises
     ------
@@ -485,6 +501,8 @@ def ground_pattern(pattern: Pattern) -> LexicalField:
         return pattern.name
     if isinstance(pattern, _Lit):
         return pattern.value
+    if isinstance(pattern, _Text):
+        return text_ground(pattern.value)
     if isinstance(pattern, _App):
         return (pattern.symbol, *map(ground_pattern, pattern.args))
     if isinstance(pattern, _Bound):
@@ -1103,9 +1121,7 @@ class _System(QiecModel):
         presented = self.presentation_cell[0]
         assert presented is not None
         rule = next(
-            rule
-            for rule in presented.presentation.rules
-            if schematic_variables(rule)
+            rule for rule in presented.presentation.rules if schematic_variables(rule)
         )
         names = ", ".join(schematic_variables(rule))
         return f"rule {rule.name!r} concludes with {names!r}, which no premise binds"
@@ -1297,6 +1313,22 @@ def _is_span(pattern: Pattern) -> bool:
         and isinstance(pattern.args[0], _Wild)
         and isinstance(pattern.args[1], _Wild)
     )
+
+
+def _data_sort(key: str) -> Sort:
+    """The sort of a slot the data inference resolved.
+
+    Parameters
+    ----------
+    key : str
+        ``"String"`` or a data type's key.
+
+    Returns
+    -------
+    Sort
+        ``"text"`` for a string, the data sort otherwise.
+    """
+    return "text" if key == TEXT_FIELD else _DataSort(key=key)
 
 
 def _attach_deduction_guards(elaborator: _Elaborator, system: _System) -> None:
@@ -2655,7 +2687,7 @@ class _DeductionElaboration:
             layout: list[Sort] = [
                 "int"
                 if isinstance(slot, IntSlot)
-                else _DataSort(key=data_slots[constructor.name, index])
+                else _data_sort(data_slots[constructor.name, index])
                 if isinstance(slot, DataSlot)
                 else "item"
                 for index, slot in enumerate(constructor.slots)
@@ -3014,7 +3046,11 @@ class _DeductionElaboration:
                     "is not a declared family",
                     code="qiec-program",
                 )
-            declared = dict(self._family_constructors[family.name])
+            declared = {
+                constructor.name: constructor
+                for constructor in self.constructors.values()
+                if constructor.family == family.id
+            }
             constructors = tuple(
                 (described.label(constructor.name), declared[constructor.name])
                 for constructor in described.constructors
@@ -3045,7 +3081,7 @@ class _DeductionElaboration:
         Returns
         -------
         Pattern
-            A variable, a literal, an atom, or an application.
+            A variable, a literal, a string, an atom, or an application.
         """
         presented = system.presentation_cell[0]
         assert presented is not None
@@ -3054,6 +3090,8 @@ class _DeductionElaboration:
         if isinstance(term, IndexLiteral):
             if isinstance(term.value, int):
                 return _Lit(value=term.value)
+            if term.sort == TEXT:
+                return _Text(value=term.value)
             if presented.forms[term.value].kind == "numeral":
                 return _Lit(value=int(term.value))
             if term.value not in system.data_labels:
@@ -3433,7 +3471,7 @@ class _DeductionElaboration:
                 if positional:
                     sorts[index] = "int"
         for slot in system.decl.data_slots:
-            system.symbols[slot.symbol][slot.slot] = _DataSort(key=slot.key)
+            system.symbols[slot.symbol][slot.slot] = _data_sort(slot.key)
 
     def deduction_item_families(self: _Elaborator) -> dict[str, str]:
         """Each declared deduction's name mapped to its item family's name.
@@ -3488,6 +3526,8 @@ class _DeductionElaboration:
                     name=f"arg{position}",
                     type=INT
                     if sort == "int"
+                    else STRING
+                    if sort == "text"
                     else system.data[sort.key].type
                     if isinstance(sort, _DataSort)
                     else item,
@@ -3717,7 +3757,11 @@ class _DeductionElaboration:
                     code="qiec-deduction-rule-weight",
                 )
             parameters = tuple(
-                INT if binder.sort == NAT else system.item
+                INT
+                if binder.sort == NAT
+                else STRING
+                if binder.sort == TEXT
+                else system.item
                 for binder in source.telescope
                 if isinstance(binder, IndexBinder)
             )
@@ -3730,7 +3774,14 @@ class _DeductionElaboration:
                 or operation.parameters != parameters
             ):
                 signature = ", ".join(
-                    f"{name}: {('Int' if type_ == INT else system.name('Item'))}"
+                    f"{name}: "
+                    + (
+                        "Int"
+                        if type_ == INT
+                        else "String"
+                        if type_ == STRING
+                        else system.name("Item")
+                    )
                     for name, type_ in zip(names, parameters, strict=True)
                 )
                 self._fail(
@@ -5126,8 +5177,9 @@ class _Context:
         """Render an item or a data value as the text the classic engine keys by.
 
         Each constructor writes its symbol or label and its fields in
-        order, integers in decimal and every other field by its own
-        type's rendering, so the rendering is injective on each type.
+        order, integers in decimal, strings quoted with their quotes and
+        backslashes escaped, and every other field by its own type's
+        rendering, so the rendering is injective on each type.
 
         Parameters
         ----------
@@ -5205,6 +5257,14 @@ class _Context:
                             [
                                 *rendered,
                                 self.primitive("int_to_string", Var(local=local)),
+                            ],
+                        )
+                    if local.type == STRING:
+                        return piece(
+                            position + 1,
+                            [
+                                *rendered,
+                                self.primitive("quote_string", Var(local=local)),
                             ],
                         )
                     return self.bind(
@@ -5638,6 +5698,8 @@ class _Context:
             return Var(local=bindings[pattern.name])
         if isinstance(pattern, _Lit):
             return _int(pattern.value)
+        if isinstance(pattern, _Text):
+            return _string(pattern.value)
         if isinstance(pattern, _Bound):
             return self.constructor(BOUND, (_int(pattern.index),))
         return self.constructor(
@@ -5709,6 +5771,14 @@ class _Context:
             return If(
                 condition=self.primitive(
                     "eq_int", Var(local=value), _int(pattern.value)
+                ),
+                then=continue_with(bindings),
+                otherwise=failure(),
+            )
+        if isinstance(pattern, _Text):
+            return If(
+                condition=self.primitive(
+                    "eq_string", Var(local=value), _string(pattern.value)
                 ),
                 then=continue_with(bindings),
                 otherwise=failure(),
@@ -5808,10 +5878,11 @@ class _Context:
         return (purpose,) if data is None else (purpose, "data", data.index)
 
     def same_term(self, left: Value, right: Value, type_: TypeExpr) -> Computation:
-        """Whether two items, or two data values of one type, are equal.
+        """Whether two items, two strings, or two data values of one type, are equal.
 
-        Items compare by the deduction's equality; data values compare by
-        their renderings, which are injective on their type.
+        Items compare by the deduction's equality, strings by their text,
+        and data values by their renderings, which are injective on their
+        type.
 
         Parameters
         ----------
@@ -5827,6 +5898,8 @@ class _Context:
         """
         if type_ == self.system.item:
             return self.call(self.system.name("eq"), (left, right))
+        if type_ == STRING:
+            return Return(value=self.primitive("eq_string", left, right))
         show = self.system.term_names(type_, "show")
         return self.bind(
             "left_text",
@@ -6532,7 +6605,7 @@ class _Context:
                     return self.call(signature.name, (Var(local=fields[2]),))
                 if symbol == BOUND and of is None:
                     return Return(value=_int(0))
-                nested = [field for field in fields if field.type != INT]
+                nested = [field for field in fields if field.type not in (INT, STRING)]
                 if not fields:
                     return Return(value=_int(0))
 

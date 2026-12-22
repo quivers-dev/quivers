@@ -33,7 +33,7 @@ from quivers.qiec.evaluator import (
 )
 from quivers.qiec.foreign import DeductionQuotient, DeductionWitness
 from quivers.qiec.identifiers import ConstructorId, FamilyId, OperationId
-from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
+from quivers.qiec.kinds import NAT, TEXT, IndexBinder, UserIndexSort
 from quivers.qiec.module import QiecModule, validate_module
 from quivers.qiec.names import MEMBER_SEPARATOR, member_name
 from quivers.qiec.numbers import NumberDomain, decide, host_index
@@ -118,7 +118,9 @@ def witness_refusal(presentation: RulePresentation) -> str | None:
         for binder in rule.telescope:
             if not (
                 isinstance(binder, IndexBinder)
-                and (binder.sort == NAT or isinstance(binder.sort, UserIndexSort))
+                and (
+                    binder.sort in (NAT, TEXT) or isinstance(binder.sort, UserIndexSort)
+                )
             ):
                 return (
                     f"rule {rule.name!r} binds {binder.name!r} at an unsupported sort"
@@ -1672,15 +1674,16 @@ class _WitnessQuery:
                     )
                     continue
                 label = rule_member(source.rule)
+                types = self.bridge.bindings[source.rule.name]
                 fields = (
                     *(
-                        self.integer(value)
-                        if isinstance(value, int)
-                        else self.bridge.write(value, self.numbers)
-                        for value in (
-                            source.binding[binder.name]
-                            for binder in source.rule.telescope
+                        self.bridge.terms.write_value(
+                            source.binding[binder.name],
+                            INT if binder.sort == NAT else types[binder.name],
+                            self.numbers,
                         )
+                        for binder in source.rule.telescope
+                        if isinstance(binder, IndexBinder)
                     ),
                     *(
                         map(

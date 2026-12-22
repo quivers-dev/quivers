@@ -443,3 +443,44 @@ deduction G : Word -> Word
     (deduction_item_constructor
       (identifier)
       (deduction_item_slot))))
+
+==================
+Deduction item constructors with data slots
+==================
+
+deduction signature Sequents
+    atoms need, proved
+    constructor hyp : Formula -> Item
+    constructor goal : F.Formula * Item * Bool -> Item
+    constructor pair : Pair[Formula] -> Item
+
+---
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deduction_atoms
+      (identifier)
+      (identifier))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier))))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (deduction_item_slot)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier))))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_application
+          (identifier)
+          (qiec_static_argument
+            (qiec_type_name
+              (identifier))))))))

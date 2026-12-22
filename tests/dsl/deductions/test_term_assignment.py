@@ -14,12 +14,18 @@ de Bruijn notation, together with the tree of hypotheses the term's free
 variables index. The structural laws act on that tree, and exchange
 permutes the term's free variables, so each law has a clause.
 
+The formulas are stated twice, as a declared family and as the object sort
+of a term syntax, and each statement runs the same rules, laws, and
+interpretations to the same terms.
+
 The expected terms are those the sequent calculus of a reference
 implementation assigns to the same sequents, with its variable for the
 hypothesis at position ``i`` of the antecedent written ``Var(i)``, its
 lambda annotated with the formula of the bound hypothesis, and its pair as
 ``Pair``.
 """
+
+import re
 
 import pytest
 
@@ -561,6 +567,49 @@ test "products are pairs" =
 )
 
 
+FAMILY = """family Formula : Type deriving (Eq, Show)
+    constructor Atom : Int -> Formula
+    constructor Over : Formula * Formula -> Formula
+    constructor Under : Formula * Formula -> Formula
+    constructor Times : Formula * Formula -> Formula
+"""
+
+SYNTAX = """syntax Cat
+    sorts
+        Formula : object
+        Name : data
+    constructors
+        Atom : Name -> Formula
+        Over : Formula, Formula -> Formula
+        Under : Formula, Formula -> Formula
+        Times : Formula, Formula -> Formula
+"""
+
+
+def _over_syntax(source: str) -> str:
+    """The source with its formulas the object sort of a term syntax.
+
+    Parameters
+    ----------
+    source : str
+        A source over the family ``Formula``.
+
+    Returns
+    -------
+    str
+        The same source over ``Cat.Formula``, whose atoms are named by
+        strings.
+    """
+    assert FAMILY in source
+    marked = source.replace(FAMILY, "@@SYNTAX@@")
+    marked = re.sub(r"(?<![.\w])Formula\b", "Cat.Formula", marked)
+    marked = re.sub(r"Atom\((\d)\)", r'Atom("p\1")', marked)
+    return marked.replace("@@SYNTAX@@", SYNTAX)
+
+
+SOURCES = {"family": SOURCE, "syntax": _over_syntax(SOURCE)}
+
+
 def _outcomes(source: str) -> dict[str, str]:
     """Each test's outcome in a source, by title."""
     flat = interpret_source(source, loader=MappingLoader({}))
@@ -571,8 +620,9 @@ def _outcomes(source: str) -> dict[str, str]:
     }
 
 
-def test_lambda_terms_are_read_from_certificates():
-    assert _outcomes(SOURCE) == dict.fromkeys(
+@pytest.mark.parametrize("language", sorted(SOURCES))
+def test_lambda_terms_are_read_from_certificates(language: str):
+    assert _outcomes(SOURCES[language]) == dict.fromkeys(
         (
             "application is application in either direction",
             "lifting abstracts",
@@ -599,13 +649,15 @@ def test_lambda_terms_are_read_from_certificates():
         ("    rule exchange = dlp_exchange\n", ("association and exchange together",)),
     ),
 )
+@pytest.mark.parametrize("language", sorted(SOURCES))
 def test_a_law_read_as_the_identity_gives_other_terms(
-    clause: str, failing: tuple[str, ...]
+    clause: str, failing: tuple[str, ...], language: str
 ):
     """Mutation caught: a structural step left out of the term."""
-    assert clause in SOURCE
+    source = SOURCES[language]
+    assert clause in source
     law = clause.split("=")[0]
-    outcomes = _outcomes(SOURCE.replace(clause, law + "= unchanged\n"))
+    outcomes = _outcomes(source.replace(clause, law + "= unchanged\n"))
     assert {name for name, status in outcomes.items() if status != "passed"} == set(
         failing
     )
