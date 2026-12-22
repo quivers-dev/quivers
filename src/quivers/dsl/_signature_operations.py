@@ -83,6 +83,11 @@ HASH_BASE = 1_000_003
 """The multiplier of the generated structural hash."""
 
 
+#: The member of a syntax naming the family of the display names ``show``
+#: gives bound variables.
+NAMES_MEMBER = "Names"
+
+
 def names_family_name(signature: str) -> str:
     """The family of name lists ``show`` threads.
 
@@ -96,7 +101,7 @@ def names_family_name(signature: str) -> str:
     str
         ``Sig.Names``.
     """
-    return member_name(signature, "Names")
+    return member_name(signature, NAMES_MEMBER)
 
 
 class SignatureOperations:
@@ -1862,4 +1867,10 @@ class SignatureOperations:
         self.declare(self.op(sort, "show"), (family,), STRING, show, ("t",))
 
 
-__all__ = ["HASH_BASE", "HASH_MODULUS", "SignatureOperations", "names_family_name"]
+__all__ = [
+    "HASH_BASE",
+    "HASH_MODULUS",
+    "NAMES_MEMBER",
+    "SignatureOperations",
+    "names_family_name",
+]

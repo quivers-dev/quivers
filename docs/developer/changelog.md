@@ -23,6 +23,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Fixed
 
 - A program reference to a deduction's atom or constructor names it even when the deduction generates a computation of the same name, as it does in a call: with an atom `goal`, `G.goal` is the atom, not the generated goal predicate.
+- A syntax whose data sorts all hold strings or integers and which declares a sort `Names` is refused at check time, naming the clash with `Σ.Names`, the family of the display names `show` gives bound variables; loading it raised a `KeyError`.
 - `Σ.S.subst.V(t, index, value)` weakens `value` only past the binders it crosses, as its reference states. A call at an `index` above `0` whose `value` has free variables returns a different term: `subst(var(2), 2, var(0))` is `var(0)`, where it was `var(2)`, and every free variable of `value` is now placed `index` lower than before. Calls at index `0`, every `Σ.S.instantiate.V`, and calls with a closed `value` return what they did.
 
 ## [0.95.0] - 2026-12-21

@@ -37,7 +37,7 @@ from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl._object_languages import check_object_languages, compile_theory
 from quivers.structural.theories.theory import SignatureTheory
 from quivers.dsl._signature_normalizer import NormalizerRefusal, SignatureNormalizer
-from quivers.dsl._signature_operations import SignatureOperations
+from quivers.dsl._signature_operations import NAMES_MEMBER, SignatureOperations
 from quivers.dsl.compiler.structural import (
     _decoder_support_limit,
     _signature_from_declaration,
@@ -480,6 +480,15 @@ class _StructuralElaboration:
                     self.constructors[constructor.name] = constructor
         if operations.printable:
             names = operations.names_family
+            if names.name in self.families:
+                self._fail(
+                    declaration,
+                    f"syntax {declaration.name!r} declares a sort {NAMES_MEMBER!r}, "
+                    f"whose family {names.name!r} is the family of the display "
+                    "names `show` gives bound variables, generated because every "
+                    "data sort holds strings or integers; rename the sort",
+                    code="qiec-kind",
+                )
             self.families[names.name] = names
             for constructor in operations.names_constructors():
                 self.constructors[constructor.name] = constructor

@@ -140,7 +140,7 @@ from the declaration:
 
 `eq`, `ord`, and `hash` are generated when every data sort of the syntax holds one type of value, and
 `show` when every data sort holds strings or integers; `Σ.Names` then holds the display names of the
-bound variables. Each operation agrees with its host counterpart in
+bound variables, so a sort of such a syntax is not named `Names`. Each operation agrees with its host counterpart in
 [`quivers.structural.binding`][quivers.structural.binding].
 
 ## Equations

@@ -15,6 +15,7 @@ import pytest
 
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.execution import run_named
 from quivers.qiec.numbers import host_index
 from quivers.transpile import UnsupportedConstruct, transpile
@@ -347,3 +348,29 @@ def test_substitution_puts_the_value_in_unchanged_at_the_top(
         (families.value(term, "Term"), index, families.value(value, "Term")),
     ).value
     assert families.term(result) == expected
+
+
+NAMES_SORT = """\
+syntax Logic
+    sorts
+        Term : object
+        Names : object
+        Name : data
+    constructors
+        Fun : Name -> Term
+        Bind : (x : Term).Names -> Names
+"""
+
+
+def test_a_sort_taking_the_name_list_family_is_refused() -> None:
+    """``Logic.Names`` is the family ``show`` threads display names through
+    when every data sort holds strings or integers; a sort of that name is
+    refused with the clash, and the same syntax loads with the sort renamed."""
+    with pytest.raises(QiecDiagnosticError) as raised:
+        loads(NAMES_SORT)
+    assert raised.value.message == (
+        "syntax 'Logic' declares a sort 'Names', whose family 'Logic.Names' is "
+        "the family of the display names `show` gives bound variables, generated "
+        "because every data sort holds strings or integers; rename the sort"
+    )
+    loads(NAMES_SORT.replace("Names", "Vars"))
