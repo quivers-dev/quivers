@@ -56,6 +56,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A family drawn over a functor parameter's alphabet, in a program or in a marginalized chain's cell, is checked against the alphabet's hidden extent instead of failing with a `TypeError` from extent arithmetic: [`solve_extent`][quivers.qiec.index_arithmetic.solve_extent] binds an open extent equal to it as a whole and applies arithmetic only to `Nat` extents, so what the checker cannot establish is a located diagnostic at the draw.
 - A module whose program calls a computation loads when another computation of the module handles a request with a clause that resumes inside a `traverse` or performs inside a `fold`: discharge records an `iteration` obstacle and leaves that computation's handler to the reference machine, instead of failing with `unknown computation term`, so `load` accepts what `qvr test` accepts.
 - A comprehension that selects, at its index, entries with no tensor form, such as a `map` over the states a `scan` returns when the state record has a `D.List` field, is evaluated an index at a time instead of failing with `tabulation:host-control`.
+- A list of records written entry by entry in a compiled computation, such as an `sdeint` diffusion that returns `[push]` for a record state, is stacked field by field, a field that is itself a record included. A module whose index-generic computation integrates a record state with `sdeint` loads instead of failing with "a compiled loop stacks only tensors of numbers".
 
 ## [0.95.0] - 2026-12-21
 
