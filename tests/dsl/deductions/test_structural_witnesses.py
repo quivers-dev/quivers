@@ -279,3 +279,36 @@ def test_without_exchange_the_goal_is_refuted_not_incomplete(
     assert _label(nlp, _run(nlp, "query", 1, 1)) == "D.WitnessResult.Incomplete"
     goal = deduction_item(nl, "D", "done")
     assert _label(nl, goal) == "D.done"
+
+
+@pytest.fixture(scope="module")
+def unsorted() -> QiecModule:
+    return _load(
+        source("NLP").replace(
+            "rule seed : |- s(fork(plain, hyp(a), hyp(b)))",
+            "rule seed : |- s(fork(plain, hyp(b), hyp(a)))",
+        )
+    )
+
+
+def _conclusion(module: QiecModule, proof: RuntimeConstructor) -> RuntimeConstructor:
+    (seed,) = [
+        node for node in _nodes(proof) if _label(module, node) == "D.Certificate.rule.seed"
+    ]
+    _, normal = seed.fields
+    assert isinstance(normal, RuntimeConstructor)
+    return normal
+
+
+def test_a_rule_node_records_the_steps_from_its_conclusion_to_its_item(
+    unsorted: QiecModule,
+) -> None:
+    proof = _proof(unsorted)
+    normal = _conclusion(unsorted, proof)
+    assert _label(unsorted, normal) == "D.StructuralConversion.next"
+    law, _, _, position, tail = normal.fields
+    assert law == "NLP.exchange"
+    assert _label(unsorted, tail) == "D.StructuralConversion.end"
+    assert _verdict(unsorted, proof) == "D.WitnessResult.Valid"
+    forged = _replace(proof, normal, lambda step: step.fields[4])
+    assert _verdict(unsorted, forged) == "D.WitnessResult.Invalid_certificate"

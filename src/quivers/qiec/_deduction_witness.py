@@ -41,6 +41,7 @@ from quivers.qiec.structural_laws import (
     ITEM_ROOT,
     Occurrence,
     StructuralStep,
+    StructuralStepError,
     item_pattern,
 )
 from quivers.qiec.rules import (
@@ -189,6 +190,10 @@ SUBSTITUTION_ENTRY = "StructuralSubstitution.next"
 CONVERSION_END = "StructuralConversion.end"
 CONVERSION_STEP = "StructuralConversion.next"
 
+#: The field of a rule node, under structural laws, holding the conversion
+#: from the rule's conclusion to the item the node proves.
+CONCLUSION = "conclusion"
+
 type WitnessMode = Literal["witness", "check_certificate", "check_step"]
 """A finite witness operation: search, certificate replay, or one rule step."""
 
@@ -275,10 +280,11 @@ def weighted_items_family(module: str, owner: str) -> FamilyDecl:
 class WitnessLayout(QiecModel):
     """Nominal certificates, verdicts, paths, and fact-list references.
 
-    Under structural laws a rule node also carries, for each premise, the
-    conversion from its child's item to the premise instance the rule
-    matched: a list of steps, each with its law, direction, substitution
-    and position.
+    Under structural laws a rule node also carries the conversion from the
+    conclusion its binding instantiates to the item it proves, and, for each
+    premise, the conversion from its child's item to the premise instance
+    the rule matched: each a list of steps, with a law, direction,
+    substitution and position per step.
 
     Parameters
     ----------
@@ -569,6 +575,7 @@ def witness_layout(
                         for k, binder in enumerate(rule.telescope)
                         if isinstance(binder, IndexBinder)
                     ),
+                    *((CONCLUSION, type_) for name, type_ in conversion_fields),
                     *(
                         (f"{name}{k}", type_)
                         for k in range(rule.arity)
@@ -929,6 +936,7 @@ def _rule_step(
     rule: Rule,
     goal: Item,
     premises: tuple[Item, ...],
+    normal: Sequence[StructuralStep] | None = None,
 ) -> Binding:
     """Replay one named rule under a shared substitution.
 
@@ -944,6 +952,10 @@ def _rule_step(
         The required conclusion.
     premises : tuple[Item, ...]
         The supplied judgments in premise order.
+    normal : Sequence[StructuralStep] or None
+        Under structural laws, the steps a certificate records from the
+        conclusion to the item it stores; ``None`` for a single step, whose
+        conclusion is compared with the goal by class.
 
     Returns
     -------
@@ -955,8 +967,8 @@ def _rule_step(
     _Malformed
         If arity, premise matching, the conclusion, the depth bound or a
         guard fails. Under structural laws the premises are the instances
-        the rule matched, and the conclusion is compared with the goal by
-        class.
+        the rule matched, and the conclusion, after the recorded steps,
+        must be the goal itself.
     """
     presentation = bridge.presentation
     if len(premises) != rule.arity:
@@ -980,11 +992,19 @@ def _rule_step(
         ),
     )
     quotient = presentation.quotient
-    concluded = (
-        actual.arguments
-        if quotient is None
-        else canonical_arguments(quotient, actual.arguments)
-    )
+    if quotient is None:
+        concluded = actual.arguments
+    elif normal is None:
+        concluded = canonical_arguments(quotient, actual.arguments)
+    else:
+        term: Ground = (ITEM_ROOT, *actual.arguments)
+        for step in normal:
+            try:
+                term = cast(Ground, quotient.apply_step(term, step))
+            except StructuralStepError as error:
+                raise _Malformed(f"{rule.name!r} normalizes its conclusion: {error}")
+        assert isinstance(term, tuple)
+        concluded = cast(tuple[Ground, ...], term[1:])
     if goal.family != actual.family or goal.arguments != concluded:
         raise _Malformed(f"{rule.name!r} concludes a different item")
     if not within_depth(adapter, bridge.term_of(goal)):
@@ -1091,6 +1111,28 @@ class _WitnessQuery:
             family=item.family,
             arguments=canonical_arguments(self.quotient, item.arguments),
         )
+
+    def normalization(self, inference: BooleanInference) -> tuple[StructuralStep, ...]:
+        """The structural steps from a rule's conclusion to the item it stores.
+
+        Parameters
+        ----------
+        inference : BooleanInference
+            A rule instance.
+
+        Returns
+        -------
+        tuple of StructuralStep
+            Steps turning the conclusion the rule's binding instantiates into
+            the canonical member of its class, which the chart stores.
+        """
+        quotient = self.quotient
+        assert quotient is not None
+        conclusion = inference.rule.conclusion
+        arguments = tuple(
+            evaluate_index(term, inference.binding) for term in conclusion.arguments
+        )
+        return quotient.normalization((ITEM_ROOT, *arguments))
 
     def conversions(
         self, inference: BooleanInference
@@ -1508,7 +1550,10 @@ class _WitnessQuery:
                         )
                     ),
                     *(
-                        map(self.conversion_value, self.conversions(source))
+                        map(
+                            self.conversion_value,
+                            (self.normalization(source), *self.conversions(source)),
+                        )
                         if self.quotient is not None
                         else ()
                     ),
@@ -1644,6 +1689,10 @@ class _WitnessQuery:
                     rule = rules[label]
                     bindings = fields[: len(rule.telescope)]
                     offered = fields[len(rule.telescope) :]
+                    normal: tuple[StructuralStep, ...] | None = None
+                    if self.quotient is not None:
+                        normal = self.read_conversion(offered[0])
+                        offered = offered[1:]
                     converted = len(offered) - rule.arity
                     conversions, children = offered[:converted], offered[converted:]
                     child_items: list[Item] = []
@@ -1659,7 +1708,12 @@ class _WitnessQuery:
                         except (ValueError, TypeError) as error:
                             return invalid((path, position), error)
                     binding = _rule_step(
-                        self.adapter, self.bridge, rule, item, tuple(child_items)
+                        self.adapter,
+                        self.bridge,
+                        rule,
+                        item,
+                        tuple(child_items),
+                        normal,
                     )
                     for binder, field in zip(rule.telescope, bindings, strict=True):
                         assert isinstance(binder, IndexBinder)

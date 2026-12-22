@@ -1322,6 +1322,38 @@ class StructuralQuotient:
             )
         return steps
 
+    def normalization(self, term: Term) -> tuple[StructuralStep, ...]:
+        """The steps turning a term into the canonical member of its class.
+
+        Parameters
+        ----------
+        term : Term
+            A term without tags.
+
+        Returns
+        -------
+        tuple of StructuralStep
+            Steps whose replay from ``term`` gives ``canonical(term)``.
+
+        Raises
+        ------
+        StructuralStepError
+            If the steps do not reproduce the canonical member, which would
+            be an internal inconsistency.
+        StructuralClassLimit
+            If a class reached has more decompositions than the limit.
+        """
+        steps = self._to_canonical(term)
+        replayed = term
+        for step in steps:
+            replayed = self.apply_step(replayed, step)
+        if replayed != self.canonical(term):
+            raise StructuralStepError(
+                f"the normalization of {term!r} reaches {replayed!r}, not its "
+                "canonical member"
+            )
+        return steps
+
     def _to_canonical(self, term: Term) -> tuple[StructuralStep, ...]:
         """Steps turning a labelled term into its canonical member.
 

@@ -14,9 +14,11 @@ at a constant carrier. Its slots are:
 * ``axiom lexical``, for a deduction with a lexicon: the operation takes a
   prefix of the item, the token position, and the lexicon entry;
 * ``rule l`` for a structural law ``l`` of the deduction: the operation
-  takes the value of the premise the step converts, or that value followed
-  by the step's direction, substitution, and position, and returns the
-  value of the converted item.
+  takes the value of the item a step converts, or that value followed by
+  the step's direction, substitution, and position, and returns the value
+  of the converted item. A rule node records two kinds of conversion: from
+  its conclusion to the item it proves, and from each premise's item to
+  the instance the rule matched; the fold applies both.
 
 A structural step without a clause leaves the value unchanged. That is the
 law's meaning in every interpretation whose operations take no argument of
@@ -37,6 +39,7 @@ from typing import TYPE_CHECKING
 from quivers.dsl.ast_nodes import QiecInterpretationClause, QiecInterpretationDecl
 from quivers.qiec._deduction_witness import (
     CERTIFICATE,
+    CONCLUSION,
     CONVERSION_END,
     CONVERSION_STEP,
 )
@@ -558,6 +561,11 @@ def lower_certificate_interpretation(
             if field.name.startswith(CONVERSION)
         )
         kind = _slot(constructor.name.removeprefix(prefix))[0]
+        normal = tuple(
+            index
+            for index, field in enumerate(constructor.fields)
+            if field.name == CONCLUSION
+        )
 
         def body(fields: tuple[Local, ...]) -> Computation:
             values = tuple(
@@ -569,6 +577,18 @@ def lower_certificate_interpretation(
                 position,
                 "operation",
             )
+            if convert is not None and kind == "rule":
+                concluded = Local(name="concluded", type=carrier)
+                result = Bind(
+                    binder=concluded,
+                    first=result,
+                    then=call(
+                        convert,
+                        (Var(local=concluded), Var(local=fields[normal[0]])),
+                        position,
+                        CONCLUSION,
+                    ),
+                )
             for k in reversed(range(len(premises))):
                 folded: Computation = call(
                     signature, (Var(local=fields[premises[k]]),), position, k
