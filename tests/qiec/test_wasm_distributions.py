@@ -273,3 +273,110 @@ export law
     torch.testing.assert_close(
         out["gradient"]["a"], torch.autograd.grad(expected, a)[0]
     )
+
+
+SHAPES = {
+    "Gamma": "concentration=a, rate=2.0",
+    "Chi2": "df=a",
+    "InverseGamma": "concentration=a, rate=2.0",
+    "Beta": "concentration1=a, concentration0=2.0",
+    "FisherSnedecor": "df1=a, df2=2.0",
+    "StudentT": "df=a, loc=0.0, scale=2.0",
+    "HalfStudentT": "df=a, scale=2.0",
+    "LogGamma": "concentration=a, rate=2.0",
+    "LogitBeta": "concentration1=a, concentration0=2.0",
+}
+
+
+@pytest.mark.parametrize("name", SHAPES)
+def test_density_and_registry(name):
+    from quivers.continuous.inline import _HalfStudentT
+    from quivers.continuous.log_space import LogGamma, LogitBeta
+    from quivers.inference.registry import _site_bijector
+
+    prog = loads(f"""object D : FinSet 1
+object Out : Real 1
+program law(a:Real) : D -> Out
+    let z <- sample {name}({SHAPES[name]})
+    return z
+export law
+""")
+    e = Engine(
+        prog.compile_wasm(
+            [
+                Export("law", mode="gradient", alias="raw"),
+                Export("law", mode="gradient", alias="free", unconstrained=True),
+            ]
+        )
+    )
+    cls = {
+        "LogGamma": LogGamma,
+        "LogitBeta": LogitBeta,
+        "HalfStudentT": _HalfStudentT,
+    }.get(name, getattr(torch.distributions, name, None))
+    for alpha in (0.2, 1.0, 4.75, 50.0):
+        a = torch.tensor(alpha, dtype=torch.float64)
+        two = a.new_tensor(2.0)
+        dist = (
+            cls(a)
+            if name == "Chi2"
+            else cls(a, 0.0, two)
+            if name == "StudentT"
+            else cls(a, two)
+        )
+        transform = _site_bijector(dist.support, 1)
+        for v in (-3.0, 0.0, 2.25):
+            x = torch.tensor(v, dtype=a.dtype, requires_grad=True)
+            val = transform(x)
+            score = dist.log_prob(val) + transform.log_abs_det_jacobian(x, val)
+            out = e.call("free", dict(a=alpha, position=dict(z=v)))
+            torch.testing.assert_close(out["log_joint"], score)
+            torch.testing.assert_close(
+                out["gradient"]["z"], torch.autograd.grad(score, x)[0]
+            )
+            raw = val.detach().requires_grad_()
+            expected = dist.log_prob(raw)
+            out = e.call("raw", dict(a=alpha, position=dict(z=raw.detach())))
+            torch.testing.assert_close(out["log_joint"], expected)
+            torch.testing.assert_close(
+                out["gradient"]["z"], torch.autograd.grad(expected, raw)[0]
+            )
+        if name in ("Beta", "Gamma", "Chi2"):
+            for bound in (0.0, 1.0) if name == "Beta" else (0.0,):
+                out = e.call("raw", dict(a=alpha, position=dict(z=bound)))
+                torch.testing.assert_close(
+                    out["log_joint"], dist.log_prob(a.new_tensor(bound))
+                )
+        e.call("raw", dict(a=-0.1, position=dict(z=0.5)), failure=11)
+
+
+def test_dependent_shapes():
+    """A latent concentration contributes through both normalizers."""
+    p = loads("""object D : FinSet 1
+object Out : Real 1
+program dependent() : D -> Out
+    let a <- sample Gamma(concentration=2.0, rate=1.0)
+    let b <- sample Beta(concentration1=a, concentration0=1.5)
+    return b
+export dependent
+""")
+    engine = Engine(
+        p.compile_wasm(Export("dependent", mode="gradient", unconstrained=True))
+    )
+    for x, y in [(-1.0, 2.0), (0.2, -3.0), (4.0, 0.3)]:
+        a = torch.tensor(x, dtype=torch.float64, requires_grad=True)
+        b = torch.tensor(y, dtype=torch.float64, requires_grad=True)
+        prior = torch.distributions.Gamma(a.new_tensor(2.0), a.new_tensor(1.0))
+        cond = torch.distributions.Beta(a.exp(), a.new_tensor(1.5))
+        expected = (
+            prior.log_prob(a.exp())
+            + a
+            + cond.log_prob(b.sigmoid())
+            + torch.nn.functional.logsigmoid(b)
+            + torch.nn.functional.logsigmoid(-b)
+        )
+        expected.backward()
+        res = engine.call("dependent", dict(position=dict(a=x, b=y)))
+        torch.testing.assert_close(res["log_joint"], expected)
+        torch.testing.assert_close(res["gradient"]["a"], a.grad)
+        torch.testing.assert_close(res["gradient"]["b"], b.grad)

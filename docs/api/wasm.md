@@ -200,8 +200,8 @@ For a QVR program, `svi` and `nuts` use unconstrained coordinates. To use the sa
 for a second export, set `unconstrained=True` on its `Export` or pass
 `--export 'score=p:gradient' --unconstrained score`. The compiler consults the
 native inference registry. It leaves real sites unchanged, exponentiates the
-coordinate of a nonnegative site and scales a sigmoid to the bounds of a Uniform
-site. Each bound may depend on values at earlier sites.
+coordinate of a positive or nonnegative site, and uses a sigmoid for a unit interval.
+For a Uniform site it scales the sigmoid to the specified bounds. Each bound may depend on values at earlier sites.
 
 An export marked `coordinates: "unconstrained"` in the manifest takes and returns
 positions, proposals, draws and gradients in these coordinates. The reported
@@ -260,8 +260,8 @@ leaves no sites to draw. To generate a new outcome, include a sample site for it
 
 Seeds are integers from 1 through 2,147,483,646. Each uniform advances the state by
 multiplying by 48,271 modulo 2,147,483,647 and dividing the new state by the modulus.
-Normal and HalfNormal use two uniforms per variate in the Box–Muller transform.
-The remaining scalar continuous families use one. Conditioned sites
+Normal, HalfNormal, LogNormal and LogitNormal use two uniforms per variate in the Box–Muller transform.
+The other base draws in the table below use one. Conditioned sites
 consume none. A chain consumes one additional uniform per decision. For comparisons
 across engines, replay positions or pass noise explicitly. Math libraries may differ
 in rounding, and native PyTorch uses its own random number generator.
@@ -406,6 +406,13 @@ the seed. The table gives the value at a single site for a base draw $z$.
 | Kumaraswamy | Uniform on $[0,1)$ | $(1-z^{1/b})^{1/a}$ |
 | Exponential | Exponential with rate 1 | $z / \lambda$ |
 | Uniform | Uniform on $[0,1)$ | $a + (b-a) z$ |
+
+For Gamma, InverseGamma, Chi2, Beta, FisherSnedecor, StudentT, HalfStudentT,
+LogGamma and LogitBeta we can evaluate the joint and differentiate it, including
+when one sample determines the shape of another distribution. We can thus fit
+these models from a given initial position. Drawing from those priors requires
+a separate sampler. The module computes log gamma and its first two derivatives
+using the Stirling coefficients in `quivers.special`.
 
 The scoring and tracing paths also handle Bernoulli and Categorical, with
 probabilities or logits. The `trace` and `importance` modes handle open Random

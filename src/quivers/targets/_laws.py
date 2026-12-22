@@ -8,7 +8,7 @@ from math import prod, inf, log
 
 import torch.fx
 
-from quivers.continuous import _closed_densities as formulas
+from quivers.continuous import _closed_densities as formulas, log_space
 from quivers.qiec import terms as t
 from quivers.qiec._tensor_lower import _extent, _literal, _point
 from quivers.qiec._tensor_plan import POINTWISE, TensorCompileError, _Expr
@@ -59,6 +59,9 @@ _FORMULAS = {
     "Laplace": formulas._laplace,
     "Cauchy": formulas._cauchy,
     "Gumbel": formulas._gumbel,
+    "StudentT": formulas._student_t,
+    "LogGamma": log_space._log_gamma_density,
+    "LogitBeta": log_space._logit_beta_density,
 }
 _BINARY = {
     operator.add: "add_real",
@@ -92,6 +95,19 @@ def _lower_formula(name, params, value):
             expr = _Expr("neg_real", a.shape, (a,))
         elif node.target == operator.pow and node.args[1] == 2:
             expr = _mul(a, a)
+        elif node.target in (
+            torch.lgamma,
+            torch.nn.functional.logsigmoid,
+            torch.log1p,
+            torch.exp,
+        ):
+            op = {
+                torch.lgamma: "lgamma",
+                torch.nn.functional.logsigmoid: "logsigmoid",
+                torch.log1p: "log1p",
+                torch.exp: "exp",
+            }[node.target]
+            expr = _Expr(op, a.shape, (a,))
         elif node.target == "exp":
             expr = _Expr("exp", a.shape, (a,))
         elif node.target in ("log", "log1p"):
@@ -106,6 +122,72 @@ def _lower_formula(name, params, value):
             raise TensorCompileError(f"unsupported density operation {node.target}")
         env[node] = expr
     raise TensorCompileError("missing density result")
+
+
+LOG_COORDINATES = {"Gamma", "Chi2", "InverseGamma", "Beta", "FisherSnedecor"}
+
+
+def _shapes(name, p):
+    if name == "Chi2":
+        return dict(concentration=_mul(_literal(0.5), p["df"]), rate=_literal(0.5))
+    if name == "FisherSnedecor":
+        return dict(
+            concentration1=_mul(_literal(0.5), p["df1"]),
+            concentration0=_mul(_literal(0.5), p["df2"]),
+        )
+    return p
+
+
+def log_coordinates(name, p, x):
+    """Evaluate the transformed density directly, before rounding to a boundary."""
+    if name in _transforms.BASE:
+        return _transforms.log_kernel(name, p, x, _normal)
+    params = _shapes(name, p)
+    if name == "FisherSnedecor":
+        x = _add(
+            x, _op("sub_real", _transforms.log(p["df1"]), _transforms.log(p["df2"]))
+        )
+    if name in ("Beta", "FisherSnedecor"):
+        return _lower_formula("LogitBeta", params, x)
+    if name == "InverseGamma":
+        x = _transforms.neg(x)
+    return _lower_formula("LogGamma", params, x)
+
+
+def _shape_density(name, p, y):
+    zero, one = _literal(0.0), _literal(1.0)
+    positive = _op("gt_real", y, zero)
+    below = _op("lt_real", y, one)
+    safe = choose(positive, y, _literal(0.5))
+    if name == "Beta":
+        safe = choose(below, safe, _literal(0.5))
+    x = _transforms.log(safe)
+    det = x
+    if name == "Beta":
+        tail = _transforms.unary("log1p", _transforms.neg(safe))
+        x = _op("sub_real", x, tail)
+        det = _add(det, tail)
+    density = _op("sub_real", log_coordinates(name, p, x), det)
+    outside = _literal(-inf)
+
+    def limit(shape, unit):
+        return choose(
+            _op("lt_real", shape, one),
+            _literal(inf),
+            choose(_op("gt_real", shape, one), outside, unit),
+        )
+
+    if name == "Beta":
+        a, b = p["concentration1"], p["concentration0"]
+        left = limit(a, _transforms.log(b))
+        right = limit(b, _transforms.log(a))
+        density = choose(below, density, choose(_op("gt_real", y, one), outside, right))
+    elif name in ("Gamma", "Chi2"):
+        pars = _shapes(name, p)
+        left = limit(pars["concentration"], _transforms.log(pars["rate"]))
+    else:
+        left = outside
+    return choose(positive, density, choose(_op("lt_real", y, zero), outside, left))
 
 
 class Scoring(_Product):
@@ -138,6 +220,17 @@ class Scoring(_Product):
         if family is None or family.id != d.family or d.name != family.name:
             raise TensorCompileError("unknown distribution")
         params = {name: self.value(v, env) for name, v in d.arguments}
+        if not declaration and d.name in LOG_COORDINATES | {
+            "StudentT",
+            "HalfStudentT",
+            "LogGamma",
+            "LogitBeta",
+        }:
+            self.strict.extend(
+                _transforms.log(params[p.name])
+                for p in family.parameters
+                if p.constraint == "positive"
+            )
         if declaration:
             if (
                 declaration.telescope
@@ -171,6 +264,16 @@ class Scoring(_Product):
             actual = (*(params[k] for k in declaration.contract.parameter_names), value)
             logp = self.computation(
                 f.body, dict(zip(f.parameters, actual, strict=True)), frozenset({f.id})
+            )
+        elif d.name in LOG_COORDINATES:
+            logp = _shape_density(d.name, params, value)
+        elif d.name == "HalfStudentT":
+            zero = _literal(0.0)
+            symmetric = _lower_formula("StudentT", dict(params, loc=zero), value)
+            logp = choose(
+                _op("lt_real", value, zero),
+                _literal(-inf),
+                _add(symmetric, _literal(log(2.0))),
             )
         elif d.name in _transforms.BASE:
             logp = _transforms.density(d.name, params, value, _normal)

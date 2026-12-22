@@ -29,7 +29,7 @@ from quivers.qiec.numbers import static_shape, number_kind
 from .artifact import Export
 from ._pullback import _add, _mul, _op, _record, _gradient
 from . import _transforms
-from ._laws import Scoring, _normal, _total, _logistic_kernel
+from ._laws import Scoring, LOG_COORDINATES, log_coordinates, _total, _logistic_kernel
 
 
 @dataclass
@@ -219,18 +219,18 @@ def score_site(lower, spec, site, d, params, x):
             for t in parts[1:]
         ):
             value = _Expr("exp", x.shape, (x,))
-            if d.name in _transforms.BASE:
-                return value, _total(_transforms.log_kernel(d.name, params, x, _normal))
+            if d.name in _transforms.BASE.keys() | LOG_COORDINATES:
+                return value, _total(log_coordinates(d.name, params, x))
             return value, _add(lower.density(d, params, value, x.shape), _total(x))
     if (
         family.support == "unit_interval"
-        and d.name in _transforms.BASE
+        and d.name in _transforms.BASE.keys() | LOG_COORDINATES
         and isinstance(
             _site_bijector(constraints.unit_interval, 1), transforms.SigmoidTransform
         )
     ):
         return _Expr("sigmoid", x.shape, (x,)), _total(
-            _transforms.log_kernel(d.name, params, x, _normal)
+            log_coordinates(d.name, params, x)
         )
     if d.name == "Uniform" and isinstance(
         _site_bijector(constraints.interval(0.0, 1.0), 1), transforms.SigmoidTransform
