@@ -208,7 +208,6 @@ def test_a_phi_final_weight_keeps_the_failure_arc_factor():
     count = int(out.num_states)
     targets = np.asarray(out.arc_targets, dtype=np.int64)
     offsets = np.asarray(out.arc_offsets, dtype=np.int64)
-    sources = np.repeat(np.arange(count, dtype=np.int64), np.diff(offsets))
     out_finals = np.asarray(out.final_weights)
     machine = MachineArrays(
         num_tapes=2,
@@ -219,7 +218,7 @@ def test_a_phi_final_weight_keeps_the_failure_arc_factor():
         arc_weights=np.ones(len(targets)),
         final_weights=np.isfinite(out_finals).astype(np.float64),
     )
-    components, cyclic = components_in_order(count, sources, targets)
+    components, cyclic = components_in_order(count, machine.arc_sources, targets)
     plan = StructuralPlan(
         machine=machine,
         num_leaves=2,

@@ -71,7 +71,9 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
         pyshacl rdflib rich-click roc-validator toml""".split()
         )
     for pkg in tomllib.loads((ROOT / "uv.lock").read_text())["package"]:
-        if pkg["name"] == "blake3" or (test and pkg["name"] == "libipld"):
+        if pkg["name"] in {"blake3", "arcweight"} or (
+            test and pkg["name"] == "libipld"
+        ):
             source = pkg["sdist"]
             url = source["url"]
             deps[url.split("/")[-1]] = (url, source["hash"].removeprefix("sha256:"))
@@ -199,6 +201,8 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
             "quivers/special/_incomplete_torch.wasm",
             (work / "_incomplete_torch.so").read_bytes(),
         )
+        for path in sorted((work / "arcweight").iterdir()):
+            add("arcweight/" + path.name, path.read_bytes())
         add("panproto/__init__.py", b"from ._native import *\n")
         add("panproto/_native.so", (work / "_native.wasm").read_bytes())
         add("_qvr_wat.so", (work / "_qvr_wat.wasm").read_bytes())
@@ -279,6 +283,28 @@ def main() -> None:
         )
         shutil.copyfile(digest, Path(work) / "blake3.wasm")
         shutil.copyfile(lib / "LICENSE", Path(work) / "blake3.LICENSE")
+        # Maturin puts the package at the root of the sdist and leaves the
+        # PyO3 crate in its workspace. Compile that crate with its own lock.
+        source = next(f for f in files if f.name.startswith("arcweight-"))
+        files.remove(source)
+        with tarfile.open(source) as crate:
+            crate.extractall(work, filter="data")
+        lib = Path(work) / source.name.removesuffix(".tar.gz")
+        arcweight = compile_extension(
+            lib,
+            args.cache.resolve() / "arcweight-target",
+            args.offline,
+            "_arcweight",
+            "release",
+            "--locked",
+            "-p",
+            "arcweight-python",
+            "--lib",
+        )
+        package = Path(work) / "arcweight"
+        shutil.copytree(lib / "arcweight", package)
+        shutil.copyfile(arcweight, package / "_arcweight.so")
+        shutil.copyfile(lib / "LICENSE", package / "LICENSE")
         assembler = compile_extension(
             HERE / "assembler",
             args.cache.resolve() / "wat-target",

@@ -13,6 +13,17 @@ from quivers.dsl import loads
 def check():
     """Run against the same files in the checkout and the worker file system."""
     if sys.platform == "emscripten":
+        from quivers.core.relations.engine.arcweight_backend import arcweight_module
+
+        # A failed extension import must not turn this check into an optional skip.
+        aw = arcweight_module()
+        assert aw is not None
+        fst = aw.Fst("tropical")
+        src, dst = fst.add_states(2)
+        fst.start = src
+        fst.add_arc(src, 1, 1, 2.0, dst)
+        fst.set_final(dst, 0.0)
+        assert aw.shortest_distance(fst).tolist() == [0.0, 2.0]
         tests = Path("/tests")
     else:
         tests = Path(__file__).resolve().parents[2] / "tests"
