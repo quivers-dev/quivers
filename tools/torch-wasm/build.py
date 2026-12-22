@@ -28,6 +28,7 @@ PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/"
 NPM = "https://registry.npmjs.org/@derthorsten/pyjs/-/"
 NOTEBOOK = json.loads((HERE / "notebook-lock.json").read_text())
 PURE = {
+    "urllib3",
     "networkx",
     "sympy",
     "mpmath",
@@ -53,6 +54,10 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
     for name, digest in json.loads((HERE / "lock.json").read_bytes()).items():
         host = NPM if name.endswith(".tgz") else FORGE
         deps[name] = (host + name, digest)
+    deps["dulwich-1.2.22-py3-none-any.whl"] = (
+        "https://files.pythonhosted.org/packages/5a/57/e264e7f210c0e08c8090961d07f485f5023a750cfbd41bcf608dffa49ba0/dulwich-1.2.22-py3-none-any.whl",
+        "3e5b37a2af11e92a8ae17d32ea232175b26bcfd99569dadc17342ef100d2a99a",
+    )
     deps.update(NOTEBOOK)
     needed = PURE.copy()
     if test:
@@ -81,7 +86,7 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
             """pytest iniconfig pluggy hypothesis sortedcontainers
         jsonschema referencing jsonschema-specifications narwhals python-dateutil
         tzdata cloudpickle joblib threadpoolctl xarray pyro-api pyro-ppl opt-einsum tqdm
-        requests certifi urllib3 idna lairs anyio bases dnspython h11 httpcore httpx markdown-it-py
+        requests certifi idna lairs anyio bases dnspython h11 httpcore httpx markdown-it-py
         mdit-py-plugins mdurl multiformats multiformats-config platformdirs rich textual
         typing-validation websockets charset-normalizer formulae arviz arviz-base arviz-plots
         arviz-stats lazy-loader requests-cache url-normalize mne decorator pooch pymc
@@ -180,6 +185,7 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
 
         info = f"quivers-{version}.dist-info"
         add(info + "/METADATA", metadata.encode())
+        add("qvr_browser_git.py", (HERE / "browser_git.py").read_bytes())
         add(info + "/LICENSE", (ROOT / "LICENSE").read_bytes())
         # Follow the wheel's package selection, including transpiler runtimes.
         for path in (

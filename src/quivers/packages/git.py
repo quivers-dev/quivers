@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -61,6 +62,14 @@ def run_git(arguments: list[str], *, cwd: Path | None = None) -> bytes:
     GitError
         If git is not installed or the command exits with a failure.
     """
+    if sys.platform == "emscripten":
+        from importlib import import_module
+
+        try:
+            return import_module("qvr_browser_git").run(arguments, cwd)
+        except Exception as error:
+            raise GitError(f"git {' '.join(arguments)} failed: {error}") from error
+
     command = ["git", *arguments]
     try:
         completed = subprocess.run(

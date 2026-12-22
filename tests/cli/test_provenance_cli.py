@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -1101,7 +1100,7 @@ def test_verify_source_reports_continuity(
     first = commit_all(old, "grammar 0.1.0")
     old_url = bare_clone(old, tmp_path / "old.git")
     new = tmp_path / "new"
-    subprocess.run(["git", "clone", "-q", old_url, str(new)], check=True)
+    git(tmp_path, "clone", "-q", old_url, str(new))
     (new / "NOTES.md").write_text("moved\n")
     second = commit_all(new, "move")
     new_url = bare_clone(new, tmp_path / "new.git")

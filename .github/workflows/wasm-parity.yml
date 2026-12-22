@@ -95,6 +95,9 @@ jobs:
             tests/dsl/meta/test_library_store.py::test_a_later_process_reuses_the_persisted_library \
             tests/dsl/test_scan_initial_binding.py::test_qvr_check_reports_an_unbound_initial_state_without_a_traceback \
             tests/cli/test_ci_cli.py::test_runs_as_python_module \
+            tests/packages/test_resolution.py::test_selection_takes_the_largest_minimum_never_a_newer_version \
+            tests/packages/test_continuity.py::test_joined_history_continues \
+            tests/cli/test_repl_tui.py::test_real_textual_app_executes_qiec_run_end_to_end \
             tests/kernel/test_protocol.py \
             tests/lsp/test_protocol.py \
             tests/test_rational_algebra.py::test_exact_index_select_accepts_long_indices_without_truncating \
