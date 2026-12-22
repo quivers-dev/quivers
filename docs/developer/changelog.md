@@ -13,6 +13,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Fixed
 
 - Enumeration under the `logsumexp` and `table` reductions resumes only the support values of positive prior probability. A value of zero prior contributes nothing to the marginal, so its continuation no longer runs, and a body that is undefined off the support, such as one dividing by a quantity that is zero exactly there, no longer fails the run. The marginal and its gradients with respect to the prior are unchanged (bitwise for `probs`, to within 1e-16 for `logits`), and enumerating a latent whose every support value has zero prior is refused with `InvalidHandlerError`. The `sum` and `mean` reductions, which weight every value equally, still resume every value.
+- A source checkout caches the QVR parser it compiles under a key of the generated grammar sources, the operating system, the machine architecture and pointer width of the running interpreter, and the compiler and flags in `CC`, `CPPFLAGS`, `CFLAGS`, `ARCHFLAGS`, `LDFLAGS` and `CL`, so an x86_64 interpreter under Rosetta and a native arm64 interpreter, or two machines sharing a cache directory, each load a library built for them.
 
 ## [0.96.0] - 2026-12-22
 
