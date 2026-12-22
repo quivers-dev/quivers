@@ -49,6 +49,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A module that declares `instance random : Random` (or `score`) and has a `program` calling a computation over it stays importable: its programs draw through the module's own instance in every importer, as they do when it is checked alone, instead of the importer refusing the call.
 - `qvr test` checks the laws of the signatures a module's modules match, as loading and `qvr check` do, so a module whose finite instance breaks a law reports the `signature-mismatch` at the match and runs none of its tests.
 - A marginalized chain gives a record it cannot produce probability zero wherever the impossible position falls: a position whose evidence is minus infinity ends the forward recursion with that evidence, instead of normalizing the filter by it into NaN.
+- A family drawn over a functor parameter's alphabet, in a program or in a marginalized chain's cell, is checked against the alphabet's hidden extent instead of failing with a `TypeError` from extent arithmetic: [`solve_extent`][quivers.qiec.index_arithmetic.solve_extent] binds an open extent equal to it as a whole and applies arithmetic only to `Nat` extents, so what the checker cannot establish is a located diagnostic at the draw.
 
 ## [0.95.0] - 2026-12-21
 

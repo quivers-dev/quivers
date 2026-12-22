@@ -1237,7 +1237,11 @@ if TYPE_CHECKING:
         WeightSum,
         WithTraceAddresses,
     )
-    from quivers.qiec.index_arithmetic import infer_index_extents, solve_index_equation
+    from quivers.qiec.index_arithmetic import (
+        infer_index_extents,
+        solve_extent,
+        solve_index_equation,
+    )
     from quivers.qiec.weighted_value_projection import (
         WeightedValueCost,
         WeightedValueProjection,
@@ -1696,6 +1700,7 @@ __all__ = [
     "add_indices",
     "shift_index",
     "infer_index_extents",
+    "solve_extent",
     "solve_index_equation",
     "IndexLiteral",
     "IndexSort",

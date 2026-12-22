@@ -28,6 +28,11 @@ exact shape equations, a product once all but one of its factors are known,
 reports inconsistent or nonintegral evidence, and leaves underdetermined
 variables unbound. Neither helper guesses that
 unrelated axes coincide because their extents happen to agree.
+[`solve_extent`][quivers.qiec.index_arithmetic.solve_extent] solves an
+equation in which one side may be an extent outside Nat arithmetic, such as
+an abstract alphabet's hidden cardinality: it binds an open variable that is
+a whole side to the other side, and leaves every other such equation
+unsolved.
 
 ::: quivers.qiec.types
 

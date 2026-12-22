@@ -225,7 +225,7 @@ from quivers.qiec.terms import (
     Var,
     WeightSum,
 )
-from quivers.qiec.index_arithmetic import infer_index_extents, solve_index_equation
+from quivers.qiec.index_arithmetic import infer_index_extents, solve_extent
 from quivers.qiec.types import (
     BOOL,
     INT,
@@ -12512,7 +12512,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     _index_variables_in((left, right)) & state.open_extents
                 ):
                     variable = IndexVariable(name=name, sort=NAT)
-                    term = solve_index_equation(left, right, variable)
+                    term = solve_extent(left, right, variable)
                     if term is not None:
                         solved = variable, term
                         break
@@ -15407,7 +15407,7 @@ def _bind_extents(
                 _index_variables_in((dimension,))
                 & (set(fresh.values()) - solved.keys())
             ):
-                solution = solve_index_equation(
+                solution = solve_extent(
                     dimension, extent, IndexVariable(name=name, sort=NAT)
                 )
                 if solution is not None:
