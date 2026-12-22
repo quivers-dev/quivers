@@ -110,6 +110,7 @@ if TYPE_CHECKING:
         extract_program_schema,
     )
     from quivers.dsl.pygments_lexer import QvrLexer
+    from quivers.dsl.program_templates import INLINED_SEPARATOR
     from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
     from quivers.dsl.row_inference import (
         InferenceError,
@@ -196,6 +197,8 @@ __all__ = [
     "open_atoms",
     "slot_classes",
 ]
+
+__all__ += ["INLINED_SEPARATOR"]
 
 __all__ += [
     "InferenceError",
