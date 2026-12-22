@@ -491,14 +491,16 @@ class DeductionTerms:
             if not isinstance(value, str):
                 raise MalformedTerm("expected a string")
             return text_ground(value)
-        if (
-            not isinstance(value, RuntimeConstructor)
-            or value.static_arguments
-            or not isinstance(value.result_type, TypeApplication)
+        if not isinstance(value, RuntimeConstructor) or not isinstance(
+            value.result_type, TypeApplication
         ):
             raise MalformedTerm("expected a term of this deduction")
         label = self.by_value.get((value.constructor, value.result_type))
-        if label is None or value.result_type != expected:
+        if (
+            label is None
+            or value.result_type != expected
+            or value.static_arguments != value.result_type.arguments
+        ):
             raise MalformedTerm("expected a term of this deduction")
         fields = self.fields(label)
         if len(value.fields) != len(fields):
@@ -569,9 +571,10 @@ class DeductionTerms:
         """
         label, arguments = _application(term)
         fields = self.fields(label)
+        type_ = self.types[label]
         return RuntimeConstructor(
             constructor=self.by_name[label],
-            static_arguments=(),
+            static_arguments=type_.arguments,
             fields=tuple(
                 self.write_value(argument, field, numbers)
                 for argument, field in zip(arguments, fields, strict=True)
