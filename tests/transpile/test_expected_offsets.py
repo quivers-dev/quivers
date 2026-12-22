@@ -21,8 +21,6 @@ import math
 import os
 import pathlib
 import re
-import subprocess
-import sys
 import tempfile
 from collections.abc import Sequence
 from typing import Literal
@@ -1991,17 +1989,13 @@ def test_probe_scratch_root_differs_between_processes() -> None:
     change.
     """
     repo_root = pathlib.Path(__file__).resolve().parents[2]
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import tests.transpile._gallery_data as g;"
-            "print(g.probe_scratch('offset-probe-root'))",
-        ],
+    from tests._fresh_python import fresh_python
+
+    completed = fresh_python(
+        "import tests.transpile._gallery_data as g;"
+        "print(g.probe_scratch('offset-probe-root'))",
         cwd=repo_root,
         env={**os.environ, "PYTHONPATH": str(repo_root)},
-        capture_output=True,
-        text=True,
         timeout=300,
     )
     assert completed.returncode == 0, (

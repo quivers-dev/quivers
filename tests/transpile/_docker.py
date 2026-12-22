@@ -544,6 +544,13 @@ def run_probe(
     if browser_script is not None:
         if script.name != browser_script:
             raise RuntimeError(f"expected {browser_script}, got {script.name}")
+        if browser_script == "webppl.py":
+            # WebPPL itself already runs in a disposable JS worker. Reuse
+            # the Python driver without loading a second copy of LibTorch.
+            from tests.transpile.probes._scripts import webppl
+
+            webppl.main(scratch)
+            return json.loads(result_path.read_bytes())
         return _browser_result(scratch, "probe.py", timeout)
 
     # Each per-backend image carries `ENTRYPOINT ["python"]` (Python

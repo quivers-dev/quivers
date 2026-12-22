@@ -89,6 +89,8 @@ jobs:
         run: |
           node tools/torch-wasm/suite.mjs "$RUNNER_TEMP/bundle/runtime" "$RUNNER_TEMP/bundle/suite" --runslow \
             'tests/test_doc_blocks.py::test_literate_document_examples_pass[docs/reference/qvr/relation-declarations.qvr.md]' \
+            'tests/transpile/test_complex_laws.py::test_complex_normal_draws_score_as_the_runtime_does[0-factored-pymc]' \
+            tests/transpile/test_expected_offsets.py::test_probe_scratch_root_differs_between_processes \
             tests/kernel/test_protocol.py \
             tests/lsp/test_protocol.py \
             tests/test_rational_algebra.py::test_exact_index_select_accepts_long_indices_without_truncating \

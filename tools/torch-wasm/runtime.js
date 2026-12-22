@@ -72,6 +72,38 @@ async function chains(bundle, request) {
   }
 }
 
+export async function runIsolated(python, services = {}) {
+  if (!bootstrap) throw Error("Call loadQuivers before running an isolated script");
+  const {source, options, assets} = bootstrap;
+  const url = URL.createObjectURL(source);
+  let worker, timer;
+  try {
+    worker = new Worker(url, {type: "module"});
+    return await new Promise((ok, fail) => {
+      if (python.timeout) timer = setTimeout(() => fail(Error("Interpreter timeout")), python.timeout * 1000);
+      worker.onerror = event => fail(Error(event.message));
+      worker.onmessageerror = () => fail(Error("Unreadable interpreter response"));
+      worker.onmessage = async ({data, ports}) => {
+        if (ports.length && Object.hasOwn(services, data.service)) {
+          try {
+            ports[0].postMessage({result: await services[data.service](data.request)});
+          } catch (error) {
+            ports[0].postMessage({error: String(error)});
+          } finally {
+            ports[0].close();
+          }
+        } else if (data.error) fail(Error(data.error));
+        else ok(data.result);
+      };
+      worker.postMessage({assets, options, python, services: Object.keys(services)});
+    });
+  } finally {
+    clearTimeout(timer);
+    worker?.terminate();
+    URL.revokeObjectURL(url);
+  }
+}
+
 export async function createInterpreter({onProgress, print, printErr, beforeImport} = {}) {
   if (!bootstrap) throw Error("Call loadQuivers before requesting another interpreter");
   const {options, assets} = bootstrap;

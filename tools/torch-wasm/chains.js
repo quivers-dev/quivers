@@ -10,6 +10,10 @@ self.onmessage = async ({data}) => {
     return new Response(assets.get(url));
   };
   try {
+    if (data.python) {
+      self.postMessage({result: await runPython(options, data.python, data.services)});
+      return;
+    }
     const py = await initialize(options);
     py.runPython(`
 import base64, json, sys
@@ -28,3 +32,43 @@ def run_chain(encoded, threads, paths):
     self.postMessage({error: String(e)});
   }
 };
+
+// A fresh interpreter must release its whole WASM memory on exit. Repeated
+// module initialization in one global scope retains dynamic linker state.
+async function runPython(options, {setup, source, outputs}, services) {
+  let stdout = "", stderr = "", returncode = 0;
+  const py = await initialize({...options,
+    print: s => { stdout += s + "\n"; },
+    printErr: s => { stderr += s + "\n"; },
+  });
+  // The caller explicitly names any JS services available in the child.
+  for (const service of services) {
+    self[service] = request => new Promise((ok, fail) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = ({data}) => {
+        channel.port1.close();
+        if (data.error) fail(Error(data.error));
+        else ok(data.result);
+      };
+      self.postMessage({service, request}, [channel.port2]);
+    });
+  }
+  py.runPython(setup);
+  try {
+    const execute = py.runPython("lambda code: exec(code, globals())");
+    await execute.callPromising(source);
+  } catch (error) {
+    returncode = 1;
+    stderr += String(error);
+  }
+  const files = {};
+  if (outputs.length) {
+    py.runPython("from pathlib import Path");
+    const read = py.runPython("lambda p: Path(p).read_text() if Path(p).is_file() else None");
+    for (const path of outputs) {
+      const text = read(path);
+      if (typeof text === "string") files[path] = text;
+    }
+  }
+  return JSON.stringify({returncode, stdout, stderr, files});
+}

@@ -64,12 +64,15 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from _reshape import (
-    export_payload,
-    load_export_names,
-    load_tables,
-    reshape_point,
-)
+if sys.platform == "emscripten" and __package__:
+    from ._reshape import export_payload, load_export_names, load_tables, reshape_point
+else:
+    from _reshape import (
+        export_payload,
+        load_export_names,
+        load_tables,
+        reshape_point,
+    )
 
 # The probe payload is strictly numeric: scalars and arbitrarily
 # nested lists of the same. The aliases mirror `_reshape`'s and live
@@ -749,7 +752,9 @@ def _model_parameter_names(source: str) -> tuple[str, ...]:
     return tuple(p.strip() for p in raw.split(","))
 
 
-def _build_driver(rendered: str, parameter_names: tuple[str, ...]) -> str:
+def _build_driver(
+    rendered: str, parameter_names: tuple[str, ...], calls_path: str = _CALLS_PATH
+) -> str:
     """Build one driver that scores each clamped point in sequence.
 
     The rendered program and score helpers occur once, so WebPPL
@@ -762,6 +767,8 @@ def _build_driver(rendered: str, parameter_names: tuple[str, ...]) -> str:
         The rendered model source.
     parameter_names : tuple of str
         The model's formal parameters in declaration order.
+    calls_path : str
+        The JSON point file in this probe’s private directory.
 
     Returns
     -------
@@ -780,11 +787,11 @@ def _build_driver(rendered: str, parameter_names: tuple[str, ...]) -> str:
     call_args = ", ".join(
         f"__qvr_probe_point[1][{index}]" for index in range(len(parameter_names))
     )
-    points = f'fs.readFileSync("{_CALLS_PATH}", "utf8")'
+    points = f'fs.readFileSync("{calls_path}", "utf8")'
     if sys.platform == "emscripten":
         # The browser compiler has no Node fs module. Preserve the exact
         # serialized points as a string and decode them at the same call.
-        points = json.dumps(pathlib.Path(_CALLS_PATH).read_text())
+        points = json.dumps(pathlib.Path(calls_path).read_text())
     return (
         "var __qvr_probe_eval = function (__qvr_probe_point) {\n"
         "globalStore.lp = 0;\n"
@@ -800,8 +807,7 @@ def _build_driver(rendered: str, parameter_names: tuple[str, ...]) -> str:
     )
 
 
-def main() -> None:
-    io = pathlib.Path("/io")
+def main(io: pathlib.Path = pathlib.Path("/io")) -> None:
     source = (io / "source.js").read_text()
     points = json.loads((io / "points.json").read_text())
     shapes, dtypes = load_tables(io)
@@ -821,8 +827,9 @@ def main() -> None:
         for point in reshaped
     ]
     # Keep tensors out of the CPS-transformed syntax tree.
-    pathlib.Path(_CALLS_PATH).write_text(json.dumps(calls, allow_nan=False))
-    driver = _build_driver(source, names)
+    calls_path = io / "driver-points.json"
+    calls_path.write_text(json.dumps(calls, allow_nan=False))
+    driver = _build_driver(source, names, str(calls_path))
     wppl_path = io / "driver.wppl"
     wppl_path.write_text(driver)
     if sys.platform == "emscripten":
@@ -852,7 +859,7 @@ def main() -> None:
     if completed.returncode != 0:
         raise RuntimeError(
             f"webppl exited {completed.returncode}: "
-            f"stdout={stdout_text}\nstderr={stderr_text}\ndriver:\n{driver}"
+            f"driver:\n{driver}\nstdout={stdout_text}\nstderr={stderr_text}"
         )
     payloads: list[dict[str, NestedNumber]] = []
     # WebPPL also prints the value of the final expression. Only the

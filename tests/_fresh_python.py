@@ -44,7 +44,9 @@ def fresh_python(
             setup += "sys.path[:0] = os.environ['PYTHONPATH'].split(os.pathsep)\n"
     if ignore_warnings:
         setup += "import warnings; warnings.simplefilter('ignore')\n"
-    result = json.loads(run_sync(js.freshPython(setup, script, json.dumps(outputs))))
+    result = json.loads(
+        run_sync(js.freshPython(setup, script, json.dumps(outputs), timeout or 0))
+    )
     for name, text in result.pop("files").items():
         if name not in outputs:
             raise ValueError(f"Unexpected interpreter output {name}")

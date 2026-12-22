@@ -104,13 +104,15 @@ self.checkLoader = async (loader, body, bytes, fixture) => {
     URL.revokeObjectURL(url);
   }
 };
-async function beforeImport(py) {
-  // Keep the Numba linker, but avoid serializing its Wasm object graph
-  // into a file cache that will disappear with the interpreter.
-  py.runPython("import os, sys; os.environ['PYTENSOR_FLAGS']='numba__cache=False'; sys.path.insert(0, '/repo/vendor')");
-
+function beforeImport(py) {
+  // PyTensor defaults to Numba in FAST_RUN. Its compiled triangular solve
+  // traps on wasm32. Use the built-in VM with the same FAST_RUN rewrites.
+  py.runPython(preamble);
 }
-
+const preamble = "import os, sys; os.environ['PYTENSOR_FLAGS']='linker=vm,cxx=,numba__cache=False'; sys.path.insert(0, '/repo/vendor')" + "\\n";
+self.freshPython = (setup, source, outputs, timeout) => workerRuntime.runIsolated(
+  {setup: preamble + setup, source, outputs: JSON.parse(outputs), timeout}, {runWebPPL: self.runWebPPL}
+);
 // Run a notebook in an independent, offline CPython instance. The test
 // client checks the JupyterLite shell reply against the actual request ID.
 let notebook;
@@ -157,28 +159,6 @@ self.closeNotebook = () => {
   messages.length = 0;
 };
 
-self.freshPython = async (setup, source, outputs) => {
-  let stdout = "", stderr = "", returncode = 0;
-  const py = await workerRuntime.createInterpreter({
-    beforeImport, print: s => { stdout += s + "\\n"; }, printErr: s => { stderr += s + "\\n"; }
-  });
-  py.runPython(setup);
-  try {
-    const execute = py.runPython("lambda code: exec(code, globals())");
-    await execute.callPromising(source);
-  }
-  catch (error) {returncode = 1; stderr += String(error);}
-  const files = {};
-  if (outputs !== "[]") {
-    py.runPython("from pathlib import Path");
-    const read = py.runPython("lambda p: Path(p).read_text() if Path(p).is_file() else None");
-    for (const path of JSON.parse(outputs)) {
-      const text = read(path);
-      if (typeof text === "string") files[path] = text;
-    }
-  }
-  return JSON.stringify({returncode, stdout, stderr, files});
-};
 try {
   const archives = [{url:new URL("suite.tar.gz",import.meta.url).href,path:"/repo"}];
   const migrations = ${JSON.stringify(args.some(path =>
