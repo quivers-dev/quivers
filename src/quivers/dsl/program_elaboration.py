@@ -7475,7 +7475,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     )
                 self._declare_parameter(name, type_, "data", scope, state, step)
         try:
-            call = self._lower_call(step.call, (), scope.context(), path, None)
+            # The call reads the program's static binders and extents, as
+            # its lets do.
+            call = self._lower_call(
+                step.call,
+                (*state.static_binders, *state.extents.values()),
+                scope.context(),
+                path,
+                None,
+            )
         except QiecDiagnosticError:
             if not (
                 signature is not None
@@ -10491,6 +10499,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._law_static(argument, step) for argument in step.static_args
         )
         context = scope.context()
+        # The call reads the program's static binders and extents, as its
+        # lets do.
+        telescope = (*state.static_binders, *state.extents.values())
         dimensions = tuple(axis.size for axis in plate.batch)
         lifted = tuple(
             self._lifted_argument(argument, parameter, dimensions, context, path)
@@ -10505,7 +10516,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     line=step.line,
                     col=step.col,
                 ),
-                (),
+                telescope,
                 context,
                 path,
                 None,
@@ -10541,7 +10552,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     line=step.line,
                     col=step.col,
                 ),
-                (),
+                telescope,
                 body_context,
                 path,
                 None,
