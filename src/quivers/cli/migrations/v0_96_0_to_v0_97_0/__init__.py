@@ -1,4 +1,4 @@
-"""Migrate released v0.96.0 QVR to the working grammar.
+"""Migrate released v0.96.0 QVR to v0.97.0.
 
 One change of meaning needs no rewrite and is recorded here: the generated
 ``Σ.S.subst.V(t, index, value)`` weakens ``value`` only past the binders it
@@ -32,7 +32,7 @@ module stating its probe or its rewrite and refusal.
 from quivers.cli.migrations._features import discover_features, migrate_with
 
 SOURCE_REVISION = "v0.96.0"
-TARGET_REVISION = "HEAD"
+TARGET_REVISION = "v0.97.0"
 FEATURES = discover_features(__name__, __path__)
 SOURCE_RULE_COVERAGE: frozenset[str] = frozenset().union(
     *(feature.source_rule_coverage for feature in FEATURES)

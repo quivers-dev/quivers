@@ -145,6 +145,7 @@ CHAIN: tuple[str, ...] = (
     "v0.95.0",
     _hop_96_97.SOURCE_REVISION,
     _hop_96_97.TARGET_REVISION,
+    "HEAD",
 )
 """The QVR grammar releases a migration can start or end at, oldest
 first, with ``"HEAD"`` (the current grammar) always last."""
@@ -325,6 +326,9 @@ MIGRATORS: dict[tuple[str, str], _Migrator] = {
         "v0.95.0", "v0.96.0", resolve_commit=commit_id
     ),
     (_hop_96_97.SOURCE_REVISION, _hop_96_97.TARGET_REVISION): _hop_96_97.migrate,
+    (_hop_96_97.TARGET_REVISION, "HEAD"): _identity.migrator(
+        _hop_96_97.TARGET_REVISION, "HEAD", resolve_commit=commit_id
+    ),
 }
 """The one-hop migrator registered for each adjacent pair of `CHAIN`,
 a ``bytes -> bytes`` rewrite of ``.qvr`` source."""
@@ -414,6 +418,7 @@ COVERAGE: dict[tuple[str, str], frozenset[str]] = {
     (_hop_96_97.SOURCE_REVISION, _hop_96_97.TARGET_REVISION): (
         _hop_96_97.SOURCE_RULE_COVERAGE
     ),
+    (_hop_96_97.TARGET_REVISION, "HEAD"): _identity.SOURCE_RULE_COVERAGE,
 }
 """The source-side grammar rules each hop's converters cover, keyed by
 adjacent pair of `CHAIN`. `vcs_coverage_report` checks these against

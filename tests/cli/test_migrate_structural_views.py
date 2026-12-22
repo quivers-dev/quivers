@@ -29,9 +29,9 @@ def test_every_probe_keeps_its_bytes_and_tree(probe: IdentityProbe) -> None:
     assert release.migrate(probe.source) == probe.source
 
 
-def test_the_hop_is_the_open_edge_and_not_an_identity_migrator() -> None:
+def test_the_hop_is_the_release_edge_and_not_an_identity_migrator() -> None:
     pair = (release.SOURCE_REVISION, release.TARGET_REVISION)
-    assert CHAIN[-2:] == pair
+    assert CHAIN[-3:] == (*pair, "HEAD")
     assert MIGRATORS[pair] is release.migrate
     assert pair not in IDENTITY_PAIRS
 

@@ -191,6 +191,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.94.0",
         "v0.95.0",
         "v0.96.0",
+        "v0.97.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -409,14 +410,15 @@ def test_vcs_coverage_spans_every_chain_edge() -> None:
     assert not site_estimators.removed_rules
 
 
-def test_the_open_hop_covers_the_rules_the_working_grammar_adds() -> None:
-    """The open edge adds exactly the scope and offset arguments and removes
-    no rule, and the chain runs the hop's own migrator and coverage on it."""
+def test_the_release_hop_covers_the_rules_its_grammar_adds() -> None:
+    """The release edge adds exactly the scope and offset arguments and
+    removes no rule, and the chain runs the hop's own migrator and coverage
+    on it."""
     by_edge = {
         (report.from_ref, report.to_ref): report for report in vcs_coverage_report()
     }
     edge = (hop_96_97.SOURCE_REVISION, hop_96_97.TARGET_REVISION)
-    assert edge == ("v0.96.0", "HEAD")
+    assert edge == ("v0.96.0", "v0.97.0")
     assert by_edge[edge].added_rules == ("object_offset", "object_scope")
     assert by_edge[edge].removed_rules == ()
     assert not by_edge[edge].uncovered_removed
@@ -1080,8 +1082,12 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert ("v0.93.0", "v0.94.0") in IDENTITY_PAIRS
     assert ("v0.94.0", "v0.95.0") in IDENTITY_PAIRS
     assert ("v0.95.0", "v0.96.0") in IDENTITY_PAIRS
-    # the open hop carries the release's feature rewrites and refusals
-    assert ("v0.96.0", "HEAD") not in IDENTITY_PAIRS
+    # the release hop carries the release's feature rewrites and refusals
+    assert ("v0.96.0", "v0.97.0") not in IDENTITY_PAIRS
+    assert ("v0.97.0", "HEAD") in IDENTITY_PAIRS
+    assert _manifest.snapshot_for("v0.97.0") == "v0.97.0"
+    assert commit_id("v0.97.0") == commit_id("HEAD")
+    assert compose_migration("v0.97.0", "HEAD")(source) == source
     assert _manifest.snapshot_for("v0.95.0") == _manifest.snapshot_for("v0.94.0")
     assert commit_id("v0.95.0") == commit_id("v0.94.0")
     assert compose_migration("v0.94.0", "v0.95.0")(source) == source
