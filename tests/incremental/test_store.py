@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -149,7 +150,9 @@ def test_the_cache_directory_defaults_to_the_project_and_can_be_overridden(
     assert default_cache_directory(tmp_path) == (tmp_path / "elsewhere").resolve()
 
 
-def test_refreshing_a_pointer_never_exposes_a_mixed_record(tmp_path: Path) -> None:
+def test_refreshing_a_pointer_never_exposes_a_mixed_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     store = ArtifactStore(tmp_path)
     address = key("point")
     store.put("experiment", address, b"first")
@@ -159,6 +162,19 @@ def test_refreshing_a_pointer_never_exposes_a_mixed_record(tmp_path: Path) -> No
         store.put("experiment", address, choices[index % len(choices)])
         assert store.get("experiment", address) in choices
 
+    if sys.platform == "emscripten":
+        from tests._concurrent import overlapping, suspend
+
+        write = Path.write_bytes
+
+        def write_and_suspend(path, payload):
+            count = write(path, payload)
+            suspend()
+            return count
+
+        monkeypatch.setattr(Path, "write_bytes", write_and_suspend)
+        overlapping(replace, 4, 32)
+        return
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(replace, range(32)))
 

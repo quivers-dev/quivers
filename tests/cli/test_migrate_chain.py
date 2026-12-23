@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import shutil
 import stat
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -901,18 +902,27 @@ def test_concurrent_parser_compilation_uses_one_locked_unique_build(
         output = Path(command[-1])
         with calls_lock:
             calls.append(output)
-        time.sleep(0.05)
+        if sys.platform == "emscripten":
+            from tests._concurrent import suspend
+
+            suspend(0.05)
+        else:
+            time.sleep(0.05)
         output.write_bytes(b"shared-library")
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(_grammar.subprocess, "run", compile_once)
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        results = tuple(
-            executor.map(
-                lambda _index: _grammar._compile_parser(snapshot, "v0.test"),
-                range(2),
-            )
-        )
+
+    def build(_index: int) -> Path:
+        return _grammar._compile_parser(snapshot, "v0.test")
+
+    if sys.platform == "emscripten":
+        from tests._concurrent import overlapping
+
+        results = tuple(overlapping(build, 2, 2))
+    else:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = tuple(executor.map(build, range(2)))
 
     assert results[0] == results[1]
     assert results[0].read_bytes() == b"shared-library"

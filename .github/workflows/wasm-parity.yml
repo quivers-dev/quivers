@@ -103,6 +103,13 @@ jobs:
             tests/transpile/test_analytic_references.py::test_beta_regression_replays_each_density_term \
             tests/kernel/test_protocol.py \
             tests/lsp/test_protocol.py \
+            tests/test_families_new.py::TestConditionalHorseshoe::test_quadrature_normalisation_sanity \
+            tests/test_signal_kernels.py::test_vector_filter_replay_can_differentiate_the_coefficients \
+            tests/test_lazy_module.py::test_two_threads_reading_at_once_execute_the_module_once \
+            tests/cli/test_migrate_chain.py::test_concurrent_parser_compilation_uses_one_locked_unique_build \
+            tests/incremental/test_store.py::test_refreshing_a_pointer_never_exposes_a_mixed_record \
+            tests/transpile/test_pyro_transport.py \
+            tests/test_structural.py::test_deep_terms_compare_and_hash_without_recursion \
             tests/test_rational_algebra.py::test_exact_index_select_accepts_long_indices_without_truncating \
             tests/formulas/test_parallel_chain_processes.py \
             tests/formulas/test_parallel_chains.py::test_model_interface_chains_in_two_processes_equal_the_serial_run \

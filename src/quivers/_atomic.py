@@ -10,6 +10,8 @@ from pathlib import Path
 
 if sys.platform == "win32":
     import msvcrt
+elif sys.platform == "emscripten":
+    from quivers._worker_lock import worker_lock
 else:
     import fcntl
 
@@ -82,6 +84,9 @@ def exclusive_file_lock(lock_path: Path) -> Iterator[None]:
             finally:
                 stream.seek(0)
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        elif sys.platform == "emscripten":
+            with worker_lock("file", str(lock_path.resolve())):
+                yield
         else:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
             try:
