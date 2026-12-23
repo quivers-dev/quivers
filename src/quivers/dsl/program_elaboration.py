@@ -8129,7 +8129,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if split is not None and name not in state.tables:
                 state.batch_shapes[name] = tuple(split[1])
         for base, indices in free_gathers(scanned):
-            self._read_by_alphabets(base, indices, scope, state, node)
+            mismatch = self._read_by_alphabets(base, indices, scope, state)
+            if mismatch is not None:
+                self._fail(node, mismatch, code="qiec-program")
         return self._lower_value(
             expr,
             (*state.static_binders, *state.extents.values()),
@@ -12728,8 +12730,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         indices: tuple[str | None, ...],
         scope: _Scope,
         state: _ProgramState,
-        node: object,
-    ) -> None:
+    ) -> str | None:
         """Size each axis of a tensor that a class-valued name reads.
 
         A name whose values range over an object (a finite domain
@@ -12752,19 +12753,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state : _ProgramState
             The program's accumulating state, holding each class-valued
             name's object.
-        node : object
-            The source node.
 
-        Raises
-        ------
-        QiecDiagnosticError
-            If an axis read by an index of an object has another extent
-            than the object.
+        Returns
+        -------
+        str | None
+            The refusal of the first axis read by an index of an object
+            whose extent differs from the object's, for the caller to
+            locate at its node; ``None`` when every axis agrees.
         """
         local = scope.lookup(base)
         shape = tensor_shape(local.type) if local is not None else None
         if shape is None:
-            return
+            return None
         for position, (axis, index) in enumerate(zip(shape[1], indices)):
             if index is None or scope.lookup(index) is None:
                 continue
@@ -12789,13 +12789,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             else:
                 continue
             if not agrees:
-                self._fail(
-                    node,
+                return (
                     f"{base!r} is read at axis {position} by {index!r}, an index "
                     f"of {alphabet.name!r}, whose extent is {render_static(size)}, "
-                    f"but that axis of {base!r} has extent {render_static(extent)}",
-                    code="qiec-program",
+                    f"but that axis of {base!r} has extent {render_static(extent)}"
                 )
+        return None
 
     @staticmethod
     def _binder_extent(
@@ -12921,7 +12920,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             source = self._declare_parameter(
                 base, tensor_type(element, (alphabet.size,)), "data", scope, state, node
             )
-        self._read_by_alphabets(base, tuple(indices), scope, state, node)
+        mismatch = self._read_by_alphabets(base, tuple(indices), scope, state)
+        if mismatch is not None:
+            self._fail(node, mismatch, code="qiec-program")
         source = scope.lookup(base)
         assert source is not None
         value: Value = Var(local=source)
