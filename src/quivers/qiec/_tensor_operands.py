@@ -161,6 +161,22 @@ def dense_rdft_slice(
 
     A single variable operand is already evaluated. All other expressions
     retain ordinary kernel evaluation, including its diagnostics.
+
+    Parameters
+    ----------
+    source : Local
+        The local bound to the transform.
+    kernel : TensorKernel
+        The checked application that computes the transform.
+    body : Comprehension or TensorValue
+        The expression that selects frequencies from the transform.
+    environment : Mapping[Local, object]
+        Values in scope before the binding.
+
+    Returns
+    -------
+    torch.Tensor or None
+        The selected frequencies, or None to evaluate the binding as usual.
     """
     from quivers.core import signal
 
