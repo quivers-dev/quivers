@@ -95,7 +95,7 @@ def _package_files(root: Path) -> list[Path]:
     return sorted(files, key=lambda path: path.relative_to(root).as_posix())
 
 
-def _tree_digest(kind: str, root: Path) -> str:
+def _tree_digest(kind: str, root: Path, *, cache_files: bool = False) -> str:
     """The digest of an installed package's files, by content.
 
     Parameters
@@ -104,6 +104,10 @@ def _tree_digest(kind: str, root: Path) -> str:
         What the package is, digested with it.
     root : Path
         The package directory.
+    cache_files : bool
+        Reuse per-file digests for repeated backend lookups. The source
+        tree already has a single process cache. A fresh fingerprint must
+        read the bytes even when two writes share a filesystem clock tick.
 
     Returns
     -------
@@ -114,13 +118,12 @@ def _tree_digest(kind: str, root: Path) -> str:
     """
     entries = []
     for path in _package_files(root):
-        status = path.stat()
-        entries.append(
-            [
-                path.relative_to(root).as_posix(),
-                _file_digest(path, status.st_size, status.st_mtime_ns),
-            ]
-        )
+        if cache_files:
+            status = path.stat()
+            digest = _file_digest(path, status.st_size, status.st_mtime_ns)
+        else:
+            digest = content_digest(path.read_bytes())
+        entries.append([path.relative_to(root).as_posix(), digest])
     return tagged_digest(kind, entries)
 
 
@@ -172,7 +175,9 @@ def backend_identities() -> dict[str, str]:
             raise RuntimeError(
                 f"the arcweight module {module!r} has no file to identify its build by"
             )
-        build = _tree_digest("engine-backend", Path(location).resolve().parent)
+        build = _tree_digest(
+            "engine-backend", Path(location).resolve().parent, cache_files=True
+        )
         arcweight = f"{module.__version__}+{build}"
     return {
         "torch": torch.__version__,
