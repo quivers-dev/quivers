@@ -115,9 +115,10 @@ def test_multitaper_csd(parity: ParityRecorder) -> None:
 
     def reference(values: Inputs) -> torch.Tensor:
         frequencies = slice(BAND_START, BAND_START + BAND_WIDTH)
-        if sys.platform == "emscripten" and values["x"].requires_grad:
-            # Split before broadcasting so SplitBackward holds the sensor
-            # derivatives only. Keep just the requested band of each FFT.
+        if sys.platform == "emscripten":
+            # The full transform and its real input each take 700 MiB.
+            # Tile both directions before broadcasting, retaining only the
+            # requested band. SplitBackward joins sensor derivatives only.
             bands = []
             for chunk in values["x"].split(24):
                 tapered = chunk * values["tapers"][:, None, :]
