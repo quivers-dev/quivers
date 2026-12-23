@@ -172,6 +172,7 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
                         "tests",
                         "tools",
                         "scripts",
+                        "demos",
                         ".config",
                         "grammars/qvr/vcs/*.py",
                         "grammars/qvr/queries",
