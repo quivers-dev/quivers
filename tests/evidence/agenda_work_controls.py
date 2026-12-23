@@ -713,10 +713,10 @@ MUTATIONS: tuple[Mutation, ...] = (
         target=f"{AGENDA}:_RuleJoins.matches",
         rewrites=(
             Rewrite(
-                old="candidates = [*self._by_form.get(form, ()), *self._any] if form else self._any",
+                old="for rule_index, position in candidates:",
                 new=(
-                    "candidates = [(r, p) for r, rule in enumerate(self.rules) "
-                    "for p in range(len(rule.premises))]"
+                    "for rule_index, position in [(r, p) for r, rule in "
+                    "enumerate(self.rules) for p in range(len(rule.premises))]:"
                 ),
             ),
         ),
