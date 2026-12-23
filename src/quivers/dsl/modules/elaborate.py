@@ -165,6 +165,8 @@ from quivers.dsl.parser.scopes import top_level_statements as top_level
 from quivers.qiec.names import member_name, split_member
 from quivers.qiec.foreign import KernelSemiring
 from quivers.qiec.types import render_static
+from quivers.qiec.abstract_families import representative_name
+from quivers.qiec.abstract_families import ABSTRACT_CONSTRUCTOR as ABSTRACT_CONSTRUCTOR
 from quivers.structural.patterns import PatternSyntax
 from quivers.dsl.deduction_interface import (
     DEDUCTION_INTERFACE,
@@ -265,14 +267,6 @@ _STEP_EFFECTS: tuple[tuple[type[ProgramStep], str], ...] = (
 
 _INTERFACE_EFFECTS: Mapping[str, str] = {"Random": "Sample", "Score": "Score"}
 """The program effect a computation's request of each interface performs."""
-
-ABSTRACT_CONSTRUCTOR = "#abstract"
-"""Suffix of the one constructor of an abstract family's skolem.
-
-An abstract family is inhabited but cannot be inspected: its skolem has a
-single constructor that no source can name, so a value of it can be passed
-on but a ``case`` on it never covers it.
-"""
 
 _RESOLUTION_DEPTH = 32
 """How deep implicit resolution may nest before it is refused as unbounded."""
@@ -3498,7 +3492,7 @@ class ModuleSystem:
             for name, sorts in shapes
         ]
         constructors.append(
-            QiecFamilyConstructor(name=family + ABSTRACT_CONSTRUCTOR, result=item)
+            QiecFamilyConstructor(name=representative_name(family), result=item)
         )
         provided = _provided(signature)
         families = {member.name for member in provided if member.kind == "family"}
@@ -7683,7 +7677,7 @@ def _skolem(statement: Statement) -> Statement:
             result_kind=statement.result_kind,
             constructors=(
                 QiecFamilyConstructor(
-                    name=statement.name + ABSTRACT_CONSTRUCTOR,
+                    name=representative_name(statement.name),
                     binders=statement.indices,
                     result=result,
                     line=statement.line,
