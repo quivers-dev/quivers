@@ -8,6 +8,26 @@ import subprocess
 import sys
 
 
+def distribution_records() -> dict[str, dict[str, list[str]]]:
+    """Capture requirements and import roots from the native CI environment.
+
+    The browser installs some extensions directly from source. Keep the
+    reference wheel inventory outside its import path so the import probe
+    cannot accidentally load a native package or see its metadata.
+    """
+    from importlib import metadata
+
+    records = {}
+    for distribution in metadata.distributions():
+        name = distribution.metadata["Name"]
+        if name and name not in records:
+            records[name] = {
+                "requires": list(distribution.requires or ()),
+                "roots": sorted({path.parts[0] for path in distribution.files or ()}),
+            }
+    return records
+
+
 def checkout_files(root: Path, path: str, *, untracked: bool = False) -> list[str]:
     """Return Git's paths, including untracked nonignored files when requested."""
     if sys.platform == "emscripten":

@@ -96,7 +96,12 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
     out.mkdir(parents=True, exist_ok=True)
     normal = build.dependencies()
     sys.path.insert(0, str(build.ROOT))
-    from tests._checkout import checkout_files, generate_grammar, release_blobs
+    from tests._checkout import (
+        checkout_files,
+        distribution_records,
+        generate_grammar,
+        release_blobs,
+    )
 
     urls = []
     wheels = []
@@ -218,6 +223,8 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
             snapshot = Path(tmp) / "checkout.json"
             snapshot.write_text(json.dumps(inventory))
             bundle.add(snapshot, "checkout.json")
+            snapshot.write_text(json.dumps(distribution_records()))
+            bundle.add(snapshot, "distributions.json")
             snapshot.write_text(json.dumps(list(beta_inputs()), allow_nan=False))
             bundle.add(snapshot, "beta-inputs.json")
             for path in sorted(
