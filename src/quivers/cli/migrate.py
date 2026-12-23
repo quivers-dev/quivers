@@ -15,8 +15,17 @@ unambiguous grammar-version marker; ``--to`` defaults to ``HEAD``. Both must be 
 intermediate adjacent-pair migrators automatically, so adding a new
 release is purely additive to the migrations package.
 
+The ``.qvr`` files are migrated in units: the modules of one package
+workspace form a unit, as do the other files below one directory argument
+and the other files named directly. A hop that reads what source means
+resolves each file within its unit. Every file of every unit is migrated
+before anything is written, so a refusal anywhere writes nothing, and the
+notes a hop attaches to sites it leaves for review are printed as
+``PATH:LINE:COLUMN: note: ...``.
+
 Markdown files, including literate ``.qvr.md`` modules, are migrated
-block by block: every fenced ``qvr`` block is rewritten in place, honoring
+block by block, each block a unit of its own: every fenced ``qvr`` block
+is rewritten in place, honoring
 its ``<!-- compile: ... -->`` marker (see
 `quivers.cli._markdown_migration`). A ``compile: false`` fragment is
 attempted on its own and always listed as ``review PATH:LINE`` for a
@@ -39,7 +48,7 @@ import os
 import stat
 import sys
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Iterable
 
 import didactic.api as dx
 
@@ -50,9 +59,18 @@ from quivers.cli._markdown_migration import (
 )
 from quivers.cli.migrations import (
     MigrationError,
-    compose_migration,
+    compose_unit_migration,
+    lift_file_migrator,
     vcs_coverage_report,
 )
+from quivers.cli.migrations._unit import (
+    FileMigrationError,
+    MigrationNote,
+    MigrationUnit,
+    UnitMigrator,
+)
+from quivers.packages.manifest import ManifestError
+from quivers.packages.workspace import package_module_of
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
 from quivers.cli._derivation_migration import migrate_derivation_main
 from quivers.cli.packages import migrate_dependency_main
@@ -71,10 +89,46 @@ class _MigrationInput(dx.Model):
         Input source file.
     relative_output : Path
         Destination relative to the requested output directory.
+    unit : str
+        The unit the file is migrated in: its package workspace's root,
+        or the directory argument it was found below, or ``""`` for a
+        file named directly.
     """
 
     source: Path
     relative_output: Path
+    unit: str = ""
+
+
+def _unit_key(path: Path, argument: str) -> str:
+    """The unit a ``.qvr`` file is migrated in.
+
+    Parameters
+    ----------
+    path : Path
+        The file.
+    argument : str
+        The directory argument it was found below, or ``""`` when it was
+        named directly.
+
+    Returns
+    -------
+    str
+        The root of the package workspace the file is a module of, or
+        else ``argument``.
+
+    Raises
+    ------
+    MigrateError
+        If the nearest package manifest is malformed.
+    """
+    try:
+        found = package_module_of(path)
+    except ManifestError as error:
+        raise MigrateError(f"{path}: {error}") from error
+    if found is not None:
+        return str(found[0].root)
+    return argument
 
 
 def _atomic_write(
@@ -140,12 +194,17 @@ def _walk_inputs(
                             _MigrationInput(
                                 source=child,
                                 relative_output=child.relative_to(p),
+                                unit=_unit_key(child, raw),
                             )
                         )
         elif p.suffix == ".qvr" or is_markdown(p):
             if not p.is_file():
                 raise MigrateError(f"input file does not exist: {raw!r}")
-            out.append(_MigrationInput(source=p, relative_output=Path(p.name)))
+            out.append(
+                _MigrationInput(
+                    source=p, relative_output=Path(p.name), unit=_unit_key(p, "")
+                )
+            )
         else:
             raise MigrateError(
                 f"unsupported input {raw!r}: not a directory, ``.qvr`` file, "
@@ -154,19 +213,21 @@ def _walk_inputs(
     return out
 
 
-def _migrate_file(
-    path: Path, source: bytes, migrate_fn: Callable[[bytes], bytes]
+def _migrate_markdown_file(
+    path: Path, source: bytes, migrate: UnitMigrator, notes: list[MigrationNote]
 ) -> bytes:
-    """Migrate one ``.qvr`` file, or every fenced QVR block of a Markdown file.
+    """Migrate every fenced QVR block of a Markdown file, each as a unit.
 
     Parameters
     ----------
     path : Path
-        The input path; Markdown is recognized by its suffix.
+        The Markdown file.
     source : bytes
-        The file's bytes.
-    migrate_fn : Callable[[bytes], bytes]
-        The composed migration of complete ``.qvr`` sources.
+        Its bytes.
+    migrate : Callable[[MigrationUnit], UnitMigration]
+        The composed migration of units.
+    notes : list[MigrationNote]
+        Where the notes of each block's migration are appended.
 
     Returns
     -------
@@ -176,16 +237,23 @@ def _migrate_file(
     Raises
     ------
     MigrationError
-        If the file, or a Markdown block that is not a ``compile: false``
-        fragment, does not migrate.
+        If a block that is not a ``compile: false`` fragment does not
+        migrate.
     UnicodeDecodeError
-        If a Markdown file is not UTF-8.
+        If the file is not UTF-8.
     """
-    if not is_markdown(path):
-        return migrate_fn(source)
+
+    def migrate_block(block: bytes) -> bytes:
+        try:
+            result = migrate(MigrationUnit.of(((f"{path}#block", block),)))
+        except FileMigrationError as error:
+            raise MigrationError(str(error)) from error
+        notes.extend(result.notes)
+        return result.files[0].source
+
     result = migrate_markdown(
         source.decode("utf-8"),
-        migrate_fn,
+        migrate_block,
         path=path,
         literate=is_literate(path),
     )
@@ -193,6 +261,57 @@ def _migrate_file(
         if outcome.status == "review":
             print(f"review {path}:{outcome.line}: {outcome.detail}")
     return result.text.encode("utf-8")
+
+
+def _migrate_all(
+    inputs: list[_MigrationInput],
+    sources: dict[Path, bytes],
+    migrate: UnitMigrator,
+) -> tuple[dict[Path, bytes], list[MigrationNote]]:
+    """Migrate every input before anything is written.
+
+    Parameters
+    ----------
+    inputs : list[_MigrationInput]
+        The inputs, in walk order.
+    sources : dict[Path, bytes]
+        Each input's bytes.
+    migrate : Callable[[MigrationUnit], UnitMigration]
+        The composed migration of units.
+
+    Returns
+    -------
+    tuple[dict[Path, bytes], list[MigrationNote]]
+        Each input's migrated bytes, and every note the hops attached.
+
+    Raises
+    ------
+    FileMigrationError
+        If any file or block does not migrate; it names the file.
+    UnicodeDecodeError
+        If a Markdown file is not UTF-8.
+    """
+    migrated: dict[Path, bytes] = {}
+    notes: list[MigrationNote] = []
+    units: dict[str, list[Path]] = {}
+    for item in inputs:
+        if is_markdown(item.source):
+            try:
+                migrated[item.source] = _migrate_markdown_file(
+                    item.source, sources[item.source], migrate, notes
+                )
+            except MigrationError as error:
+                raise FileMigrationError.located(str(item.source), error) from error
+        else:
+            units.setdefault(item.unit, []).append(item.source)
+    for members in units.values():
+        result = migrate(
+            MigrationUnit.of((str(path), sources[path]) for path in members)
+        )
+        for path, item in zip(members, result.files, strict=True):
+            migrated[path] = item.source
+        notes.extend(result.notes)
+    return migrated, notes
 
 
 def main(args: argparse.Namespace) -> int:
@@ -279,11 +398,11 @@ def main(args: argparse.Namespace) -> int:
         if grammar_packages:
             from quivers.cli.migrations._grammar_packages import migrate_grammar_imports
 
-            migrate_fn = migrate_grammar_imports
+            migrate_units = lift_file_migrator(migrate_grammar_imports)
             to_ref = "grammar package imports"
         else:
             assert from_ref is not None
-            migrate_fn = compose_migration(from_ref, to_ref)
+            migrate_units = compose_unit_migration(from_ref, to_ref)
         inputs = _walk_inputs(
             args.paths,
             excluded_roots=(out_root,) if out_root is not None else (),
@@ -321,27 +440,36 @@ def main(args: argparse.Namespace) -> int:
                 return 2
             destinations[destination] = item.source
 
+    sources: dict[Path, bytes] = {}
+    modes: dict[Path, int] = {}
+    for item in inputs:
+        try:
+            sources[item.source] = item.source.read_bytes()
+            modes[item.source] = stat.S_IMODE(item.source.stat().st_mode)
+        except OSError as exc:
+            print(f"qvr migrate: {item.source}: {exc}", file=sys.stderr)
+            return 2
+    try:
+        migrated, notes = _migrate_all(inputs, sources, migrate_units)
+    except FileMigrationError as exc:
+        print(f"qvr migrate: {exc.path}: {exc}", file=sys.stderr)
+        return 2
+    except (
+        HistoricalGrammarUnavailable,
+        MigrateError,
+        MigrationError,
+        UnicodeDecodeError,
+    ) as exc:
+        print(f"qvr migrate: {exc}", file=sys.stderr)
+        return 2
+    for note in notes:
+        print(note.format())
+
     changed = 0
     copied = 0
     for item in inputs:
         src_path = item.source
-        try:
-            source = src_path.read_bytes()
-            source_mode = stat.S_IMODE(src_path.stat().st_mode)
-        except OSError as exc:
-            print(f"qvr migrate: {src_path}: {exc}", file=sys.stderr)
-            return 2
-        try:
-            migrated = _migrate_file(src_path, source, migrate_fn)
-        except (
-            HistoricalGrammarUnavailable,
-            MigrateError,
-            MigrationError,
-            UnicodeDecodeError,
-        ) as exc:
-            print(f"qvr migrate: {src_path}: {exc}", file=sys.stderr)
-            return 2
-        did_change = migrated != source
+        did_change = migrated[src_path] != sources[src_path]
         if did_change:
             changed += 1
             prefix = "would migrate" if args.dry_run else "migrated"
@@ -352,7 +480,7 @@ def main(args: argparse.Namespace) -> int:
             continue
         target = out_root / item.relative_output if out_root is not None else src_path
         try:
-            _atomic_write(target, migrated, source_mode=source_mode)
+            _atomic_write(target, migrated[src_path], source_mode=modes[src_path])
         except OSError as exc:
             print(f"qvr migrate: {target}: {exc}", file=sys.stderr)
             return 2

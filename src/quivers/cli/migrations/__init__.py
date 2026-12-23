@@ -73,6 +73,14 @@ from quivers.cli.migrations import v0_85_0_to_v0_86_0 as _hop_85_86
 from quivers.cli.migrations import v0_89_0_to_v0_90_0 as _hop_89_90
 from quivers.cli.migrations import v0_96_0_to_v0_97_0 as _hop_96_97
 from quivers.cli.migrations._common import MigrationError
+from quivers.cli.migrations._unit import (
+    FileMigrationError,
+    MigrationNote,
+    MigrationUnit,
+    UnitFile,
+    UnitMigration,
+    UnitMigrator,
+)
 from quivers._grammar_manifest import SCHEMA_COMMITS, revisions_are_identical
 from quivers.cli.migrations._vcs import (
     BlameReport,
@@ -472,9 +480,20 @@ _OPEN_PAIRS = frozenset(
 still equal the released grammar."""
 
 
+UNIT_MIGRATORS: dict[tuple[str, str], UnitMigrator] = {}
+"""The hops that read what a unit's source means, by pair. A hop listed
+here migrates a whole unit at once; every other hop of `MIGRATORS`
+rewrites each file of a unit on its own."""
+
+
 def _validate_registry() -> frozenset[tuple[str, str]]:
     """Fail closed when the executable chain drifts from its manifests."""
     expected_edges = set(zip(CHAIN, CHAIN[1:]))
+    if not set(UNIT_MIGRATORS) <= expected_edges:
+        raise MigrationError(
+            "unit migrators name pairs that are not adjacent CHAIN edges: "
+            f"{sorted(set(UNIT_MIGRATORS) - expected_edges)!r}"
+        )
     migration_edges = set(MIGRATORS)
     coverage_edges = set(COVERAGE)
     if migration_edges != expected_edges:
@@ -652,6 +671,84 @@ def compose_migration(from_ref: str, to_ref: str) -> _Migrator:
     return _composite
 
 
+def lift_file_migrator(migrator: _Migrator) -> UnitMigrator:
+    """Lift a migrator of single files to one of units.
+
+    Parameters
+    ----------
+    migrator : Callable[[bytes], bytes]
+        A rewrite of one complete file.
+
+    Returns
+    -------
+    Callable[[MigrationUnit], UnitMigration]
+        The rewrite of each file of a unit alone, in the unit's order; a
+        refusal names the file it was raised in.
+    """
+
+    def run(unit: MigrationUnit) -> UnitMigration:
+        files: list[UnitFile] = []
+        for item in unit.files:
+            try:
+                files.append(UnitFile(path=item.path, source=migrator(item.source)))
+            except MigrationError as error:
+                raise FileMigrationError.located(item.path, error) from error
+        return UnitMigration(files=tuple(files))
+
+    return run
+
+
+def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
+    """Compose the hops between two releases into one migrator of units.
+
+    Parameters
+    ----------
+    from_ref : str
+        The source release, a member of `CHAIN`.
+    to_ref : str
+        The target release, a member of `CHAIN` no earlier than
+        ``from_ref``.
+
+    Returns
+    -------
+    Callable[[MigrationUnit], UnitMigration]
+        A rewrite of every file of a unit from ``from_ref``'s grammar to
+        ``to_ref``'s. A hop of `UNIT_MIGRATORS` reads the unit as the
+        earlier hops left it; every other hop rewrites each file alone.
+        The notes of every hop are kept, in hop order.
+
+    Raises
+    ------
+    MigrationError
+        When either release is not in `CHAIN`, when ``to_ref`` precedes
+        ``from_ref``, or when a hop between them has no migrator.
+    """
+    pairs = _chain_slice(from_ref, to_ref)
+    if not pairs:
+        return lift_file_migrator(compose_migration(from_ref, to_ref))
+    missing = [pair for pair in pairs if pair not in MIGRATORS]
+    if missing:
+        raise MigrationError(
+            "missing migrator(s) for pair(s): "
+            + ", ".join(f"{a} -> {b}" for a, b in missing),
+        )
+    steps = [
+        UNIT_MIGRATORS.get(pair) or lift_file_migrator(MIGRATORS[pair])
+        for pair in pairs
+    ]
+
+    def _composite(unit: MigrationUnit) -> UnitMigration:
+        notes: list[MigrationNote] = []
+        files = unit.files
+        for step in steps:
+            result = step(MigrationUnit.of((item.path, item.source) for item in files))
+            files = result.files
+            notes.extend(result.notes)
+        return UnitMigration(files=files, notes=tuple(notes))
+
+    return _composite
+
+
 def available_targets(from_ref: str) -> tuple[str, ...]:
     """List the releases a migration from ``from_ref`` can target.
 
@@ -680,12 +777,15 @@ __all__ = [
     "IDENTITY_PAIRS",
     "MIGRATORS",
     "MigrationError",
+    "UNIT_MIGRATORS",
     "SEMANTIC_HOPS",
     "available_targets",
     "blame_kind",
     "check_chain_coverage",
     "commit_id",
     "compose_migration",
+    "compose_unit_migration",
+    "lift_file_migrator",
     "diff_coverage",
     "vcs_coverage_report",
 ]

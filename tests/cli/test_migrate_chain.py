@@ -20,6 +20,7 @@ from quivers.cli.migrations import (
     MigrationError,
     commit_id,
     compose_migration,
+    lift_file_migrator,
     vcs_coverage_report,
 )
 from quivers import _grammar_manifest as _manifest
@@ -636,8 +637,8 @@ def test_cli_reports_unavailable_historical_parser(
 
     monkeypatch.setattr(
         migrate_cli,
-        "compose_migration",
-        lambda _from_ref, _to_ref: unavailable,
+        "compose_unit_migration",
+        lambda _from_ref, _to_ref: lift_file_migrator(unavailable),
     )
     args = _args(source, tmp_path / "out")
     args.from_ref = "v0.14.0"

@@ -1,0 +1,325 @@
+"""Migration units: whole-unit rewrites, settling rounds, and the CLI."""
+
+from __future__ import annotations
+
+import argparse
+import re
+from collections.abc import Iterable
+from pathlib import Path
+
+import didactic.api as dx
+import pytest
+
+import quivers.cli.migrate as migrate_cli
+from quivers.cli.migrations import compose_unit_migration
+from quivers.cli.migrations._common import SchemaView
+from quivers.cli.migrations._features import (
+    Edit,
+    Feature,
+    migrate_unit_with,
+    migrate_with,
+    replace_span,
+)
+from tests.packages._support import package_manifest, write_package
+from quivers.cli.migrations._unit import (
+    FileContext,
+    FileMigrationError,
+    MigrationNote,
+    MigrationUnit,
+    UnitFile,
+    UnitMigration,
+)
+
+REVISION = "v0.97.0"
+RETURN = re.compile(rb"return (\d+)")
+
+
+def _program(value: int) -> bytes:
+    return f"define level() : Int !{{}} =\n    return {value}\n".encode()
+
+
+def _levels(view: SchemaView) -> list[tuple[str, int]]:
+    return [
+        (vid, int(view.text(vid)))
+        for vid in view.top_level_decls() + _descendants(view)
+        if view.kind(vid) == "integer"
+    ]
+
+
+def _descendants(view: SchemaView) -> list[str]:
+    found: list[str] = []
+    stack = list(view.top_level_decls())
+    while stack:
+        vid = stack.pop()
+        found.append(vid)
+        stack.extend(view.outgoing_vids(vid))
+    return found
+
+
+def _unit_levels(context: FileContext) -> list[int]:
+    return [
+        int(match.group(1))
+        for item in context.unit.files
+        for match in RETURN.finditer(item.source)
+    ]
+
+
+def _raise_towards_the_largest(view: SchemaView, context: FileContext) -> list[Edit]:
+    """Raise each returned integer by one while the unit returns a larger one."""
+    largest = max(_unit_levels(context))
+    return [
+        replace_span(view, vid, str(value + 1))
+        for vid, value in _levels(view)
+        if value < largest
+    ]
+
+
+def _note_each_level(view: SchemaView, context: FileContext) -> list[Edit]:
+    for vid, value in _levels(view):
+        line = view.source[: view.span(vid)[0]].count(b"\n") + 1
+        context.note(line, 12, f"returns {value}")
+    return []
+
+
+def _bound_by_largest_gap(view: SchemaView) -> int:
+    return 8
+
+
+RAISE = Feature(
+    name="raise_levels",
+    unit_collectors=(_raise_towards_the_largest, _note_each_level),
+    site_bound=_bound_by_largest_gap,
+)
+
+
+def _migrate(files: Iterable[tuple[str, bytes]], *features: Feature) -> UnitMigration:
+    return migrate_unit_with(
+        features or (RAISE,),
+        MigrationUnit.of(files),
+        source_revision=REVISION,
+        target_revision=REVISION,
+    )
+
+
+def test_unit_collectors_settle_round_by_round_on_the_whole_unit() -> None:
+    result = _migrate((("a.qvr", _program(1)), ("b.qvr", _program(4))))
+    assert result.files == (
+        UnitFile(path="a.qvr", source=_program(4)),
+        UnitFile(path="b.qvr", source=_program(4)),
+    )
+    assert result.notes == (
+        MigrationNote(path="a.qvr", line=2, column=12, message="returns 4"),
+        MigrationNote(path="b.qvr", line=2, column=12, message="returns 4"),
+    )
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 1, 0), (1, 2, 0)])
+def test_the_result_does_not_depend_on_the_order_of_the_unit(
+    order: tuple[int, int, int],
+) -> None:
+    files = (("a.qvr", _program(1)), ("b.qvr", _program(6)), ("c.qvr", _program(3)))
+    result = _migrate(files[index] for index in order)
+    assert {item.path: item.source for item in result.files} == {
+        "a.qvr": _program(6),
+        "b.qvr": _program(6),
+        "c.qvr": _program(6),
+    }
+    assert [item.path for item in result.files] == [files[i][0] for i in order]
+
+
+def _toggle(view: SchemaView, context: FileContext) -> list[Edit]:
+    del context
+    return [replace_span(view, vid, str(1 - value)) for vid, value in _levels(view)]
+
+
+def test_a_unit_that_does_not_settle_within_its_bound_is_refused_at_its_sites() -> None:
+    toggle = Feature(
+        name="toggle", unit_collectors=(_toggle,), site_bound=lambda view: 2
+    )
+    with pytest.raises(FileMigrationError) as raised:
+        _migrate((("a.qvr", _program(0)), ("b.qvr", _program(1))), toggle)
+    assert raised.value.path == "a.qvr"
+    assert str(raised.value) == (
+        "the hop's rewrites did not settle within 4 round(s), the number of "
+        "sites its features can rewrite; still rewriting a.qvr:2:12 (toggle), "
+        "b.qvr:2:12 (toggle)"
+    )
+
+
+def test_a_feature_that_rewrites_past_its_bound_is_refused_in_the_first_round() -> None:
+    unbounded = Feature(
+        name="unbounded",
+        unit_collectors=(_raise_towards_the_largest,),
+        site_bound=lambda view: 0,
+    )
+    with pytest.raises(FileMigrationError, match="within 0 round"):
+        _migrate((("a.qvr", _program(1)), ("b.qvr", _program(2))), unbounded)
+
+
+def test_a_feature_that_reads_the_unit_must_bound_its_sites() -> None:
+    with pytest.raises(dx.ValidationError, match="must bound the sites"):
+        Feature(name="unbounded", unit_collectors=(_toggle,))
+
+
+def _report_odd_levels(before: MigrationUnit, after: MigrationUnit) -> list[str]:
+    assert [item.source for item in before.files] == [_program(1), _program(3)]
+    return [
+        f"{item.path}: returns {match.group(1).decode()}"
+        for item in after.files
+        for match in RETURN.finditer(item.source)
+        if int(match.group(1)) % 2
+    ]
+
+
+def test_a_verifier_problem_refuses_the_unit_and_lists_every_site() -> None:
+    checked = Feature(
+        name="checked",
+        unit_collectors=(_raise_towards_the_largest,),
+        site_bound=_bound_by_largest_gap,
+        verifiers=(_report_odd_levels,),
+    )
+    with pytest.raises(FileMigrationError) as raised:
+        _migrate((("a.qvr", _program(1)), ("b.qvr", _program(3))), checked)
+    assert str(raised.value) == (
+        "the hop's rewrite leaves sites whose meaning changes: "
+        "a.qvr: returns 3; b.qvr: returns 3"
+    )
+
+
+def test_a_file_that_does_not_parse_is_refused_by_its_path() -> None:
+    with pytest.raises(FileMigrationError) as raised:
+        _migrate((("a.qvr", _program(1)), ("b.qvr", b"define (\n")))
+    assert raised.value.path == "b.qvr"
+    assert "does not parse under v0.97.0" in str(raised.value)
+
+
+def test_a_single_file_migrates_as_its_own_unit() -> None:
+    assert migrate_with(
+        (RAISE,), _program(2), source_revision=REVISION, target_revision=REVISION
+    ) == _program(2)
+
+
+def test_the_composed_chain_lifts_file_hops_over_a_unit() -> None:
+    migrate = compose_unit_migration("v0.97.0", "HEAD")
+    unit = MigrationUnit.of((("a.qvr", _program(1)), ("b.qvr", _program(2))))
+    assert migrate(unit) == UnitMigration(files=unit.files)
+    with pytest.raises(FileMigrationError) as raised:
+        migrate(MigrationUnit.of((("a.qvr", _program(1)), ("b.qvr", b"define (\n"))))
+    assert raised.value.path == "b.qvr"
+
+
+# ---------------------------------------------------------------------------
+# The command
+# ---------------------------------------------------------------------------
+
+
+class _Recorder:
+    """A unit migration that records its units, and refuses ``refuse``."""
+
+    def __init__(self) -> None:
+        self.units: list[tuple[str, ...]] = []
+
+    def __call__(self, unit: MigrationUnit) -> UnitMigration:
+        self.units.append(tuple(Path(item.path).name for item in unit.files))
+        files: list[UnitFile] = []
+        for item in unit.files:
+            if b"refuse" in item.source:
+                raise FileMigrationError(item.path, "line 1, column 1: refused")
+            files.append(
+                UnitFile(path=item.path, source=item.source.replace(b"old", b"new"))
+            )
+        notes = tuple(
+            MigrationNote(path=item.path, line=1, column=1, message="review")
+            for item in unit.files
+            if b"note" in item.source
+        )
+        return UnitMigration(files=tuple(files), notes=notes)
+
+
+def _args(*paths: Path) -> argparse.Namespace:
+    return argparse.Namespace(
+        check=False,
+        from_ref="v0.97.0",
+        to_ref=["HEAD"],
+        output=None,
+        dry_run=False,
+        paths=[str(path) for path in paths],
+    )
+
+
+@pytest.fixture
+def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
+    recording = _Recorder()
+    monkeypatch.setattr(
+        migrate_cli, "compose_unit_migration", lambda source, target: recording
+    )
+    return recording
+
+
+def test_a_refusal_in_one_unit_writes_no_file_of_any_unit(
+    tmp_path: Path, recorder: _Recorder, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    (first / "a.qvr").write_bytes(b"old\n")
+    (second / "b.qvr").write_bytes(b"old\n")
+    (second / "c.qvr").write_bytes(b"refuse\n")
+    assert migrate_cli.main(_args(first, second)) == 2
+    assert (first / "a.qvr").read_bytes() == b"old\n"
+    assert (second / "b.qvr").read_bytes() == b"old\n"
+    assert capsys.readouterr().err == (
+        f"qvr migrate: {second / 'c.qvr'}: line 1, column 1: refused\n"
+    )
+
+
+def test_units_are_directory_arguments_named_files_and_markdown_blocks(
+    tmp_path: Path, recorder: _Recorder, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    (first / "a.qvr").write_bytes(b"old\n")
+    (first / "b.qvr").write_bytes(b"old note\n")
+    (second / "c.qvr").write_bytes(b"old\n")
+    (tmp_path / "d.qvr").write_bytes(b"old\n")
+    (tmp_path / "e.qvr").write_bytes(b"old\n")
+    guide = tmp_path / "guide.md"
+    guide.write_text("```qvr\nold\n```\n\n```qvr\nold\n```\n")
+    assert (
+        migrate_cli.main(
+            _args(first, second, tmp_path / "d.qvr", tmp_path / "e.qvr", guide)
+        )
+        == 0
+    )
+    assert sorted(recorder.units) == sorted(
+        [
+            ("a.qvr", "b.qvr"),
+            ("c.qvr",),
+            ("d.qvr", "e.qvr"),
+            ("guide.md#block",),
+            ("guide.md#block",),
+        ]
+    )
+    for path in (first / "a.qvr", second / "c.qvr", tmp_path / "d.qvr"):
+        assert path.read_bytes() == b"new\n"
+    assert guide.read_text() == "```qvr\nnew\n```\n\n```qvr\nnew\n```\n"
+    assert f"{first / 'b.qvr'}:1:1: note: review" in capsys.readouterr().out
+
+
+def test_the_modules_of_one_workspace_form_one_unit(
+    tmp_path: Path, recorder: _Recorder
+) -> None:
+    package = write_package(
+        tmp_path / "workspace",
+        package_manifest("shapes", "0.1.0", modules=("shapes.left.a",)),
+        {"shapes.left.a": "old\n", "shapes.right.b": "old\n"},
+    )
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    (loose / "c.qvr").write_bytes(b"old\n")
+    arguments = (package / "shapes" / "left", package / "shapes" / "right", loose)
+    assert migrate_cli.main(_args(*arguments)) == 0
+    assert sorted(recorder.units) == [("a.qvr", "b.qvr"), ("c.qvr",)]

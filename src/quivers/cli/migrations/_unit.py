@@ -48,6 +48,45 @@ from quivers.packages.workspace import (
 )
 
 
+class FileMigrationError(MigrationError):
+    """A refusal of a unit's migration, located in one of its files.
+
+    Parameters
+    ----------
+    path : str
+        The file whose source the hop refused.
+    message : str
+        The refusal, as the hop gave it.
+    """
+
+    def __init__(self, path: str, message: str) -> None:
+        super().__init__(message)
+        self.path = path
+
+    @classmethod
+    def located(cls, path: str, error: MigrationError) -> FileMigrationError:
+        """Locate a refusal in a file, keeping a location it already has.
+
+        Parameters
+        ----------
+        path : str
+            The file being migrated when the refusal was raised.
+        error : MigrationError
+            The refusal.
+
+        Returns
+        -------
+        FileMigrationError
+            ``error`` itself when it already names a file, else the same
+            message located in ``path``.
+        """
+        if isinstance(error, FileMigrationError):
+            return error
+        located = cls(path, str(error))
+        located.__cause__ = error
+        return located
+
+
 class UnitFile(dx.Model):
     """One file of a migration unit.
 
@@ -340,9 +379,7 @@ def single_file_context(source: bytes, *, path: str = "<source>") -> FileContext
     FileContext
         A context whose unit holds only this file.
     """
-    return FileContext(
-        unit=MigrationUnit.of(((path, source),)), path=path, notes=[]
-    )
+    return FileContext(unit=MigrationUnit.of(((path, source),)), path=path, notes=[])
 
 
 class UnitMigration(dx.Model):
@@ -367,6 +404,7 @@ UnitMigrator = Callable[[MigrationUnit], UnitMigration]
 
 __all__ = [
     "FileContext",
+    "FileMigrationError",
     "MigrationNote",
     "MigrationUnit",
     "UnitFile",
