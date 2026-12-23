@@ -454,10 +454,13 @@ weights or latent lexical categories, an encoder, a decoder).
 
 Static interpretation names each declaration by the module it belongs to. A module declared in a
 module extends its parent's path (`main.Boolean:World`); an application names its functor and
-arguments (`main.Discourse(main.Parity):truth`), followed by `#` and the application's binding for
-a generative functor (`main.Prior(main.Ints)#main.G1:draw`). A diagnostic that names an abstract
-family of the checking program spells it `F#W:World` for a functor parameter and
-`(M:>S)#site:World` for a sealed module.
+arguments (`main.Discourse(main.Parity):truth`), followed by `#` and the application's site for
+a generative functor (`main.Prior(main.Ints)#main.G1:draw`). A site is the binding when the
+application or sealing is the binding's whole module expression, and the binding followed by `/`
+and an index from 1 for each one written inside it, outermost first (`module Q = F(M :> S)` seals
+at `main.Q/1`). The checking program names an abstract family `F#W:World` for a functor parameter
+and `(M:>S)#site:World` for a sealed module, and a diagnostic spells it as source does: `W.World`,
+`P.World` for `module P = M :> S`, and `(M :> S).World` for a sealing inside a larger expression.
 
 ## Module parameters of computations
 

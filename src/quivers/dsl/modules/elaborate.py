@@ -162,7 +162,12 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.parser.qiec import _walk_type
 from quivers.dsl.parser.scopes import FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
-from quivers.qiec.names import member_name, split_member
+from quivers.qiec.names import (
+    MODULE_SEPARATOR,
+    member_name,
+    module_qualified,
+    split_member,
+)
 from quivers.qiec.foreign import KernelSemiring
 from quivers.qiec.types import render_static
 from quivers.qiec.abstract_families import representative_name
@@ -325,6 +330,184 @@ def abstract_openings(text: str) -> frozenset[str]:
         The names of the abstractions it names an item of.
     """
     return frozenset(match.group(1) for match in _ABSTRACT_OPENING.finditer(text))
+
+
+SITE_SEPARATOR = "/"
+"""What separates a binding's display from the index of an inner site.
+
+A binding's module expression stamps its generative applications and its
+sealings in the order they are written, outermost first: the whole
+expression is stamped with the binding's display, and each one inside it
+with the display, this separator, and its index from 1.
+"""
+
+PROBE_SITE = "match"
+"""Prefix of the site of a signature match's probe, before its index."""
+
+BINDER_ITEM = "type"
+"""The item a static type binder of a computation template is named by."""
+
+
+def _top_level(text: str, separator: str) -> list[int]:
+    """The offsets of ``separator`` in ``text`` outside every parenthesis.
+
+    Parameters
+    ----------
+    text : str
+        A module display.
+    separator : str
+        The text to find.
+
+    Returns
+    -------
+    list[int]
+        Each offset, in order.
+    """
+    found: list[int] = []
+    depth = 0
+    index = 0
+    while index < len(text):
+        if depth == 0 and text.startswith(separator, index):
+            found.append(index)
+            if separator == "(":
+                depth += 1
+            index += len(separator)
+            continue
+        depth += {"(": 1, ")": -1}.get(text[index], 0)
+        index += 1
+    return found
+
+
+def _last_segment(path: str) -> str:
+    """The last top-level dotted segment of a module display.
+
+    Parameters
+    ----------
+    path : str
+        A module display.
+
+    Returns
+    -------
+    str
+        What follows its last top-level ``.``, or the whole display.
+    """
+    dots = _top_level(path, ".")
+    return path[dots[-1] + 1 :] if dots else path
+
+
+def _sealing(display: str) -> tuple[str, str] | None:
+    """The module and the signature of a sealing ``(M:>S)``.
+
+    Parameters
+    ----------
+    display : str
+        The text before a sealing's ``#site``.
+
+    Returns
+    -------
+    tuple[str, str] | None
+        The sealed module's display and the signature's, or None when
+        ``display`` is not one parenthesized sealing.
+    """
+    if not display.startswith("("):
+        return None
+    depth = 0
+    for index, character in enumerate(display):
+        depth += {"(": 1, ")": -1}.get(character, 0)
+        if depth == 0 and index != len(display) - 1:
+            return None
+    if depth != 0:
+        return None
+    inner = display[1:-1]
+    seals = _top_level(inner, ":>")
+    if len(seals) != 1:
+        return None
+    return inner[: seals[0]], inner[seals[0] + 2 :]
+
+
+def written_module(display: str) -> str:
+    """How source spells the module a display names.
+
+    A source module is spelled by its name, a functor's parameter ``F#W``
+    by the parameter ``W``, an application ``F(A,B)``, generative or not,
+    by ``F(A, B)`` with each part spelled so, and a sealing
+    ``(M:>S)#site`` by the binding it is the whole expression of, or by
+    ``(M :> S)`` when it is written inside a larger expression (its site
+    then carries an index, see `SITE_SEPARATOR`) or is a signature
+    match's probe. A nested module extends its parent's spelling.
+
+    Parameters
+    ----------
+    display : str
+        A module display, as `module_display` renders an identity.
+
+    Returns
+    -------
+    str
+        Its spelling.
+    """
+    marks = _top_level(display, "#")
+    if not marks:
+        opening = _top_level(display, "(")
+        if not opening:
+            return _last_segment(display)
+        dots = _top_level(display, ".")
+        if dots and dots[-1] > opening[-1]:
+            return f"{written_module(display[: dots[-1]])}.{display[dots[-1] + 1 :]}"
+        head, arguments = display[: opening[0]], display[opening[0] + 1 : -1]
+        commas = [-1, *_top_level(arguments, ","), len(arguments)]
+        parts = [
+            written_module(arguments[start + 1 : stop])
+            for start, stop in zip(commas, commas[1:], strict=False)
+        ]
+        return f"{_last_segment(head)}({', '.join(parts)})"
+    left, right = display[: marks[-1]], display[marks[-1] + 1 :]
+    sealing = _sealing(left)
+    if sealing is not None:
+        module, signature = sealing
+        if right.startswith(PROBE_SITE) or SITE_SEPARATOR in right:
+            return f"({written_module(module)} :> {_last_segment(signature)})"
+        return _last_segment(right)
+    if left.endswith(")"):
+        return written_module(left)
+    return right
+
+
+def written_item(name: str) -> str:
+    """How source spells a generated name of an abstract item.
+
+    The items of a functor parameter are named ``F#W:item`` and spelled
+    ``W.item``; those of a sealed module ``(M:>S)#site:item`` are spelled
+    through the module's spelling (see `written_module`), ``P.item`` for
+    ``module P = M :> S``; a static type binder ``T`` of a computation
+    template, named ``template#T:type``, is spelled ``T``. Any other name
+    is returned unchanged.
+
+    Parameters
+    ----------
+    name : str
+        A flat-program name.
+
+    Returns
+    -------
+    str
+        The name as source spells it.
+    """
+    separators = _top_level(name, MODULE_SEPARATOR)
+    if not separators:
+        return name
+    display, item = name[: separators[-1]], name[separators[-1] + 1 :]
+    marks = _top_level(display, "#")
+    if not marks or not item or ":>" in item:
+        return name
+    left, right = display[: marks[-1]], display[marks[-1] + 1 :]
+    if _sealing(left) is not None:
+        return f"{written_module(display)}.{item}"
+    if left.endswith(")") or not right:
+        return name
+    if item == BINDER_ITEM:
+        return right
+    return f"{written_module(display)}.{item}"
 
 
 class RegionRef(dx.Model):
@@ -2015,9 +2198,9 @@ class ModuleSystem:
             signature_vid = tree.field(vid, "signature")
             if inner is None or signature_vid is None:
                 raise module_error("module-application", "malformed sealing", location)
+            stamp = self._stamp(site, counter)
             value = self.evaluate(inner, context, site, counter)
             signature = self.signature_expr(signature_vid, context)
-            stamp = self._stamp(site, counter)
             return self.seal(value, signature, stamp, location)
         if kind == "module_application":
             functor_vid = tree.field(vid, "functor")
@@ -2026,22 +2209,38 @@ class ModuleSystem:
                     "module-application", "malformed application", location
                 )
             functor = self.module_named(functor_vid, context)
+            stamp = self._stamp(site, counter)
             arguments = tuple(
                 self.evaluate(item, context, site, counter)
                 for item in tree.fields(vid, "arguments")
             )
-            stamp = self._stamp(site, counter)
             return self.apply(functor, arguments, stamp, location)
         raise module_error(
             "module-application", f"{kind!r} is not a module expression", location
         )
 
     def _stamp(self, site: ModuleIdentity, counter: list[int]) -> str:
-        """The site stamp of the next application or sealing of a binding."""
+        """The site stamp of the next application or sealing of a binding.
+
+        Stamps are taken outermost first, so the binding's whole module
+        expression has the binding's display (see `SITE_SEPARATOR`).
+
+        Parameters
+        ----------
+        site : ModuleIdentity
+            The binding.
+        counter : list[int]
+            The number of the binding's sites stamped so far; incremented.
+
+        Returns
+        -------
+        str
+            The stamp.
+        """
         index = counter[0]
         counter[0] += 1
         display = module_display(site)
-        return display if index == 0 else f"{display}/{index}"
+        return display if index == 0 else f"{display}{SITE_SEPARATOR}{index}"
 
     def module_named(self, vid: str, context: Context) -> ModuleValue:
         """The module a name token names.
@@ -4212,7 +4411,7 @@ class ModuleSystem:
         probe = SealedModule(
             module=value.identity,
             signature=module_display(signature.identity),
-            instance=f"match{len(self._seals)}",
+            instance=f"{PROBE_SITE}{len(self._seals)}",
         )
         self._seals[probe] = Seal(
             signature, value, realization, opaque=False, location=location
@@ -6808,7 +7007,9 @@ class ModuleSystem:
                             mentioned.add(_raw(tree, node))
                         stack.extend(edge.tgt for edge in tree.children.get(node, []))
         result: dict[str, QiecTypeExpr] = {
-            name: QiecTypeName(name=f"{module_display(template)}#{name}:type")
+            name: QiecTypeName(
+                name=module_qualified(f"{module_display(template)}#{name}", BINDER_ITEM)
+            )
             for name in sorted(mentioned)
         }
         self._binder_skolems[template] = result
