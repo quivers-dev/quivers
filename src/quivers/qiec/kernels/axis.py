@@ -60,9 +60,12 @@ from quivers.qiec.types import (
     BOOL,
     INT,
     REAL,
+    AbstractAxisExtent,
+    AxisExtent,
     IndexLiteral,
     IndexTerm,
     TypeExpr,
+    add_indices,
     render_static,
 )
 
@@ -1399,6 +1402,11 @@ _PARTS = 64
 def _concat_rule(typing: KernelTyping) -> TypeExpr:
     """Join tensors along an axis whose extents add.
 
+    The joined axis is positional, and its extent is the size sum of the
+    parts' extents: a literal when every part's is one, and otherwise the
+    index term ``nat_add`` of them, so a definition generic in its static
+    extents has the one result type each of its instances has.
+
     Parameters
     ----------
     typing : KernelTyping
@@ -1413,10 +1421,10 @@ def _concat_rule(typing: KernelTyping) -> TypeExpr:
     ------
     KernelTypeError
         If the parts differ in element, rank, or another axis, or an
-        extent along the axis is not known statically.
+        extent along the axis is not a size.
     """
     element, axes, position = _axis_of("concat", typing, "part0")
-    total = 0
+    extents: list[IndexTerm] = []
     for index, operand in enumerate(typing.operands):
         if operand is None:
             continue
@@ -1428,17 +1436,54 @@ def _concat_rule(typing: KernelTyping) -> TypeExpr:
                 f"{render_static(element)} and {render_static(part_element)}",
             )
         _same_frame("concat", axes, part_axes, position, "the parts")
-        extent = literal_extent(part_axes[position])
-        if extent is None:
-            raise KernelTypeError(
-                "kernel:concat:extent",
-                f"concat adds the extents along its axis, and "
-                f"{render_static(part_axes[position])} is not a literal extent",
-            )
-        total += extent
-    return tensor(
-        element, _replaced(axes, position, IndexLiteral(value=total, sort=NAT))
-    )
+        extents.append(_summand("concat", part_axes[position]))
+    return tensor(element, _replaced(axes, position, add_indices(*extents)))
+
+
+def _summand(kernel: str, dimension: IndexTerm) -> IndexTerm:
+    """A dimension as a term of the size sum its kernel forms.
+
+    A positional extent is a size: a literal, a static ``Nat`` binder, or
+    a sum or product of them. A dimension named by a closed finite type
+    counts its elements. A dimension over an abstract family has no size
+    term, since its cardinality is fixed only by the module that realizes
+    the family.
+
+    Parameters
+    ----------
+    kernel : str
+        For the diagnostic.
+    dimension : IndexTerm
+        The dimension.
+
+    Returns
+    -------
+    IndexTerm
+        Its size, as a ``Nat`` term.
+
+    Raises
+    ------
+    KernelTypeError
+        If the dimension has no size term.
+    """
+    if isinstance(dimension, AxisExtent):
+        return IndexLiteral(value=dimension.value, sort=NAT)
+    if isinstance(dimension, AbstractAxisExtent):
+        raise KernelTypeError(
+            f"kernel:{kernel}:extent",
+            f"{kernel} adds the extents along its axis, and "
+            f"{render_static(dimension)} ranges over a type whose size only "
+            "the module realizing it fixes",
+        )
+    try:
+        return add_indices(dimension)
+    except TypeError:
+        raise KernelTypeError(
+            f"kernel:{kernel}:extent",
+            f"{kernel} adds the extents along its axis, and "
+            f"{render_static(dimension)} is not a size: write a literal, a "
+            "static Nat binder, or a sum or product of them",
+        ) from None
 
 
 def _concat(call: KernelCall) -> KernelOutput:
@@ -1786,6 +1831,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         implementation=_concat,
         canonical=_canonical_axis("concat"),
         surface=False,
+        exact=True,
     ),
     TensorKernelSpec(
         name="interpolate",

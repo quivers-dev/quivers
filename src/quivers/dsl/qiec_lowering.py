@@ -131,6 +131,7 @@ from quivers.dsl._string_graph_members import (
     declare_string_graph_queries,
     declare_string_graph_words,
 )
+from quivers.dsl.modules.elaborate import ABSTRACT_CONSTRUCTOR
 from quivers.dsl._text_relation_scores import (
     check_relation_contracts,
     declare_text_relation_queries,
@@ -1961,6 +1962,28 @@ def _checked_structure_layer(
         ) from error
 
 
+def _open_last_extent(argument_type: TypeExpr) -> bool:
+    """Whether a tensor's last extent is not an integer literal.
+
+    Parameters
+    ----------
+    argument_type : TypeExpr
+        An argument's type.
+
+    Returns
+    -------
+    bool
+        True for a tensor whose last extent is a static binder, a size
+        term over binders, or another non-literal dimension; False for a
+        literal extent and for a type that is no tensor.
+    """
+    split = tensor_shape(argument_type)
+    if split is None or not split[1]:
+        return False
+    final = split[1][-1]
+    return not (isinstance(final, IndexLiteral) and isinstance(final.value, int))
+
+
 def _shape_kernel(
     authored: surface.LetExprCall,
 ) -> tuple[str, surface.LetExprCall] | None:
@@ -3098,12 +3121,20 @@ class _Elaborator(
                 ConstructorId.derive(family_id, "constructor", item.name)
                 for item in declaration.constructors
             )
+            # The module system declares an abstract family with one
+            # constructor standing for the constructors no client can know,
+            # so its constructor list is not exhaustive.
+            abstract = any(
+                item.name == declaration.name + ABSTRACT_CONSTRUCTOR
+                for item in declaration.constructors
+            )
             self.families[declaration.name] = FamilyDecl(
                 id=family_id,
                 name=declaration.name,
                 parameters=parameters,
                 indices=indices,
                 constructors=constructor_ids,
+                closed=not abstract,
             )
 
     def _declare_constructors(self) -> None:
@@ -7960,7 +7991,10 @@ class _Elaborator(
         integer literals inside the axis. Each is written as one tensor of
         entries selected at literal positions, under a comprehension per
         leading axis, so every path that reads selections and tensor
-        literals runs it unchanged.
+        literals runs it unchanged. A ``concat`` whose last extents are
+        not all literals has no fixed positions to select at, and is the
+        kernel ``concat_axis`` along the last axis, whose result extent is
+        the size sum of the parts' extents.
 
         Parameters
         ----------
@@ -7983,10 +8017,11 @@ class _Elaborator(
         Raises
         ------
         QiecDiagnosticError
-            If the arity is wrong, an operand is not a tensor of a fixed
-            last extent, the operands disagree in element type or leading
-            axes, or a slice bound is not an integer literal inside the
-            axis.
+            If the arity is wrong, an operand is not a tensor, a slice's
+            operand has no fixed last extent, the operands disagree in
+            element type or leading axes, the extents of a join do not
+            form a size, or a slice bound is not an integer literal
+            inside the axis.
         """
         name = authored.func
         if name == "matmul":
@@ -8000,6 +8035,8 @@ class _Elaborator(
                     "concat joins two or more tensors along their last axis",
                     code="qiec-primitive",
                 )
+            if any(_open_last_extent(argument_type) for argument_type in types):
+                return self._concat_kernel(authored, arguments, types)
             tensors = arguments
             tensor_types = types
         else:
@@ -8115,6 +8152,45 @@ class _Elaborator(
             ),
         )
         return self._let(bindings, body, context, authored)
+
+    def _concat_kernel(
+        self,
+        authored: surface.LetExprCall,
+        arguments: tuple[Value, ...],
+        types: tuple[TypeExpr, ...],
+    ) -> TensorKernel:
+        """A ``concat`` along the last axis as the kernel ``concat_axis``.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The call.
+        arguments : tuple[Value, ...]
+            The lowered parts.
+        types : tuple[TypeExpr, ...]
+            Their types.
+
+        Returns
+        -------
+        TensorKernel
+            The join, typed by the kernel's rule.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the kernel's rule refuses the parts.
+        """
+        try:
+            options = checked_options("concat_axis", types, {"axis": -1})
+            result = kernel_result_type("concat_axis", types, options)
+        except KernelTypeError as error:
+            self._fail(authored, error.message, code=error.code)
+        return TensorKernel(
+            kernel="concat_axis",
+            arguments=arguments,
+            options=options,
+            result_type=result,
+        )
 
     def _real_tensor(
         self,
