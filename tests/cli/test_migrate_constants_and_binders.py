@@ -29,6 +29,8 @@ FEATURES = tuple(
         "size_terms_and_sums",
         "flat_products",
         "effect_law_assumptions",
+        "fin_binder_positions",
+        "type_binder_literals",
     )
 )
 EXAMPLES = [(item, example) for item in FEATURES for example in item.rewrites]
