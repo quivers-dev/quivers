@@ -377,9 +377,6 @@ class QiecModel(ValueModel):
     Construction and immutable updates validate those field types.
     """
 
-    if sys.platform == "emscripten":
-        __del__ = ValueModel._release_recursive
-
     @dx.model_validator()
     def _validate_recursive_fields(self) -> None:
         """Validate recursive fields against their resolved annotations.

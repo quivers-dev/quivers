@@ -632,7 +632,7 @@ class ValueModel(dx.Model):
 
     if sys.platform == "emscripten":
 
-        def _release_recursive(self) -> None:
+        def __del__(self) -> None:
             """Drain recursive references iteratively on the single worker thread."""
             # Leave unreachable cycles (which can still be resurrected) to GC.
             if gc.is_finalized(self):

@@ -116,6 +116,8 @@ jobs:
             tests/cli/test_migrate_chain.py::test_concurrent_parser_compilation_uses_one_locked_unique_build \
             tests/incremental/test_store.py::test_refreshing_a_pointer_never_exposes_a_mixed_record \
             tests/transpile/test_pyro_transport.py \
+            tests/test_values.py::test_deep_nesting_compares_and_hashes_without_recursion \
+            tests/relation_engine/test_engine_values.py::test_recipes_are_compared_by_their_trees \
             tests/test_structural.py::test_deep_terms_compare_and_hash_without_recursion \
             tests/test_rational_algebra.py::test_exact_index_select_accepts_long_indices_without_truncating \
             tests/formulas/test_parallel_chain_processes.py \

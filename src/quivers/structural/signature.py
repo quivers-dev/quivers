@@ -27,7 +27,6 @@ copying, and pickling.
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterable, Mapping
 from functools import cached_property
 from types import MappingProxyType
@@ -657,9 +656,6 @@ class Term(ValueModel):
 
     op: str
     args: tuple = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
-
-    if sys.platform == "emscripten":
-        __del__ = ValueModel._release_recursive
 
     @dx.model_validator()
     def _check_args(self) -> None:
