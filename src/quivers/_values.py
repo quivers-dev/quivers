@@ -602,6 +602,15 @@ def _rebindable_fields(model_cls: type[dx.Model]) -> frozenset[str]:
     )
 
 
+if sys.platform == "emscripten":
+    import gc
+
+    # The interpreter can exhaust the browser stack in subtype_dealloc
+    # before its C stack limit trips. Keep the storage of children alive
+    # until their parent's deallocator has returned.
+    _releasing: list[object] = []
+
+
 class ValueModel(dx.Model):
     """A didactic model whose equality, hashing, copying, and pickling
     cover every declared field, opaque fields included.
@@ -620,6 +629,34 @@ class ValueModel(dx.Model):
     that a validator refuses, or that lacks a field or has an unknown one, is
     built again by didactic, which reports every failure.
     """
+
+    if sys.platform == "emscripten":
+
+        def _release_recursive(self) -> None:
+            """Drain recursive references iteratively on the single worker thread."""
+            # Leave unreachable cycles (which can still be resurrected) to GC.
+            if gc.is_finalized(self):
+                return
+            try:
+                storage = object.__getattribute__(self, "_opaque_storage")
+            except AttributeError:
+                return  # Partially initialized record.
+            if not storage:
+                return
+            # No shared dictionary or child record is modified. Nested
+            # finalizers enqueue their references while the root drains them.
+            if _releasing:
+                _releasing.append((storage, vars(self)))
+                return
+            _releasing.append(None)
+            try:
+                object.__delattr__(self, "_opaque_storage")
+                object.__delattr__(self, "__dict__")
+                del storage
+                while len(_releasing) > 1:
+                    _releasing.pop()
+            finally:
+                _releasing.clear()
 
     def __init__(self, **kwargs: HeldValue) -> None:
         """Build a model from its fields.

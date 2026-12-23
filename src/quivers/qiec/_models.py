@@ -369,15 +369,6 @@ def _recursive_fields(
     )
 
 
-if sys.platform == "emscripten":
-    import gc
-
-    # The interpreter can exhaust the browser stack in subtype_dealloc
-    # before its C stack limit trips. Keep the storage of children alive
-    # until their parent's deallocator has returned.
-    _releasing: list[object] = []
-
-
 class QiecModel(ValueModel):
     """A kernel record with typed recursive fields and structural equality.
 
@@ -387,32 +378,7 @@ class QiecModel(ValueModel):
     """
 
     if sys.platform == "emscripten":
-
-        def __del__(self) -> None:
-            """Drain recursive references iteratively on the single worker thread."""
-            # Leave unreachable cycles (which can still be resurrected) to GC.
-            if gc.is_finalized(self):
-                return
-            try:
-                storage = object.__getattribute__(self, "_opaque_storage")
-            except AttributeError:
-                return  # Partially initialized record.
-            if not storage:
-                return
-            # No shared dictionary or child record is modified. Nested
-            # finalizers enqueue their references while the root drains them.
-            if _releasing:
-                _releasing.append((storage, vars(self)))
-                return
-            _releasing.append(None)
-            try:
-                object.__delattr__(self, "_opaque_storage")
-                object.__delattr__(self, "__dict__")
-                del storage
-                while len(_releasing) > 1:
-                    _releasing.pop()
-            finally:
-                _releasing.clear()
+        __del__ = ValueModel._release_recursive
 
     @dx.model_validator()
     def _validate_recursive_fields(self) -> None:
