@@ -41,12 +41,13 @@ from quivers.literate.examples import literate_source
 from quivers.qiec.names import shown_names
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.dsl import (
-    Compiler,
+    CheckedFlatProgram,
     CompileError,
     LawReport,
     ParseError,
-    check_signature_laws,
+    check_flat_program,
 )
+from quivers.dsl.loading import located_error, refuse_unfilled
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes._shared import OptionName, OptionNumber, OptionString
 from quivers.dsl.ast_nodes.let_expressions import (
@@ -75,6 +76,7 @@ from quivers.dsl.modules import (
     ModuleError,
     FlatProgram,
     ModuleSource,
+    SourceMap,
     SourceModule,
     StandardLibraryLoader,
     interpret,
@@ -799,12 +801,16 @@ class CheckedModule(ValueModel):
         parameters are its variables.
     digest
         The content hash of the module's code, tests excluded.
+    laws
+        The laws its check decided or tested: each equation of each model's
+        theory, then each law of each signature a module matches.
     """
 
     path: str
     parsed: Module
     checked: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     digest: str
+    laws: tuple[LawReport, ...] = ()
 
     def binder_types(self, test: TestDecl) -> tuple[TypeExpr, ...]:
         """The checked types of a property's variables.
@@ -827,15 +833,118 @@ class CheckedModule(ValueModel):
         return tuple(parameter.type for parameter in computation.parameters)
 
 
-def check_module(parsed: Module, path: str) -> CheckedModule:
-    """Check a parsed module for its tests.
+def _flat_of(program: FlatProgram | Module, path: str) -> FlatProgram:
+    """A flat program, as a module given on its own reads.
 
     Parameters
     ----------
+    program : FlatProgram or Module
+        An interpreted module graph, or one module that imports nothing and
+        has no module layer, which is then the whole flat program.
+    path : str
+        Its file, for diagnostics.
+
+    Returns
+    -------
+    FlatProgram
+        ``program`` itself, or the flat program whose only module it is.
+    """
+    if isinstance(program, FlatProgram):
+        return program
+    return FlatProgram(
+        module=program,
+        root=SourceModule(path=(Path(path).stem,)),
+        source_map=SourceMap(),
+    )
+
+
+def _judged(flat: FlatProgram, parsed: Module, path: str) -> CheckedFlatProgram:
+    """Check a module's flat program as every entry point checks it.
+
+    The run-time program is the module after its meta phase, with one
+    computation per property whose parameters are its variables, so the
+    variables' types are checked in the module's own scope.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
     parsed : Module
-        The parsed module. Its meta phase runs first, so the properties a
-        splice generates are among the tests and the declarations it
-        generates are checked with the module.
+        Its run-time program after the meta phase, tests included.
+    path : str
+        The module's file, for diagnostics.
+
+    Returns
+    -------
+    CheckedFlatProgram
+        The verdict of `quivers.dsl.check_flat_program`.
+
+    Raises
+    ------
+    ModuleError, CompileError, QiecDiagnosticError
+        As `quivers.dsl.check_flat_program` raises them.
+    """
+    extended = Module(
+        statements=(*parsed.statements, *_binder_declarations(parsed)),
+        imported=parsed.imported,
+    )
+    return check_flat_program(
+        flat.with_(module=extended), module_name=Path(path).stem, file_path=path
+    )
+
+
+def _tested(
+    flat: FlatProgram, parsed: Module, judged: CheckedFlatProgram, path: str
+) -> CheckedModule:
+    """A checked module, ready for its tests.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    parsed : Module
+        Its run-time program after the meta phase, tests included.
+    judged : CheckedFlatProgram
+        Its verdict.
+    path : str
+        The module's file, for diagnostics.
+
+    Returns
+    -------
+    CheckedModule
+        The module with the run-time program's checked core.
+
+    Raises
+    ------
+    ModuleError
+        With code ``hole-unfilled`` if the program needs a hole no link
+        fills, so it has no run-time program to run tests in.
+    ValueError
+        If the module has no checked QIEC part to run.
+    """
+    refuse_unfilled(flat, path)
+    checked = judged.runtime
+    if checked is None:
+        raise ValueError(f"{path} has no computations, programs, or data to test")
+    return CheckedModule(
+        path=path,
+        parsed=parsed,
+        checked=checked,
+        digest=code_digest(checked),
+        laws=judged.laws,
+    )
+
+
+def check_module(program: FlatProgram | Module, path: str) -> CheckedModule:
+    """Check a module for its tests, as every entry point checks it.
+
+    Parameters
+    ----------
+    program : FlatProgram or Module
+        The module's interpreted module graph (`load_program`), or a module
+        that imports nothing and has no module layer. Its meta phase runs
+        first, so the properties a splice generates are among the tests and
+        the declarations it generates are checked with the module.
     path : str
         Its file, for diagnostics.
 
@@ -846,21 +955,21 @@ def check_module(parsed: Module, path: str) -> CheckedModule:
 
     Raises
     ------
+    ModuleError
+        From the module layer or a signature's laws, or with code
+        ``hole-unfilled`` if the program needs a hole no link fills.
+    CompileError
+        If a statement, theory, view, model, or semiring is refused.
+    QiecDiagnosticError
+        If the QIEC core does not check.
     ValueError
         If the module has no checked QIEC part to run.
     """
-    parsed = expand_meta(parsed, module_name=Path(path).stem, file_path=path).module
-    extended = Module(
-        statements=(*parsed.statements, *_binder_declarations(parsed)),
-        imported=parsed.imported,
-    )
-    compiler = Compiler(extended, module_name=Path(path).stem, file_path=path)
-    checked = compiler.qiec_module
-    if checked is None:
-        raise ValueError(f"{path} has no computations, programs, or data to test")
-    return CheckedModule(
-        path=path, parsed=parsed, checked=checked, digest=code_digest(checked)
-    )
+    flat = _flat_of(program, path)
+    parsed = expand_meta(
+        flat.module, module_name=Path(path).stem, file_path=path
+    ).module
+    return _tested(flat, parsed, _judged(flat, parsed, path), path)
 
 
 def _assignments(
@@ -1529,86 +1638,46 @@ def run_module(
         parsed = expand_meta(
             flat.module, module_name=path.stem, file_path=str(path)
         ).module
+    except (CompileError, QiecDiagnosticError) as error:
+        return ModuleReport(path=str(path), error=_reported(located_error(error, flat)))
     except Exception as error:  # noqa: BLE001 - every meta-phase failure is reported
-        return ModuleReport(path=str(path), error=_reported(error, flat))
+        return ModuleReport(path=str(path), error=_reported(error))
+    try:
+        # a module is checked as every entry point checks it, whether or
+        # not it has tests, so a module that does not load does not pass
+        judged = _judged(flat, parsed, str(path))
+    except Exception as error:  # noqa: BLE001 - every compile failure is reported
+        return ModuleReport(path=str(path), error=_reported(error))
     tests = tuple(test for test in parsed.tests if select is None or select(test))
     if not tests:
-        return ModuleReport(path=str(path))
+        return ModuleReport(path=str(path), laws=judged.laws)
     try:
-        checked = check_module(parsed, str(path))
-        # a module that loads checks the laws of the signatures its modules
-        # match, so a module whose instances break them has no tests to run
-        laws = check_signature_laws(flat, checked.checked)
-    except Exception as error:  # noqa: BLE001 - every compile failure is reported
-        return ModuleReport(path=str(path), error=_reported(error, flat))
+        checked = _tested(flat, parsed, judged, str(path))
+    except (ModuleError, ValueError) as error:
+        return ModuleReport(path=str(path), error=_reported(error))
     return ModuleReport(
         path=str(path),
         digest=checked.digest,
         results=tuple(run_test(checked, test, cache) for test in tests),
-        laws=laws,
+        laws=checked.laws,
     )
 
 
-def _reported(error: Exception, flat: FlatProgram) -> str:
-    """A failure to load a module, located, with hidden members reworded.
+def _reported(error: Exception) -> str:
+    """A failure to load a module, with hidden members reworded.
 
     Parameters
     ----------
     error : Exception
-        The failure.
-    flat : FlatProgram
-        The program whose load failed.
+        The failure, already at the file and line it concerns.
 
     Returns
     -------
     str
-        `_located`'s report, through `quivers.qiec.names.shown_names`.
+        The failure's kind and message, through
+        `quivers.qiec.names.shown_names`.
     """
-    return shown_names(_located(error, flat))
-
-
-def _located(error: Exception, flat: FlatProgram) -> str:
-    """A failure to load a module, at the file and line it concerns.
-
-    The flat program holds every module of the graph, so a diagnostic's
-    line is a flat line; one in an imported module is reported at that
-    module's file and line through the program's source map, and one in the
-    root module keeps its file and line.
-
-    Parameters
-    ----------
-    error : Exception
-        The failure.
-    flat : FlatProgram
-        The module graph the failure arose in.
-
-    Returns
-    -------
-    str
-        The failure as a report shows it.
-    """
-    name = type(error).__name__
-    if isinstance(error, QiecDiagnosticError):
-        line, column = error.line, error.column
-    elif isinstance(error, CompileError):
-        line, column = error.line, error.col
-    else:
-        return f"{name}: {error}"
-    located = flat.source_map.locate(line, column)
-    if located is None or flat.source_map.module_at(line) == flat.root:
-        return f"{name}: {error}"
-    if isinstance(error, QiecDiagnosticError):
-        moved = QiecDiagnosticError(
-            error.message,
-            code=error.code,
-            file=located.file,
-            line=located.line,
-            column=located.column,
-            program=error.program,
-        )
-        return f"{name}: {moved}"
-    message = str(error).removeprefix(f"line {line}, col {column}: ")
-    return f"{name}: {located.file}:{located.line}:{located.column}: {message}"
+    return shown_names(f"{type(error).__name__}: {error}")
 
 
 def run_paths(

@@ -523,7 +523,7 @@ def mutate_module(
             error=str(error),
         )
     try:
-        checked = check_module(parsed, str(path))
+        checked = check_module(flat, str(path))
     except Exception as error:  # noqa: BLE001 - every compile failure is reported
         message = f"{type(error).__name__}: {error}"
         return MutationReport(
@@ -554,7 +554,15 @@ def mutate_module(
     mutants: list[Mutant] = []
     selected = (item for item in mutants_of(parsed, chosen) if item[0] in operators)
     for index, (operator, description, line, col, mutated) in enumerate(selected):
-        judged = _judge(index, operator, description, line, col, mutated, str(path))
+        judged = _judge(
+            index,
+            operator,
+            description,
+            line,
+            col,
+            flat.with_(module=mutated),
+            str(path),
+        )
         located = flat.source_map.locate(line, col)
         if located is not None:
             judged = judged.with_(file=located.file, line=located.line)
@@ -603,7 +611,7 @@ def _judge(
     description: str,
     line: int,
     col: int,
-    mutated: Module,
+    mutated: FlatProgram,
     path: str,
 ) -> Mutant:
     """Run the tests against one mutant.
@@ -620,8 +628,11 @@ def _judge(
         Its source line.
     col : int
         Its source column.
-    mutated : Module
-        The mutated module, tests included.
+    mutated : FlatProgram
+        The flat program with its run-time program mutated, tests included.
+        It is checked as every entry point checks a program, so a mutant
+        that does not load (a model that breaks its theory's laws, say) is
+        invalid, never surviving.
     path : str
         The module's file.
 
@@ -639,7 +650,7 @@ def _judge(
         return mutant.with_(
             status="invalid", message=f"{type(error).__name__}: {error}"
         )
-    for test in mutated.tests:
+    for test in mutated.module.tests:
         result = run_test(checked, test)
         if result.status != "passed":
             return mutant.with_(

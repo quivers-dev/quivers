@@ -340,15 +340,16 @@ locked worlds 1.0.0 (https://example.org/qvr-index.git), 1 module
 wrote /work/experiments/qvr.lock
 ```
 
-For registered releases, the lock takes module pins from the version record
-and checks them against the source manifest's list of exposed modules. It
-still pins data and computes module hashes for path and git dependencies.
-A build with hole links also checks dependency modules during locking, since
-the links may affect the pins. `qvr build` checks the source against the lock
-and compiles the root package.
+Every lock checks each module of the root package, and each exposed module of a path or git
+dependency, by the check `quivers.dsl.load` and `qvr test` make
+([`check_flat_program`][quivers.dsl.check_flat_program]), so a package locks only if its
+own source loads. For registered releases, the lock takes module pins from the version record
+and checks them against the source manifest's list of exposed modules. A build with hole links
+also checks the modules of registered releases during locking, since the links may affect the
+pins. `qvr build` checks the source against the lock and checks the root package the same way.
 
-Use `qvr lock --check` to check the published hashes and compile the root
-before writing the lock. Independent module checks run in parallel with up
+Use `qvr lock --check` to also check the modules of registered releases against their published
+hashes before writing the lock. Independent module checks run in parallel with up
 to four workers by default. Use `--jobs N` to set the limit or `--jobs 1` to
 check serially. The same worker limit applies to the checks run by `qvr add`,
 `qvr remove`, and `qvr update`.

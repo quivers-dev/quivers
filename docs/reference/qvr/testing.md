@@ -252,9 +252,21 @@ below it. A module within a package is tested in its package's build, including 
 pins. For a module outside a package, imports are relative to the module file's directory.
 Repeat `--root` to declare the directories to search explicitly, including with `--mutate`.
 
-The plain output prints one line per law the module satisfies
-([signatures and functors §laws](signatures-and-functors.md#laws)), saying whether it was checked at
-every assignment or tested and at how many cases, then one line per test, then the counterexample
+Each module is checked before its tests run, by the check
+[`check_flat_program`][quivers.dsl.check_flat_program] that `quivers.dsl.load`,
+`qvr check`, `qvr lock`, and `qvr build` make: its module layer through the checking program, every
+declaration of the run-time program, the [theories, views, and models](theories.md), and the laws
+of every signature a module matches. A module that this check refuses fails to load and runs no
+test, whether or not it declares tests, so `qvr test` passes only modules that every other command
+accepts. A module that needs a hole no link fills is checked through its checking program, and its
+tests cannot run, since it has no run-time program. The verdict of a module that passes is kept in
+the project cache under the key of its checked program, so a module checked once is not checked
+again until its source or the compiler changes; `--no-cache` keeps verdicts for the one run.
+
+The plain output prints one line per law the module satisfies, saying whether it was checked at
+every assignment or tested and at how many cases: each equation of the theory of each
+[model](theories.md#models) it declares, and each law of each signature a module matches
+([signatures and functors §laws](signatures-and-functors.md#laws)). Then it prints one line per test, then the counterexample
 and the failing expectation of each failure, and a summary. `--json` prints the report of
 [`TestReport.to_data`][quivers.testing.runner.TestReport.to_data]: `ok`, the counts by status
 (`passed`, `failed`, `error`, `cached`, `modules_failed`), the same counts per package, and per

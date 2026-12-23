@@ -134,7 +134,9 @@ if TYPE_CHECKING:
         written_names,
     )
     from quivers.dsl.loading import (
+        CheckedFlatProgram,
         LawReport,
+        check_flat_program,
         check_module_language,
         check_signature_laws,
         load,
@@ -156,7 +158,9 @@ __all__ = [
     "LoweringGap",
     "PlaceholderLowering",
     "CompileError",
+    "CheckedFlatProgram",
     "LawReport",
+    "check_flat_program",
     "check_module_language",
     "check_signature_laws",
     "lower_flat_to_qiec",

@@ -688,9 +688,88 @@ class StoredCheckedLowerings:
             return None
 
 
+VERDICT_NAMESPACE = "checked-verdict"
+"""The store namespace of the verdicts of checked flat programs."""
+
+
+class StoredCheckedVerdicts:
+    """Verdicts of checked flat programs, kept for the process and in a store.
+
+    A verdict is keyed by its program (`quivers.dsl.loading.verdict_key`,
+    which holds the lowering keys of the run-time and checking programs)
+    and the engine, so a program a command checked passes a later command
+    without being checked again. Only a check that passed is kept, as the
+    JSON text of the laws it decided or tested, under the BLAKE3 digest the
+    store checks on every read, so reading an entry parses data and runs no
+    code. An entry that does not read is removed and made again.
+
+    Parameters
+    ----------
+    store : ArtifactStore or None
+        The project's store, or None to keep verdicts for the process only,
+        as ``--no-cache`` asks.
+    engine : str
+        The engine identity.
+    """
+
+    def __init__(self, store: ArtifactStore | None, engine: str) -> None:
+        self.store = store
+        self.engine = engine
+        self._made: dict[str, str] = {}
+
+    def judged(self, key: str, judge: Callable[[], str]) -> str:
+        """The verdict a key names, made and kept when there is none.
+
+        Parameters
+        ----------
+        key : str
+            The program's verdict key.
+        judge : Callable[[], str]
+            Checks the program; its exceptions propagate, and nothing is
+            kept for a check that raises.
+
+        Returns
+        -------
+        str
+            The verdict as JSON text.
+        """
+        address = tagged_digest(
+            VERDICT_NAMESPACE, {"engine": self.engine, "verdict": key}
+        )
+        made = self._made.get(address)
+        if made is not None:
+            return made
+        if self.store is not None:
+            try:
+                payload = self.store.get(VERDICT_NAMESPACE, address)
+            except StoreError:
+                self.store.remove(VERDICT_NAMESPACE, address)
+                payload = None
+            if payload is not None:
+                try:
+                    kept = payload.decode("utf-8")
+                except UnicodeDecodeError:
+                    self.store.remove(VERDICT_NAMESPACE, address)
+                else:
+                    self._made[address] = kept
+                    return kept
+        made = judge()
+        self._made[address] = made
+        if self.store is not None:
+            self.store.put(
+                VERDICT_NAMESPACE,
+                address,
+                made.encode("utf-8"),
+                label="checked verdict",
+            )
+        return made
+
+
 __all__ = [
     "LOWERING_NAMESPACE",
     "StoredCheckedLowerings",
+    "StoredCheckedVerdicts",
+    "VERDICT_NAMESPACE",
     "MODEL_NAMESPACE",
     "StoredExperimentModules",
     "StoredLowerings",

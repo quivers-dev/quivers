@@ -123,8 +123,9 @@ the package containing the working directory, or the one `--package DIR` names.
 - `qvr notify-grants --dry-run` lists pending requests. Use `--email ADDRESS`
   or `--mention HANDLE --bot AT_URL` for
   [maintainer notifications](../reference/qvr/packages.md#notify-index-maintainers).
-- `qvr lock`: resolve `qvr.toml` by minimal version selection, check every module of every
-  package, and write `qvr.lock` with each module's content hashes, the atproto grants and
+- `qvr lock`: resolve `qvr.toml` by minimal version selection, check every module of the root
+  package and every exposed module of each path or git dependency as `qvr test` and
+  `quivers.dsl.load` check a module, and write `qvr.lock` with each module's content hashes, the atproto grants and
   handles resolution read, the [successions](../reference/qvr/packages.md#moving-a-package) a
   build crosses with their evidence, and the
   [workspace releases](../reference/qvr/packages.md#depending-on-a-workspace) it selects. A
@@ -310,17 +311,20 @@ Execution failures use stable codes including `qiec-run-computation`,
 
 Run the [`test`, `property` and `example` declarations](../reference/qvr/testing.md) of every
 module named: a `.qvr` file is one module, and a directory is a package of every module under it.
-Tests run on the reference machine, exactly over the rationals unless a test declares floating
-numbers. The command exits with 0 when every module loads and every test passes, and 1 otherwise.
+Each module is first checked as `quivers.dsl.load`, `qvr check`, `qvr lock`, and `qvr build`
+check it ([`check_flat_program`][quivers.dsl.check_flat_program]), whether or not it
+declares tests. Tests run on the reference machine, exactly over the rationals unless a test
+declares floating numbers. The command exits with 0 when every module loads and every test passes,
+and 1 otherwise.
 
 Flags:
 
 - `--json`: print the machine-readable report of
   [`TestReport.to_data`][quivers.testing.runner.TestReport.to_data] on stdout.
 - `--match TEXT`: run only the tests whose title contains `TEXT`.
-- `--no-cache`: run every test and lower every program afresh; by default a test whose content,
-  code, and options are unchanged since it passed is reported from the cache, and a program's
-  checked lowering is read from the project cache.
+- `--no-cache`: run every test and check and lower every program afresh; by default a test whose
+  content, code, and options are unchanged since it passed is reported from the cache, and a
+  program's checked lowering and the verdict of its check are read from the project cache.
 - `--mutate`: run each module's tests against every mutant of its rules, lexical entries, and
   constants ([`mutate_module`][quivers.testing.mutation.mutate_module]), and report the mutants
   that survive; the exit status is 1 when any does.

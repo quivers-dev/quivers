@@ -1,9 +1,11 @@
 """Load, compile, and check QVR source as the package's entry points.
 
-`quivers.dsl` re-exports these: `load` and `loads` compile a file or text into a
-trainable `Program`, `load_deduction` loads one standalone deduction,
-`check_module_language` checks a module's language without compiling it, and
-`check_signature_laws` reports the laws of a signature.
+`quivers.dsl` re-exports these: `check_flat_program` is the one check a flat
+program passes to be accepted by any entry point, `load` and `loads` compile
+a file or text into a trainable `Program` through it, `load_deduction` loads
+one standalone deduction, `check_module_language` checks a module's language
+without compiling it, and `check_signature_laws` reports the laws of a
+signature.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -14,8 +16,12 @@ from typing import Literal
 import didactic.api as dx
 
 
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.compiler import Compiler, CompileError
+from quivers.dsl.compiler._checked_lowerings import lowering_key
+from quivers.dsl.compiler._checked_verdicts import VERDICT_TAG, checked_verdicts
 from quivers.dsl.literate.tangle import module_stem
+from quivers.qiec.content_hash import CoreJson, content_digest, tagged_digest
 
 from quivers.qiec.holes import HoleError, refuse_holes
 
@@ -44,6 +50,7 @@ from quivers.dsl.modules.elaborate import (
 
 from quivers.dsl.theories import (
     TheoryError,
+    TheoryLayer,
     TheoryValue,
     check_instance,
     finite_values,
@@ -73,8 +80,11 @@ from quivers.program import Program
 from quivers.stochastic.agenda import DeductionSystem
 
 
-def _refuse_unfilled(flat: FlatProgram, file_path: str) -> None:
+def refuse_unfilled(flat: FlatProgram, file_path: str) -> None:
     """Refuse a flat program that needs a hole no link fills.
+
+    Such a program is checked through its checking program, but has no
+    run-time program to compile or run.
 
     Parameters
     ----------
@@ -106,7 +116,7 @@ def _compile_flat(
     data: dict | None,
     members: Iterable[str] = (),
 ) -> Program:
-    """Compile a flat program, locating errors in imported modules.
+    """Check and compile a flat program, as `load` and `loads` do.
 
     Parameters
     ----------
@@ -132,40 +142,21 @@ def _compile_flat(
     CompileError
         If the flat program does not compile; an error in an imported
         module names that module's file and line.
+    QiecDiagnosticError
+        If its QIEC surface does not check.
     ModuleError
         With code ``hole-unfilled`` if the program needs a hole that no
-        link fills (the package itself still checks).
+        link fills (the package itself still checks), or a module-layer
+        code from `check_module_language` and `check_signature_laws`.
     """
-    checking = check_module_language(
-        flat, module_name=module_name, file_path=file_path, data=data
-    )
-    if checking is not None:
-        # A functor body is in the checking program even when no
-        # application puts it in the run-time program; its holes are holes
-        # of the module all the same.
-        try:
-            refuse_holes(checking, action="compilation to PyTorch")
-        except HoleError as error:
-            raise CompileError(str(error), 0, 0) from error
-    _refuse_unfilled(flat, file_path)
-    compiler = Compiler(
-        flat.module, module_name=module_name, file_path=file_path, members=members
-    )
-    if data is not None:
-        compiler.bind_data(data)
-    try:
-        program = compiler.compile()
-    except CompileError as error:
-        located = flat.source_map.locate(error.line, error.col)
-        if located is None or flat.source_map.module_at(error.line) == flat.root:
-            raise
-        message = str(error).removeprefix(f"line {error.line}, col {error.col}: ")
-        raise CompileError(
-            f"{located.file}: {message}", located.line, located.column
-        ) from error
-    if flat.laws and program.qiec is not None:
-        check_signature_laws(flat, program.qiec)
-    return program
+    return check_flat_program(
+        flat,
+        module_name=module_name,
+        file_path=file_path,
+        data=data,
+        members=members,
+        compiled=True,
+    ).compiled()
 
 
 def check_module_language(
@@ -265,21 +256,24 @@ def check_module_language(
 
 
 class LawReport(dx.Model):
-    """A law of a signature that one module was checked or tested to satisfy.
+    """A law that a module or a model was checked or tested to satisfy.
 
-    A ``checked`` law held at every assignment of the module's finite
-    carriers. A ``tested`` law held at every assignment it was evaluated
-    at: generated values of its variables, at each instantiation of its
-    free static binders (see `quivers.testing.laws.law_at_instance`).
+    The law is a law of a signature the module matches, or an equation of
+    the theory a model interprets. A ``checked`` law held at every
+    assignment of the finite carriers. A ``tested`` law held at every
+    assignment it was evaluated at: generated values of its variables, at
+    each instantiation of its free static binders (see
+    `quivers.testing.laws.law_at_instance`).
 
     Attributes
     ----------
     signature : str
-        The signature.
+        The signature, or the model's theory.
     instance : str
-        The module.
+        The module, or the model.
     law : str
-        The law, as the signature names it.
+        The law, as the signature or theory names it; an equation a theory
+        includes from another is named ``law of origin``.
     status : {"checked", "tested"}
         Whether the law was decided at every assignment of finite carriers
         or tested at generated values.
@@ -712,6 +706,397 @@ def _realizing_computation(
     )
 
 
+class CheckedFlatProgram(ValueModel):
+    """A flat program that every entry point accepts, as `check_flat_program` left it.
+
+    Parameters
+    ----------
+    core
+        The checked core the program is identified by: its run-time
+        program's, or, for a program that needs holes no link fills, its
+        checking program's; ``None`` for a program with no QIEC surface.
+    runtime
+        The run-time program's checked core, which tests run and a compiled
+        program evaluates; ``None`` for a program that needs holes no link
+        fills, or one with no QIEC surface.
+    program
+        The compiled program, when the check compiled it.
+    laws
+        Every law the check decided or tested: each equation of the theory
+        of each model it checked, then each law of each signature a module
+        matches.
+    """
+
+    core: QiecModule | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    runtime: QiecModule | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    program: Program | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    laws: tuple[LawReport, ...] = ()
+
+    def compiled(self) -> Program:
+        """The compiled program.
+
+        Returns
+        -------
+        Program
+            The program the check compiled.
+
+        Raises
+        ------
+        ValueError
+            If the check was asked to check the program without compiling
+            it.
+        """
+        if self.program is None:
+            raise ValueError(
+                "the flat program was checked without compiling it; check it with "
+                "compiled=True for its compiled program"
+            )
+        return self.program
+
+
+class _Verdict(dx.Model):
+    """What a passed check records: the laws it decided or tested.
+
+    Parameters
+    ----------
+    laws
+        The law reports, in the order the check made them.
+    """
+
+    laws: tuple[LawReport, ...] = ()
+
+
+def verdict_key(
+    flat: FlatProgram,
+    *,
+    module_name: str,
+    file_path: str,
+    members: Iterable[str] = (),
+) -> str:
+    """The key of a flat program's verdict, without the compiler's identity.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph: its run-time program, its checking
+        program, its witnesses, its law obligations, and its holes.
+    module_name : str
+        The name its identities derive from.
+    file_path : str
+        The root file.
+    members : Iterable[str]
+        The generated members declared although the program does not write
+        them.
+
+    Returns
+    -------
+    str
+        The digest of the flat program, of the lowering key of its run-time
+        program and of its checking program (which cover the names and the
+        bytes of every relation table each reads).
+    """
+    chosen = tuple(sorted(members))
+    form: dict[str, CoreJson] = {
+        "flat": content_digest(flat.model_dump_json().encode("utf-8")),
+        "runtime": lowering_key(
+            flat.module,
+            module_name=module_name,
+            file_path=file_path,
+            members=chosen,
+            elaborate_programs=True,
+        ),
+        "checking": None
+        if flat.checking is None
+        else lowering_key(
+            flat.checking,
+            module_name=module_name,
+            file_path=file_path,
+            members=(),
+            elaborate_programs=True,
+        ),
+    }
+    return tagged_digest(VERDICT_TAG, form)
+
+
+def located_error(
+    error: CompileError | QiecDiagnosticError, flat: FlatProgram
+) -> CompileError | QiecDiagnosticError:
+    """An error of the flat program, at the file and line it concerns.
+
+    A diagnostic's line is a flat line; one in an imported module is moved
+    to that module's file and line through the program's source map, and
+    one in the root module is kept as it is.
+
+    Parameters
+    ----------
+    error : CompileError or QiecDiagnosticError
+        The error, at a flat line.
+    flat : FlatProgram
+        The program it arose in.
+
+    Returns
+    -------
+    CompileError or QiecDiagnosticError
+        ``error`` itself when it is in the root module or has no line, and
+        otherwise an error of the same kind naming the imported module's
+        file, line, and column.
+    """
+    if isinstance(error, QiecDiagnosticError):
+        line, column = error.line, error.column
+    else:
+        line, column = error.line, error.col
+    located = flat.source_map.locate(line, column)
+    if located is None or flat.source_map.module_at(line) == flat.root:
+        return error
+    if isinstance(error, QiecDiagnosticError):
+        return QiecDiagnosticError(
+            error.message,
+            code=error.code,
+            file=located.file,
+            line=located.line,
+            column=located.column,
+            program=error.program,
+        )
+    message = str(error).removeprefix(f"line {line}, col {column}: ")
+    return CompileError(f"{located.file}: {message}", located.line, located.column)
+
+
+def model_law_reports(layer: TheoryLayer) -> tuple[LawReport, ...]:
+    """The equations each checked model of a theory was decided to satisfy.
+
+    A model given by interpretations, and a free extension, is checked
+    against every equation and rule of its theory at every assignment of
+    its finite carriers (`quivers.dsl.theories.models.check_laws_hold`).
+    A reduct along a view is not checked: it satisfies the equations the
+    view establishes, which the view's own obligations record.
+
+    Parameters
+    ----------
+    layer : TheoryLayer
+        A checked theory layer.
+
+    Returns
+    -------
+    tuple[LawReport, ...]
+        One ``checked`` report per equation and rule of each such model's
+        theory, in model order and then in the order the theory lists them.
+    """
+    reports: list[LawReport] = []
+    for model in layer.models.values():
+        if model.construction == "reduct":
+            continue
+        theory = layer.theories[model.theory]
+        for member in theory.members:
+            if member.kind not in ("eq", "rule"):
+                continue
+            law = (
+                member.local
+                if member.origin == theory.name
+                else f"{member.local} of {member.origin}"
+            )
+            reports.append(
+                LawReport(signature=theory.name, instance=model.name, law=law)
+            )
+    return tuple(reports)
+
+
+def check_flat_program(
+    flat: FlatProgram,
+    *,
+    module_name: str,
+    file_path: str,
+    data: dict | None = None,
+    members: Iterable[str] = (),
+    compiled: bool = False,
+) -> CheckedFlatProgram:
+    """Check a flat program as every entry point that accepts one checks it.
+
+    This is the one judgement of well-formedness. `load`, `loads`, the test
+    runner (``qvr test``), ``qvr lock``, and ``qvr build`` accept a program
+    exactly when it passes; ``qvr check`` reports the same checks as
+    diagnostics. It checks, in order:
+
+    1. the module layer, through the checking program
+       (`check_module_language`), which also checks every functor body at
+       its parameters' signatures;
+    2. the run-time program, through `quivers.dsl.compiler.Compiler`: its
+       QIEC core, every statement, the judgments and lexicons, the
+       theories, views (each obligation established or assumed), and
+       models (each equation of the theory at every assignment), and the
+       semiring instances. A program that needs holes no link fills has no
+       run-time program; its checking program is its core;
+    3. the laws of every signature a module matches
+       (`check_signature_laws`).
+
+    Compiling adds what only a compiled program needs: no typed hole in the
+    checking program and no unfilled hole. The verdict of a program that
+    passes without compiling and without data is kept by the command's
+    project cache under the program's key, which holds the keys of its
+    checked lowerings, so a program a command checked once is not checked
+    again until its source, its tables, or the compiler change.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    module_name : str
+        The name its identities derive from.
+    file_path : str
+        The root module's file.
+    data : dict | None
+        Bindings for ``from_data("KEY")`` initializers.
+    members : Iterable[str]
+        Generated relation and string-graph members to declare beyond those
+        the source names.
+    compiled : bool
+        Also compile the run-time program into a trainable `Program`.
+
+    Returns
+    -------
+    CheckedFlatProgram
+        The checked cores, the compiled program when asked for, and the
+        laws the check decided or tested.
+
+    Raises
+    ------
+    ModuleError
+        With code ``signature-mismatch`` or ``module-abstraction`` from the
+        module layer or a signature's laws, or ``hole-unfilled`` when
+        compiling a program that needs a hole no link fills.
+    CompileError
+        If a statement, judgment, theory, view, model, or semiring is
+        refused, or a compiled program would hold a typed hole; an error
+        in an imported module names that module's file and line.
+    QiecDiagnosticError
+        If the QIEC core does not check; located as a `CompileError` is.
+    """
+    chosen = tuple(members)
+    if compiled or data is not None:
+        return _checked(
+            flat,
+            module_name=module_name,
+            file_path=file_path,
+            data=data,
+            members=chosen,
+            compiled=compiled,
+        )
+    fresh: list[CheckedFlatProgram] = []
+
+    def judge() -> str:
+        checked = _checked(
+            flat,
+            module_name=module_name,
+            file_path=file_path,
+            data=None,
+            members=chosen,
+            compiled=False,
+        )
+        fresh.append(checked)
+        return _Verdict(laws=checked.laws).model_dump_json()
+
+    key = verdict_key(
+        flat, module_name=module_name, file_path=file_path, members=chosen
+    )
+    verdict = _Verdict.model_validate_json(checked_verdicts().judged(key, judge))
+    if fresh:
+        return fresh[0]
+    # A kept verdict: the program passed; its cores are its lowerings,
+    # which the provider of checked lowerings keeps.
+    if flat.unfilled:
+        checking = (
+            None
+            if flat.checking is None
+            else Compiler(
+                flat.checking, module_name=module_name, file_path=file_path
+            ).qiec_module
+        )
+        return CheckedFlatProgram(core=checking, laws=verdict.laws)
+    runtime = Compiler(
+        flat.module, module_name=module_name, file_path=file_path, members=chosen
+    ).qiec_module
+    return CheckedFlatProgram(core=runtime, runtime=runtime, laws=verdict.laws)
+
+
+def _checked(
+    flat: FlatProgram,
+    *,
+    module_name: str,
+    file_path: str,
+    data: dict | None,
+    members: tuple[str, ...],
+    compiled: bool,
+) -> CheckedFlatProgram:
+    """Make every check of `check_flat_program`, with no verdict kept.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    module_name : str
+        The name its identities derive from.
+    file_path : str
+        The root module's file.
+    data : dict | None
+        Bindings for ``from_data("KEY")`` initializers.
+    members : tuple[str, ...]
+        Generated members to declare beyond those the source names.
+    compiled : bool
+        Also compile the run-time program.
+
+    Returns
+    -------
+    CheckedFlatProgram
+        As `check_flat_program` returns it.
+
+    Raises
+    ------
+    ModuleError, CompileError, QiecDiagnosticError
+        As `check_flat_program` raises them.
+    """
+    checking = check_module_language(
+        flat, module_name=module_name, file_path=file_path, data=data
+    )
+    if compiled:
+        if checking is not None:
+            # A functor body is in the checking program even when no
+            # application puts it in the run-time program; its holes are
+            # holes of the module all the same.
+            try:
+                refuse_holes(checking, action="compilation to PyTorch")
+            except HoleError as error:
+                raise CompileError(str(error), 0, 0) from error
+        refuse_unfilled(flat, file_path)
+    elif flat.unfilled:
+        return CheckedFlatProgram(core=checking)
+    try:
+        compiler = Compiler(
+            flat.module, module_name=module_name, file_path=file_path, members=members
+        )
+        if data is not None:
+            compiler.bind_data(data)
+        if compiled:
+            program: Program | None = compiler.compile()
+        else:
+            compiler.check()
+            program = None
+        runtime = compiler.qiec_module
+    except (CompileError, QiecDiagnosticError) as error:
+        moved = located_error(error, flat)
+        if moved is error:
+            raise
+        raise moved from error
+    laws = model_law_reports(compiler.theory_layer)
+    if flat.laws and runtime is not None:
+        laws += check_signature_laws(flat, runtime)
+    return CheckedFlatProgram(core=runtime, runtime=runtime, program=program, laws=laws)
+
+
 def loads(
     source: str | bytes,
     *,
@@ -910,7 +1295,7 @@ def lower_flat_to_qiec(
         If the checking program fails to compile.
     """
     check_module_language(flat, module_name=module_name, file_path=file_path)
-    _refuse_unfilled(flat, file_path)
+    refuse_unfilled(flat, file_path)
     try:
         module = lower_qvr_to_qiec(
             flat.module,
@@ -920,27 +1305,26 @@ def lower_flat_to_qiec(
             families=families,
         )
     except QiecDiagnosticError as error:
-        located = flat.source_map.locate(error.line, error.column)
-        if located is None or flat.source_map.module_at(error.line) == flat.root:
+        moved = located_error(error, flat)
+        if moved is error:
             raise
-        raise QiecDiagnosticError(
-            error.message,
-            code=error.code,
-            file=located.file,
-            line=located.line,
-            column=located.column,
-            program=error.program,
-        ) from error
+        raise moved from error
     check_signature_laws(flat, module)
     return module
 
 
 __all__ = [
+    "CheckedFlatProgram",
+    "check_flat_program",
     "check_module_language",
     "LawReport",
     "check_signature_laws",
     "loads",
     "load",
     "load_deduction",
+    "located_error",
     "lower_flat_to_qiec",
+    "model_law_reports",
+    "refuse_unfilled",
+    "verdict_key",
 ]

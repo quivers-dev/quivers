@@ -32,7 +32,6 @@ from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
 
-from quivers.dsl.compiler import Compiler
 from quivers.dsl.literate.tangle import module_stem
 from quivers.dsl.modules.loader import MODULE_SUFFIXES
 from quivers.dsl.modules import (
@@ -54,7 +53,7 @@ from quivers.dsl.modules import (
 )
 from quivers._atomic import atomic_output, exclusive_file_lock
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
-from quivers.dsl import check_module_language, check_signature_laws
+from quivers.dsl import check_flat_program
 from quivers.packages.data import (
     DataError,
     check_data,
@@ -782,17 +781,9 @@ class Workspace:
         graph = self.load(module, resolution, extra_links=extra_links, overlay=overlay)
         flat = interpret(graph)
         label = graph.loaded[graph.root].source.label
-        checking = check_module_language(flat, module_name=module, file_path=label)
-        if flat.unfilled:
-            # A module that needs holes no link fills checks against the
-            # holes' signatures alone; its checking program is its core.
-            checked = checking
-        else:
-            compiler = Compiler(flat.module, module_name=module, file_path=label)
-            compiler.check()
-            checked = compiler.qiec_module
-            if checked is not None and flat.laws:
-                check_signature_laws(flat, checked)
+        # A module that needs holes no link fills checks against the holes'
+        # signatures alone; its checking program is its core.
+        checked = check_flat_program(flat, module_name=module, file_path=label).core
         loader = self.loader(resolution)
         provider = loader.package_of(parse_module_path(module))
         name = provider.name if provider is not None else ""
@@ -927,12 +918,21 @@ class Workspace:
         check: bool = True,
         jobs: int = 1,
     ) -> Lockfile:
-        """Resolve the manifest afresh and pin its packages and data.
+        """Resolve the manifest afresh, check the packages, and pin them and their data.
+
+        Every module of the root package and every module a dependency
+        exposes is checked as `quivers.dsl.check_flat_program` checks it,
+        so a package whose own source does not load does not lock.
 
         Parameters
         ----------
         features : tuple[str, ...] | None
             The enabled features, or `None` to use the package defaults.
+        check : bool
+            Also check the modules of registered releases against the pins
+            their version records publish, instead of taking those pins.
+        jobs : int
+            The most worker processes that check modules at once.
 
         Returns
         -------
@@ -1224,7 +1224,7 @@ class Workspace:
             if package.source != "builtin" and package.name not in reuse
             for module in package.manifest.modules
         )
-        if check and jobs > 1:
+        if jobs > 1:
             work += root.module_paths()
         workers: AbstractContextManager[Callable[[str], LockCheck] | None] = (
             nullcontext()
@@ -1266,13 +1266,12 @@ class Workspace:
                     )
                 )
             data = _pin_package_data(root)
-            if check:
-                if read is None:
-                    self.build_package(root, resolution)
-                else:
-                    self._checked_pins(root, resolution, read)
+            # the root package's own modules are checked by every lock, as
+            # its dependencies' are, so a package locks only if it loads
+            if read is None:
+                self.build_package(root, resolution)
             else:
-                self._package_modules(root, resolution)
+                self._checked_pins(root, resolution, read)
         return Lockfile(
             root=resolution.root.name,
             dependencies=resolution.dependencies_of(resolution.root.name),

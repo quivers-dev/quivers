@@ -487,6 +487,18 @@ class Compiler(
             self._qiec_local_arrow_programs = checked.local_arrow_programs
         return self._qiec_module
 
+    @property
+    def theory_layer(self) -> TheoryLayer:
+        """The module's theories, views, and models.
+
+        Returns
+        -------
+        TheoryLayer
+            The layer, checked once `compile`, `check`, or `compile_env`
+            has run.
+        """
+        return self._theory_layer
+
     def _has_checked_arrow_operations(self, program: str) -> bool:
         if self._qiec_local_arrow_programs is None and self._qiec_source is not None:
             if self._qiec_module is None:
@@ -1239,23 +1251,7 @@ class Compiler(
         deferred = defer
         if getattr(self, "_data_entry", None) is not None:
             deferred |= self._inferred_dependency_projection()
-
-        self._deferred_statements = tuple(
-            statement
-            for index, statement in enumerate(self._module.statements)
-            if index in deferred
-        )
-        compiled = []
-        for index, stmt in enumerate(self._module.statements):
-            if index in deferred:
-                if isinstance(stmt, ProgramDecl):
-                    self._program_decls[stmt.name] = stmt
-                continue
-            self._compile_statement(stmt)
-            compiled.append(stmt)
-        self._finish_object_languages(tuple(compiled))
-        self._finish_theories()
-        self._finish_semirings()
+        self._check_statements(deferred)
         qiec_module = self.qiec_module
         if (
             qiec_module is not None
@@ -1734,25 +1730,19 @@ class Compiler(
             algebra, objects, spaces, morphisms, rules, programs
             (parametric templates), deductions, signatures, encoders,
             decoders, losses, bundles, contractions, transformations.
+
+        Raises
+        ------
+        CompileError
+            On semantic errors, as `check` raises them: the statements are
+            checked by the same pass.
         """
         deferred = (
             self._inferred_dependency_projection() if defer_unresolved else frozenset()
         )
-        self._deferred_statements = tuple(
-            statement
-            for index, statement in enumerate(self._module.statements)
-            if index in deferred
-        )
         if not deferred:
             self._specialize_data_objects()
-        for index, stmt in enumerate(self._module.statements):
-            if index in deferred:
-                if isinstance(stmt, ProgramDecl):
-                    self._program_decls[stmt.name] = stmt
-                continue
-            self._compile_statement(stmt)
-        self._finish_theories()
-        self._finish_semirings()
+        self._check_statements(deferred)
         env: dict = {}
         env["__algebra__"] = self._algebra
         qiec_module = self.qiec_module
@@ -1792,6 +1782,44 @@ class Compiler(
             for name in names:
                 env.setdefault(name, statement)
         return env
+
+    def _check_statements(self, deferred: frozenset[int]) -> None:
+        """Compile every statement not deferred and check what spans them.
+
+        This is the statement half of the module's well-formedness, made
+        once for every route that compiles or checks it: each statement's
+        own checks, then the judgments and lexicons over the compiled
+        statements, the theories, views, and models against the checked
+        core, and the semiring instances against their theories.
+
+        Parameters
+        ----------
+        deferred : frozenset[int]
+            The indices of the statements meaningful only in the checked
+            module, which are recorded and not compiled.
+
+        Raises
+        ------
+        CompileError
+            At the first statement, judgment, lexicon, theory, view, model,
+            or semiring refused.
+        """
+        self._deferred_statements = tuple(
+            statement
+            for index, statement in enumerate(self._module.statements)
+            if index in deferred
+        )
+        compiled: list[Statement] = []
+        for index, stmt in enumerate(self._module.statements):
+            if index in deferred:
+                if isinstance(stmt, ProgramDecl):
+                    self._program_decls[stmt.name] = stmt
+                continue
+            self._compile_statement(stmt)
+            compiled.append(stmt)
+        self._finish_object_languages(tuple(compiled))
+        self._finish_theories()
+        self._finish_semirings()
 
     def _finish_semirings(self) -> None:
         """Check the semiring instances and what each deduction's semiring owes.
