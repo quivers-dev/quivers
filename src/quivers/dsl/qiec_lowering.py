@@ -320,7 +320,12 @@ from quivers.qiec import (
     substitute_type,
     validate_module,
 )
-from quivers.qiec.names import member_name, split_module, value_reading
+from quivers.qiec.names import (
+    member_name,
+    source_spelling,
+    split_module,
+    value_reading,
+)
 
 
 QVR_SOURCE_VERSION = "qvr-source/v0.22"
@@ -8232,10 +8237,12 @@ class _Elaborator(
             and statement.name == name
         ]
         place = f", declared at line {declared[0]}," if declared else ""
+        spelled = source_spelling(name)
         return (
-            f"{local!r} here names the computation {name!r}{place} which shadows "
-            f"the builtin {local!r} in its module; rename the computation to call "
-            f"the builtin, or, to call the computation, {binding}"
+            f"{local!r} here names the computation {spelled!r}{place} which "
+            f"shadows the builtin {local!r} in its module; rename the computation "
+            "to call the builtin, or, to call the computation, bind its result "
+            f"with `let x <- {spelled}(...)` before using it as a value"
         )
 
     def _concat_kernel(
