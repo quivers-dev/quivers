@@ -109,6 +109,7 @@ from quivers.dsl.parser.notation import (
     walk_notation_statement,
 )
 from quivers.dsl.parser.qiec import (
+    _MODULE_PARAMETER_KINDS,
     _QIEC_STATEMENT_KINDS,
     _walk_qiec_statement,
     _walk_binder,
@@ -1102,6 +1103,14 @@ def _walk_program_decl(t: _Tree, vid: str, line: int, col: int) -> ProgramDecl:
             data_params.append(t.text(parameter))
             continue
         parameter_line, parameter_col = t.line_col(parameter)
+        if t.kind(parameter) in _MODULE_PARAMETER_KINDS:
+            raise ParseError(
+                f"line {parameter_line}, col {parameter_col}: a program takes no "
+                "module parameter: a module parameter belongs to a computation "
+                "(`define`), which static interpretation specializes at each "
+                "module argument; declare the program in a functor over the "
+                "signature, as `module F(L : S)`, and apply it to each module"
+            )
         values.append(
             QiecValueParameter(
                 name=_required_text(t, t.field(parameter, "name"), parameter, "name"),
