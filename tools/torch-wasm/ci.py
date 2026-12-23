@@ -127,7 +127,11 @@ def run(bundle: Path, results: Path, index: int) -> None:
     pending = deque([nodes] if collect else batches(nodes))
     i = 0
     while pending:
-        seconds = min(5400, int(deadline - time.monotonic()))
+        # Each migration shard checks the full corpus at several releases.
+        # Share its prepared baseline across hops for the whole job budget.
+        seconds = int(deadline - time.monotonic())
+        if not name.startswith("migration hash invariance "):
+            seconds = min(seconds, 5400)
         if seconds < 60:
             print("Execution budget exhausted. Outstanding tests remain unresolved.")
             break
