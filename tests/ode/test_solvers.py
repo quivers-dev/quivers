@@ -73,6 +73,28 @@ def test_grouped_rk4_reproduces_the_trajectory_and_two_derivatives(
     torch.testing.assert_close(run(True), run(False), rtol=0, atol=0)
 
 
+def test_grouped_rk4_worker_keeps_the_graph_alive_in_sections(monkeypatch):
+    """Retain every interval's node without changing the stack axis or gradient."""
+    initial = torch.tensor([[0.3, -0.2]], dtype=torch.float64, requires_grad=True)
+    times = torch.linspace(
+        0, 1, 2 * solver_runtime._RELEASE_INTERVAL + 2, dtype=torch.float64
+    )
+
+    def run(worker):
+        monkeypatch.setattr(solver_runtime, "_WORKER", worker)
+        path = solver_runtime._integrate_rk4(
+            _field, initial, times, _PARAMETERS, group_weights=True, stack_dim=0
+        )
+        assert path.shape == (len(times), 1, 2)
+        assert path.grad_fn is not None
+        nodes = path.grad_fn.metadata.get("quivers.ode.anchors", [])
+        assert len(nodes) == (2 if worker else 0)
+        (gradient,) = torch.autograd.grad(path.square().sum(), initial)
+        return path.detach(), gradient
+
+    torch.testing.assert_close(run(True), run(False), rtol=0, atol=0)
+
+
 def _numpy_field(time: float, state: np.ndarray) -> np.ndarray:
     return _field(torch.tensor(time), torch.from_numpy(state), _PARAMETERS).numpy()
 

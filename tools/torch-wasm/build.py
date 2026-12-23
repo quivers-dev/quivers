@@ -154,7 +154,10 @@ def compile_extensions(work: Path) -> None:
             "em++",
             "-sSIDE_MODULE=1",
             "-std=c++20",
-            "-O2",
+            "-O3",
+            # Use SIMD for the same pointwise loops the wheel vectorizes.
+            # Keep strict IEEE operations, including the ATen reduction order.
+            "-msimd128",
             "-fPIC",
             "-fwasm-exceptions",
             "-DTORCH_TARGET_VERSION=" + native["_TORCH_ABI"],

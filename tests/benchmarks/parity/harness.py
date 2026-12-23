@@ -58,6 +58,7 @@ import math
 import os
 import platform
 import statistics
+import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -1029,10 +1030,20 @@ class ParityRecorder:
             raise ValueError(
                 f"{case}: a differentiated case needs a gradient tolerance"
             )
+        progress = os.environ.get("QUIVERS_PARITY_PROGRESS") == "1"
+
+        def phase(label: str) -> None:
+            # Keep the last untimed phase visible even if the process dies
+            # before pytest can flush captured output.
+            if progress:
+                print(f"{case}: {label}", file=sys.__stdout__, flush=True)
+
         with pinned_threads(THREADS):
             with torch.no_grad():
+                phase("QVR value")
                 with _seeded(seed):
                     actual = qvr(inputs)
+                phase("reference value")
                 with _seeded(seed):
                     expected = reference(inputs)
                 torch.testing.assert_close(
@@ -1043,12 +1054,14 @@ class ParityRecorder:
                     msg=lambda message: f"{case}: values disagree\n{message}",
                 )
             if differentiate and gradient_tolerance is not None:
+                phase("QVR gradients")
                 with _seeded(seed):
                     actual_gradients = _gradient(
                         qvr,
                         _input_sets(inputs, varying, differentiate, count=1)[0],
                         differentiate,
                     )
+                phase("reference gradients")
                 with _seeded(seed):
                     expected_gradients = _gradient(
                         reference,
@@ -1066,8 +1079,8 @@ class ParityRecorder:
                         ),
                     )
                 del actual_gradients, expected_gradients
-            progress = os.environ.get("QUIVERS_PARITY_PROGRESS") == "1"
             with torch.no_grad():
+                phase("forward timings")
                 qvr_forward = _Cycle(qvr, _input_sets(inputs, varying, ()), varying)
                 reference_forward = _Cycle(
                     reference, _input_sets(inputs, varying, ()), varying
@@ -1090,6 +1103,7 @@ class ParityRecorder:
                 # pair. Their forward and backward cycles can live separately.
                 del qvr_forward, reference_forward
             if differentiate:
+                phase("backward timings")
                 qvr_backward = _Cycle(
                     lambda leaves: _gradient(qvr, leaves, differentiate),
                     _input_sets(inputs, varying, differentiate),

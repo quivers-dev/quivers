@@ -90,6 +90,7 @@ def run(args):
     timings = any(arg.startswith("tests/benchmarks/parity") for arg in options)
     if timings:
         os.environ["QUIVERS_PARITY_CI"] = "1"
+        os.environ["QUIVERS_PARITY_PROGRESS"] = "1"
         os.environ["QUIVERS_PARITY_REPORT"] = "/tmp/qvr-parity"
     status = int(
         pytest.main(

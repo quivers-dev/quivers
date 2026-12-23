@@ -1242,6 +1242,15 @@ def _integrate_rk4(
         ):
             _check_finite(state, stop)
         states.append(state)
+    # Match the other solvers' bounded release without changing the grouped
+    # RK4 update. Every accepted state is already present in this path.
+    if _WORKER and states[-1].grad_fn is not None:
+        anchors = [
+            node
+            for index in range(_RELEASE_INTERVAL, len(states), _RELEASE_INTERVAL)
+            if (node := states[index].grad_fn) is not None
+        ]
+        return _stack_solution(states, anchors, dim=stack_dim)
     return torch.stack(states, dim=stack_dim)
 
 
@@ -1256,9 +1265,12 @@ _RELEASE_INTERVAL = 24
 
 
 def _stack_solution(
-    states: list[torch.Tensor], anchors: list[torch.autograd.graph.Node]
+    states: list[torch.Tensor],
+    anchors: list[torch.autograd.graph.Node],
+    *,
+    dim: int = -2,
 ) -> torch.Tensor:
-    result = torch.stack(states, dim=-2)
+    result = torch.stack(states, dim=dim)
     if anchors and result.grad_fn is not None:
         metadata = cast(dict[str, object], result.grad_fn.metadata)
         metadata["quivers.ode.anchors"] = anchors
