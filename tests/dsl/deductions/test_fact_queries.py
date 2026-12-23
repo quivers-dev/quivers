@@ -5,7 +5,7 @@ import pytest
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.testing.runner import check_module
+from quivers.testing.runner import check_module, run_test
 from tests._qvr_outcomes import qvr_outcomes
 
 STEPS = """import std.semiring
@@ -113,8 +113,8 @@ define reach() : Real !{} =
     let rows <- G.closure(facts)
     cost(rows, G.done(G.c))
 
-test "the closure carries the cheapest derivation's weight" =
-    expect reach() == 2.0 exactly
+test "the closure carries the cheapest derivation's weight" [numbers=float64] =
+    expect reach() == 2.0 within 0.0
 """
 
 LEXICAL = """import std.semiring
@@ -166,6 +166,22 @@ def test_fact_queries(source: str, count: int):
     outcomes = _outcomes(source)
     assert outcomes == dict.fromkeys(outcomes, "passed")
     assert len(outcomes) == count
+
+
+def test_an_exact_run_refuses_the_tropical_zero():
+    # The tropical zero is an infinity, which no rational is, so the exact
+    # run refuses it wherever it meets a rational, on every machine.
+    exact = COSTS.replace(
+        " [numbers=float64] =\n    expect reach() == 2.0 within 0.0",
+        " =\n    expect reach() == 2.0 exactly",
+    )
+    flat = interpret_source(exact, loader=MappingLoader({}))
+    expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
+    checked = check_module(expansion.module, "main.qvr")
+    (test,) = expansion.module.tests
+    result = run_test(checked, test)
+    assert result.status == "error"
+    assert "infinite or NaN entry" in result.message
 
 
 def test_a_deduction_without_a_lexicon_reads_no_sentence():

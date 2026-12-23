@@ -47,7 +47,9 @@ literal of at most fifteen significant digits. A floating tensor met *inside* an
 no record of how it was rounded, so it is admitted only when each entry is an integer, which a
 floating format holds exactly: the zeros and units that machine code writes. A comparison is the
 one exception: a rational compares with an infinity or a NaN exactly, since every rational lies
-between the two infinities and a NaN is unordered, so a finiteness check runs in exact numbers. Reading a rational as
+between the two infinities and a NaN is unordered, so a finiteness check runs in exact numbers. Any other
+operation refuses an infinity or a NaN, which no integer is, so a semiring whose zero is infinite, such as
+`std.semiring.Tropical`, runs a deduction in a test with `[numbers=float64]`. Reading a rational as
 a float is refused inside a run; a report rounds it to the nearest float only at the host boundary.
 
 ## The rational semiring

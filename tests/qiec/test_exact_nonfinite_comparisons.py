@@ -5,12 +5,14 @@ float, and a rational compares with an infinity or a NaN exactly. So the
 primitives that validate their operands with it, `positive_parameter` and
 `real_to_int`, run in exact numbers, and still refuse the values they
 refuse in floating ones. A finite float that is not an integer is still
-refused as an operand.
+refused as an operand, and so is an infinity or a NaN anywhere but in a
+comparison.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from fractions import Fraction
 
 import pytest
@@ -95,3 +97,26 @@ def test_a_tensor_with_infinite_and_integral_entries_compares_exactly() -> None:
 def test_a_finite_float_that_is_not_an_integer_is_still_refused() -> None:
     with pytest.raises(InexactOperation, match="carries rounding"):
         _ = RationalTensor([Fraction(1, 3)]) < 0.5
+
+
+@pytest.mark.parametrize("other", [math.inf, -math.inf, math.nan])
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda value, other: value + other,
+        lambda value, other: torch.minimum(value, other),
+        lambda value, other: torch.stack([value, other]),
+        lambda value, other: torch.where(value < 0, value, other),
+    ],
+    ids=["add", "minimum", "stack", "where"],
+)
+def test_a_nonfinite_float_is_refused_as_an_operand(
+    operation: Callable[[torch.Tensor, torch.Tensor], torch.Tensor], other: float
+) -> None:
+    # No integer is infinite or NaN, and the int64 cast of an infinity is
+    # the machine's choice, so reading one as an integer would make the
+    # value of an exact run depend on the processor.
+    value = RationalTensor([Fraction(1, 3), Fraction(4)])
+    bounds = torch.tensor([other, 4.0], dtype=torch.float64)
+    with pytest.raises(InexactOperation, match="infinite or NaN entry"):
+        operation(value, bounds)

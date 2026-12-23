@@ -473,14 +473,22 @@ def entries_of(value: DispatchArgument) -> Entries:
     Raises
     ------
     InexactOperation
-        If a floating operand has an entry that is not an integer, or the
-        operand is not a number.
+        If a floating operand has an entry that is not an integer, an
+        infinity and a NaN included, or the operand is not a number.
     """
     if isinstance(value, RationalTensor):
         return value.entries
     if isinstance(value, torch.Tensor):
         host = value.detach().cpu()
         if host.is_floating_point():
+            if not bool(torch.all(torch.isfinite(host))):
+                # An infinity equals its own truncation, but no integer is
+                # infinite, and its cast to int64 is the machine's choice.
+                raise InexactOperation(
+                    "float",
+                    "a floating tensor with an infinite or NaN entry is not "
+                    "a tensor of rational numbers",
+                )
             if not bool(torch.all(host == torch.trunc(host))):
                 raise InexactOperation(
                     "float",
