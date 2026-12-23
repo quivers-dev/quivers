@@ -15,8 +15,16 @@ from tests.transpile._analytic_references import (
     beta_regression_terms,
     kumaraswamy_terms,
 )
+from tests.transpile._gallery_data import observations_for_point
 from tests.transpile.probes._protocol import Point
-from tests.transpile.test_gallery_numeric_equivalence import reference_pin_atol
+from tests.transpile.probes.qvr import (
+    assert_reference_joint_deterministic,
+    reference_traces,
+)
+from tests.transpile.test_gallery_numeric_equivalence import (
+    _QVR_REFERENCE_JOINT,
+    reference_pin_atol,
+)
 from tests.transpile.test_oracle_reference_strength import _fixture
 
 
@@ -139,18 +147,26 @@ def test_beta_regression_replays_each_density_term(index: int) -> None:
         frozen = Point(**staged["point"])
         double = beta_regression_terms(fixture.dataset, frozen, dtype=torch.float64)
         single = beta_regression_terms(fixture.dataset, frozen)
-        print(
-            "Beta regression",
-            index,
-            {
-                "same_inputs": point == frozen,
-                "browser_joint": fixture.joints[index],
-                "native_inputs_browser_terms": {k: v.item() for k, v in single.items()},
-                "native_inputs_native_terms": staged["single"],
-            },
-            file=sys.__stdout__,
-            flush=True,
+        # Verify the native measurement against the existing per-point pin.
+        pin = _QVR_REFERENCE_JOINT["beta_regression"][index]
+        assert abs(sum(staged["single"].values()) - pin) <= reference_pin_atol(pin)
+        dataset = fixture.dataset
+        assert dataset.monadic is not None
+        traces = reference_traces(
+            dataset.monadic,
+            frozen,
+            x_input=dataset.x_input,
+            observations=observations_for_point(dataset, frozen),
         )
+        assert_reference_joint_deterministic(traces, "beta_regression")
+        trace = traces[0]
+        for name, term in single.items():
+            lp = trace.sites[name].log_prob
+            assert lp is not None
+            assert abs(lp.sum().item() - term.item()) <= reference_pin_atol(term.item())
+        joint = sum(single.values()).item()
+        assert trace.log_joint is not None
+        assert abs(trace.log_joint.sum().item() - joint) <= reference_pin_atol(joint)
         for name, value in double.items():
             assert value.item() == pytest.approx(
                 staged["double"][name], rel=1e-11, abs=1e-11
