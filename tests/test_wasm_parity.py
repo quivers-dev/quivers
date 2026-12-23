@@ -177,3 +177,39 @@ def test_language_probe_keeps_jags_data_and_outputs_together(tmp_path, monkeypat
 
     with pytest.raises(ValueError, match="Unassigned language"):
         measure({"image": "languages", "tool": "python"}, ["languages"])
+
+
+def test_runtime_packages_keep_shared_objects_and_leave_headers_on_builder(
+    monkeypatch, tmp_path
+):
+    import io
+    import tarfile
+
+    directory = Path(__file__).resolve().parents[1] / "tools/torch-wasm"
+    monkeypatch.syspath_prepend(str(directory))
+    package = runpy.run_path(str(directory / "build.py"))["runtime_package"]
+    source = tmp_path / "libtorch-fixture.tar.bz2"
+    output = tmp_path / "runtime.tar.bz2"
+    work = tmp_path / "work"
+    names = (
+        "info/index.json",
+        "info/licenses/LICENSE",
+        "include/header.h",
+        "lib/libtorch.a",
+        "lib/libtorch.so",
+        "lib/torch/__init__.py",
+    )
+    with tarfile.open(source, "w:bz2") as archive:
+        for name in names:
+            entry = tarfile.TarInfo(name)
+            entry.size = len(name)
+            archive.addfile(entry, io.BytesIO(name.encode()))
+        link = tarfile.TarInfo("lib/alias.so")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "libtorch.so"
+        archive.addfile(link)
+    package(source, output, work)
+    assert (work / names[2]).read_text() == names[2]
+    with tarfile.open(output) as archive:
+        assert archive.getnames() == [*names[:2], *names[4:], link.name]
+        assert archive.extractfile(link.name).read() == b"lib/libtorch.so"

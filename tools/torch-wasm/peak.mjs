@@ -6,7 +6,13 @@ import {resolve, sep} from "node:path";
 const worker = `
 import {loadQuivers} from "./runtime.js";
 try {
-  const runtime = await loadQuivers();
+  const runtime = await loadQuivers({
+    onProgress: ({item, phase, done}) => {
+      if (phase === "start" && item === "python" && !done) postMessage({stage:"unpacked"});
+    },
+    beforeImport: () => postMessage({stage:"CPython ready"}),
+  });
+  postMessage({stage:"Quivers and PyTorch imported"});
   runtime.runPython(\`
 from pathlib import Path
 from quivers.cli import main
@@ -43,13 +49,6 @@ export async function peakRSS(chromium, root, origin, source) {
       return route.fulfill({path});
     });
     await page.goto(origin);
-    await page.evaluate(() => new Promise((ok, fail) => {
-      const w = window.worker = new Worker("./peak.js", {type: "module"});
-      w.onerror = e => fail(Error(e.message));
-      w.onmessage = ({data}) => data.ready ? ok() : fail(Error(data.error));
-    }));
-    await context.setOffline(true);
-    await context.route("**/*", route => route.abort());
     const session = await browser.newBrowserCDPSession();
     async function renderer() {
       const {processInfo} = await session.send("SystemInfo.getProcessInfo");
@@ -58,12 +57,32 @@ export async function peakRSS(chromium, root, origin, source) {
       return renderers[0].id;
     }
     const pid = await renderer();
+    async function sample(stage) {
+      const status = await readFile("/proc/" + pid + "/status", "utf8");
+      const fields = status.split("\n").filter(line => /^(VmHWM|VmRSS|RssAnon|RssFile):/.test(line));
+      console.log("Renderer", pid, stage, fields.join(" ").replace(/\s+/g, " "));
+      return status;
+    }
+    await sample("before worker");
+    await page.exposeFunction("sampleMemory", async stage => { await sample(stage); });
+    await page.evaluate(() => new Promise((ok, fail) => {
+      const w = window.worker = new Worker("./peak.js", {type: "module"});
+      w.onerror = e => fail(Error(e.message));
+      w.onmessage = ({data}) => {
+        if (data.stage) return void window.sampleMemory(data.stage).catch(fail);
+        if (data.ready) ok();
+        else fail(Error(data.error));
+      };
+    }));
+    await context.setOffline(true);
+    await context.route("**/*", route => route.abort());
+    await sample("before fit");
     await page.evaluate(source => new Promise((ok, fail) => {
       window.worker.onmessage = ({data}) => data.code === 0 ? ok() : fail(Error(data.error || "Fit failed"));
       window.worker.postMessage(source);
     }), source);
     if (pid !== await renderer()) throw Error("Renderer changed during measurement");
-    const status = await readFile("/proc/" + pid + "/status", "utf8");
+    const status = await sample("after fit");
     const peak = /^VmHWM:\s+(\d+) kB$/m.exec(status);
     if (!peak) throw Error("No Linux high-water mark for the renderer");
     return Number(peak[1]);

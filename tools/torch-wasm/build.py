@@ -181,6 +181,8 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
         def add(name, data):
             entry = tarfile.TarInfo(name)
             entry.size = len(data)
+            if entry.size >= 2**20:
+                print("Runtime file", name, entry.size)
             bundle.addfile(entry, io.BytesIO(data))
 
         info = f"quivers-{version}.dist-info"
@@ -281,6 +283,36 @@ def bundle_workers(out: Path, pyjs: Path) -> None:
     subprocess.run(["node", HERE / "bundle-chains.mjs", out], check=True)
 
 
+def runtime_package(source: Path, dest: Path, work: Path) -> None:
+    """Keep build inputs on the builder, out of every worker's filesystem."""
+    if not source.name.startswith(("libtorch-", "pytorch-", "openblas-", "numpy-")):
+        shutil.copyfile(source, dest)
+        return
+    # PyJS reads conda metadata and applies prefix relocation itself.
+    # Retain metadata, licenses, links, all Python modules and shared libraries.
+    # A .a archive or a header can only be consumed by a separate build.
+    kept = removed = 0
+    with (
+        tarfile.open(source, "r|bz2") as package,
+        tarfile.open(dest, "w|bz2", compresslevel=5) as runtime,
+    ):
+        for item in package:
+            path = Path(item.name)
+            if source.name.startswith("libtorch-") and item.name.startswith("include/"):
+                package.extract(item, work, filter="data")
+            if not item.name.startswith("info/") and (
+                "include" in path.parts or path.suffix == ".a"
+            ):
+                removed += item.size
+                continue
+            kept += item.size
+            if item.size >= 2**20:
+                print("Runtime file", item.name, item.size)
+            content = package.extractfile(item) if item.isfile() else None
+            runtime.addfile(item, content)
+    print(source.name, "runtime bytes", kept, "build-only bytes", removed)
+
+
 def build(out: Path, work: Path, files: list[Path]) -> None:
     """Use the Emscripten headers matching the worker's Python and LibTorch."""
     packages = []
@@ -289,12 +321,7 @@ def build(out: Path, work: Path, files: list[Path]) -> None:
         if file.suffix == ".whl":
             wheels.append(file)
             continue
-        if file.name.startswith("libtorch-"):
-            with tarfile.open(file) as headers:
-                for item in headers:
-                    if item.name.startswith("include/"):
-                        headers.extract(item, work, filter="data")
-        shutil.copyfile(file, out / file.name)
+        runtime_package(file, out / file.name, work)
         packages.append(file.name)
     compile_extensions(work)
     archive(out, work, wheels)
