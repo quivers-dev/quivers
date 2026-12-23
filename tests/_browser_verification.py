@@ -85,13 +85,13 @@ class _Transport:
         return result
 
 
-def worker(job, rank, count):
+def worker(job, rank, count, target):
     import os
 
     os.environ["VERIFICATION_REPORTS"] = "/reports"
     status = pytest.main(
         [
-            "tests/test_ci_changes.py",
+            target,
             "-p",
             "tools.verification_plugin",
             "--verification-job",
@@ -110,7 +110,7 @@ def worker(job, rank, count):
     raise SystemExit(status)
 
 
-def run_job(job, count, directory):
+def run_job(job, count, directory, target="tests/test_ci_changes.py"):
     import js
     from pyjs import run_sync
 
@@ -119,13 +119,14 @@ def run_job(job, count, directory):
     requests = [
         {
             "setup": "import os, sys; os.chdir('/repo'); sys.path.insert(0, '/repo')",
-            "source": f"from tests._browser_verification import worker\nworker({job!r}, {i}, {count})",
+            "source": f"from tests._browser_verification import worker\nworker({job!r}, {i}, {count}, {target!r})",
             "outputs": [output] if i == 0 else [],
             "timeout": 300,
         }
         for i in range(count or 1)
     ]
     runs = json.loads(run_sync(js.verificationWorkers(json.dumps(requests))))
+    assert len(runs) == len(requests)
     for run in runs:
         proc = subprocess.CompletedProcess(
             ["pytest"], run["returncode"], run["stdout"], run["stderr"]
@@ -133,4 +134,9 @@ def run_job(job, count, directory):
         if proc.returncode not in {0, 5}:
             return proc
     (Path(directory) / name).write_text(runs[0]["files"][output])
-    return proc
+    return subprocess.CompletedProcess(
+        ["pytest"],
+        min(r["returncode"] for r in runs),
+        "\n".join(r["stdout"] for r in runs),
+        "\n".join(r["stderr"] for r in runs),
+    )

@@ -16,6 +16,12 @@ def _track(root: Path) -> None:
     root : Path
         The directory.
     """
+    if sys.platform == "emscripten":
+        from tests.packages._browser import fixture_git
+
+        fixture_git(root, ["init"])
+        fixture_git(root, ["add", "--all"])
+        return
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
 
@@ -133,29 +139,37 @@ def test_a_page_runs_its_python_blocks_in_order_in_one_namespace():
     assert "NameError" in failures[1]
 
 
-def test_a_page_whose_blocks_build_on_each_other_passes_on_two_workers():
+def test_a_page_whose_blocks_build_on_each_other_passes_on_two_workers(tmp_path):
     """A page's blocks are one test, so two workers cannot split them."""
     # model-refits.md's later blocks read names its earlier blocks define
     page = "docs/guides/model-refits.md"
     assert len(examples._PY_PAGES[page]) > 1
-    done = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            "-n",
-            "2",
-            str(Path(examples.__file__)),
-            "-k",
-            "test_python_doc_page and model-refits",
-        ],
-        cwd=examples._REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    if sys.platform == "emscripten":
+        from tests._browser_verification import run_job
+        from tools.verification import Suite
+
+        target = f"tests/test_doc_blocks.py::test_python_doc_page[{page}]"
+        job = Suite.load().owner(target, frozenset())
+        done = run_job(job, 2, tmp_path, target)
+    else:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "-n",
+                "2",
+                str(Path(examples.__file__)),
+                "-k",
+                "test_python_doc_page and model-refits",
+            ],
+            cwd=examples._REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
     assert done.returncode == 0, done.stdout + done.stderr
     assert "1 passed" in done.stdout

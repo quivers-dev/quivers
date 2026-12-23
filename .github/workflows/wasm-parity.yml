@@ -42,6 +42,8 @@ jobs:
       - name: Resolve the gallery and collect native tests
         id: inventory
         run: |
+          git fetch --depth=1 --no-tags origin tag v0.72.0
+          test "$(git rev-parse 'v0.72.0^{commit}')" = 54f72f4bd445501bbbda38058e16aa5812d8ff0c
           python tools/fetch_gallery_packages.py
           python tools/torch-wasm/ci.py plan "$RUNNER_TEMP/bundle"
       - name: Prepare the pinned Emscripten and Panproto sources

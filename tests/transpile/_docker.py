@@ -124,12 +124,9 @@ def _measure_target(request):
     import js
     from pyjs import run_sync
 
-    node = os.environ["PYTEST_CURRENT_TEST"].rsplit(" ", 1)[0]
-    print(
-        "\nQVRTEST " + json.dumps(["comparison", node, request["image"]]),
-        file=sys.__stdout__,
-        flush=True,
-    )
+    from tests._comparison import record_comparison
+
+    record_comparison(request["image"])
     raw = run_sync(js.measureTarget(json.dumps(request)))
     return raw
 

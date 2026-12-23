@@ -96,7 +96,7 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
     out.mkdir(parents=True, exist_ok=True)
     normal = build.dependencies()
     sys.path.insert(0, str(build.ROOT))
-    from tests._checkout import checkout_files
+    from tests._checkout import checkout_files, generate_grammar, release_blobs
 
     urls = []
     wheels = []
@@ -143,6 +143,21 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
                 shutil.copyfile(path, out / path.name)
         with tarfile.open(out / "suite.tar.gz", "w:gz", compresslevel=2) as bundle:
             bundle.add(tmp, "vendor")
+            # Preserve the Git stream and generated files independently of
+            # the current source tree. The assertions run in Chromium.
+            release = "v0.72.0"
+            names, objects = release_blobs(build.ROOT, release)
+            tag = Path(tmp) / release
+            tag.mkdir()
+            (tag / "names.json").write_text(json.dumps(names))
+            (tag / "objects").write_bytes(objects)
+            bundle.add(tag, f"releases/{release}")
+            generated = Path(tmp) / "generated-grammar"
+            generated.mkdir()
+            for name in ("grammar.js", "tree-sitter.json", "package.json"):
+                shutil.copy2(build.ROOT / "grammars/qvr" / name, generated / name)
+            generate_grammar(generated)
+            bundle.add(generated, generated.name)
             for wheel in wheels:
                 _add_wheel(bundle, wheel)
             if gallery is not None:
@@ -160,6 +175,7 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
                         ".config",
                         "grammars/qvr/vcs/*.py",
                         "grammars/qvr/queries",
+                        "editors/zed-extension-qvr/languages/qvr/highlights.scm",
                         "grammars/qvr/src",
                         "grammars/qvr/grammar.js",
                         "grammars/qvr/tree-sitter.json",
