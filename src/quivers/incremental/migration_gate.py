@@ -421,6 +421,25 @@ def check_migration_invariance(
         Every outcome; `InvarianceReport.ok` is the gate's verdict.
     """
     steps = default_hops() if hops is None else tuple(hops)
+    return _prepare_corpus(files)(steps)
+
+
+def _prepare_corpus(
+    files: Sequence[Path],
+) -> Callable[[Sequence[GateHop]], InvarianceReport]:
+    """Check the original sources once for a group of independent migrations.
+
+    Parameters
+    ----------
+    files : Sequence[Path]
+        Files in one immutable checkout, including its import roots.
+
+    Returns
+    -------
+    Callable
+        A checker retaining the original bytes and hashes. Each call runs
+        the requested rewrites and checks every changed source afresh.
+    """
     usable: list[tuple[str, bytes, tuple[tuple[str, str], ...]]] = []
     unchecked: list[str] = []
     for path in files:
@@ -429,15 +448,19 @@ def check_migration_invariance(
             usable.append((str(path), text, _core(text, str(path))))
         except (IdentityError, ContentHashError) as error:
             unchecked.append(f"{path}: {error}")
-    outcomes: list[HopOutcome] = []
-    for hop in steps:
-        for name, text, base in usable:
-            outcomes.append(_check_one(hop, name, text, base))
-    return InvarianceReport(
-        files=tuple(name for name, _, _ in usable),
-        unchecked=tuple(unchecked),
-        outcomes=tuple(outcomes),
-    )
+
+    def check(steps: Sequence[GateHop]) -> InvarianceReport:
+        outcomes: list[HopOutcome] = []
+        for hop in steps:
+            for name, text, base in usable:
+                outcomes.append(_check_one(hop, name, text, base))
+        return InvarianceReport(
+            files=tuple(name for name, _, _ in usable),
+            unchecked=tuple(unchecked),
+            outcomes=tuple(outcomes),
+        )
+
+    return check
 
 
 def _check_one(

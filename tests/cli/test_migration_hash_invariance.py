@@ -21,6 +21,7 @@ from quivers.cli.migrations._common import MigrationError
 from quivers.incremental.migration_gate import (
     CORPUS_ROOTS,
     GateHop,
+    _prepare_corpus,
     check_migration_invariance,
     corpus_files,
     default_hops,
@@ -67,6 +68,19 @@ def rename(text: bytes, mapping: dict[str, str]) -> bytes:
 def statuses(tmp_path: Path, step: GateHop) -> list[str]:
     report = check_migration_invariance(corpus(tmp_path), hops=[step])
     return [outcome.status for outcome in report.outcomes]
+
+
+def test_a_shared_baseline_still_checks_each_rewrite_and_expires_with_the_corpus(
+    tmp_path,
+):
+    files = corpus(tmp_path)
+    check = _prepare_corpus(files)
+    change = hop(lambda text: text.replace(b"v + 1.0", b"v + 2.0"))
+    assert check([hop(lambda text: text)]).ok
+    assert not check([change]).ok
+    assert not check([change]).ok
+    files[0].write_bytes(change.migrate(files[0].read_bytes()))
+    assert check_migration_invariance(files, hops=[change]).ok
 
 
 def test_a_consistent_renaming_hop_preserves_every_hash(tmp_path: Path) -> None:
@@ -164,12 +178,21 @@ def _steps() -> list[GateHop]:
     return list(default_hops())
 
 
+@pytest.fixture(scope="module")
+def checked_corpus():
+    # Every step in this module reads the same immutable checkout. Keep the
+    # baseline only for this module, even when the worker runs other suites.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(ROOT)
+        return _prepare_corpus(corpus_files(CORPUS_ROOTS))
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("step", _steps(), ids=lambda step: step.label)
 def test_every_syntactic_hop_preserves_every_core_hash_over_the_corpus(
-    step: GateHop, monkeypatch: pytest.MonkeyPatch
+    step: GateHop, monkeypatch: pytest.MonkeyPatch, checked_corpus
 ) -> None:
     monkeypatch.chdir(ROOT)
-    report = check_migration_invariance(corpus_files(CORPUS_ROOTS), hops=[step])
+    report = checked_corpus([step])
     assert len(report.files) >= 200
     assert report.ok, "\n".join(report.summary_lines())
