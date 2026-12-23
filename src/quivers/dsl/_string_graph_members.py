@@ -41,6 +41,7 @@ from quivers.dsl._text_relation_scores import (
     _slot_record,
     _split_relations,
     declare_query,
+    member_weights,
 )
 from quivers.dsl.ast_nodes import QiecStringGraphDecl
 from quivers.dsl.ast_nodes.declarations import ObjectDecl
@@ -84,9 +85,11 @@ from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.string_graphs import StringFactorGraphSpec
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.terms import (
+    Bind,
     Case,
     CaseBranch,
     CaseMotive,
+    Computation,
     ConstructorValue,
     LiteralValue,
     Local,
@@ -1118,11 +1121,19 @@ def _slots_helper(
         )
 
     weights = Local(name="weights", type=user_weights)
-    body = Return(
+    members = member_weights(elaborator, graph.layout.slots, carrier, declaration, path)
+    body: Computation = Return(
         value=_slot_record(
-            elaborator, graph.layout, Var(local=weights), slot_weights, constant
+            elaborator,
+            graph.layout,
+            Var(local=weights),
+            slot_weights,
+            constant,
+            {member: Var(local=local) for member, (local, _) in members.items()},
         )
     )
+    for local, call in reversed(members.values()):
+        body = Bind(binder=local, first=call, then=body)
     return signature, elaborator._checked_computation(
         signature, (weights,), body, declaration, path
     )

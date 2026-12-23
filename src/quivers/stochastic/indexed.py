@@ -27,24 +27,33 @@ from quivers.stochastic.tries import Trie, TrieCounter, descend, insert, interse
 from quivers.qiec.evaluator import Evaluator
 from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.rules import (
+    canonical_arguments,
+    deferred_judgment_matches,
     Binding,
     Ground,
     Item,
     ItemTable,
     MatchError,
+    Pending,
     Rule,
     RulePresentation,
     evaluate_index,
+    instances_defined,
     match_index,
+    miller_parameters,
+    scopes_hold,
+    settle_pending,
 )
 from quivers.qiec.types import (
     IndexConstructor,
+    IndexInstantiation,
     IndexProduct,
     IndexSum,
     IndexTerm,
     IndexVariable,
 )
 from quivers.qiec.types import index_variables as variables_of
+from quivers.qiec.structural_laws import StructuralMatch
 
 __all__ = [
     "ChartWork",
@@ -52,12 +61,14 @@ __all__ = [
     "TrieNode",
     "JoinStep",
     "RuleJoinPlan",
+    "bound_variables",
     "flat_pattern",
     "generic_joinable",
     "index_variables",
     "index_variables_of",
     "join_order",
     "join_plans",
+    "guard_holds",
     "side_condition_holds",
 ]
 
@@ -82,9 +93,42 @@ def index_variables(term: IndexTerm) -> set[str]:
         for item in term.arguments:
             found |= index_variables(item)
         return found
+    if isinstance(term, IndexInstantiation):
+        found = index_variables(term.body)
+        for item in term.values:
+            found |= index_variables(item)
+        return found
     if isinstance(term, IndexSum | IndexProduct):
         return {item.name for item in variables_of(term)}
     return set()
+
+
+def bound_variables(term: IndexTerm) -> set[str]:
+    """The variables matching a term binds on its own.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A pattern.
+
+    Returns
+    -------
+    set of str
+        Its variables, except those of an instantiation that is no
+        abstraction at numerals (`miller_parameters`), which matching only
+        solves or checks once other positions bind them; an abstraction at
+        numerals binds its body.
+    """
+    if isinstance(term, IndexConstructor):
+        found: set[str] = set()
+        for item in term.arguments:
+            found |= bound_variables(item)
+        return found
+    if isinstance(term, IndexInstantiation):
+        if miller_parameters(term) is None:
+            return set()
+        return index_variables(term.body)
+    return index_variables(term)
 
 
 def flat_pattern(term: IndexTerm) -> bool:
@@ -98,7 +142,8 @@ def flat_pattern(term: IndexTerm) -> bool:
     Returns
     -------
     bool
-        False when a sum, here or nested, has two variables.
+        False when a sum, here or nested, has two variables, or an
+        instantiation is no abstraction at numerals.
     """
     if isinstance(term, IndexProduct):
         return False
@@ -108,6 +153,8 @@ def flat_pattern(term: IndexTerm) -> bool:
         )
     if isinstance(term, IndexConstructor):
         return all(flat_pattern(argument) for argument in term.arguments)
+    if isinstance(term, IndexInstantiation):
+        return miller_parameters(term) is not None
     return True
 
 
@@ -295,7 +342,7 @@ def _plan(
         steps.append(JoinStep(premise=best, keyed=keyed(best)))
         left.remove(best)
         for argument in rule.premises[best].judgment.arguments:
-            known |= index_variables(argument)
+            known |= bound_variables(argument)
     return RuleJoinPlan(rule=rule.id, trigger=trigger, steps=tuple(steps))
 
 
@@ -321,19 +368,17 @@ def join_plans(
         for trigger in positions:
             bound: set[str] = set()
             for argument in rule.premises[trigger].judgment.arguments:
-                bound |= index_variables(argument)
+                bound |= bound_variables(argument)
             others = [index for index in positions if index != trigger]
             plans[(rule.id, trigger)] = _plan(rule, bound, others, trigger)
         conclusion: set[str] = set()
         for argument in rule.conclusion.arguments:
-            conclusion |= index_variables(argument)
+            conclusion |= bound_variables(argument)
         plans[(rule.id, -1)] = _plan(rule, conclusion, list(positions), -1)
     return plans
 
 
-def side_condition_holds(
-    presentation: RulePresentation, rule: Rule, binding: Binding
-) -> bool:
+def guard_holds(presentation: RulePresentation, rule: Rule, binding: Binding) -> bool:
     """Evaluate a rule's side condition with the QIEC evaluator.
 
     Parameters
@@ -343,7 +388,7 @@ def side_condition_holds(
     rule : Rule
         The rule.
     binding : Binding
-        Its variables.
+        Its variables the condition reads.
 
     Returns
     -------
@@ -369,6 +414,40 @@ def side_condition_holds(
             computation, rule, name, parameter, binding[name]
         )
     return bool(Evaluator().evaluate(computation.body, environment))
+
+
+def side_condition_holds(
+    presentation: RulePresentation, rule: Rule, binding: Binding
+) -> bool:
+    """Check a ground instance against a rule's scopes and side condition.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The presentation, which holds the condition's computation.
+    rule : Rule
+        The rule.
+    binding : Binding
+        Its variables, ground.
+
+    Returns
+    -------
+    bool
+        Whether every scope (`quivers.qiec.rules.scopes_hold`) and the
+        condition hold and every instantiation of the conclusion is
+        defined (`quivers.qiec.rules.instances_defined`); true when the
+        rule has neither scopes, condition, nor instantiations.
+
+    Raises
+    ------
+    MatchError
+        If the condition or a scope reads a variable the binding lacks.
+    """
+    return (
+        scopes_hold(rule, binding)
+        and instances_defined(rule, binding)
+        and guard_holds(presentation, rule, binding)
+    )
 
 
 class ChartWork(ValueModel):
@@ -419,6 +498,11 @@ class ChartWork(ValueModel):
 class IndexedChart:
     """Items of a presentation indexed on the argument positions lookups use.
 
+    Under the presentation's structural laws, if it has any, items are
+    interned as canonical members of their classes, every rule is joined
+    by lookups, and an item fills a premise once per distinct match
+    against its class (`quivers.qiec.rules.judgment_matches`).
+
     Parameters
     ----------
     presentation : RulePresentation
@@ -448,7 +532,8 @@ class IndexedChart:
         ] = {}
         self._tries_by_family: dict[FamilyId, list[tuple[ConstructorId, int, int]]] = {}
         self._orders: dict[tuple[ConstructorId, int], tuple[str, ...]] = {}
-        self.items = ItemTable()
+        self.quotient = presentation.quotient
+        self.items = ItemTable(self.quotient)
         self._members: dict[FamilyId, list[Item]] = {}
         self._indexes: dict[
             tuple[FamilyId, tuple[int, ...]], dict[tuple[Ground, ...], list[Item]]
@@ -585,20 +670,34 @@ class IndexedChart:
             The binding and the premise items, in premise order.
         """
         premise = rule.premises[trigger]
-        binding: Binding = {}
-        for pattern, value in zip(
-            premise.judgment.arguments, item.arguments, strict=True
-        ):
-            if not match_index(pattern, value, binding):
-                return
         if self.method(rule) == "generic":
+            binding: Binding = {}
+            for pattern, value in zip(
+                premise.judgment.arguments, item.arguments, strict=True
+            ):
+                if not match_index(pattern, value, binding, premise=True):
+                    return
             yield from self._generic(rule, trigger, item, binding, admitted)
             return
         plan = self.plans[(rule.id, trigger)]
-        chosen: dict[int, Item] = {trigger: item}
-        yield from self._extend(
-            rule, plan.steps, 0, binding, chosen, trigger, item, admitted
-        )
+        for matched, structural, pending in deferred_judgment_matches(
+            self.quotient, premise.judgment, item, premise=True
+        ):
+            chosen: dict[int, Item] = {trigger: item}
+            marks = {trigger: structural}
+            for found, premises, _ in self._extend(
+                rule,
+                plan.steps,
+                0,
+                matched,
+                chosen,
+                trigger,
+                item,
+                admitted,
+                marks,
+                pending,
+            ):
+                yield found, premises
 
     def incoming(
         self, rule: Rule, item: Item, admitted: Callable[[Item], bool]
@@ -621,17 +720,27 @@ class IndexedChart:
         """
         if rule.conclusion.family != item.family:
             return
-        binding: Binding = {}
-        for pattern, value in zip(
-            rule.conclusion.arguments, item.arguments, strict=True
-        ):
-            if not match_index(pattern, value, binding):
-                return
         if self.method(rule) == "generic":
+            binding: Binding = {}
+            for pattern, value in zip(
+                rule.conclusion.arguments, item.arguments, strict=True
+            ):
+                if not match_index(pattern, value, binding, premise=False):
+                    return
             yield from self._generic(rule, -1, item, binding, admitted)
             return
         plan = self.plans[(rule.id, -1)]
-        yield from self._extend(rule, plan.steps, 0, binding, {}, -1, item, admitted)
+        seen: set[tuple[tuple[Item, ...], tuple[StructuralMatch | None, ...]]] = set()
+        for matched, _, pending in deferred_judgment_matches(
+            self.quotient, rule.conclusion, item, premise=False
+        ):
+            for found, premises, marks in self._extend(
+                rule, plan.steps, 0, matched, {}, -1, item, admitted, {}, pending
+            ):
+                if (premises, marks) in seen:
+                    continue
+                seen.add((premises, marks))
+                yield found, premises
 
     def method(self, rule: Rule) -> Literal["generic", "keyed"]:
         """How this chart joins a rule's premises.
@@ -647,7 +756,7 @@ class IndexedChart:
             ``"generic"`` when the chart runs Generic Join and the rule
             admits it.
         """
-        if self.join == "generic" and generic_joinable(rule):
+        if self.join == "generic" and self.quotient is None and generic_joinable(rule):
             return "generic"
         return "keyed"
 
@@ -733,7 +842,7 @@ class IndexedChart:
         pattern = rule.premises[key[2]].judgment.arguments
         binding: Binding = {}
         if not all(
-            match_index(term, value, binding)
+            match_index(term, value, binding, premise=True)
             for term, value in zip(pattern, item.arguments, strict=True)
         ):
             return
@@ -879,7 +988,9 @@ class IndexedChart:
         trigger: int,
         item: Item,
         admitted: Callable[[Item], bool],
-    ) -> Iterator[tuple[Binding, tuple[Item, ...]]]:
+        marks: dict[int, StructuralMatch | None],
+        pending: Pending = (),
+    ) -> Iterator[tuple[Binding, tuple[Item, ...], tuple[StructuralMatch | None, ...]]]:
         """Look up the remaining premises one step at a time.
 
         Parameters
@@ -900,13 +1011,29 @@ class IndexedChart:
             The trigger's item, or the conclusion.
         admitted : Callable[[Item], bool]
             Whether an item is admitted.
+        marks : dict of int to StructuralMatch or None
+            The structural match of each premise chosen so far.
+        pending : Pending
+            The instantiations matched before their variables were bound,
+            checked once they are.
 
         Yields
         ------
-        tuple of Binding and tuple of Item
-            Complete instances.
+        tuple of Binding, tuple of Item and tuple of StructuralMatch or None
+            Complete instances, with each premise's structural match.
+
+        Raises
+        ------
+        MatchError
+            If a complete instance leaves an instantiation unchecked,
+            which range restriction excludes.
         """
         if depth == len(steps):
+            if pending:
+                raise MatchError(
+                    f"rule {rule.name!r} leaves an instantiation whose variables "
+                    "no premise binds"
+                )
             if not self.holds(rule, binding):
                 return
             if trigger < 0:
@@ -914,17 +1041,22 @@ class IndexedChart:
                     evaluate_index(argument, binding)
                     for argument in rule.conclusion.arguments
                 )
+                if self.quotient is not None:
+                    conclusion = canonical_arguments(self.quotient, conclusion)
                 if conclusion != item.arguments:
                     return
             self.work["instances"] += 1
             yield (
                 dict(binding),
                 tuple(chosen[index] for index in range(len(rule.premises))),
+                tuple(marks[index] for index in range(len(rule.premises))),
             )
             return
         step = steps[depth]
         premise = rule.premises[step.premise].judgment
         key = tuple(evaluate_index(premise.arguments[p], binding) for p in step.keyed)
+        if self.quotient is not None:
+            key = canonical_arguments(self.quotient, key)
         for candidate in self.lookup(premise.family, step.keyed, key):
             if self.spend is not None:
                 self.spend()
@@ -933,16 +1065,25 @@ class IndexedChart:
                 continue
             if trigger >= 0 and step.premise < trigger and candidate == item:
                 continue
-            extended = dict(binding)
-            if not all(
-                match_index(pattern, value, extended)
-                for pattern, value in zip(
-                    premise.arguments, candidate.arguments, strict=True
-                )
+            for extended, structural, left in deferred_judgment_matches(
+                self.quotient, premise, candidate, binding, premise=True
             ):
-                continue
-            chosen[step.premise] = candidate
-            yield from self._extend(
-                rule, steps, depth + 1, extended, chosen, trigger, item, admitted
-            )
-            del chosen[step.premise]
+                waiting = settle_pending((*pending, *left), extended)
+                if waiting is None:
+                    continue
+                chosen[step.premise] = candidate
+                marks[step.premise] = structural
+                yield from self._extend(
+                    rule,
+                    steps,
+                    depth + 1,
+                    extended,
+                    chosen,
+                    trigger,
+                    item,
+                    admitted,
+                    marks,
+                    waiting,
+                )
+                del chosen[step.premise]
+                del marks[step.premise]

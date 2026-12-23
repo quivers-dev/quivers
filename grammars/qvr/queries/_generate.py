@@ -68,6 +68,7 @@ NODE_PATTERNS = """\
 (object_decl      names: (identifier) @type)
 (rule_decl        name: (identifier) @function)
 (rule_decl        variables: (identifier) @variable.parameter)
+(object_scope     names: (identifier) @variable.parameter)
 (schema_decl      name: (identifier) @function)
 (schema_parameter names: (identifier) @variable.parameter)
 (morphism_decl    names: (identifier) @function)
@@ -96,6 +97,7 @@ NODE_PATTERNS = """\
 (index_map_decl name: (identifier) @function)
 (index_map_decl source: (qiec_user_index_sort name: (identifier) @type))
 (index_map_decl target: (qiec_user_index_sort name: (identifier) @type))
+(qiec_user_index_sort scope: (identifier) @type)
 (qiec_index_map_clause constructor: (identifier) @constructor)
 (qiec_index_map_clause "(" (identifier) @variable.parameter
   ("," (identifier) @variable.parameter)* ")")

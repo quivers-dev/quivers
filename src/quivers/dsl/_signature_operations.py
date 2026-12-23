@@ -10,10 +10,16 @@ the computations that call them do:
   ``t`` at or above ``cutoff``, the renaming that weakens a term;
 - ``Sig.S.subst.V(t, index, value)``: replace the variable ``index`` of
   sort ``V`` by ``value``, given in the context outside that variable and
-  weakened past the ``index`` variables inside it, and close the gap; and
+  weakened past the ``index`` variables inside it, and close the gap
+  (renumbering the arguments of index sorts, which name variables); and
   ``Sig.S.instantiate.V(body, value)``, the same at index zero, which is
   the ``M[N]`` of beta reduction;
 - ``Sig.S.occurs(t, index)``: whether the variable ``index`` occurs free;
+- ``Sig.S.clashes.V(t, index)``: whether the variable ``index`` occurs
+  free other than as a variable of sort ``V``, as a variable of another
+  sort or at an argument of an index sort, so that ``t`` is ill-sorted at
+  it and substituting a term of ``V`` for it leaves such an occurrence in
+  place; it exists when a term of ``S`` can contain such an occurrence;
 - ``Sig.S.eq(a, b)``: alpha-equality, which on de Bruijn terms is
   structural equality;
 - ``Sig.S.ord(a, b)``: ``-1``, ``0`` or ``1`` in the total order of
@@ -83,6 +89,11 @@ HASH_BASE = 1_000_003
 """The multiplier of the generated structural hash."""
 
 
+#: The member of a syntax naming the family of the display names ``show``
+#: gives bound variables.
+NAMES_MEMBER = "Names"
+
+
 def names_family_name(signature: str) -> str:
     """The family of name lists ``show`` threads.
 
@@ -96,7 +107,7 @@ def names_family_name(signature: str) -> str:
     str
         ``Sig.Names``.
     """
-    return member_name(signature, "Names")
+    return member_name(signature, NAMES_MEMBER)
 
 
 class SignatureOperations:
@@ -142,13 +153,11 @@ class SignatureOperations:
         self._bodies: list[Callable[[], NamedComputation]] = []
         self.binding = bool(self.signature.variable_sorts)
         self.comparable = all(
-            sort.kind != "data" or len({entry.kind for entry in sort.vocab}) <= 1
+            sort.kind != "data" or sort.value_type is not None
             for sort in self.signature.sorts_t
         )
         self.printable = all(
-            sort.kind != "data"
-            or not sort.vocab
-            or {entry.kind for entry in sort.vocab} in ({"string"}, {"integer"})
+            sort.kind != "data" or sort.value_type in ("String", "Int")
             for sort in self.signature.sorts_t
         )
 
@@ -724,6 +733,8 @@ class SignatureOperations:
                 self._declare_shift(sort)
                 for variable_sort in self.signature.variable_sorts:
                     self._declare_subst(sort, variable_sort)
+                    if self.clashing(sort, variable_sort):
+                        self._declare_clashes(sort, variable_sort)
                 self._declare_occurs(sort)
             if self.comparable:
                 self._declare_eq(sort)
@@ -971,12 +982,7 @@ class SignatureOperations:
                         condition=self.prim(
                             "eq_int", Var(local=found), Var(local=index)
                         ),
-                        then=self.call(
-                            self.op(variable_sort, "shift"),
-                            Var(local=value),
-                            self.integer(0),
-                            Var(local=index),
-                        ),
+                        then=Return(value=Var(local=value)),
                         otherwise=lower,
                     )
                 declared = self.constructor(constructor)
@@ -1004,11 +1010,28 @@ class SignatureOperations:
                         "add_int", Var(local=index), self.integer(binders)
                     )
                     if self.kind(field_sort) == "object":
-                        return self.call(
-                            self.op(field_sort, "subst", variable_sort),
-                            Var(local=local),
-                            inner,
-                            Var(local=value),
+                        if not binders:
+                            return self.call(
+                                self.op(field_sort, "subst", variable_sort),
+                                Var(local=local),
+                                inner,
+                                Var(local=value),
+                            )
+                        return self.bind(
+                            "lifted",
+                            value_type,
+                            self.call(
+                                self.op(variable_sort, "shift"),
+                                Var(local=value),
+                                self.integer(0),
+                                self.integer(binders),
+                            ),
+                            lambda lifted: self.call(
+                                self.op(field_sort, "subst", variable_sort),
+                                Var(local=local),
+                                inner,
+                                Var(local=lifted),
+                            ),
                         )
                     if self.kind(field_sort) == "index":
                         lowered = self.prim(
@@ -1056,6 +1079,127 @@ class SignatureOperations:
             instantiate,
             ("body", "value"),
         )
+
+    def clashing(self, sort: str, variable_sort: str) -> bool:
+        """Whether a term of a sort can name a variable other than as one of a sort.
+
+        A term of ``sort`` names a variable other than as a variable of
+        ``variable_sort`` when it can contain a variable of another object
+        sort, or an argument of an index sort, which names a variable by
+        its index. A term that names the variable ``V`` substitutes for
+        that way is ill-sorted at it, since no term of ``V`` can stand
+        there (`Sig.S.clashes.V`).
+
+        Parameters
+        ----------
+        sort : str
+            The object sort of the term.
+        variable_sort : str
+            The sort of the variable.
+
+        Returns
+        -------
+        bool
+            Whether some term of the sort reaches such an occurrence.
+        """
+        reached = {sort}
+        pending = [sort]
+        while pending:
+            current = pending.pop()
+            for constructor in self.signature.constructors_t:
+                if constructor.codomain != current:
+                    continue
+                for argument in constructor.domain:
+                    if self.kind(argument) == "index":
+                        return True
+                    if self.kind(argument) == "object" and argument not in reached:
+                        reached.add(argument)
+                        pending.append(argument)
+        return any(
+            reach != variable_sort and reach in self.signature.variable_sorts
+            for reach in reached
+        )
+
+    def _declare_clashes(self, sort: str, variable_sort: str) -> None:
+        """Declare ``Sig.S.clashes.V``.
+
+        Parameters
+        ----------
+        sort : str
+            The sort of the term.
+        variable_sort : str
+            The sort of the variable.
+        """
+        name = self.op(sort, "clashes", variable_sort)
+        family = self.type_of(sort)
+
+        def body(parameters: tuple[Local, ...]) -> Computation:
+            """The clash check's body.
+
+            Parameters
+            ----------
+            parameters : tuple of Local
+                ``t``, ``index``.
+
+            Returns
+            -------
+            Computation
+                The case analysis.
+            """
+            term, index = parameters
+
+            def branch(constructor: str, fields: tuple[Local, ...]) -> Computation:
+                """Look for an ill-sorted occurrence in one constructor.
+
+                Parameters
+                ----------
+                constructor : str
+                    The constructor.
+                fields : tuple of Local
+                    Its fields.
+
+                Returns
+                -------
+                Computation
+                    Whether the variable occurs other than as one of
+                    ``variable_sort``.
+                """
+                if self.is_variable(constructor):
+                    (found,) = fields
+                    if sort == variable_sort:
+                        return Return(value=self.boolean(False))
+                    return Return(
+                        value=self.prim("eq_int", Var(local=found), Var(local=index))
+                    )
+                declared = self.constructor(constructor)
+                checks: list[Computation] = []
+                for position, (field_sort, local) in enumerate(
+                    zip(declared.domain, fields, strict=True)
+                ):
+                    inner = self.prim(
+                        "add_int",
+                        Var(local=index),
+                        self.integer(len(declared.bound_at(position))),
+                    )
+                    if self.kind(field_sort) == "object" and self.clashing(
+                        field_sort, variable_sort
+                    ):
+                        checks.append(
+                            self.call(
+                                self.op(field_sort, "clashes", variable_sort),
+                                Var(local=local),
+                                inner,
+                            )
+                        )
+                    elif self.kind(field_sort) == "index":
+                        checks.append(
+                            Return(value=self.prim("eq_int", Var(local=local), inner))
+                        )
+                return self._any(checks)
+
+            return self.case(Var(local=term), sort, BOOL, branch)
+
+        self.declare(name, (family, INT), BOOL, body, ("t", "index"))
 
     def _declare_occurs(self, sort: str) -> None:
         """Declare ``Sig.S.occurs``.
@@ -1850,4 +1994,10 @@ class SignatureOperations:
         self.declare(self.op(sort, "show"), (family,), STRING, show, ("t",))
 
 
-__all__ = ["HASH_BASE", "HASH_MODULUS", "SignatureOperations", "names_family_name"]
+__all__ = [
+    "HASH_BASE",
+    "HASH_MODULUS",
+    "NAMES_MEMBER",
+    "SignatureOperations",
+    "names_family_name",
+]

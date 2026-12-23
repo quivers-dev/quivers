@@ -34,6 +34,7 @@ from quivers.qiec.kinds import (
     NatSort,
     ShapeSort,
     Telescope,
+    TextSort,
     TypeBinder,
     UserIndexSort,
 )
@@ -81,8 +82,8 @@ class IndexLiteral(QiecModel):
     Parameters
     ----------
     value
-        A natural number for the nat sort, or a nullary constructor name for
-        a user-defined index sort.
+        A natural number for the nat sort, a string for the text sort, or a
+        nullary constructor name for a user-defined index sort.
     sort
         The sort the literal inhabits.
     tag
@@ -100,8 +101,9 @@ class IndexLiteral(QiecModel):
         Raises
         ------
         ValueError
-            If a `Nat` literal is not a nonnegative integer, if a user
-            sort's literal names a constructor that sort does not
+            If a `Nat` literal is not a nonnegative integer, a text literal
+            is not a string, if a user sort's literal names a constructor
+            that sort does not
             declare, or if it names one that takes arguments. The last is
             the subtle case: a nullary constructor is a literal, while
             one with arguments has to be applied.
@@ -110,6 +112,8 @@ class IndexLiteral(QiecModel):
         if isinstance(self.sort, NatSort):
             if not isinstance(self.value, int) or self.value < 0:
                 raise ValueError("Nat literals must be nonnegative integers")
+        if isinstance(self.sort, TextSort) and not isinstance(self.value, str):
+            raise ValueError("text literals must be strings")
         if (
             isinstance(self.sort, UserIndexSort)
             and self.value not in self.sort.constructors
@@ -167,6 +171,83 @@ class IndexConstructor(QiecModel):
                 raise ValueError(
                     f"argument of index constructor {self.name!r} has the wrong sort"
                 )
+
+
+class IndexInstantiation(QiecModel):
+    """A body instantiated at values, in a sort with binders.
+
+    ``body`` stands for the body of a scope: a term whose innermost
+    ``len(values)`` variables are its parameters, the last innermost, and
+    whose further free variables lie outside every binder of the item.
+    The occurrence is under ``depth`` binders of the item, and ``values``
+    are terms there. Its value is the body with each parameter replaced
+    by its value and each further free variable moved under the ``depth``
+    binders, so ``A[t]`` is the capture-avoiding substitution of ``t`` for
+    the scope's variable and ``A`` with no values under ``d`` binders is
+    ``A`` weakened by ``d``.
+
+    As a pattern, an instantiation of a variable at distinct variables
+    bound around it (a pattern in the sense of Miller) binds the variable
+    to the matched term with those variables made its parameters, and
+    fails when the term mentions another variable bound around it. Any
+    other instantiation is computed from variables bound elsewhere and
+    compared.
+
+    Parameters
+    ----------
+    body
+        The body, a term of ``sort``.
+    values
+        One term of ``sort`` per parameter, outermost first.
+    parameters
+        The variable constructor of each parameter's type, so an engine
+        that holds terms by type knows the type of each value.
+    depth
+        The number of variables bound around the occurrence in the item.
+    sort
+        The sort, whose binding fields and variable constructors say how
+        substitution traverses its terms.
+    tag
+        The serialization discriminator; always ``"index_instantiation"``.
+    """
+
+    body: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    values: tuple[IndexTerm, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    parameters: tuple[str, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    depth: int = 0
+    sort: UserIndexSort = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["index_instantiation"] = "index_instantiation"
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Check the depth and that the body and values are terms of the sort.
+
+        Raises
+        ------
+        ValueError
+            If the depth is negative, the sort has no variable
+            constructor, a parameter is not one, or the body or a value
+            has another sort.
+        """
+        if self.depth < 0:
+            raise ValueError("an instantiation's depth cannot be negative")
+        if not self.sort.variable_constructors:
+            raise ValueError(
+                f"index sort {self.sort.name!r} has no variables to instantiate"
+            )
+        if len(self.parameters) != len(self.values) or not all(
+            self.sort.is_variable(parameter) for parameter in self.parameters
+        ):
+            raise ValueError(
+                "an instantiation names the variable constructor of each parameter"
+            )
+        for part in (self.body, *self.values):
+            if index_sort(part) != self.sort:
+                raise ValueError("an instantiation's body and values have its sort")
 
 
 def _summand_key(term: IndexVariable) -> tuple[int, str]:
@@ -393,6 +474,253 @@ def _from_polynomial(polynomial: Mapping[_Monomial, int]) -> IndexTerm:
     if len(summands) == 1 and constant == 0:
         return summands[0]
     return IndexSum(terms=tuple(summands), constant=constant)
+
+
+def _variable_index(term: IndexTerm, sort: UserIndexSort) -> int | None:
+    """The de Bruijn index of a variable term of a sort with binders.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A term.
+    sort : UserIndexSort
+        Its sort.
+
+    Returns
+    -------
+    int | None
+        The index of a variable constructor applied to a number literal,
+        else ``None``.
+    """
+    if (
+        isinstance(term, IndexConstructor)
+        and term.sort == sort
+        and sort.is_variable(term.name)
+    ):
+        index = term.arguments[0]
+        if isinstance(index, IndexLiteral) and isinstance(index.value, int):
+            return index.value
+    return None
+
+
+def _is_closed(term: IndexTerm) -> bool:
+    """Whether an index term is built from constructors and literals alone.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A term.
+
+    Returns
+    -------
+    bool
+        Whether it holds no variable, sum, product or instantiation.
+    """
+    if isinstance(term, IndexLiteral):
+        return True
+    if isinstance(term, IndexConstructor):
+        return all(_is_closed(argument) for argument in term.arguments)
+    return False
+
+
+def substitute_bound(
+    term: IndexTerm,
+    sort: UserIndexSort,
+    replace: Callable[[str | None, int, int], int | IndexTerm | None],
+    crossed: int = 0,
+) -> IndexTerm | None:
+    """Rebuild a closed term, replacing each free variable.
+
+    A free variable occurs as a variable term or as the value of a
+    reference field (`quivers.qiec.kinds.UserIndexSort.reference_fields`).
+    A reference field takes the index of its replacement, which must then
+    be a variable.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A closed term of ``sort`` (`_is_closed`).
+    sort : UserIndexSort
+        Its sort with binders.
+    replace : Callable[[str | None, int, int], int | IndexTerm | None]
+        Given the occurrence's variable constructor, or ``None`` at a
+        reference field, a free variable's index counted outside the term,
+        and the number of variables bound between the term's root and the
+        occurrence, the index of the variable to put there, the term to
+        put there, or ``None`` to fail.
+    crossed : int
+        The number of variables bound around ``term`` so far.
+
+    Returns
+    -------
+    IndexTerm | None
+        The term with every free variable replaced, a bound variable
+        kept; ``None`` when a replacement failed or a reference field
+        would receive a term that is no variable.
+    """
+    index = _variable_index(term, sort)
+    if index is not None:
+        assert isinstance(term, IndexConstructor)
+        if index < crossed:
+            return term
+        image = replace(term.name, index - crossed, crossed)
+        return _variable_at(term, image) if isinstance(image, int) else image
+    if not isinstance(term, IndexConstructor) or term.sort != sort:
+        return term
+    counts = sort.binds(term.name)
+    flags = sort.references(term.name)
+    arguments: list[IndexTerm] = []
+    for argument, count, reference in zip(term.arguments, counts, flags, strict=True):
+        inner = crossed + count
+        if (
+            reference
+            and isinstance(argument, IndexLiteral)
+            and isinstance(argument.value, int)
+            and argument.value >= inner
+        ):
+            image = replace(None, argument.value - inner, inner)
+            named = (
+                image
+                if isinstance(image, int) or image is None
+                else _variable_index(image, sort)
+            )
+            if named is None:
+                return None
+            arguments.append(argument.with_(value=named))
+            continue
+        rebuilt = (
+            argument if reference else substitute_bound(argument, sort, replace, inner)
+        )
+        if rebuilt is None:
+            return None
+        arguments.append(rebuilt)
+    return term.with_(arguments=tuple(arguments))
+
+
+def _variable_at(variable: IndexConstructor, index: int) -> IndexConstructor:
+    """A variable of the same sort and constructor at another index.
+
+    Parameters
+    ----------
+    variable : IndexConstructor
+        A variable term.
+    index : int
+        The new index.
+
+    Returns
+    -------
+    IndexConstructor
+        The variable at ``index``.
+    """
+    return variable.with_(arguments=(IndexLiteral(value=index, sort=NAT),))
+
+
+def instantiate_indices(
+    body: IndexTerm,
+    values: tuple[IndexTerm, ...],
+    parameters: tuple[str, ...],
+    depth: int,
+    sort: UserIndexSort,
+) -> IndexTerm:
+    """Instantiate a body at values, computing it when every part is closed.
+
+    The canonical form of `IndexInstantiation`: a body at no values under
+    no binders is the body; a body instantiated at the variables of the
+    scope it was matched in, in order, under that scope alone, is the body
+    (the identity renaming, so ``All(x. A[x])`` is ``All(A)``); and a
+    closed body at closed values is the substituted term, unless the body
+    names a parameter other than as a variable of its sort, at a reference
+    field or as a variable of another sort, when no term is its instance
+    and the instantiation stays as written.
+
+    Parameters
+    ----------
+    body : IndexTerm
+        The body, whose innermost ``len(values)`` variables are its
+        parameters.
+    values : tuple[IndexTerm, ...]
+        One term per parameter, outermost first.
+    parameters : tuple[str, ...]
+        The variable constructor of each parameter's type.
+    depth : int
+        The number of variables bound around the occurrence.
+    sort : UserIndexSort
+        The sort.
+
+    Returns
+    -------
+    IndexTerm
+        The canonical term.
+    """
+    count = len(values)
+    if depth == count and all(
+        _variable_index(value, sort) == count - 1 - position
+        for position, value in enumerate(values)
+    ):
+        return body
+    if _is_closed(body) and all(_is_closed(value) for value in values):
+
+        def replace(
+            label: str | None, index: int, crossed: int
+        ) -> int | IndexTerm | None:
+            """The value of one free variable of the body.
+
+            Parameters
+            ----------
+            label : str or None
+                The occurrence's variable constructor, ``None`` at a
+                reference field.
+            index : int
+                Its index counted outside the body.
+            crossed : int
+                The binders between the body's root and the occurrence.
+
+            Returns
+            -------
+            int | IndexTerm | None
+                A parameter's value moved under those binders, ``None`` for
+                a parameter named other than as a variable of its sort, or
+                the index of a further variable moved under the
+                occurrence's binders.
+            """
+            if index < count:
+                if label != parameters[count - 1 - index]:
+                    return None
+                return shift_bound(values[count - 1 - index], crossed, sort)
+            return index - count + depth + crossed
+
+        substituted = substitute_bound(body, sort, replace)
+        if substituted is not None:
+            return substituted
+    return IndexInstantiation(
+        body=body, values=values, parameters=parameters, depth=depth, sort=sort
+    )
+
+
+def shift_bound(term: IndexTerm, amount: int, sort: UserIndexSort) -> IndexTerm:
+    """Move a closed term under ``amount`` more binders.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A closed term.
+    amount : int
+        How many variables are bound around it anew; at least zero.
+    sort : UserIndexSort
+        Its sort.
+
+    Returns
+    -------
+    IndexTerm
+        The term with every free variable's index raised by ``amount``.
+    """
+    if not amount:
+        return term
+    shifted = substitute_bound(
+        term, sort, lambda _label, index, crossed: index + amount + crossed
+    )
+    assert shifted is not None
+    return shifted
 
 
 def add_indices(*terms: IndexTerm) -> IndexTerm:
@@ -657,12 +985,13 @@ type IndexTerm = (
     | AxisExtent
     | AbstractAxisExtent
     | IndexConstructor
+    | IndexInstantiation
     | IndexSum
     | IndexProduct
     | ShapeIndex
 )
-"""A static index: a variable, a literal, a constructor application, a size
-polynomial, or a shape."""
+"""A static index: a variable, a literal, a constructor application, an
+instantiation of a body with binders, a size polynomial, or a shape."""
 
 
 class TypeVariable(QiecModel):
@@ -1369,6 +1698,7 @@ def validate_static_argument(term: StaticArgument) -> None:
             IndexLiteral,
             AbstractAxisExtent,
             IndexConstructor,
+            IndexInstantiation,
             IndexSum,
             IndexProduct,
             ShapeIndex,
@@ -1403,6 +1733,10 @@ def validate_static_argument(term: StaticArgument) -> None:
         for argument in term.arguments:
             validate_static_argument(argument)
         index_sort(term)
+        return
+    if isinstance(term, IndexInstantiation):
+        for part in (term.body, *term.values):
+            validate_static_argument(part)
         return
     if isinstance(term, ShapeIndex):
         index_sort(term)
@@ -1539,6 +1873,12 @@ def render_static(term: StaticArgument) -> str:
             return term.name
         inner = ", ".join(render_static(argument) for argument in term.arguments)
         return f"{term.name}({inner})"
+    if isinstance(term, IndexInstantiation):
+        body = render_static(term.body)
+        if not term.values:
+            return body
+        inner = ", ".join(render_static(value) for value in term.values)
+        return f"{body}[{inner}]"
     if isinstance(term, ShapeIndex):
         inner = ", ".join(render_static(dimension) for dimension in term.dimensions)
         return f"[{inner}]"
@@ -1698,6 +2038,10 @@ __all__ = [
     "FunctionType",
     "INT",
     "IndexConstructor",
+    "IndexInstantiation",
+    "instantiate_indices",
+    "shift_bound",
+    "substitute_bound",
     "IndexProduct",
     "IndexSum",
     "add_indices",

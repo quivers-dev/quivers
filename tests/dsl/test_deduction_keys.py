@@ -166,9 +166,9 @@ def test_packed_goals_map_once_then_group_and_normalize_exact_typed_keys() -> No
         event.detail["computation"]
         for event in result.result.trace
         if event.event == "call.entered"
-        and event.detail["computation"] in ("Mix.outcomes", "classify")
+        and event.detail["computation"] in ("Mix.$outcomes", "classify")
     ]
-    assert calls == ["Mix.outcomes", "classify", "classify", "classify"]
+    assert calls == ["Mix.$outcomes", "classify", "classify", "classify"]
     _assert_grouping_trace(result, normalized=True)
     (plan_event,) = [
         event

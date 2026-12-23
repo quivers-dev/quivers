@@ -50,6 +50,12 @@ semiring. For a span grammar, elaboration creates:
    stop certifies it ([foreign handler semantics](../../api/qiec/foreign.md)); and
 8. a run computation that installs these handlers.
 
+The run computation `<D>.run`, the queries and families a program names, and the instances and
+handlers keep the deduction's name and the member's; every other family, constructor and
+computation in this list is a helper named with a member that begins with `$`, as in
+`<D>.$derive`, which no source spells
+([names below a deduction](composable-deductions.md#names-below-a-deduction)).
+
 Pattern variables shared between premises are checked by structural equality after the recursive
 premises return, and a failed match performs an empty choice. A learned lexical or rule weight is
 read from `Param` under the stable name that the agenda-based chart parser of the
@@ -58,14 +64,14 @@ read from `Param` under the stable name that the agenda-based chart parser of th
 Under `normalize=lhs`, the rules that share a left-hand side are normalized as a group
 ([production probabilities](../../guides/deduction.md#production-probabilities-per-left-hand-side)).
 Each left-hand side with several productions, at least one of them learnable, gains a computation
-`<D>.lhs<i>`. It reads the free weights of those productions from `Param` and returns their
+`<D>.$lhs<i>`. It reads the free weights of those productions from `Param` and returns their
 [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp), computed relative to the largest. Each rule and lexicon entry then adds its own free
 weight minus that normalizer, which is its entry of the group's `log_softmax`.
 
 When a program binds the grammar's production probabilities, the deduction is elaborated a second
-time. `<D>.weighted_axiom`, `<D>.weighted_derive`, and the other computations that read weights
+time. `<D>.$weighted_axiom`, `<D>.$weighted_derive`, and the other computations that read weights
 take a table of the productions' log probabilities as their last argument and read each weight from
-it, and `<D>.weighted_run` is the entry the program calls. A program that parses a corpus gains a
+it, and `<D>.$weighted_run` is the entry the program calls. A program that parses a corpus gains a
 helper `<program>.<let>_corpus` that calls the entry on each sentence and multiplies the answers in
 the semiring.
 
@@ -135,7 +141,7 @@ A `syntax` declares typed terms: data leaves, recursive constructors whose argum
 variables, and variables written as [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index).
 Each object sort `S` of a syntax `Σ` lowers to an ordinary checked family `Σ.S` with the variable
 constructor `Σ.S.var`, together with the generated term operations (`Σ.S.shift`, `Σ.S.subst.V`,
-`Σ.S.instantiate.V`, `Σ.S.occurs`, `Σ.S.eq`, `Σ.S.ord`, `Σ.S.hash`, `Σ.S.show`) and, when its
+`Σ.S.instantiate.V`, `Σ.S.occurs`, `Σ.S.clashes.V`, `Σ.S.eq`, `Σ.S.ord`, `Σ.S.hash`, `Σ.S.show`) and, when its
 equations have oriented rules in the supported fragment, `Σ.S.rewrite`, `Σ.S.normalize`, and
 `Σ.S.equal_modulo` ([Object languages](object-languages.md#generated-term-operations)). These are
 checked computations like any `define`, so every target that runs the core runs them.

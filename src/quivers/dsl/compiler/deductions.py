@@ -11,6 +11,7 @@ import didactic.api as dx
 import torch
 import torch.nn as nn
 
+from quivers._values import HeldValue
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl.ast_nodes import (
     DeductionDecl,
@@ -84,6 +85,8 @@ from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.compiler.programs import _ProgramsMixin
 from quivers.stochastic.agenda import (
     Bindings,
+    Completion,
+    Computed,
     DeductionSystem,
     InferenceRule,
     Item,
@@ -121,7 +124,13 @@ from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import FamilyId
 from quivers.qiec.module import QiecModule
 from quivers.qiec.kinds import NAT, IndexBinder
-from quivers.qiec.rules import ComputedRuleWeight, Judgment
+from quivers.qiec.rules import (
+    ComputedRuleWeight,
+    Judgment,
+    UndefinedInstance,
+    is_schematic,
+    schematic_variables,
+)
 from quivers.qiec.types import IndexConstructor, IndexLiteral, IndexTerm, IndexVariable
 from quivers.dsl.compiler._deduction_presentation import (
     TERM_ITEM,
@@ -158,8 +167,9 @@ type LexiconLF = (
 )
 
 # A lexicon entry quadruple ``(word, category_pattern, lf,
-# learnable_flag)``.
-type LexiconEntry = tuple[str, LexiconPattern, LexiconLF, bool]
+# learnable_flag)``; ``lf`` is None for an entry of a deduction whose
+# rules read no logical form, which may omit it.
+type LexiconEntry = tuple[str, LexiconPattern, LexiconLF | None, bool]
 
 # Closed option-key sets for the deduction surface. Each set lives
 # next to the code that consumes it; `check_option_keys`
@@ -624,9 +634,136 @@ def _pattern_wildcards(pattern: LexiconPattern | str | int) -> set[str]:
     """
     if isinstance(pattern, Wildcard):
         return {pattern.name}
+    if isinstance(pattern, Computed):
+        return {*pattern.names, *pattern.binds}
     if isinstance(pattern, tuple):
         return {name for part in pattern for name in _pattern_wildcards(part)}
     return set()
+
+
+def _deferred_premises(
+    premises: tuple[Pattern, ...],
+) -> tuple[tuple[Pattern, ...], Completion | None]:
+    """Premises whose computed positions are bound, and what they owe.
+
+    The agenda matches each premise on its own and joins the matches, so
+    a premise cannot compute an instantiation, or solve an abstraction at
+    variables, from what another premise binds. Such a position binds a
+    wildcard of its own instead. Once the join binds every premise
+    variable, the completion solves each deferred abstraction for its
+    body and checks each deferred instantiation against its wildcard.
+
+    Parameters
+    ----------
+    premises : tuple of Pattern
+        The rule's premise patterns.
+
+    Returns
+    -------
+    tuple of tuple of Pattern and Completion or None
+        The premises, and their completion, ``None`` when no position is
+        deferred.
+    """
+    solved: dict[str, Computed] = {}
+    checked: dict[str, Computed] = {}
+
+    def rewrite(pattern: Pattern | HeldValue, local: set[str]) -> Pattern | HeldValue:
+        """Replace the deferred positions of one pattern, left to right.
+
+        Parameters
+        ----------
+        pattern : Pattern | HeldValue
+            A pattern or a part of one.
+        local : set of str
+            The wildcards the premise binds before this part; extended in
+            place by what the part binds.
+
+        Returns
+        -------
+        Pattern | HeldValue
+            The part with each deferred position a wildcard.
+        """
+        if isinstance(pattern, Wildcard):
+            local.add(pattern.name)
+            return pattern
+        if isinstance(pattern, Computed):
+            if pattern.solve is None:
+                checked[pattern.key] = pattern
+            elif not set(pattern.reads) <= local:
+                solved[pattern.key] = pattern
+            else:
+                local.update(pattern.binds)
+                return pattern
+            local.add(pattern.key)
+            return Wildcard(name=pattern.key)
+        if isinstance(pattern, tuple):
+            return tuple(rewrite(part, local) for part in pattern)
+        return pattern
+
+    rewritten = tuple(rewrite(premise, set()) for premise in premises)
+    if not solved and not checked:
+        return premises, None
+    abstractions, checks = tuple(solved.values()), tuple(checked.values())
+
+    def complete(bindings: Bindings) -> Bindings | None:
+        """Solve the deferred abstractions, then check the instantiations.
+
+        Parameters
+        ----------
+        bindings : Bindings
+            The join's bindings of every premise wildcard.
+
+        Returns
+        -------
+        Bindings or None
+            The bindings extended by the bodies the abstractions bind, or
+            ``None`` when an abstraction does not match its value or an
+            instantiation differs from what its wildcard holds.
+
+        Raises
+        ------
+        ValueError
+            If a deferred position reads a wildcard nothing binds, which
+            the presentation's validation excludes.
+        """
+        out = dict(bindings)
+        waiting = list(abstractions)
+        while waiting:
+            ready = [item for item in waiting if set(item.reads) <= out.keys()]
+            if not ready:
+                raise ValueError(
+                    f"the abstraction {waiting[0].key!r} reads a wildcard no "
+                    "premise binds"
+                )
+            for abstraction in ready:
+                assert abstraction.solve is not None
+                found = abstraction.solve(out[abstraction.key], out)
+                if found is None:
+                    return None
+                for name, value in found.items():
+                    if name in out and out[name] != value:
+                        return None
+                    out[name] = value
+            waiting = [item for item in waiting if item not in ready]
+        for check in checks:
+            unbound = [name for name in check.names if name not in out]
+            if unbound:
+                raise ValueError(
+                    f"the instantiation {check.key!r} reads {unbound[0]!r}, which "
+                    "no premise binds"
+                )
+            try:
+                computed = check.compute(out)
+            except UndefinedInstance:
+                return None
+            if out[check.key] != computed:
+                return None
+        return out
+
+    binds = tuple(dict.fromkeys(name for item in abstractions for name in item.binds))
+    return cast(tuple[Pattern, ...], rewritten), Completion(
+        binds=binds, complete=complete
+    )
 
 
 def _make_rule_weight_fn(
@@ -1628,7 +1765,23 @@ class _DeductionsMixin:
         # form it ranges over; its instances share its options and its
         # parameters.
         rule_positions: dict[str, frozenset[str]] = {}
-        for presented_rule in presented.rules:
+        # A schematic rule concludes items that stand for infinitely many
+        # ground ones, which a chart cannot hold: such a deduction compiles
+        # without chart rules, and running its chart is refused.
+        run_refusal = next(
+            (
+                f"rule {rule.name!r} concludes with "
+                f"{', '.join(schematic_variables(rule))!r}, which no premise "
+                "binds; a chart holds ground items, so only its certificate "
+                "queries run it"
+                for rule in presented.presentation.rules
+                if schematic_variables(rule)
+            ),
+            None,
+        )
+        for presented_rule in (
+            () if is_schematic(presented.presentation) else presented.rules
+        ):
             sr, rule_index = presented_rule.source, presented_rule.index
             check_option_keys(
                 sr.options,
@@ -1637,9 +1790,11 @@ class _DeductionsMixin:
                 line=sr.line,
                 col=sr.col,
             )
-            premises = tuple(
-                presented.chart_pattern(premise.judgment)
-                for premise in presented_rule.rule.premises
+            premises, completion = _deferred_premises(
+                tuple(
+                    presented.chart_pattern(premise.judgment)
+                    for premise in presented_rule.rule.premises
+                )
             )
             conclusion = presented.chart_pattern(presented_rule.rule.conclusion)
             is_learnable = get_option_flag(sr.options, "learnable")
@@ -1790,6 +1945,7 @@ class _DeductionsMixin:
                     premises=premises,
                     conclusion=conclusion,
                     weight_fn=weight_fn,
+                    completion=completion,
                     side_condition=_conjunction(
                         _term_premises(presented, presented_rule),
                         (
@@ -1800,6 +1956,7 @@ class _DeductionsMixin:
                         (
                             rule_guard(presented, operated.rule, fixed_values)
                             if operated.rule.side_condition is not None
+                            or operated.rule.scopes
                             else None
                         ),
                     ),
@@ -2319,7 +2476,9 @@ class _DeductionsMixin:
             production_refusal=(
                 analysis.refusals[0].message if analysis.refusals else None
             ),
+            run_refusal=run_refusal,
             presentation=presented.presentation,
+            quotient=presented.chart_quotient(),
             reveal=(
                 lexical_reveal(plan, presented, analysis.entries, productions, _family)
                 if plan is not None

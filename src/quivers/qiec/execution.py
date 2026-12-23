@@ -100,6 +100,7 @@ from quivers.qiec.foreign import (
     StringGraphQuery,
     DeductionLinearGoal,
     DeductionBooleanChart,
+    DeductionQuotient,
     DeductionWitness,
     TapeSymbols,
     TextRelationQuery,
@@ -187,6 +188,7 @@ if TYPE_CHECKING:
     from quivers.qiec import (
         _deduction_witness,
         _string_graph_queries,
+        _structural_quotient,
         _tape_symbols,
         _tensor_compile,
         _text_relation,
@@ -195,6 +197,8 @@ else:
     # finite witnesses derive their nominal layout from a serialized
     # fingerprint, and serialization imports this module
     _deduction_witness = lazy_module("quivers.qiec._deduction_witness")
+    # the structural quotient answers through the witness bridge
+    _structural_quotient = lazy_module("quivers.qiec._structural_quotient")
     # the query runtimes of relations and string graphs load the relation
     # engine, and with it NumPy, when a handler is installed for a run;
     # importing and checking a module reads only their contracts
@@ -783,12 +787,21 @@ class CoreRuntimeProvider(QiecModel):
                 semantics,
                 module.constructors,
             )
+        if isinstance(semantics, DeductionQuotient):
+            return _structural_quotient.quotient_handler(
+                definition,
+                self._single_clause(definition, ResumptionGrade.LINEAR),
+                semantics,
+                module.constructors,
+                module.families,
+            )
         if isinstance(semantics, DeductionWitness):
             return _deduction_witness.witness_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
                 module.constructors,
+                module.families,
                 module.module,
             )
         if isinstance(semantics, DeductionBooleanOutcomes):
@@ -1789,6 +1802,46 @@ def parse_static_arguments(
             selected.origin,
         )
     return tuple(argument for argument in parsed if argument is not None)
+
+
+def parse_static_argument(
+    module: QiecModule,
+    binder: TypeBinder | IndexBinder | EffectBinder,
+    text: str,
+) -> StaticArgument:
+    """Parse one closed static term at a binder's sort.
+
+    The term is read as `parse_static_arguments` reads the term of one
+    ``NAME=TERM`` assignment, for a binder of any telescope: a
+    computation's, or a family's type constructor's.
+
+    Parameters
+    ----------
+    module
+        The module whose families and effects the term may name.
+    binder
+        The binder fixing whether a type, index, or effect is expected.
+    text
+        The term's source.
+
+    Returns
+    -------
+    StaticArgument
+        The parsed type, index term, or effect application.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-static`` if the term does not parse at the
+        binder's sort.
+    """
+    try:
+        return _parse_static(module, binder, text)
+    except (TypeError, ValueError) as error:
+        _fail(
+            "qiec-run-static",
+            f"invalid static argument {text!r} for {binder.name!r}: {error}",
+        )
 
 
 class HoleRun(QiecModel):
@@ -3714,6 +3767,7 @@ __all__ = [
     "TraceObserver",
     "available_runtime_providers",
     "load_runtime_configuration",
+    "parse_static_argument",
     "parse_static_arguments",
     "parse_static_assignments",
     "register_runtime_provider",

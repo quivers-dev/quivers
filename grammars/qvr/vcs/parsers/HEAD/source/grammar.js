@@ -142,7 +142,7 @@ module.exports = grammar({
 
     _sig_args: $ => bracketedList($, '(', field('sig_args', $.identifier), ')'),
 
-    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.integer)), ')'),
+    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.object_scope, $.object_offset, $.integer, $.string)), ')'),
 
     _method_call_args: $ => parenthesizedList($, field('args', $.identifier)),
 
@@ -1133,7 +1133,12 @@ module.exports = grammar({
       $.qiec_user_index_sort,
     ),
 
-    qiec_user_index_sort: $ => field('name', $.identifier),
+    /* ``S[n]`` restricts a sort of a syntax to the terms whose free
+     * variables all lie below ``n``. */
+    qiec_user_index_sort: $ => seq(
+      field('name', $.identifier),
+      optional(seq('[', field('scope', $.identifier), ']')),
+    ),
 
     _qiec_type_expr: $ => choice(
       $.qiec_type_hole,
@@ -2473,7 +2478,9 @@ module.exports = grammar({
 
     alphabet_decoding_spec: _ => seq('[', 'decoding', '=', 'unique', ']'),
 
-    /* A relation interface names tapes and live weights without a topology. */
+    /* A relation interface names tapes and live weights without a topology.
+     * Its weights are a record type, or a type name that denotes one, such
+     * as a family of the signature: ``weights : Parameters``. */
     relation_spec: $ => prec.dynamic(1, seq(
       optional(field('docs', $.doc_comment_group)),
       'relation',
@@ -2482,7 +2489,11 @@ module.exports = grammar({
       $._newline,
       $._indent,
       repeat1(choice(field('tapes', $.relation_tape_decl), $._newline)),
-      optional(seq('weights', ':', field('weights', $.qiec_record_type), $._newline)),
+      optional(seq(
+        'weights', ':',
+        field('weights', choice($.qiec_record_type, $.qiec_type_name)),
+        $._newline,
+      )),
       $._dedent,
     )),
 
@@ -2565,8 +2576,11 @@ module.exports = grammar({
         field('base', choice($.identifier, alias('Deduction', $.identifier))),
         repeat(field('constraints', $.sharing_constraint)),
       ),
+      /* ``Deduction[W = I] extends S``: the header's semiring parameter
+       * fixes the weights of every deduction the bound admits. */
       seq(
         'Deduction',
+        optional(field('semiring', $.deduction_semiring)),
         'extends',
         field('core', $.identifier),
       ),
@@ -2842,7 +2856,9 @@ module.exports = grammar({
       $._newline,
     ),
 
-    deduction_item_slot: _ => choice('Int', 'Item'),
+    /* A slot holds a position (``Int``), an item (``Item``), or a value of
+     * a first-order data type such as ``Formula`` or ``F.Formula``. */
+    deduction_item_slot: $ => choice('Int', 'Item', field('type', $._qiec_value_type)),
 
     /* ``NP[num : Num]``: an atom that carries features, each ranging over a
      * declared category set; a refinement adds them to its base's atoms. */
@@ -4006,6 +4022,14 @@ module.exports = grammar({
       field('right', $._object_expr),
     )),
 
+    /* ``N + 1``: a number of a deduction item, a variable plus a numeral,
+     * written as an argument of an applied pattern. */
+    object_offset: $ => prec.left(PREC.object_coproduct, seq(
+      field('base', $._object_expr),
+      '+',
+      field('offset', $.integer),
+    )),
+
     object_coproduct: $ => prec.left(PREC.object_coproduct, seq(
       field('left', $._object_expr),
       '+',
@@ -4040,6 +4064,15 @@ module.exports = grammar({
       field('argument', $.identifier),
       '...',
       field('length', choice($.identifier, $.integer)),
+    ),
+
+    /* ``x y. body`` binds ``x`` and ``y`` in ``body``, an argument of a
+     * constructor whose argument binds variables, as in judgment rules:
+     * ``All(x. A[x])`` matches a quantified formula and names its body. */
+    object_scope: $ => seq(
+      repeat1(field('names', $.identifier)),
+      '.',
+      field('body', $._object_expr),
     ),
 
     object_effect_apply: $ => prec(PREC.object_apply, seq(

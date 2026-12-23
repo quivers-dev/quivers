@@ -52,11 +52,12 @@ import math
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from enum import Enum
 from fractions import Fraction
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
 import torch
 
+from quivers._lazy import lazy_module
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.core.algebras import OrderPreservingSemiring
 from quivers.core.elimination import ELIMINATION_LAWS
@@ -100,6 +101,13 @@ from quivers.stochastic.indexed import (
     index_variables,
     side_condition_holds,
 )
+
+if TYPE_CHECKING:
+    import numpy
+    import scipy.optimize as scipy_optimize
+else:
+    numpy = lazy_module("numpy")
+    scipy_optimize = lazy_module("scipy.optimize")
 
 __all__ = [
     "AGMBound",
@@ -307,7 +315,7 @@ def relations(query: BodyQuery, items: Iterable[Item]) -> tuple[Relation, ...]:
         for item in by_family.get(atom.family, []):
             binding: Binding = {}
             if all(
-                match_index(pattern, value, binding)
+                match_index(pattern, value, binding, premise=True)
                 for pattern, value in zip(atom.arguments, item.arguments, strict=True)
             ):
                 tuples[tuple(binding[name] for name in atom.variables)] = item
@@ -414,14 +422,11 @@ def agm_bound(
             cover=tuple(Rational.of(0) for _ in sizes),
         )
 
-    import numpy
-    from scipy.optimize import linprog
-
     costs = numpy.array([math.log(max(size, 2)) for size in sizes])
     matrix = numpy.array(
         [[-1.0 if name in edge else 0.0 for edge in edges] for name in names]
     )
-    solution = linprog(
+    solution = scipy_optimize.linprog(
         costs,
         A_ub=matrix,
         b_ub=-numpy.ones(len(names)),

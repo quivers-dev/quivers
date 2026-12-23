@@ -244,6 +244,29 @@ class TheoryLayer:
         self._declared[value.name] = ("theory", value.line)
         return self._register(value)
 
+    def declare(self, statement: TheoryDecl | ViewDecl) -> None:
+        """Elaborate a theory or view at once, leaving its obligations unsettled.
+
+        A view's obligations are settled by `check`, with the module's
+        models; elaborating it here makes it available to the theory
+        expressions that instantiate along it.
+
+        Parameters
+        ----------
+        statement : TheoryDecl or ViewDecl
+            The declaration.
+
+        Raises
+        ------
+        TheoryError
+            If the declaration is refused, as by `check`.
+        """
+        self._claim(statement)
+        if isinstance(statement, TheoryDecl):
+            self._theory(statement)
+        else:
+            self._view(statement)
+
     def check_view(self, decl: ViewDecl) -> CheckedView:
         """Elaborate one view and settle its obligations with the known models.
 

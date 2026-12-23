@@ -49,6 +49,7 @@ from quivers.dsl.patterns.resolution import (
     RAlternative,
     RAs,
     RBinder,
+    RLiteral,
     ROr,
     ResolvedPattern,
 )
@@ -71,7 +72,12 @@ from quivers.dsl.patterns.unification import (
     unify,
     unsolved,
 )
-from quivers.qiec.checking import CheckContext, KernelError, infer_computation
+from quivers.qiec.checking import (
+    CheckContext,
+    ComputationSignature,
+    KernelError,
+    infer_computation,
+)
 from quivers.qiec.coverage import (
     IndexEquation,
     apply_unifier,
@@ -92,6 +98,7 @@ from quivers.qiec.names import (
     module_qualified,
     split_member,
     split_module,
+    value_reading,
 )
 from quivers.qiec.substitution import (
     StaticSubstitution,
@@ -480,6 +487,58 @@ class _PatternElaboration:
             type_, self.registry, self.constructor_bindings, assumptions
         )
 
+    def _check_pattern_vocabularies(
+        self: _Elaborator, pattern: ResolvedPattern
+    ) -> None:
+        """Refuse a literal sub-pattern outside the vocabulary of its field.
+
+        A branch on a value a field's vocabulary excludes never matches, so
+        it is refused where the literal is written, as a literal outside
+        the vocabulary is where a value is built.
+
+        Parameters
+        ----------
+        pattern : ResolvedPattern
+            A resolved case pattern.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a literal argument of a syntax constructor lies outside the
+            vocabulary of its field.
+        """
+        if isinstance(pattern, ROr):
+            for alternative in pattern.alternatives:
+                self._check_pattern_vocabularies(alternative)
+            return
+        if isinstance(pattern, RAs):
+            self._check_pattern_vocabularies(pattern.pattern)
+            return
+        if isinstance(pattern, RBinder):
+            self._check_pattern_vocabularies(pattern.body)
+            return
+        if not isinstance(pattern, RAlternative):
+            return
+        checked = next(
+            (
+                (constructor, families)
+                for constructor, families in self.vocabulary_checks.items()
+                if str(constructor) == pattern.alternative.key
+            ),
+            None,
+        )
+        for position, argument in enumerate(pattern.arguments):
+            if checked is not None and isinstance(argument, RLiteral):
+                refusal = checked[1].field_refusal(checked[0], position, argument.value)
+                if refusal is not None:
+                    self._fail(
+                        argument,
+                        f"field {position + 1} of {pattern.alternative.name!r}: "
+                        f"{refusal}, so the branch never matches",
+                        code="qiec-pattern",
+                    )
+            self._check_pattern_vocabularies(argument)
+
     def _resolver(self: _Elaborator) -> PatternResolver:
         """The pattern resolver of this module.
 
@@ -539,6 +598,47 @@ class _PatternElaboration:
             for constructor in self.constructors.values()
             if constructor.name == target and constructor.family == family.id
         )
+
+    def _names_constructor(self: _Elaborator, name: str) -> bool:
+        """Whether a value-position name may denote a constructor.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        bool
+            Whether `_constructor_candidates` finds one, which
+            `quivers.qiec.names.value_reading` reads before a computation.
+        """
+        return bool(self._constructor_candidates(name))
+
+    def _value_computation(
+        self: _Elaborator, name: str, context: CheckContext | None
+    ) -> ComputationSignature | None:
+        """The computation a name written where a value is read denotes.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+        context : CheckContext | None
+            The value bindings in scope, when a typing context is available.
+
+        Returns
+        -------
+        ComputationSignature | None
+            The computation's signature when `value_reading` reads the name
+            as one: no local binder and no constructor has the name.
+        """
+        reading = value_reading(
+            local=context is not None and context.local_type(name) is not None,
+            constructor=self._names_constructor(name),
+            computation=name in self.computation_signatures,
+        )
+        return self.computation_signatures[name] if reading == "computation" else None
 
     def _names_a_constant(self: _Elaborator, name: str) -> bool:
         """Whether a free name in an expression denotes a value of its own.
@@ -783,6 +883,21 @@ class _PatternElaboration:
                     f"{render_static(cast(TypeExpr, apply(current, solution)))}",
                     code="qiec-index",
                 )
+            vocabulary = self.vocabulary_checks.get(constructor.id)
+            if (
+                vocabulary is not None
+                and isinstance(value, LiteralValue)
+                and isinstance(value.value, str | int | float)
+            ):
+                refusal = vocabulary.field_refusal(
+                    constructor.id, position, value.value
+                )
+                if refusal is not None:
+                    self._fail(
+                        field_source,
+                        f"field {position + 1} of {constructor.name!r}: {refusal}",
+                        code="qiec-index",
+                    )
             lowered_fields.append(value)
         arguments: list[StaticArgument] = []
         for binder, meta in zip(binders, metas, strict=True):
@@ -1527,6 +1642,7 @@ class _PatternElaboration:
                 resolved.append(resolver.resolve(clause.pattern, scrutinee_type))
             except PatternError as error:
                 self._fail(error.node, error.message, code=error.code)
+            self._check_pattern_vocabularies(resolved[-1])
         report = check_coverage(
             tuple(
                 Clause(pattern=pattern, guarded=clause.guard is not None)

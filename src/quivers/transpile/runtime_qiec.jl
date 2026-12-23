@@ -107,6 +107,8 @@ end
 
 _qvr_qiec_string_compare(left, right) = Int(cmp(codeunits(String(left)), codeunits(String(right))))
 
+_qvr_qiec_quote_string(text) = "\"" * replace(replace(String(text), "\\" => "\\\\"), "\"" => "\\\"") * "\""
+
 # The principal complex power, refused at zero to a non-positive real part.
 function _qvr_qiec_complex_power(base, exponent)
     if iszero(base)
@@ -159,6 +161,7 @@ const _qvr_qiec_primitives = Dict{String, Any}(
     "or" => (a, b) -> a || b,
     "not" => a -> !a,
     "concat" => (a, b) -> a * b,
+    "quote_string" => _qvr_qiec_quote_string,
     "string_hash" => _qvr_qiec_string_hash,
     "string_compare" => _qvr_qiec_string_compare,
     "int_to_real" => a -> Float64(a),

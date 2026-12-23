@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from quivers._lazy import lazy_module
-from quivers.core.relations._cyclic import _components
 from quivers.core.relations.engine.backend import (
     Leaf,
     Limits,
@@ -172,26 +171,23 @@ def _reached(
 def _component_labels(
     count: int, sources: IntArray, targets: IntArray
 ) -> tuple[int, IntArray]:
-    """Label strongly connected components, using SciPy when installed."""
-    try:
-        matrix = sparse.csr_matrix
-    except ModuleNotFoundError as error:
-        if error.name != "scipy":
-            raise
-        outgoing: list[list[tuple[int, int]]] = [[] for _ in range(count)]
-        incoming: list[list[int]] = [[] for _ in range(count)]
-        for arc, (source, target) in enumerate(zip(sources, targets, strict=True)):
-            outgoing[source].append((int(target), arc))
-            incoming[target].append(int(source))
-        edges = [tuple(row) for row in outgoing]
-        labels = np.empty(count, dtype=np.int64)
-        number = 0
-        for members in _components(edges, incoming, set(range(count))):
-            labels[list(members)] = number
-            number += 1
-        return number, labels
+    """Label the strongly connected components of a graph.
 
-    graph = matrix((np.ones(len(sources)), (sources, targets)), shape=(count, count))
+    Parameters
+    ----------
+    count : int
+        The number of states.
+    sources, targets : numpy.ndarray
+        The arcs.
+
+    Returns
+    -------
+    tuple
+        The number of components and the component of each state.
+    """
+    graph = sparse.csr_matrix(
+        (np.ones(len(sources)), (sources, targets)), shape=(count, count)
+    )
     number, labels = sparse.csgraph.connected_components(
         graph, directed=True, connection="strong"
     )

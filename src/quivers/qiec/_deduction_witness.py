@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from contextlib import nullcontext
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from types import MappingProxyType
 from typing import Literal, cast
 
@@ -16,6 +17,7 @@ from quivers.qiec._boolean_chart import (
     boolean_discoveries,
     chart_depth,
 )
+from quivers.qiec._deduction_terms import DeductionTerms, MalformedTerm
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.checking import CheckContext, KernelError, KernelRegistry, infer_value
@@ -30,12 +32,20 @@ from quivers.qiec.evaluator import (
     RuntimeRequest,
     TailResume,
 )
-from quivers.qiec.foreign import DeductionWitness
+from quivers.qiec.foreign import DeductionQuotient, DeductionWitness
 from quivers.qiec.identifiers import ConstructorId, FamilyId, OperationId
-from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
+from quivers.qiec.kinds import NAT, TEXT, IndexBinder, UserIndexSort
 from quivers.qiec.module import QiecModule, validate_module
 from quivers.qiec.names import MEMBER_SEPARATOR, member_name
 from quivers.qiec.numbers import NumberDomain, decide, host_index
+from quivers.qiec.structural_laws import (
+    ITEM_ROOT,
+    Occurrence,
+    StructuralStep,
+    StructuralStepError,
+    Term,
+    item_pattern,
+)
 from quivers.qiec.rules import (
     Binding,
     Derivation,
@@ -47,18 +57,22 @@ from quivers.qiec.rules import (
     RuleError,
     RulePresentation,
     _item_type,
+    canonical_arguments,
     check_derivation,
     evaluate_index,
+    instances_defined,
+    is_schematic,
+    judgment_matches,
     match_index,
+    schematic_variables,
 )
+from quivers.qiec._schematic_search import SchematicSearch, SchematicSorts
 from quivers.qiec.serialization import fingerprint
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Value
 from quivers.qiec.types import (
     BOOL,
     INT,
     STRING,
-    IndexConstructor,
-    IndexLiteral,
     IndexVariable,
     TypeApplication,
     TypeExpr,
@@ -103,15 +117,18 @@ def witness_refusal(presentation: RulePresentation) -> str | None:
                 term for premise in rule.premises for term in premise.judgment.arguments
             )
         )
+        schematic = set(schematic_variables(rule))
         for binder in rule.telescope:
             if not (
                 isinstance(binder, IndexBinder)
-                and (binder.sort == NAT or isinstance(binder.sort, UserIndexSort))
+                and (
+                    binder.sort in (NAT, TEXT) or isinstance(binder.sort, UserIndexSort)
+                )
             ):
                 return (
                     f"rule {rule.name!r} binds {binder.name!r} at an unsupported sort"
                 )
-            if binder.name not in bound:
+            if binder.name not in bound and binder.name not in schematic:
                 return f"no premise of rule {rule.name!r} binds {binder.name!r}"
     return None
 
@@ -164,6 +181,27 @@ INCOMPLETE = "WitnessResult.Incomplete"
 INVALID_QUERY = "WitnessResult.Invalid_query"
 VALID = "WitnessResult.Valid"
 INVALID_CERTIFICATE = "WitnessResult.Invalid_certificate"
+
+#: The local names of the structural step families' constructors: the end
+#: of a list, and a list cell.
+STEP_END = "end"
+STEP_NEXT = "next"
+
+#: The empty and the extended structural position.
+POSITION_END = "StructuralPosition.end"
+POSITION_INDEX = "StructuralPosition.next"
+
+#: The empty and the extended structural substitution.
+SUBSTITUTION_END = "StructuralSubstitution.end"
+SUBSTITUTION_ENTRY = "StructuralSubstitution.next"
+
+#: The empty and the extended structural conversion.
+CONVERSION_END = "StructuralConversion.end"
+CONVERSION_STEP = "StructuralConversion.next"
+
+#: The field of a rule node, under structural laws, holding the conversion
+#: from the rule's conclusion to the item the node proves.
+CONCLUSION = "conclusion"
 
 type WitnessMode = Literal["witness", "check_certificate", "check_step"]
 """A finite witness operation: search, certificate replay, or one rule step."""
@@ -251,10 +289,17 @@ def weighted_items_family(module: str, owner: str) -> FamilyDecl:
 class WitnessLayout(QiecModel):
     """Nominal certificates, verdicts, paths, and fact-list references.
 
+    Under structural laws a rule node also carries the conversion from the
+    conclusion its binding instantiates to the item it proves, and, for each
+    premise, the conversion from its child's item to the premise instance
+    the rule matched: each a list of steps, with a law, direction,
+    substitution and position per step.
+
     Parameters
     ----------
     families : tuple[FamilyDecl, ...]
-        Declarations of the certificate, path and verdict families.
+        Declarations of the certificate, path and verdict families, then
+        of the structural step families when the presentation has laws.
     constructors : Mapping[str, ConstructorDecl]
         Generated constructors keyed by their member paths below the deduction.
     facts : TypeApplication
@@ -281,6 +326,23 @@ class WitnessLayout(QiecModel):
     certificate: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     path: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     verdict: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    def type_of(self, label: str) -> TypeApplication:
+        """The type of the family a generated constructor belongs to.
+
+        Parameters
+        ----------
+        label : str
+            A constructor's member path below the deduction.
+
+        Returns
+        -------
+        TypeApplication
+            The constructor's family, applied to no arguments.
+        """
+        identity = self.constructors[label].family
+        (family,) = (family for family in self.families if family.id == identity)
+        return TypeApplication(constructor=family.type_constructor, arguments=())
 
     def signature(
         self, adapter: DeductionWitness, extent: IndexVariable
@@ -312,8 +374,16 @@ class WitnessLayout(QiecModel):
         return (*inputs, INT, INT)
 
 
-def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
+def witness_layout(
+    adapter: DeductionWitness,
+    module: str,
+    declarations: Mapping[ConstructorId, ConstructorDecl],
+    families: Mapping[FamilyId, FamilyDecl],
+) -> WitnessLayout:
     """Derive nominal certificate fields from the source rule telescope.
+
+    A rule's bindings are typed by the positions they fill: an ``Int``
+    position, an item, or a value of a data type an item slot holds.
 
     Parameters
     ----------
@@ -321,6 +391,10 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
         The checked presentation and item mapping.
     module : str
         The containing module used to derive stable family identities.
+    declarations : Mapping[ConstructorId, ConstructorDecl]
+        The checked constructors the item and data labels name.
+    families : Mapping[FamilyId, FamilyDecl]
+        The checked families of those constructors.
 
     Returns
     -------
@@ -334,7 +408,26 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
         of identifier segments.
     """
     presentation = _presentation(adapter)
-    key = fingerprint((presentation, adapter.lexicon, adapter.item_constructors))
+    key = fingerprint(
+        (presentation, adapter.lexicon, adapter.item_constructors)
+        if not adapter.data_types
+        else (
+            presentation,
+            adapter.lexicon,
+            adapter.item_constructors,
+            adapter.data_types,
+        )
+    )
+    terms = DeductionTerms(
+        adapter.item_type,
+        adapter.item_constructors,
+        adapter.data_types,
+        declarations,
+        families,
+    )
+    binding_types = tuple(
+        terms.variable_types(presentation, rule) for rule in presentation.rules
+    )
     owner = presentation.name
     constructors: dict[str, ConstructorDecl] = {}
 
@@ -426,30 +519,86 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
         return label.split(MEMBER_SEPARATOR, 1)[1]
 
     item = adapter.item_type
+    structural: tuple[FamilyDecl, ...] = ()
+    conversion_fields: tuple[tuple[str, TypeExpr], ...] = ()
+    if presentation.quotient is not None:
+        position = family(
+            "StructuralPosition",
+            (STEP_END, STEP_NEXT),
+            ((), (("index", INT),)),
+            recursive="tail",
+            recursive_count=(0, 1),
+        )
+        substitution = family(
+            "StructuralSubstitution",
+            (STEP_END, STEP_NEXT),
+            ((), (("variable", STRING), ("value", item))),
+            recursive="tail",
+            recursive_count=(0, 1),
+        )
+        conversion = family(
+            "StructuralConversion",
+            (STEP_END, STEP_NEXT),
+            (
+                (),
+                (
+                    ("law", STRING),
+                    ("direction", STRING),
+                    ("substitution", _type(substitution)),
+                    ("position", _type(position)),
+                ),
+            ),
+            recursive="tail",
+            recursive_count=(0, 1),
+        )
+        structural = (position, substitution, conversion)
+        conversion_fields = (("conversion", _type(conversion)),)
+    # A lexical leaf records a lexicon entry, so only a deduction with a
+    # lexicon has one.
+    leaves: tuple[tuple[str, tuple[tuple[str, TypeExpr], ...]], ...] = (
+        (local(FACT), (("item", item), ("index", INT))),
+        *(
+            ((local(LEXICAL), (("item", item), ("position", INT), ("entry", INT))),)
+            if adapter.lexicon
+            else ()
+        ),
+    )
     certificate = family(
         CERTIFICATE,
         (
-            local(FACT),
-            local(LEXICAL),
+            *(name for name, _ in leaves),
             *(local(rule_member(rule)) for rule in presentation.rules),
         ),
         (
-            (("item", item), ("index", INT)),
-            (("item", item), ("position", INT), ("entry", INT)),
+            *(fields for _, fields in leaves),
             *(
                 (
                     ("item", item),
                     *(
-                        (f"binding{k}", INT if binder.sort == NAT else item)
+                        (
+                            f"binding{k}",
+                            INT
+                            if binder.sort == NAT
+                            else binding_types[index][binder.name],
+                        )
                         for k, binder in enumerate(rule.telescope)
                         if isinstance(binder, IndexBinder)
                     ),
+                    *((CONCLUSION, type_) for name, type_ in conversion_fields),
+                    *(
+                        (f"{name}{k}", type_)
+                        for k in range(rule.arity)
+                        for name, type_ in conversion_fields
+                    ),
                 )
-                for rule in presentation.rules
+                for index, rule in enumerate(presentation.rules)
             ),
         ),
         recursive="premise",
-        recursive_count=(0, 0, *(rule.arity for rule in presentation.rules)),
+        recursive_count=(
+            *(0 for _ in leaves),
+            *(rule.arity for rule in presentation.rules),
+        ),
     )
     path = family(
         CERTIFICATE_PATH,
@@ -485,7 +634,7 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
     facts = weighted_items_family(module, owner)
     nil, cons = facts.constructors
     return WitnessLayout(
-        families=(certificate, path, verdict),
+        families=(certificate, path, verdict, *structural),
         constructors=constructors,
         facts=_type(facts),
         fact_nil=nil,
@@ -505,29 +654,76 @@ class _ItemBridge:
 
     Parameters
     ----------
-    adapter : DeductionWitness
-        The presentation and its nominal item mapping.
-    declarations : Sequence[ConstructorDecl]
+    adapter : DeductionWitness or DeductionQuotient
+        The presentation and its nominal item and data mapping.
+    constructors : Mapping[ConstructorId, ConstructorDecl]
         The checked constructors of the containing module.
+    families : Mapping[FamilyId, FamilyDecl]
+        The checked families of the containing module.
     """
 
     def __init__(
-        self, adapter: DeductionWitness, declarations: Sequence[ConstructorDecl]
+        self,
+        adapter: DeductionWitness | DeductionQuotient,
+        constructors: Mapping[ConstructorId, ConstructorDecl],
+        families: Mapping[FamilyId, FamilyDecl],
     ):
         self.type = adapter.item_type
-        self.presentation = _presentation(adapter)
-        self.by_name = dict(adapter.item_constructors)
-        self.by_id = {identity: label for label, identity in self.by_name.items()}
-        self.slots = {
-            declaration.id: tuple(field.type for field in declaration.fields)
-            for declaration in declarations
-            if declaration.id in self.by_id
-        }
+        self.presentation = (
+            _presentation(adapter)
+            if isinstance(adapter, DeductionWitness)
+            else cast(RulePresentation, adapter.presentation)
+        )
+        self.terms = DeductionTerms(
+            adapter.item_type,
+            adapter.item_constructors,
+            adapter.data_types,
+            constructors,
+            families,
+        )
         self.forms = {form.name: form.id for form in self.presentation.judgments}
         self.labels = {identity: label for label, identity in self.forms.items()}
+        self.bindings = {
+            rule.name: self.terms.variable_types(self.presentation, rule)
+            for rule in self.presentation.rules
+        }
+        self.sorts = (
+            SchematicSorts(self.presentation, self.terms)
+            if is_schematic(self.presentation)
+            else None
+        )
+
+    def read_binding(self, rule: Rule, name: str, value: HeldValue) -> Ground:
+        """Read a certificate's binding of a rule variable at its type.
+
+        Parameters
+        ----------
+        rule : Rule
+            The rule.
+        name : str
+            The variable, which a judgment of the rule binds.
+        value : HeldValue
+            The runtime value the certificate records.
+
+        Returns
+        -------
+        Ground
+            The ground term, or the integer.
+
+        Raises
+        ------
+        _Malformed
+            If the value is not a term of the variable's type.
+        """
+        try:
+            return self.terms.read(value, self.bindings[rule.name][name])
+        except MalformedTerm as error:
+            raise _Malformed(
+                f"{rule.name!r} binds {name!r} to a value of another type"
+            ) from error
 
     def read_term(self, value: HeldValue) -> Ground:
-        """Read a checked item constructor and its fields as a ground term.
+        """Read a checked item and its fields as a ground term.
 
         Parameters
         ----------
@@ -544,28 +740,10 @@ class _ItemBridge:
         _Malformed
             If the value has the wrong constructor, type or field layout.
         """
-        if (
-            not isinstance(value, RuntimeConstructor)
-            or value.result_type != self.type
-            or value.constructor not in self.slots
-            or value.static_arguments
-            or len(value.fields) != len(self.slots[value.constructor])
-        ):
-            raise _Malformed("expected an item of this deduction")
-        label = self.by_id[value.constructor]
-        if not value.fields:
-            return label
-        return (
-            label,
-            *(
-                host_index(field, "deduction item coordinate")
-                if slot == INT
-                else self.read_term(field)
-                for field, slot in zip(
-                    value.fields, self.slots[value.constructor], strict=True
-                )
-            ),
-        )
+        try:
+            return self.terms.read(value, self.type)
+        except MalformedTerm as error:
+            raise _Malformed("expected an item of this deduction") from error
 
     def read_item(self, value: HeldValue) -> Item:
         """Resolve a ground term to a checked judgment.
@@ -634,18 +812,7 @@ class _ItemBridge:
         RuntimeConstructor
             The corresponding nominal item value.
         """
-        label, fields = _application(term)
-        return RuntimeConstructor(
-            constructor=self.by_name[label],
-            static_arguments=(),
-            fields=tuple(
-                numbers.number("integer", field)
-                if isinstance(field, int)
-                else self.write(field, numbers)
-                for field in fields
-            ),
-            result_type=self.type,
-        )
+        return self.terms.write(term, numbers)
 
 
 def validate_witness(
@@ -677,36 +844,17 @@ def validate_witness(
     KernelError
         If the generated declarations, lexical items or operation type disagree with the descriptor.
     """
-    layout = witness_layout(adapter, module)
+    layout = witness_layout(adapter, module, registry.constructors, registry.families)
     presentation = _presentation(adapter)
-    lookup = dict(adapter.item_constructors)
     owner = presentation.name
     item = registry.families.get(
         FamilyId.derive(module, "family", member_name(owner, "Item"))
     )
-    if (
-        item is None
-        or _type(item) != adapter.item_type
-        or item.parameters
-        or item.indices
-        or len(lookup) != len(adapter.item_constructors)
-        or set(item.constructors) != set(lookup.values())
-    ):
+    if item is None:
         raise KernelError("invalid finite witness item family")
-    for name, identity in lookup.items():
-        declaration = registry.constructors.get(identity)
-        if (
-            declaration is None
-            or declaration.family != item.id
-            or declaration.name != member_name(owner, name)
-            or declaration.telescope
-            or declaration.result_indices
-            or any(
-                field.type not in (INT, adapter.item_type)
-                for field in declaration.fields
-            )
-        ):
-            raise KernelError("invalid finite witness item constructor")
+    bridge = _ItemBridge(adapter, registry.constructors, registry.families)
+    bridge.terms.validate(owner, item)
+    bridge.terms.check_presentation(presentation)
     for family in layout.families:
         if registry.families.get(family.id) != family:
             raise KernelError("invalid finite witness family")
@@ -733,55 +881,6 @@ def validate_witness(
             or tuple(field.type for field in declaration.fields) != fields
         ):
             raise KernelError("invalid finite witness fact constructor")
-    bridge = _ItemBridge(adapter, tuple(registry.constructors.values()))
-
-    def slots(symbol: str) -> tuple[TypeExpr, ...] | None:
-        """Look up the fields of an item constructor.
-
-        Parameters
-        ----------
-        symbol : str
-            The source label of the item constructor.
-
-        Returns
-        -------
-        tuple[TypeExpr, ...] or None
-            The checked field types, or None for an undeclared symbol.
-        """
-        identity = lookup.get(symbol)
-        return None if identity is None else bridge.slots[identity]
-
-    for form in presentation.judgments:
-        expected = tuple(
-            INT if binder.sort == NAT else adapter.item_type
-            for binder in form.indices
-            if isinstance(binder, IndexBinder)
-        )
-        fields = (adapter.item_type,) if form.name == "_term" else slots(form.name)
-        if fields != expected:
-            raise KernelError(f"invalid finite witness judgment {form.name!r}")
-    terms = [
-        term
-        for rule in presentation.rules
-        for judgment in (
-            rule.conclusion,
-            *(premise.judgment for premise in rule.premises),
-        )
-        for term in judgment.arguments
-    ]
-    while terms:
-        term = terms.pop()
-        if isinstance(term, IndexConstructor):
-            expected = tuple(
-                INT if field.sort == NAT else adapter.item_type
-                for field in term.arguments
-            )
-            if slots(term.name) != expected:
-                raise KernelError(f"invalid finite witness term {term.name!r}")
-            terms.extend(term.arguments)
-        elif isinstance(term, IndexLiteral) and isinstance(term.value, str):
-            if slots(term.value) != ():
-                raise KernelError(f"invalid finite witness atom {term.value!r}")
     try:
         for _, arguments in cast(
             tuple[tuple[str, tuple[Ground, ...]], ...], adapter.lexicon
@@ -851,6 +950,7 @@ def _rule_step(
     rule: Rule,
     goal: Item,
     premises: tuple[Item, ...],
+    normal: Sequence[StructuralStep] | None = None,
 ) -> Binding:
     """Replay one named rule under a shared substitution.
 
@@ -866,6 +966,10 @@ def _rule_step(
         The required conclusion.
     premises : tuple[Item, ...]
         The supplied judgments in premise order.
+    normal : Sequence[StructuralStep] or None
+        Under structural laws, the steps a certificate records from the
+        conclusion to the item it stores; ``None`` for a single step, whose
+        conclusion is compared with the goal by class.
 
     Returns
     -------
@@ -876,7 +980,9 @@ def _rule_step(
     ------
     _Malformed
         If arity, premise matching, the conclusion, the depth bound or a
-        guard fails.
+        guard fails. Under structural laws the premises are the instances
+        the rule matched, and the conclusion, after the recorded steps,
+        must be the goal itself.
     """
     presentation = bridge.presentation
     if len(premises) != rule.arity:
@@ -889,17 +995,38 @@ def _rule_step(
     ):
         pattern = premise.judgment
         if pattern.family != item.family or not all(
-            match_index(term, value, binding)
+            match_index(term, value, binding, premise=True)
             for term, value in zip(pattern.arguments, item.arguments, strict=True)
         ):
             raise _Malformed(f"{rule.name!r} rejects premise {position}")
+    if any(name not in binding for name in schematic_variables(rule)):
+        binding = _schematic_binding(presentation, rule, goal, binding, normal)
+    if not instances_defined(rule, binding):
+        raise _Malformed(
+            f"{rule.name!r} instantiates a body that names a parameter other "
+            "than as a variable of its sort, so it has no instance at its binding"
+        )
     actual = Item(
         family=rule.conclusion.family,
         arguments=tuple(
             evaluate_index(term, binding) for term in rule.conclusion.arguments
         ),
     )
-    if goal != actual:
+    quotient = presentation.quotient
+    if quotient is None:
+        concluded = actual.arguments
+    elif normal is None:
+        concluded = canonical_arguments(quotient, actual.arguments)
+    else:
+        term: Ground = (ITEM_ROOT, *actual.arguments)
+        for step in normal:
+            try:
+                term = cast(Ground, quotient.apply_step(term, step))
+            except StructuralStepError as error:
+                raise _Malformed(f"{rule.name!r} normalizes its conclusion: {error}")
+        assert isinstance(term, tuple)
+        concluded = cast(tuple[Ground, ...], term[1:])
+    if goal.family != actual.family or goal.arguments != concluded:
         raise _Malformed(f"{rule.name!r} concludes a different item")
     if not within_depth(adapter, bridge.term_of(goal)):
         raise _Malformed(
@@ -910,7 +1037,7 @@ def _rule_step(
         raise _Malformed(f"{rule.name!r} fails its guard")
     derivation = Derivation(
         constructor=rule.id,
-        item=goal,
+        item=actual,
         binding=tuple(binding.items()),
         premises=tuple(
             Hole(index=len(premises) - 1 - position, item=item)
@@ -919,6 +1046,75 @@ def _rule_step(
     )
     check_derivation(presentation, OpenDerivation(context=premises, body=derivation))
     return binding
+
+
+def _schematic_binding(
+    presentation: RulePresentation,
+    rule: Rule,
+    goal: Item,
+    binding: Binding,
+    normal: Sequence[StructuralStep] | None,
+) -> Binding:
+    """Bind a rule's schematic variables by matching its conclusion.
+
+    A schematic variable occurs in no premise, so the item the rule
+    concludes fixes it. Under structural laws a certificate records the
+    steps from the conclusion to the item it stores; undoing them gives the
+    conclusion as the rule wrote it. A single step names no steps, and the
+    conclusion is matched against the class of the item.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The rules and their laws.
+    rule : Rule
+        The rule.
+    goal : Item
+        The item the rule is said to conclude.
+    binding : Binding
+        The variables its premises bind.
+    normal : Sequence of StructuralStep or None
+        The recorded steps, or ``None`` for a single step.
+
+    Returns
+    -------
+    Binding
+        The binding extended by the schematic variables.
+
+    Raises
+    ------
+    _Malformed
+        If the conclusion does not match the item, or a recorded step does
+        not apply.
+    """
+    quotient = presentation.quotient
+    if goal.family != rule.conclusion.family:
+        raise _Malformed(f"{rule.name!r} concludes a different item")
+    if quotient is not None and normal is None:
+        for extended, _match in judgment_matches(
+            quotient, rule.conclusion, goal, binding, premise=False
+        ):
+            return extended
+        raise _Malformed(f"{rule.name!r} concludes a different item")
+    arguments = goal.arguments
+    if quotient is not None and normal is not None:
+        term: Ground = (ITEM_ROOT, *goal.arguments)
+        for step in reversed(normal):
+            try:
+                term = cast(Ground, quotient.apply_step(term, step.inverse()))
+            except StructuralStepError as error:
+                raise _Malformed(
+                    f"{rule.name!r} normalizes its conclusion: {error}"
+                ) from error
+        assert isinstance(term, tuple)
+        arguments = cast(tuple[Ground, ...], term[1:])
+    extended = dict(binding)
+    if not all(
+        match_index(term, value, extended, premise=False)
+        for term, value in zip(rule.conclusion.arguments, arguments, strict=True)
+    ):
+        raise _Malformed(f"{rule.name!r} concludes a different item")
+    return extended
 
 
 def _has_layout(
@@ -982,8 +1178,253 @@ class _WitnessQuery:
         self.bridge = bridge
         self.context = context
         self.numbers = context.attachments.numbers
+        self.quotient = bridge.presentation.quotient
         self.fact_inputs: dict[int, Item] = {}
         self.lexical_inputs: dict[tuple[int, int], Item] = {}
+
+    def canonical(self, item: Item) -> Item:
+        """The item that stands for an item's class under the structural laws.
+
+        Parameters
+        ----------
+        item : Item
+            An item.
+
+        Returns
+        -------
+        Item
+            The item with canonical arguments, or the item itself without laws.
+        """
+        if self.quotient is None:
+            return item
+        return Item(
+            family=item.family,
+            arguments=canonical_arguments(self.quotient, item.arguments),
+        )
+
+    def normalization(self, inference: BooleanInference) -> tuple[StructuralStep, ...]:
+        """The structural steps from a rule's conclusion to the item it stores.
+
+        Parameters
+        ----------
+        inference : BooleanInference
+            A rule instance.
+
+        Returns
+        -------
+        tuple of StructuralStep
+            Steps turning the conclusion the rule's binding instantiates into
+            the canonical member of its class, which the chart stores.
+        """
+        quotient = self.quotient
+        assert quotient is not None
+        conclusion = inference.rule.conclusion
+        arguments = tuple(
+            evaluate_index(term, inference.binding) for term in conclusion.arguments
+        )
+        return quotient.normalization((ITEM_ROOT, *arguments))
+
+    def conversions(
+        self, inference: BooleanInference
+    ) -> tuple[tuple[StructuralStep, ...], ...]:
+        """The structural steps from each premise item to the instance matched.
+
+        Parameters
+        ----------
+        inference : BooleanInference
+            A rule instance whose premises are canonical items.
+
+        Returns
+        -------
+        tuple of tuple of StructuralStep
+            One conversion per premise, from a match that agrees with the
+            instance's binding.
+
+        Raises
+        ------
+        _Malformed
+            If no match of a premise agrees with the binding, which would
+            mean the instance was not found by matching.
+        """
+        quotient = self.quotient
+        assert quotient is not None
+        found: list[tuple[StructuralStep, ...]] = []
+        for premise, item in zip(
+            inference.rule.premises, inference.premises, strict=True
+        ):
+            for _, match in judgment_matches(
+                quotient, premise.judgment, item, inference.binding, premise=True
+            ):
+                assert match is not None
+                found.append(
+                    quotient.conversion(
+                        (ITEM_ROOT, *item.arguments),
+                        item_pattern(premise.judgment.arguments),
+                        match,
+                    )
+                )
+                break
+            else:
+                raise _Malformed(
+                    f"{inference.rule.name!r} has no match of a premise for its binding"
+                )
+        return tuple(found)
+
+    def conversion_value(self, steps: Sequence[StructuralStep]) -> RuntimeConstructor:
+        """Reify a conversion as a list of steps.
+
+        Parameters
+        ----------
+        steps : Sequence of StructuralStep
+            The steps, in order.
+
+        Returns
+        -------
+        RuntimeConstructor
+            The ``StructuralConversion`` value.
+        """
+        conversion = self.layout.type_of(CONVERSION_END)
+        substitution_type = self.layout.type_of(SUBSTITUTION_END)
+        position_type = self.layout.type_of(POSITION_END)
+        value = self.make(CONVERSION_END, conversion)
+        for step in reversed(steps):
+            substitution = self.make(SUBSTITUTION_END, substitution_type)
+            for name, term in reversed(step.substitution):
+                assert not isinstance(term, Occurrence)
+                substitution = self.make(
+                    SUBSTITUTION_ENTRY,
+                    substitution_type,
+                    name,
+                    self.bridge.write(cast(Ground, term), self.numbers),
+                    substitution,
+                )
+            position = self.make(POSITION_END, position_type)
+            for index in reversed(step.position):
+                position = self.make(
+                    POSITION_INDEX, position_type, self.integer(index), position
+                )
+            value = self.make(
+                CONVERSION_STEP,
+                conversion,
+                step.law,
+                step.direction,
+                substitution,
+                position,
+                value,
+            )
+        return value
+
+    def read_conversion(self, value: HeldValue) -> tuple[StructuralStep, ...]:
+        """Decode a conversion offered in a certificate.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The offered ``StructuralConversion`` value.
+
+        Returns
+        -------
+        tuple of StructuralStep
+            The steps, in order.
+
+        Raises
+        ------
+        _Malformed
+            If the value is not a well-formed conversion of this deduction.
+        """
+        constructors = self.layout.constructors
+
+        def node(value: HeldValue, label: str, arity: int) -> bool:
+            """Whether a value applies a step constructor at its arity.
+
+            Parameters
+            ----------
+            value : HeldValue
+                The value read from a conversion.
+            label : str
+                The constructor's label in the certificate layout.
+            arity : int
+                Its number of fields.
+
+            Returns
+            -------
+            bool
+                True when the value applies that constructor, with no static
+                arguments, to ``arity`` fields.
+            """
+            declaration = constructors[label]
+            return (
+                isinstance(value, RuntimeConstructor)
+                and value.constructor == declaration.id
+                and not value.static_arguments
+                and len(value.fields) == arity
+            )
+
+        steps: list[StructuralStep] = []
+        seen: set[int] = set()
+        while not node(value, CONVERSION_END, 0):
+            self.context.spend_step()
+            if not node(value, CONVERSION_STEP, 5) or id(value) in seen:
+                raise _Malformed("expected a structural conversion")
+            seen.add(id(value))
+            assert isinstance(value, RuntimeConstructor)
+            law, direction, substitution, position, value = value.fields
+            if not isinstance(law, str) or direction not in ("forward", "backward"):
+                raise _Malformed("a structural step names a law and a direction")
+            assigned: list[tuple[str, Ground]] = []
+            while not node(substitution, SUBSTITUTION_END, 0):
+                if not node(substitution, SUBSTITUTION_ENTRY, 3):
+                    raise _Malformed("expected a structural substitution")
+                assert isinstance(substitution, RuntimeConstructor)
+                name, term, substitution = substitution.fields
+                if not isinstance(name, str):
+                    raise _Malformed("a substitution names its variable")
+                assigned.append((name, self.bridge.read_term(term)))
+            path: list[int] = []
+            while not node(position, POSITION_END, 0):
+                if not node(position, POSITION_INDEX, 2):
+                    raise _Malformed("expected a structural position")
+                assert isinstance(position, RuntimeConstructor)
+                index, position = position.fields
+                path.append(host_index(index, "structural position"))
+            steps.append(
+                StructuralStep(
+                    law=law,
+                    direction="forward" if direction == "forward" else "backward",
+                    substitution=tuple(assigned),
+                    position=tuple(path),
+                )
+            )
+        return tuple(steps)
+
+    def convert(self, item: Item, steps: Sequence[StructuralStep]) -> Item:
+        """Replay a conversion on an item.
+
+        Parameters
+        ----------
+        item : Item
+            The child's item.
+        steps : Sequence of StructuralStep
+            The steps.
+
+        Returns
+        -------
+        Item
+            The item after the steps.
+
+        Raises
+        ------
+        StructuralStepError
+            If a step is not licensed by a law of the deduction.
+        """
+        quotient = self.quotient
+        assert quotient is not None
+        term: Term = (ITEM_ROOT, *item.arguments)
+        for step in steps:
+            self.context.spend_step()
+            term = quotient.apply_step(term, step)
+        assert isinstance(term, tuple)
+        return Item(family=item.family, arguments=cast(tuple[Ground, ...], term[1:]))
 
     def make(
         self, label: str, type_: TypeApplication, *fields: HeldValue
@@ -1071,9 +1512,11 @@ class _WitnessQuery:
         for position, token in enumerate(tokens):
             self.context.spend_step()
             for entry, fields in lexicon.get(token, ()):
-                self.lexical_inputs[(position, entry)] = Item(
-                    family=self.bridge.forms["span"],
-                    arguments=(position, position + 1, *fields),
+                self.lexical_inputs[(position, entry)] = self.canonical(
+                    Item(
+                        family=self.bridge.forms["span"],
+                        arguments=(position, position + 1, *fields),
+                    )
                 )
         index = 0
         seen: set[int] = set()
@@ -1088,7 +1531,7 @@ class _WitnessQuery:
                 raise _Malformed("cyclic deduction fact list")
             seen.add(identity)
             value, truth, facts = facts.fields
-            item = self.bridge.read_item(value)
+            item = self.canonical(self.bridge.read_item(value))
             if decide(truth, "deduction fact"):
                 self.fact_inputs[index] = item
             index += 1
@@ -1151,6 +1594,8 @@ class _WitnessQuery:
                 charge()
                 yield item, (FACT, (index,))
 
+        if self.bridge.sorts is not None:
+            return self.schematic_witness(goal, item_limit, charge, inputs())
         try:
             chart = IndexedChart(self.bridge.presentation, spend=charge)
             for item, source in boolean_discoveries(
@@ -1167,6 +1612,66 @@ class _WitnessQuery:
                     return self.verdict(PROVED, self.materialize(item, evidence))
         except _Cutoff as error:
             return self.verdict(INCOMPLETE, str(error))
+        return self.verdict(REFUTED)
+
+    def schematic_witness(
+        self,
+        goal: Item,
+        item_limit: int,
+        charge: Callable[[], None],
+        inputs: Iterator[tuple[Item, _InputEvidence]],
+    ) -> TailResume:
+        """Search for a derivation of a ground goal under schematic rules.
+
+        The closure holds items with metavariables
+        (`quivers.qiec._schematic_search`); the goal is proved by the first
+        admitted item it is an instance of, whose derivation is then
+        instantiated into a ground proof.
+
+        Parameters
+        ----------
+        goal : Item
+            The requested judgment, canonical under the laws.
+        item_limit : int
+            The most items to admit.
+        charge : Callable[[], None]
+            Spend one unit of work; raises `_Cutoff` at the work limit.
+        inputs : Iterator of tuple of Item and _InputEvidence
+            The ground inputs with their occurrences.
+
+        Returns
+        -------
+        TailResume
+            A proof, a refutation once the closure is exhausted without an
+            item the goal is an instance of, or an incomplete result when a
+            limit cuts the closure off or a rule left the instances of an
+            item underived (`SchematicSearch.generalize`).
+
+        Raises
+        ------
+        _Malformed
+            If the derivation instantiated from an admitted item proves an
+            item other than the goal.
+        """
+        sorts = self.bridge.sorts
+        assert sorts is not None
+        search = SchematicSearch(self.bridge.presentation, sorts, self.quotient, charge)
+        try:
+            for entry in search.discoveries(inputs):
+                if len(search.admitted) > item_limit:
+                    raise _Cutoff("item limit")
+                values = search.instance(entry, goal)
+                if values is not None:
+                    root, evidence = search.evidence(entry, values)
+                    if root != goal:
+                        raise _Malformed(
+                            "the schematic search proved an item other than the goal"
+                        )
+                    return self.verdict(PROVED, self.materialize(goal, evidence))
+        except _Cutoff as error:
+            return self.verdict(INCOMPLETE, str(error))
+        if search.restricted is not None:
+            return self.verdict(INCOMPLETE, search.restricted)
         return self.verdict(REFUTED)
 
     def materialize(
@@ -1201,15 +1706,24 @@ class _WitnessQuery:
                     )
                     continue
                 label = rule_member(source.rule)
+                types = self.bridge.bindings[source.rule.name]
                 fields = (
                     *(
-                        self.integer(value)
-                        if isinstance(value, int)
-                        else self.bridge.write(value, self.numbers)
-                        for value in (
-                            source.binding[binder.name]
-                            for binder in source.rule.telescope
+                        self.bridge.terms.write_value(
+                            source.binding[binder.name],
+                            INT if binder.sort == NAT else types[binder.name],
+                            self.numbers,
                         )
+                        for binder in source.rule.telescope
+                        if isinstance(binder, IndexBinder)
+                    ),
+                    *(
+                        map(
+                            self.conversion_value,
+                            (self.normalization(source), *self.conversions(source)),
+                        )
+                        if self.quotient is not None
+                        else ()
                     ),
                     *(complete[premise] for premise in source.premises),
                 )
@@ -1342,22 +1856,39 @@ class _WitnessQuery:
                 else:
                     rule = rules[label]
                     bindings = fields[: len(rule.telescope)]
-                    children = fields[len(rule.telescope) :]
+                    offered = fields[len(rule.telescope) :]
+                    normal: tuple[StructuralStep, ...] | None = None
+                    if self.quotient is not None:
+                        normal = self.read_conversion(offered[0])
+                        offered = offered[1:]
+                    converted = len(offered) - rule.arity
+                    conversions, children = offered[:converted], offered[converted:]
                     child_items: list[Item] = []
                     for position, child in enumerate(children):
                         try:
-                            child_items.append(read(child)[1])
+                            child_item = read(child)[1]
+                            if conversions:
+                                child_item = self.convert(
+                                    child_item,
+                                    self.read_conversion(conversions[position]),
+                                )
+                            child_items.append(child_item)
                         except (ValueError, TypeError) as error:
                             return invalid((path, position), error)
                     binding = _rule_step(
-                        self.adapter, self.bridge, rule, item, tuple(child_items)
+                        self.adapter,
+                        self.bridge,
+                        rule,
+                        item,
+                        tuple(child_items),
+                        normal,
                     )
                     for binder, field in zip(rule.telescope, bindings, strict=True):
                         assert isinstance(binder, IndexBinder)
                         actual = (
                             host_index(field, "certificate binding")
                             if binder.sort == NAT
-                            else self.bridge.read_term(field)
+                            else self.bridge.read_binding(rule, binder.name, field)
                         )
                         if binding[binder.name] != actual:
                             raise _Malformed(
@@ -1379,6 +1910,7 @@ def witness_handler(
     operation: OperationId,
     adapter: DeductionWitness,
     declarations: Sequence[ConstructorDecl],
+    families: Sequence[FamilyDecl],
     module: str,
 ) -> RuntimeHandler:
     """Attach indexed finite search or checked replay to one query.
@@ -1393,6 +1925,8 @@ def witness_handler(
         The mode, rule presentation and nominal item mapping.
     declarations : Sequence[ConstructorDecl]
         The enclosing module's constructors.
+    families : Sequence[FamilyDecl]
+        The enclosing module's families.
     module : str
         The enclosing module's name.
 
@@ -1401,8 +1935,17 @@ def witness_handler(
     RuntimeHandler
         The handler for the validated witness or replay request.
     """
-    layout = witness_layout(adapter, module)
-    bridge = _ItemBridge(adapter, declarations)
+    layout = witness_layout(
+        adapter,
+        module,
+        {declaration.id: declaration for declaration in declarations},
+        {family.id: family for family in families},
+    )
+    bridge = _ItemBridge(
+        adapter,
+        {declaration.id: declaration for declaration in declarations},
+        {family.id: family for family in families},
+    )
 
     def run(
         request: RuntimeRequest, _resume: Resumption, context: ClauseContext
@@ -1429,11 +1972,37 @@ def witness_handler(
             If replay or evaluation exhausts the enclosing QIEC fuel.
         """
         query = _WitnessQuery(adapter, layout, bridge, context)
-        arguments = request.arguments
+        quotient = bridge.presentation.quotient
+        with (
+            nullcontext() if quotient is None else quotient.metered(context.spend_step)
+        ):
+            return _answer(query, request.arguments)
+
+    def _answer(query: _WitnessQuery, arguments: tuple[HeldValue, ...]) -> TailResume:
+        """Answer a request whose quotient work, if any, is metered.
+
+        Parameters
+        ----------
+        query : _WitnessQuery
+            The request's query state.
+        arguments : tuple[HeldValue, ...]
+            The operation's arguments.
+
+        Returns
+        -------
+        TailResume
+            The result of the requested operation or a query diagnostic.
+
+        Raises
+        ------
+        _Malformed
+            If a step names an unknown rule or its premises are not the
+            ordered premise items; the caller reports it as a diagnostic.
+        """
         try:
             if adapter.mode == "check_step":
                 goal, name, premises = arguments
-                item = bridge.read_item(goal)
+                item = query.canonical(bridge.read_item(goal))
                 rule = next(
                     (rule for rule in bridge.presentation.rules if rule.name == name),
                     None,
@@ -1454,7 +2023,7 @@ def witness_handler(
             if adapter.lexicon:
                 tokens, arguments = arguments[0], arguments[1:]
             facts, raw_goal, *rest = arguments
-            goal = bridge.read_item(raw_goal)
+            goal = query.canonical(bridge.read_item(raw_goal))
             query.read_inputs(tokens, facts)
             if adapter.mode == "check_certificate":
                 return query.check(goal, rest[0])
@@ -1518,7 +2087,14 @@ def deduction_certificate_value(
         and certificate.result_type == layout.certificate
         for handler in module.handlers
         if isinstance(handler.foreign, DeductionWitness)
-        for layout in (witness_layout(handler.foreign, module.module),)
+        for layout in (
+            witness_layout(
+                handler.foreign,
+                module.module,
+                registry.constructors,
+                registry.families,
+            ),
+        )
         for constructor in layout.constructors.values()
     ):
         raise RuleError("expected a certificate declared in this QIEC module")
@@ -1548,6 +2124,8 @@ def deduction_certificate_value(
         for field, expected in zip(value.fields, declaration.fields, strict=True):
             if isinstance(field, RuntimeConstructor):
                 fields.append(complete[id(field)])
+            elif expected.type == STRING and isinstance(field, str):
+                fields.append(LiteralValue(value=field, type=STRING))
             elif expected.type == INT:
                 fields.append(
                     LiteralValue(value=host_index(field, "certificate field"), type=INT)

@@ -65,12 +65,14 @@ if TYPE_CHECKING:
         DeductionSystem,
         FIFOAgenda,
         HashChart,
+        Completion,
         InferenceRule,
         Item,
         LIFOAgenda,
         Pattern,
         PriorityQueueAgenda,
         Wildcard,
+        Computed,
         astar_agenda,
         cky_agenda,
         depth_first_agenda,
@@ -458,9 +460,11 @@ _LAZY_EXPORTS: dict[str, str] = {
     "InsideAlgorithm": "quivers.stochastic.inside",
     "Item": "quivers.stochastic.agenda",
     "Wildcard": "quivers.stochastic.agenda",
+    "Computed": "quivers.stochastic.agenda",
     "make_wildcard": "quivers.stochastic.agenda",
     "Pattern": "quivers.stochastic.agenda",
     "Bindings": "quivers.stochastic.agenda",
+    "Completion": "quivers.stochastic.agenda",
     "InferenceRule": "quivers.stochastic.agenda",
     "instantiate": "quivers.stochastic.agenda",
     "match": "quivers.stochastic.agenda",
@@ -491,6 +495,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ProductionWeights": "quivers.stochastic.productions",
     "ChartWork": "quivers.stochastic.indexed",
     "IndexedChart": "quivers.stochastic.indexed",
+    "bound_variables": "quivers.stochastic.indexed",
+    "guard_holds": "quivers.stochastic.indexed",
     "JoinStep": "quivers.stochastic.indexed",
     "RuleJoinPlan": "quivers.stochastic.indexed",
     "index_variables": "quivers.stochastic.indexed",
@@ -776,9 +782,11 @@ __all__ = [
     # agenda
     "Item",
     "Wildcard",
+    "Computed",
     "make_wildcard",
     "Pattern",
     "Bindings",
+    "Completion",
     "InferenceRule",
     "instantiate",
     "match",
@@ -912,4 +920,15 @@ __all__ = [
     "make_swap_schema",
     "swap_rule_set",
     "lift_rule_set",
+]
+
+if TYPE_CHECKING:
+    from quivers.stochastic.indexed import (
+        bound_variables,
+        guard_holds,
+    )
+
+__all__ += [
+    "bound_variables",
+    "guard_holds",
 ]

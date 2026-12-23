@@ -353,6 +353,58 @@ define plain(module D : Deduction, i : D.Item) : Int !{} =
         (integer)))))
 
 ================================================================================
+Deduction bound fixing the semiring
+================================================================================
+
+define read(module D : Deduction[W = std.semiring.Boolean] extends Core, i : D.Item) : D.W !{} =
+    D.W.one()
+
+module Uses(D : Deduction[W = Counting] extends Core)
+    export define two() : D.W !{} =
+        D.W.zero()
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_module_parameter
+      (identifier)
+      (signature_expr
+        (deduction_semiring
+          (identifier)
+          (identifier))
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_call_computation
+      (identifier)))
+  (module_decl
+    (identifier)
+    (module_parameter
+      (identifier)
+      (signature_expr
+        (deduction_semiring
+          (identifier)
+          (identifier))
+        (identifier)))
+    (exported_decl
+      (computation_decl
+        (identifier)
+        (qiec_type_name
+          (identifier))
+        (qiec_effect_row
+          (qiec_effect_row_literal))
+        (qiec_call_computation
+          (identifier))))))
+
+================================================================================
 Inline deduction rule guard
 ================================================================================
 
@@ -443,3 +495,84 @@ deduction G : Word -> Word
     (deduction_item_constructor
       (identifier)
       (deduction_item_slot))))
+
+==================
+Deduction item constructors with data slots
+==================
+
+deduction signature Sequents
+    atoms need, proved
+    constructor hyp : Formula -> Item
+    constructor goal : F.Formula * Item * Bool -> Item
+    constructor pair : Pair[Formula] -> Item
+
+---
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deduction_atoms
+      (identifier)
+      (identifier))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier))))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (deduction_item_slot)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier))))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_application
+          (identifier)
+          (qiec_static_argument
+            (qiec_type_name
+              (identifier))))))))
+
+==================
+Deduction rules matching strings
+==================
+
+deduction signature Named
+    atoms need, done
+    constructor named : String * Item -> Item
+    rule truth : need(named("x", A)) |- done(named("x", A))
+
+---
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deduction_atoms
+      (identifier)
+      (identifier))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (deduction_item_slot))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_effect_apply
+          (identifier)
+          (string)
+          (object_atom
+            (identifier))))
+      (object_effect_apply
+        (identifier)
+        (object_effect_apply
+          (identifier)
+          (string)
+          (object_atom
+            (identifier)))))))

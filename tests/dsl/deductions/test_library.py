@@ -17,6 +17,7 @@ from quivers.dsl.deduction_composition import compose_deductions
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.testing.runner import check_module, run_test
+from tests._qvr_outcomes import outcome
 
 LIBRARY = """\
 export index Dir = Fwd | Bwd
@@ -131,4 +132,4 @@ def test_an_imported_core_reifies_and_its_law_is_generated_and_holds() -> None:
         "G.Item"
     ]
     checked = check_module(expansion.module, "root.qvr")
-    assert run_test(checked, laws[0]).status == "passed"
+    assert outcome(run_test(checked, laws[0])) == "passed"

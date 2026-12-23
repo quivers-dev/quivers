@@ -97,14 +97,36 @@ def _score(name, y, eta, phi, sigma, reference):
     )
 
 
-@pytest.mark.parametrize("name", VECTOR_FAMILIES)
-@pytest.mark.parametrize("reference", [0, 2, None])
+def _fixes_its_coordinates(name, reference):
+    return (name == "dirichlet2" and reference is not None) or (
+        name == "logistic_normal" and reference is None
+    )
+
+
+REFERENCES = (0, 2, None)
+COORDINATE_CASES = [
+    (name, reference)
+    for name in VECTOR_FAMILIES
+    for reference in REFERENCES
+    if not _fixes_its_coordinates(name, reference)
+]
+FIXED_COORDINATE_CASES = [
+    (name, reference)
+    for name in VECTOR_FAMILIES
+    for reference in REFERENCES
+    if _fixes_its_coordinates(name, reference)
+]
+
+
+@pytest.mark.parametrize(("name", "reference"), FIXED_COORDINATE_CASES)
+def test_a_law_that_fixes_its_coordinates_refuses_another_reference(name, reference):
+    with pytest.raises(ValueError, match="reference"):
+        families[name].with_reference(reference)
+
+
+@pytest.mark.parametrize(("name", "reference"), COORDINATE_CASES)
 @pytest.mark.parametrize("weighted", [False, True])
 def test_vector_density_and_all_predictor_gradients(name, reference, weighted):
-    if (name == "dirichlet2" and reference is not None) or (
-        name == "logistic_normal" and reference is None
-    ):
-        pytest.skip("this law fixes its coordinate convention")
     frame = _frame("multinomial" in name)
     family = families[name].with_reference(reference)
     formula = formula_from_data(

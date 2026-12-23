@@ -32,6 +32,9 @@ if TYPE_CHECKING:
         SubstitutionError,
         free_indices,
         substitute,
+        DataValueType,
+        DATA_VALUE_TYPES,
+        vocabulary_conflict,
     )
     from quivers.structural.binding import (
         BOUND_VAR,
@@ -84,6 +87,7 @@ if TYPE_CHECKING:
         family_name,
         signature_families,
         variable_name,
+        vocabulary_refusal,
     )
     from quivers.structural.losses import (
         LossBody,
@@ -314,6 +318,10 @@ __all__ = [
     "family_name",
     "signature_families",
     "variable_name",
+    "DataValueType",
+    "DATA_VALUE_TYPES",
+    "vocabulary_conflict",
+    "vocabulary_refusal",
 ]
 
 __getattr__, __dir__ = lazy_package(__name__)

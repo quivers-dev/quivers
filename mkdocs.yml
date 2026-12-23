@@ -684,6 +684,7 @@ nav:
       - Runner: api/testing/index.md
       - Terms and values: api/testing/terms.md
       - Generators and shrinking: api/testing/generators.md
+      - Signature laws: api/testing/laws.md
       - Mutation testing: api/testing/mutation.md
       - Content hashes and caching: api/testing/cache.md
     - Effects:

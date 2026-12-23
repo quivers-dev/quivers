@@ -45,6 +45,8 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
     ObjectProduct,
     ObjectSlash,
+    ObjectOffset,
+    ObjectText,
     OptionName,
     SequentRule,
     TypeName,
@@ -154,8 +156,8 @@ def render_pattern(expr: ObjectExpr, *, nested: bool = False) -> str:
     Parameters
     ----------
     expr : ObjectExpr
-        The pattern: an identifier, an application, a slash, or a
-        product.
+        The pattern: an identifier, a string, an application, a slash, or
+        a product.
     nested : bool
         Whether the pattern is an argument of a slash or product, which
         then takes parentheses.
@@ -173,6 +175,10 @@ def render_pattern(expr: ObjectExpr, *, nested: bool = False) -> str:
     """
     if isinstance(expr, TypeName):
         return expr.name
+    if isinstance(expr, ObjectText):
+        return f'"{expr.value}"'
+    if isinstance(expr, ObjectOffset):
+        return f"{expr.variable} + {expr.offset}"
     if isinstance(expr, ObjectEffectApply):
         inner = ", ".join(render_pattern(argument) for argument in expr.args)
         return f"{expr.effect}({inner})"

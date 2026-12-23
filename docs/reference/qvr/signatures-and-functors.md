@@ -110,6 +110,13 @@ code may build variants, records, and families over its alphabets and use them a
 
 A relation item states its algebra and the ordered input and output tapes. An optional
 `weights : {...}` line gives the exact live weights record. Omitting it specifies an empty record.
+The line may instead name a family of the signature, `weights : Parameters`, which each matching
+module defines as the record its relation's arcs use. Generic code then holds the weights as that
+family and passes them on whole: a query takes them as a `P.Parameters`, and the expected counts of
+a Markov relation are a `P.Parameters` too, since a count of a Markov weight is a real like the
+weight. A relation built from such a relation by a recipe has the family as its weights when every
+other operand has no weights, and is refused otherwise. A logprob relation states its weights
+record, because its counts have another type than its weights.
 Constant arc and boundary weights, including numeric weights read from a table, are held by the
 relation. A matching module can implement the relation with authored arcs, a table, or a recipe
 that has the specified interface.
@@ -151,6 +158,41 @@ export define spelling_mass(text : String, entry : Real) : Real !{} =
     Linked.mass(text, entry)
 ```
 
+<!-- compile: standalone -->
+```qvr
+signature Coin
+    alphabet Toss
+    alphabet Side
+    family Parameters : Type
+    relation flip [algebra=markov]
+        input Toss
+        output Side
+        weights : Parameters
+
+module Reader(Data : Coin)
+    export define mass(text : String, w : Data.Parameters) : Real !{} =
+        let lim = {states = 100, work = 1000, closure = 100}
+        Data.flip.weight(Data.flip.any0, Data.flip.tape1_split(text), w, lim)
+
+module Fair
+    export family Parameters : Type = {heads : Real, tails : Real}
+    export object Toss : {toss}
+    export object Side : {up, down}
+    export relation flip [algebra=markov]
+        input Toss
+        output Side
+        state s
+        initial s [weight=1.0]
+        arc s -> s [labels=(toss, up), weight=heads]
+        arc s -> s [labels=(toss, down), weight=tails]
+        final s [weight=1.0]
+
+module Flipped = Reader(Fair)
+
+export define flips(text : String) : Real !{} =
+    Flipped.mass(text, {heads = 0.5, tails = 0.5})
+```
+
 A relation declared in generic code can bind schema variables over an abstract alphabet. QVR
 checks the arc labels and indexed weights in terms of the variables' domains, then expands
 the states and arcs with the matching module's symbols. A weight indexed by a schema keeps its
@@ -172,16 +214,34 @@ theory once the program is compiled, by `load`, `loads`, `qvr check`, `qvr test`
 [`check_signature_laws`][quivers.dsl.check_signature_laws] alike, so a module whose instances
 break a law runs none of its tests.
 
-A law is checked only when every carrier it quantifies over is a closed finite type: `Bool`,
-`Unit`, or a data family of the module, reached through the signature's families or through the
-other types its computations take. The law is then evaluated at every assignment of those
-carriers, and a law that fails is refused with the assignment and both sides' values
-(`signature-mismatch`). Any other law is refused at the match as one the check cannot establish,
-with the reason: a carrier that is not finite, such as `Int`, real numbers, or a record of reals;
-a sort that stands for more than one type; or an operation generic over static binders, named
-together with them, whose carriers are families of types over the binders. Such a law is
-written instead as a [`property`](testing.md#properties) over the module's computations, which
-`qvr test` runs on generated values and, for a computation with static binders, at the
+A law whose every carrier is a closed finite type, `Bool`, `Unit`, or a data family of the
+module, reached through the signature's families or through the other types its computations
+take, and whose operations take no static binders, is checked at every assignment of those
+carriers. A law that fails is refused with the assignment and both sides' values
+(`signature-mismatch`).
+
+Any other law, over `Int`, real numbers, tensors or records of them, over a sort that stands for
+more than one type, or over computations generic in static binders, is tested at the module.
+The law is typed there: each of its applications is the computation that realizes the operation,
+its static binders are solved from the types of its arguments and of the place it fills, and each
+variable takes the type of the parameters it fills. A `Nat` binder that nothing solves is
+instantiated at 1, 2 and 3, so the law is tested at every combination of sizes of its free
+binders. Each variable then ranges over the values a [`property`](testing.md#properties) variable
+of its type ranges over: every assignment when all are finite and there are at most 10,000, and
+otherwise 100 assignments drawn from seed 0 with sizes growing to 20, divided over the
+instantiations (at least 10 each). Both sides run in exact numbers and are compared exactly. A
+failing assignment is shrunk, and the module is refused with the instantiation, the assignment
+and both sides' values. [`check_signature_laws`][quivers.dsl.check_signature_laws] reports each
+law as `checked` or `tested`, with the cases, the seed and the instantiations, and `qvr test`
+prints the same before the module's tests.
+
+A law that can be neither checked nor tested is refused at the match with the reason: a variable
+that stands for two types at the module, a free static binder that is not a `Nat`, sides of two
+types, a variable whose type has no generated values (a function type, an opaque family without
+`F__arbitrary`), an operation that performs effects, or a side with no exact value, such as one
+that runs `exp` or a floating-point tensor kernel. Such a law is written instead as a
+[`property`](testing.md#properties) over the module's computations, which `qvr test` runs at the
+values and in the numbers it declares, and, for a computation with static binders, at the
 instances the property names.
 
 <!-- compile: standalone -->
@@ -353,6 +413,16 @@ module Discourse(G : Grammar, W : WorldModel with family Entity = G.Entity)
 
 An argument for `W` whose `Entity` is not the grammar's is refused (`sharing-mismatch`), naming the
 constraint and what the family is instead. Inside the body, `W.Entity` and `G.Entity` are one type.
+
+A deduction bound shares its weights the same way. `Deduction extends S` admits every deduction
+extending the deduction signature `S`, and states, besides its items, the members every deduction
+provides, over a weight sort `D.W` it holds abstract. `Deduction[W = I] extends S`, in the bracket
+a deduction's header takes, constrains `D.W` to be the carrier of the semiring instance `I` and
+admits only deductions that run in `I`'s algebra on that carrier; a Boolean instance also gives
+the finite witnesses. Both bounds type a computation's module parameter ([what every deduction
+provides](composable-deductions.md#what-every-deduction-provides)). A functor parameter bounded
+by a deduction signature is refused where it is declared (`module-abstraction`): a functor takes
+modules, and a deduction is not one, so no application could satisfy it.
 
 ### Applicative and generative functors
 

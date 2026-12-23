@@ -51,6 +51,7 @@ from quivers.dsl.ast_nodes import (
     LetExprVar,
     ObjectEffectApply,
     ObjectExpr,
+    ObjectOffset,
     ObjectSequence,
     ObjectSpine,
     OptionCall,
@@ -114,6 +115,49 @@ def render_value(value: SchemaValue) -> str:
     return str(value)
 
 
+def scoped_binders(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
+    """The binders of a rule's telescope that declare scoped variables.
+
+    A binder ``T : S[N]`` ranges over the terms of the sort ``S`` whose
+    free variables lie below the number ``N``, an infinite set that a
+    variable bound by a premise picks from as the rule fires; it is a
+    variable of the rule, never a parameter a ``rules`` line enumerates.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        A rule.
+
+    Returns
+    -------
+    tuple[QiecIndexBinder, ...]
+        The binders whose sort carries a scope, in telescope order.
+    """
+    return tuple(
+        binder
+        for binder in rule.parameters
+        if isinstance(binder, QiecIndexBinder)
+        and isinstance(binder.sort, QiecUserIndexSort)
+        and binder.sort.scope is not None
+    )
+
+
+def is_schema(rule: SequentRule) -> bool:
+    """Whether a rule is a schema, which a ``rules`` line instantiates.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        A rule.
+
+    Returns
+    -------
+    bool
+        True when its telescope binds anything besides scoped variables.
+    """
+    return len(rule.parameters) > len(scoped_binders(rule))
+
+
 def schema_parameters(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
     """A schema's parameters, refusing a binder that is not over an index sort.
 
@@ -125,7 +169,8 @@ def schema_parameters(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
     Returns
     -------
     tuple[QiecIndexBinder, ...]
-        Its parameters, in telescope order.
+        Its parameters, in telescope order; a scoped variable
+        (`scoped_binders`) is none.
 
     Raises
     ------
@@ -133,8 +178,11 @@ def schema_parameters(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
         If the telescope binds a type, an effect, or a row: a schema's
         parameters range over finite static domains.
     """
+    scoped = scoped_binders(rule)
     parameters: list[QiecIndexBinder] = []
     for binder in rule.parameters:
+        if binder in scoped:
+            continue
         if not isinstance(binder, QiecIndexBinder):
             raise SchemaError(
                 f"rule schema {rule.name!r}: its telescope binds a type, an effect, "
@@ -540,6 +588,8 @@ def _names(pattern: ObjectExpr) -> set[str]:
         return _names(pattern.head) | {pattern.slash, pattern.argument, pattern.length}
     if isinstance(pattern, ObjectSequence):
         return {pattern.argument, pattern.length}
+    if isinstance(pattern, ObjectOffset):
+        return {pattern.variable}
     return set()
 
 
@@ -571,7 +621,8 @@ def instantiate(
     Returns
     -------
     SequentRule
-        The rule, with no parameters, named ``r_v1_..._vk``.
+        The rule, named ``r_v1_..._vk``, whose telescope keeps only the
+        schema's scoped variables (`scoped_binders`).
 
     Raises
     ------
@@ -661,6 +712,21 @@ def instantiate(
             if pattern.name in environment:
                 return pattern.with_(name=render_value(environment[pattern.name]))
             return pattern
+        if isinstance(pattern, ObjectOffset):
+            if pattern.variable not in environment:
+                return pattern
+            value = environment[pattern.variable]
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise SchemaError(
+                    f"rule schema {rule.name!r}: {pattern.variable!r} is "
+                    f"{render_value(value)!r} here, to which "
+                    f"`+ {pattern.offset}` cannot add; only a number can",
+                    pattern.line,
+                    pattern.col,
+                )
+            return TypeName(
+                name=str(value + pattern.offset), line=pattern.line, col=pattern.col
+            )
         if isinstance(pattern, ObjectEffectApply):
             head = atom(
                 pattern.effect, "the head of an application", pattern.line, pattern.col
@@ -719,6 +785,7 @@ def instantiate(
         conclusion=substitute(rule.conclusion),
         guard=rule.guard,
         schema=rule.name,
+        parameters=scoped_binders(rule),
         options=options,
         line=rule.line,
         col=rule.col,
@@ -876,6 +943,8 @@ def canonical_rule(rule: SequentRule, atoms: frozenset[str]) -> str:
                 + ", ".join(render(argument) for argument in pattern.args)
                 + ")"
             )
+        if isinstance(pattern, ObjectOffset):
+            return f"{render(TypeName(name=pattern.variable))} + {pattern.offset}"
         return type(pattern).__name__
 
     premises = ", ".join(render(premise) for premise in rule.premises)

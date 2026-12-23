@@ -114,6 +114,7 @@ if TYPE_CHECKING:
         make_fixed_uniform,
         make_inline_distribution,
         reload_inline_registry,
+        OPERATOR_FAMILIES,
     )
     from quivers.continuous.tensor_backend import (
         DrawnLaw as DrawnLaw,
@@ -275,6 +276,7 @@ __all__ += [
     "make_fixed_uniform",
     "make_inline_distribution",
     "reload_inline_registry",
+    "OPERATOR_FAMILIES",
 ]
 __all__ += plate.__all__
 __all__ += ["DrawnLaw", "TensorBackend", "site_morphism", "torch_law"]

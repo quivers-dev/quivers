@@ -28,7 +28,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes._shared import OptionEntry
-from quivers.dsl.parser._helpers import _field_text
+from quivers.dsl.parser._helpers import _field_text, opened_names
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.object_terms import walk_object_term, walk_syntax_equations
 from quivers.dsl.parser.options import _walk_option_block
@@ -401,8 +401,9 @@ def walk_view_decl(t: _Tree, vid: str, *, docs: tuple[str, ...] = ()) -> ViewDec
             assumptions.append(
                 ViewAssumptionDecl(equation=t.text(equation), line=a_line, col=a_col)
             )
+    name = _field_text(t, vid, "name")
     return ViewDecl(
-        name=_field_text(t, vid, "name"),
+        name=name,
         domain=_field_text(t, vid, "domain"),
         codomain=_field_text(t, vid, "codomain"),
         mappings=tuple(mappings),
@@ -410,6 +411,7 @@ def walk_view_decl(t: _Tree, vid: str, *, docs: tuple[str, ...] = ()) -> ViewDec
         docs=docs,
         line=line,
         col=col,
+        opened=opened_names(t, vid, name),
     )
 
 

@@ -105,13 +105,13 @@ def test_qvr_scores_distinct_proofs_of_the_same_goal_and_preserves_gradients() -
     data = {"first": "x", "last": "y", "limit": 3, "a": 0.8, "b": 0.3, "d": 0.1}
     result = compiled.run("assess", data=data)
     assert result.log_joint == pytest.approx(math.log((0.8**2 + 0.3 + 0.1) / 3))
-    names = {"pack", "Mix.proofs", "rate"}
+    names = {"pack", "Mix.$proofs", "rate"}
     call_order = [
         event.detail["computation"]
         for event in result.result.trace
         if event.event == "call.entered" and event.detail["computation"] in names
     ]
-    assert call_order == ["pack", "Mix.proofs", "rate", "rate", "rate"]
+    assert call_order == ["pack", "Mix.$proofs", "rate", "rate", "rate"]
 
     module = compiled.qiec
     assert isinstance(module, QiecModule)

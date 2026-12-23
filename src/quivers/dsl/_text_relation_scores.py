@@ -19,7 +19,11 @@ from typing import TYPE_CHECKING, Literal
 import didactic.api as dx
 
 from quivers.dsl._abstract_relation_primitives import check_abstract_primitive
-from quivers.dsl._relation_expansion import RelationExpansionError, WeightField
+from quivers.dsl._relation_expansion import (
+    RelationExpansionError,
+    WeightField,
+    WeightSlot,
+)
 from quivers.core.algebras import LOG_PROB, MARKOV
 from quivers.dsl._relation_specs import (
     TEXT_RELATION_QUERIES,
@@ -38,6 +42,7 @@ from quivers.dsl._symbol_families import (
     symbol_family,
 )
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
+from quivers.dsl.modules.elaborate import ABSTRACT_CONSTRUCTOR
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.ast_nodes import (
     Module,
@@ -47,6 +52,7 @@ from quivers.dsl.ast_nodes import (
     QiecRelationDomain,
     QiecRelationGuardMember,
     QiecRelationTransformDecl,
+    QiecStringGraphDecl,
     RelationSpec,
     TypeAbstractAlphabet,
     TypeEnumSet,
@@ -160,6 +166,9 @@ class _AbstractRelation:
     weight_origins: Mapping[str, tuple[str, ...]] = dataclass_field(
         default_factory=dict
     )
+    # The abstract family a signature names as the weights, whose fields
+    # generic code cannot see; `weights` is then the empty record.
+    opaque: TypeApplication | None = None
 
     def weight_origin(self, label: str) -> tuple[str, ...]:
         return self.weight_origins.get(label, (label,))
@@ -258,10 +267,17 @@ def _abstract_recipe(
     operands: tuple[_AbstractRelation, ...],
 ) -> _AbstractRelation:
     left = operands[0]
+    opaque = _shared_opaque_weights(operands)
     if (
         isinstance(declaration, QiecRelationTransformDecl)
         and declaration.operation == "instantiate"
     ):
+        if opaque is not None:
+            raise TypeError(
+                f"instantiate scopes each weight field by its label, and the "
+                f"fields of the abstract weights {opaque.constructor.name!r} "
+                "are unknown here"
+            )
         scope = (_weight_namespace(declaration),)
         fields = {
             _scoped_field(field.label, scope): field
@@ -313,7 +329,60 @@ def _abstract_recipe(
         layout,
         RecordType(row=TypeRow(fields=tuple(fields.values()))),
         origins,
+        opaque=opaque,
     )
+
+
+def _shared_opaque_weights(
+    operands: tuple[_AbstractRelation, ...],
+) -> TypeApplication | None:
+    """The abstract weights a recipe's operands share, if any has them.
+
+    A recipe's weights record is the union of its operands' fields, tied
+    by label. The fields of an abstract weights family are unknown, so
+    the union is defined when every operand with weights has that one
+    family: the recipe's weights are then the family.
+
+    Parameters
+    ----------
+    operands : tuple[_AbstractRelation, ...]
+        The operands.
+
+    Returns
+    -------
+    TypeApplication | None
+        The shared abstract family, or None when no operand has one.
+
+    Raises
+    ------
+    TypeError
+        If abstract weights meet a weights field or another abstract
+        family, whose union is not known here.
+    """
+    families = {
+        operand.opaque.constructor.name: operand.opaque
+        for operand in operands
+        if operand.opaque is not None
+    }
+    if not families:
+        return None
+    if len(families) > 1:
+        raise TypeError(
+            "a recipe combines the abstract weights "
+            f"{' and '.join(repr(name) for name in sorted(families))}, whose "
+            "union is not known here"
+        )
+    ((name, family),) = families.items()
+    labels = sorted(
+        field.label for operand in operands for field in operand.weights.row.fields
+    )
+    if labels:
+        raise TypeError(
+            f"a recipe combines the abstract weights {name!r} with the weights "
+            f"fields {', '.join(repr(label) for label in labels)}, whose union "
+            "with the family is not known here"
+        )
+    return family
 
 
 def _relations(elaborator: _Elaborator) -> dict[str, TextRelation]:
@@ -424,7 +493,9 @@ def _declared_abstract_relation(
     operands: tuple[_AbstractRelation, ...],
 ) -> _AbstractRelation:
     if isinstance(declaration, RelationSpec):
-        weights = elaborator._lower_type(declaration.weights, ())
+        lowered = elaborator._lower_type(declaration.weights, ())
+        opaque = _abstract_weights(elaborator, lowered)
+        weights = RecordType(row=TypeRow()) if opaque is not None else lowered
         assert isinstance(weights, RecordType)
         return _AbstractRelation(
             declaration,
@@ -437,6 +508,7 @@ def _declared_abstract_relation(
                 MARKOV if declaration.algebra == "markov" else LOG_PROB,
             ),
             weights,
+            opaque=opaque,
         )
     if isinstance(declaration, QiecRelationDecl):
         layout, weights = check_abstract_primitive(elaborator, declaration)
@@ -444,13 +516,83 @@ def _declared_abstract_relation(
     return _abstract_recipe(declaration, operands)
 
 
+def _abstract_weights(
+    elaborator: _Elaborator, weights: TypeExpr
+) -> TypeApplication | None:
+    """The abstract family a relation signature names as its weights.
+
+    Inside generic code a signature's family is abstract: the checking
+    program declares it with the one constructor that stands for every
+    realization, so its fields are unknown. A relation signature whose
+    weights name such a family is checked over the family as a whole.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    weights : TypeExpr
+        The lowered weights type.
+
+    Returns
+    -------
+    TypeApplication | None
+        The family, or None when the weights are not an abstract family.
+    """
+    if not isinstance(weights, TypeApplication) or weights.arguments:
+        return None
+    name = weights.constructor.name
+    family = elaborator.families.get(name)
+    if family is None or len(family.constructors) != 1:
+        return None
+    if name + ABSTRACT_CONSTRUCTOR not in elaborator.constructors:
+        return None
+    return weights
+
+
 def _signature_records(
     elaborator: _Elaborator, relation: _AbstractRelation, families: tuple[TypeExpr, ...]
-) -> tuple[RecordType, RecordType, RecordType]:
-    """The query records of a relation with a declared weights interface."""
+) -> tuple[RecordType | TypeApplication, RecordType | TypeApplication, RecordType]:
+    """The query records of a relation with a declared weights interface.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    relation : _AbstractRelation
+        The relation.
+    families : tuple[TypeExpr, ...]
+        The word family of each tape.
+
+    Returns
+    -------
+    tuple[RecordType | TypeApplication, RecordType | TypeApplication, RecordType]
+        The weights, the expected counts, and a path. Over an abstract
+        weights family the weights and the counts are that family: a
+        count of each weight is a real, as a Markov weight is.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a weights field has another type than the algebra's carrier,
+        or abstract weights belong to a relation of another algebra.
+    """
+    carrier = REAL if relation.layout.algebra is MARKOV else LOG_WEIGHT
+    if relation.opaque is not None:
+        if relation.layout.algebra is not MARKOV:
+            elaborator._fail(
+                relation.declaration,
+                f"abstract weights {elaborator._render(relation.opaque)} need the "
+                "markov algebra, whose counts have the weights' own type; state "
+                "the weights record of a logprob relation",
+                code="qiec-relation-signature",
+            )
+        return (
+            relation.opaque,
+            relation.opaque,
+            _path_record(carrier, relation.opaque, families),
+        )
     weights = relation.weights
     fields: list[RowField] = []
-    carrier = REAL if relation.layout.algebra is MARKOV else LOG_WEIGHT
     for field in weights.row.fields:
         shape = tensor_shape(field.type)
         if field.type == carrier:
@@ -466,7 +608,31 @@ def _signature_records(
             )
         fields.append(RowField(label=field.label, type=type_))
     counts = RecordType(row=TypeRow(fields=tuple(fields)))
-    path = RecordType(
+    return weights, counts, _path_record(carrier, counts, families)
+
+
+def _path_record(
+    carrier: TypeExpr,
+    counts: RecordType | TypeApplication,
+    families: tuple[TypeExpr, ...],
+) -> RecordType:
+    """The record of one path: its weight, its counts, and its words.
+
+    Parameters
+    ----------
+    carrier : TypeExpr
+        The algebra's carrier.
+    counts : RecordType | TypeApplication
+        The counts record.
+    families : tuple[TypeExpr, ...]
+        The word family of each tape.
+
+    Returns
+    -------
+    RecordType
+        The path record.
+    """
+    return RecordType(
         row=TypeRow(
             fields=(
                 RowField(label="weight", type=carrier),
@@ -478,7 +644,6 @@ def _signature_records(
             )
         )
     )
-    return weights, counts, path
 
 
 def _raw_text_refusal(
@@ -535,10 +700,16 @@ def check_relation_contracts(elaborator: _Elaborator) -> None:
                 code="qiec-relation-signature",
             )
         weights = elaborator._lower_type(spec.weights, ())
-        if not isinstance(weights, RecordType) or weights.row.tail is not None:
+        abstract = spec.realization is None and (
+            _abstract_weights(elaborator, weights) is not None
+        )
+        if not abstract and (
+            not isinstance(weights, RecordType) or weights.row.tail is not None
+        ):
             elaborator._fail(
                 spec,
-                "a relation signature requires a closed weights record",
+                "a relation signature requires a closed weights record, or a "
+                "family of its signature that a realization defines as one",
                 code="qiec-relation-signature",
             )
         if spec.realization is None:
@@ -681,6 +852,9 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
             ("Counts", counts),
             ("Path", path),
         ):
+            if not isinstance(record, RecordType):
+                # abstract weights are named by their family, not a record
+                continue
             record_name = member_name(name, member)
             if (
                 record_name in elaborator.record_types
@@ -889,6 +1063,7 @@ def _slot_record(
     weights: Value,
     slots: TypeExpr,
     constant: Callable[[float, str], Value],
+    members: Mapping[str, Value],
 ) -> Value:
     """Read the request's slot record from the user's weights record.
 
@@ -904,12 +1079,14 @@ def _slot_record(
         The slot record's type.
     constant : callable
         Builds the value of a constant slot from its value and name.
+    members : Mapping[str, Value]
+        The value of each module member a slot names, by its flat name.
 
     Returns
     -------
     Value
         One field per slot: the scalar field, the entry of an indexed field,
-        or the constant.
+        the constant, or the member's value.
     """
     carrier = carrier_type(relation.spec)
     assert isinstance(slots, RecordType)
@@ -919,6 +1096,8 @@ def _slot_record(
         value: Value
         if slot.constant is not None:
             value = constant(slot.constant, row_field.label)
+        elif slot.member is not None:
+            value = members[slot.member]
         else:
             assert slot.field is not None
             field = relation.fields[slot.field]
@@ -1115,14 +1294,103 @@ def _slots_helper(
         )
 
     weights = Local(name="weights", type=user_weights)
-    body = Return(
+    members = member_weights(elaborator, relation.slots, carrier, declaration, path)
+    body: Computation = Return(
         value=_slot_record(
-            elaborator, relation, Var(local=weights), slot_weights, constant
+            elaborator,
+            relation,
+            Var(local=weights),
+            slot_weights,
+            constant,
+            {member: Var(local=local) for member, (local, _) in members.items()},
         )
     )
+    for local, call in reversed(members.values()):
+        body = Bind(binder=local, first=call, then=body)
     return signature, elaborator._checked_computation(
         signature, (weights,), body, declaration, path
     )
+
+
+def member_weights(
+    elaborator: _Elaborator,
+    slots: Mapping[str, WeightSlot],
+    carrier: TypeExpr,
+    declaration: _RelationDeclaration | QiecStringGraphDecl,
+    path: tuple[str | int, ...],
+) -> dict[str, tuple[Local, Call]]:
+    """The call of each module member a relation's weights name.
+
+    A weight written as a path through a module, `Q.hit`, is the value of
+    that member: a pure computation of no arguments whose result is the
+    relation's carrier. The slot record binds each member's value once.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    slots : Mapping[str, WeightSlot]
+        The relation's slots.
+    carrier : TypeExpr
+        The relation's carrier: `Real` for a Markov relation, `LogWeight`
+        for a log-probability one.
+    declaration : _RelationDeclaration or QiecStringGraphDecl
+        The relation or string graph, where a refusal is located.
+    path : tuple[str | int, ...]
+        The structural path of the slot record's computation.
+
+    Returns
+    -------
+    dict[str, tuple[Local, Call]]
+        A local and the call that binds it, by the member's flat name, in
+        the order of the names.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a member is not a computation, or is not a pure computation of
+        no arguments with the carrier as its result.
+    """
+    names = sorted({slot.member for slot in slots.values() if slot.member is not None})
+    result: dict[str, tuple[Local, Call]] = {}
+    for position, name in enumerate(names):
+        shown = name.replace(":", ".")
+        signature = elaborator.computation_signatures.get(name)
+        if signature is None:
+            elaborator._fail(
+                declaration,
+                f"weight {shown!r} names no computation of the module, and a "
+                "weight that names a module member is a computation's value",
+                code="qiec-relation-declaration",
+            )
+        if (
+            signature.telescope
+            or signature.parameters
+            or signature.result != carrier
+            or signature.effects != EMPTY_ROW
+        ):
+            elaborator._fail(
+                declaration,
+                f"weight {shown!r} names a member whose value is the arc weight, "
+                f"so it is a pure computation of no arguments returning "
+                f"{elaborator._render(carrier)}, `() : "
+                f"{elaborator._render(carrier)} !{{}}`",
+                code="qiec-relation-declaration",
+            )
+        local = Local(name=f"member{position}", type=carrier)
+        result[name] = (
+            local,
+            Call(
+                callee=signature.id,
+                name=name,
+                static_arguments=(),
+                arguments=(),
+                result_type=carrier,
+                effects=EMPTY_ROW,
+                origin=elaborator._origin(declaration, (*path, "member", name), "call"),
+            ),
+        )
+    return result
 
 
 def _uniform_seed(
@@ -1365,7 +1633,7 @@ def declare_query(
     observations: tuple[str, ...],
     rendering: bool,
     layout: TextRelation | None,
-    user_weights: RecordType,
+    user_weights: RecordType | TypeApplication,
     user_result: TypeExpr,
     slots_helper: ComputationSignature | None,
     bounds: RecordType = LIMIT_BOUNDS_TYPE,
@@ -1404,7 +1672,7 @@ def declare_query(
     layout : TextRelation or None
         The weights layout whose slots the request reads, or None when the
         request reads the user's fields.
-    user_weights : RecordType
+    user_weights : RecordType | TypeApplication
         The weights record the user passes.
     user_result : TypeExpr
         The result type the user reads.
@@ -1446,7 +1714,7 @@ def declare_query(
         # any record with at least the weights fields is accepted and cut
         # down to exactly the weights record before the request
         weights = inputs[count] if layout is None else user_weights
-        assert isinstance(weights, RecordType)
+        assert isinstance(weights, RecordType | TypeApplication)
         row = TypeVariable(name=_ROW, kind=DATA_ROW)
         # any record with at least the bounds is accepted, and completed
         # with the default of each solve setting it omits
@@ -1457,15 +1725,28 @@ def declare_query(
             )
         )
         telescope = (
-            TypeBinder(name=_ROW, kind=DATA_ROW),
+            *(
+                (TypeBinder(name=_ROW, kind=DATA_ROW),)
+                if isinstance(weights, RecordType)
+                else ()
+            ),
             TypeBinder(name=_LIMITS_ROW, kind=DATA_ROW),
         )
         predicates = (
-            RowContainment(smaller=weights.row, larger=TypeRow(tail=row)),
+            *(
+                (RowContainment(smaller=weights.row, larger=TypeRow(tail=row)),)
+                if isinstance(weights, RecordType)
+                else ()
+            ),
             RowContainment(smaller=bounds.row, larger=limits_row),
             RowOptional(optional=solve, larger=limits_row),
         )
-        open_weights = RecordType(row=TypeRow(tail=row))
+        # abstract weights are taken as their family, whose fields are unknown
+        open_weights = (
+            RecordType(row=TypeRow(tail=row))
+            if isinstance(weights, RecordType)
+            else weights
+        )
         parameters = (
             *(
                 Local(name=label, type=word)
@@ -1475,9 +1756,10 @@ def declare_query(
             Local(name="limits", type=RecordType(row=limits_row)),
         )
         arguments: list[Value] = [Var(local=local) for local in parameters]
-        arguments[count] = RecordRestriction(
-            record=Var(local=parameters[count]), result_type=weights
-        )
+        if isinstance(weights, RecordType):
+            arguments[count] = RecordRestriction(
+                record=Var(local=parameters[count]), result_type=weights
+            )
         arguments[count + 1] = RecordDefaults(
             record=Var(local=parameters[count + 1]),
             defaults=RecordValue(

@@ -100,6 +100,7 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     SchemaConstraint,
     SchemaMembership,
 )
+from quivers.dsl.ast_nodes.deduction_parts import DataSlot, IntSlot, ItemSlot
 from quivers.dsl.ast_nodes.declarations import (
     BundleDecl,
     CategoryDecl,
@@ -231,6 +232,10 @@ from quivers.dsl.ast_nodes.objects import (
     ObjectSequence,
     ObjectSpine,
     ObjectFeatures,
+    ObjectInstantiation,
+    ObjectOffset,
+    ObjectScope,
+    ObjectText,
     TypeName,
 )
 from quivers.dsl.ast_nodes.program_steps import (
@@ -894,6 +899,17 @@ def _emit_object_expr(t: ObjectExpr) -> str:
     if isinstance(t, ObjectFeatures):
         features = ", ".join(_emit_object_expr(f) for f in t.features)
         return f"{t.atom}[{features}]"
+    if isinstance(t, ObjectScope):
+        return f"{' '.join(t.names)}. {_emit_object_expr(t.body)}"
+    if isinstance(t, ObjectInstantiation):
+        if not t.values:
+            return t.variable
+        values = ", ".join(_emit_object_expr(value) for value in t.values)
+        return f"{t.variable}[{values}]"
+    if isinstance(t, ObjectText):
+        return _emit_string(t.value)
+    if isinstance(t, ObjectOffset):
+        return f"{t.variable} + {t.offset}"
     if isinstance(t, ObjectEffectApply):
         if not t.args:
             raise EmitError(f"emit: effect apply {t.effect!r} with no arguments")
@@ -1918,7 +1934,7 @@ def _emit_qiec_index_sort(sort: QiecIndexSort) -> str:
     if isinstance(sort, QiecContextSort):
         return f"Context[{sort.signature}]"
     if isinstance(sort, QiecUserIndexSort):
-        return sort.name
+        return sort.name if sort.scope is None else f"{sort.name}[{sort.scope}]"
     raise EmitError(f"emit: unknown QIEC index sort {type(sort).__name__!r}")
 
 
@@ -2061,6 +2077,25 @@ def _qiec_type_prec(type_expr: QiecTypeExpr) -> int:
 def _emit_qiec_type_child(type_expr: QiecTypeExpr, minimum: int) -> str:
     text = _emit_qiec_type(type_expr)
     return f"({text})" if _qiec_type_prec(type_expr) < minimum else text
+
+
+def _emit_item_slot(slot: ItemSlot) -> str:
+    """Render one slot of a deduction's item constructor.
+
+    Parameters
+    ----------
+    slot : ItemSlot
+        An integer, item, or data slot.
+
+    Returns
+    -------
+    str
+        ``Int``, ``Item``, or the data type at the precedence of a factor
+        of the slots' ``*`` separator.
+    """
+    if isinstance(slot, DataSlot):
+        return _emit_qiec_type_child(slot.type, _QIEC_TYPE_PREC_ATOM)
+    return "Int" if isinstance(slot, IntSlot) else "Item"
 
 
 def _emit_qiec_type(type_expr: QiecTypeExpr) -> str:
@@ -2732,7 +2767,9 @@ def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:
     ]
     for binder in sorted(decl.module_parameters, key=lambda item: item.position):
         signature = (
-            f"Deduction extends {binder.core}" if binder.core else binder.signature
+            _emit_deduction_bound(binder.core, binder.semiring)
+            if binder.core
+            else binder.signature
         )
         text = f"module {binder.name} : {signature}" + "".join(
             f" with family {item.name} = {_emit_qiec_type(item.type_expr)}"
@@ -2789,7 +2826,15 @@ def _emit_qiec_law_decl(
     )
 
 
+def _emit_deduction_bound(core: str, semiring: DeductionSemiring | None) -> str:
+    if semiring is None:
+        return f"Deduction extends {core}"
+    return f"Deduction{_emit_deduction_semiring(semiring)} extends {core}"
+
+
 def _emit_signature_expr(signature: SignatureExpr) -> str:
+    if signature.core:
+        return _emit_deduction_bound(signature.core, signature.semiring)
     return signature.base + "".join(
         f" with family {item.name} = {_emit_qiec_type(item.type_expr)}"
         for item in signature.constraints
@@ -2870,7 +2915,11 @@ def _emit_module_language(stmt: Statement, indent: int) -> str:
         lines.append(f"{_pad(indent)}relation {stmt.name} [algebra={stmt.algebra}]")
         pad = _pad(indent + 1)
         lines.extend(f"{pad}{tape.direction} {tape.alphabet}" for tape in stmt.tapes)
-        if stmt.weights.fields or stmt.weights.tail is not None:
+        if (
+            isinstance(stmt.weights, QiecTypeName)
+            or stmt.weights.fields
+            or stmt.weights.tail is not None
+        ):
             lines.append(f"{pad}weights : {_emit_qiec_type(stmt.weights)}")
         return "\n".join(lines)
     if isinstance(stmt, AlphabetSpec):
@@ -3117,7 +3166,7 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
             )
         )
     for constructor in decl.item_constructors:
-        fields = " * ".join(constructor.slots)
+        fields = " * ".join(map(_emit_item_slot, constructor.slots))
         lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
@@ -3244,7 +3293,7 @@ def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
     if decl.atoms:
         lines.append(f"{pad1}atoms " + ", ".join(decl.atoms))
     for constructor in decl.item_constructors:
-        fields = " * ".join(constructor.slots)
+        fields = " * ".join(map(_emit_item_slot, constructor.slots))
         lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))

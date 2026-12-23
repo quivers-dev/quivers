@@ -175,9 +175,9 @@ define choose_tokens(use_x : Bool) : String[Fin 2] !{} =
                     for event in result.result.trace
                     if event.event == "call.entered"
                     and event.detail["computation"]
-                    in ("choose_tokens", "Mix.weighted_outcomes")
+                    in ("choose_tokens", "Mix.$weighted_outcomes")
                 ]
-                assert calls == ["choose_tokens", "Mix.weighted_outcomes"]
+                assert calls == ["choose_tokens", "Mix.$weighted_outcomes"]
 
             # x y has two proofs, with relative weights p[0]/sum(p) and 1.
             # z y has one proof with weight p[1]/sum(p), which cancels.
@@ -222,7 +222,7 @@ export generic
     assert isinstance(body.then, Bind)
     call = body.then.first
     assert isinstance(call, Call)
-    assert call.name == "Mix.outcomes"
+    assert call.name == "Mix.$outcomes"
     assert call.static_arguments == (IndexVariable(name="n", sort=NAT),)
     assert call.arguments[0] == Var(local=body.binder)
 

@@ -133,9 +133,11 @@ row: `observe time : n <- BernsteinHazard(..., log_rate=log_rate) [iid_over=n]` 
 Real[Fin n]` scores each row at its own rate.
 
 An annotation names a vector or matrix family's event axis when the step writes no `over` and
-no argument written as a tensor fixes the event, and it is the plate otherwise, whatever the size
-of the event the arguments fix: `let s : Dim <- sample Wishart(df=4.0, covariance_matrix=m)`
-with `m : Real[Fin 2, Fin 2]` draws one `2 x 2` matrix per element of `Dim`, even when `Dim` has
+neither an argument written as a tensor nor the family's declaration fixes the event, and it is the
+plate otherwise, whatever the size of the event: a declared family whose value type is
+`Real[Fin 2]` observed as `observe rows : Participant <- Evidence(model=code)` scores one row per
+participant, reading `code` one entry per participant. Likewise
+`let s : Dim <- sample Wishart(df=4.0, covariance_matrix=m)` with `m : Real[Fin 2, Fin 2]` draws one `2 x 2` matrix per element of `Dim`, even when `Dim` has
 two elements. A single number spread over the annotated axis, such as `concentration=1.0`, and a
 data input the draw itself types fix no event. A draw that means one variate over the annotated
 axis states it, `[over=[Dim, Dim]]` for a matrix family or `[over=K]` for a vector family, and an
@@ -427,14 +429,26 @@ type is inferred from the name's uses:
 | Use of the data input `x` | Checked type of `x` |
 | --- | --- |
 | fills a family parameter of a draw over a plate directly, as in `Normal(loc=theta, scale=x)` or `OrderedLogistic(predictor=eta, cutpoints=x)` | one value per row: the plate's first batch axis, then one open extent per axis of the parameter, as `Real[Fin 6, Fin x_extent]` for cutpoints |
-| subscripted, as in `x[i]` or `x[i, j]`, and read no other way | a table with one open extent per index, plus one per axis of a row when the gathered rows fill a vector parameter (several index vectors in one subscript select one entry per position, `x[i[n], j[n]]`) |
+| subscripted, as in `x[i]` or `x[i, j]`, and read no other way | a table with one open extent per index, plus one per axis of a row when the gathered rows fill a vector parameter (several index vectors in one subscript select one entry per position, `x[i[n], j[n]]`); an axis read by a class-valued index has that index's object's extent (below) |
 | combined entry by entry with a value of known shape, as in `x * resid` | that value's shape |
 | read by a `let` that a plated `sample`, `observe`, or `marginalize` step consumes, when the surrounding types determine one batch axis | a vector over that axis |
 | used as an index, or gathered from in an index position as in `E[tokens[q], k]` | a tensor of `Int` |
 | none of the above | a scalar `Real`, or `Int` for an index |
 
 An *open extent* is an axis length left unspecified by the object declaration.
-The run infers it from the data ([open input extents](#open-input-extents)). The *batch axes* of a draw index its
+The run infers it from the data ([open input extents](#open-input-extents)).
+
+A *class-valued* name ranges over an object: a finite domain parameter, as `k` in
+`program p(k, ...) : Position * ...`, a marginalized latent, as `z` in
+`marginalize z : Class <- ...`, or a class-valued draw. Such a name indexes a tensor by its object,
+as an index of a finite type does an axis over the type ([finite axes](finite-axes.md)), so the
+axis it reads has the object's extent. In `let level = levels[z]` with `z : Class` and
+`object Class : FinSet 2`, the data input `levels` is `Real[Fin 2]`, and a datum of another length
+is refused when it is given. An axis that the object's extent cannot equal is refused at the read,
+naming the tensor, the index, and the object: a parameter `levels : Real[Fin 5]` read as `levels[z]`
+gives "'levels' is read at axis 0 by 'z', an index of 'Class', whose extent is 2, but that axis of
+'levels' has extent 5". An object that is a static binder of a scan cell takes its extent from the
+tensors the scanning program passes, as [marginalized chains](#marginalized-chains) describe. The *batch axes* of a draw index its
 independent copies, and its *event axes* belong to one joint value [@pyroTensorShapes].
 
 The rule applies to `let` and `score` expressions alike. A data input that a reduction or a rowwise
@@ -694,7 +708,11 @@ it inside the computation, as `standardize` does.
 
 A program may also draw from another program with `let x <- program sub(...)`, or destructure a pair
 with `let (a, b) <- program sub(...)`. The callee's sites are prefixed by the caller's binding: `x$z` on
-the reference machine and `x__z` in rendered targets.
+the reference machine and `x__z` in rendered targets. A draw from a program runs it once, so it takes
+no plate or axis annotation, and `let xs : A <- program sub(...)` is refused at the step. Independent
+runs are a `traverse` that calls the program once per index, as in
+`let xs <- traverse(for i : Fin 100. i, i -> sub(...))`; a program with static arguments is called
+there through a program that takes none.
 
 A call or draw binds the callee's input labels explicitly after its arguments.
 The labels include free host inputs such as `group_idx` or a scale, and the labels
@@ -766,7 +784,9 @@ or by two calls, is `noise@0`, `noise@1`, and so on in run order.
 When a well-typed call cannot be expressed as a chain of steps, the program becomes a
 [`CheckedProgram`][quivers.effects.checked_program.CheckedProgram] and runs on tensors on the
 reference machine. This includes recursive calls, case analysis, and handlers that remain
-in the computation. MCMC and SVI read site types and addresses from a trace and use the
+in the computation. A draw `let y <- program sub(...)` inlines `sub`'s body with its calls lowered
+as they are when `sub` is compiled. When one of them has no chain of steps, the drawing program
+becomes a `CheckedProgram` too, keeping the reason located at the call in `sub`. Such a program loads, runs, and passes `qvr check`, which prints a `note[checked-program]` at the call it could not lower with the reason; the reason is also the program's [`refusal`][quivers.effects.checked_program.CheckedProgram.refusal]. A program that scans a program cell which runs as a `CheckedProgram` becomes one too, with the cell's reason, since the scan has no chain of steps to run at each position. MCMC and SVI read site types and addresses from a trace and use the
 program's differentiable log joint. A call scores or draws its runs in one pass when the runs
 follow the same control flow and the active handlers permit it. The program reports the number
 of passes and the reason for separate runs. A sampling run that reaches a different set of sites
@@ -855,6 +875,11 @@ The reductions are:
 | `logsumexp` | the log marginal likelihood, the default |
 | `sum` | the arithmetic sum of the block's weights |
 | `mean` | the arithmetic mean of the block's weights |
+
+Under `logsumexp` a value of zero prior probability adds nothing to the marginal, and the block's
+body is not run at it, so a body may be undefined off the support, as when it divides by a quantity
+that is zero exactly where the prior is. `sum` and `mean` weight every value alike and run the body
+at each.
 
 A response of the block has a log likelihood per row when each row's latent belongs to that row
 alone, and the joint log likelihood of the rows of one latent exists in every case
@@ -1220,7 +1245,16 @@ under a handler that keeps one weight per state. Gradients reach every parameter
    `reduction=logsumexp`, then `return z`. `S` is a declared `FinSet` or a static binder of the
    cell, as in `program cell[S : Nat](x_t, z_prev) : X * S -> S`; over a binder, the number of
    states is the length of the first state's distribution, which the scanning program gives at
-   any extent, its own static binder included. The block holds `let` steps, observations of one
+   any extent, its own static binder included. A finite entry object `X`, a declared `FinSet` or
+   a static binder of the cell, makes the entry a class-valued name: a table the cell reads by it,
+   as `logits[k, z_prev]` in `program cell[X : Nat, S : Nat](k, z_prev) : X * S -> S`, is read over
+   `X` at that axis, and the previous state reads its axis over `S`. The tables the scanning
+   program passes then fix a binder `X`, as the first state's distribution fixes `S`, and a table
+   passed at an extent that differs from the one the cell reads it at is refused at the apply step,
+   naming the table, the entry, and its object. The entry's value is an `Int`, the position of the
+   element it reads, so `int(k)` and arithmetic on it are unchanged. A binder `X` that no table
+   the cell reads by the entry fixes is refused, as any static binder the scanning program does
+   not fix is. The block holds `let` steps, observations of one
    value per position, and `score` steps. An observation named after the entry, as
    `observe symbol` above, scores the entry itself. Any other name `y` is one observation per position, which the scanning program takes as
    the sequence `y`, laid out as for any scan. An observation draws from any family whose
@@ -1245,7 +1279,10 @@ under a handler that keeps one weight per state. Gradients reach every parameter
 A transition family declaring [`GaussianMessages`][quivers.qiec.chain_messages.GaussianMessages]
 names its location parameter and the spreads it accepts, each with its form: `Normal` takes `loc`
 and `scale`; `MultivariateNormal` takes `loc` and one of `covariance_matrix`, `precision_matrix`,
-and `scale_tril`. The state is a declared `Real` object of dimension $d$.
+and `scale_tril`. The state is a declared `Real` object of dimension $d$. The entry reads tables as a
+finite chain's does: over a static binder of the cell, as in
+`program cell[Step : Nat](k, s_prev) : Step * State -> State` reading `drift[k]`, the tables the
+scanning program passes fix the binder.
 
 <!-- compile: qiec -->
 ```qvr

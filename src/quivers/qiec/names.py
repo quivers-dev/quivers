@@ -8,6 +8,15 @@ member path, which records the declaration it came from. Identifier members
 use the usual qualified notation in source. The generated deduction item
 constructors for the two modal categories keep their category symbols.
 
+A generated declaration a program has no use for, such as a deduction's
+recursive derivation or its chart helpers, is a *hidden member*: its member
+segment begins with ``$`` (``G.$derive``), which no QVR identifier holds and
+which a quoted member keeps inside its quotes (``G."$derive"`` is another
+name). `hidden_member_name` is the one producer of such names, so source
+reaches a generated member only through a segment the generator chose to
+expose, and a symbol a source declares never shares a name with a hidden
+one.
+
 A declaration of an imported module is named, in the single flat program
 that static interpretation of the module graph produces, by its module path
 and its name in that module, separated by ``:`` (``syntax.lambda:normalize``).
@@ -22,12 +31,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from typing import Literal
 
 MEMBER_SEPARATOR = "."
 """Separates a declaration's name from the member path of what it generates."""
 
 MODULE_SEPARATOR = ":"
 """Separates a module path from a declaration name in a flat program."""
+
+HIDDEN_MARK = "$"
+"""Begins the member segment of a generated declaration source cannot name."""
 
 _SEGMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _MODAL_CATEGORY_SYMBOLS = frozenset({"◇", "□"})
@@ -66,6 +79,149 @@ def member_name(parent: str, *members: str) -> str:
                 f"member {member!r} of {parent!r} is not an identifier segment"
             )
     return MEMBER_SEPARATOR.join((parent, *members))
+
+
+def hidden_member_name(parent: str, member: str) -> str:
+    """The name of a declaration ``parent`` generates that source cannot name.
+
+    Parameters
+    ----------
+    parent : str
+        The generating declaration's name, itself possibly qualified.
+    member : str
+        What the member is for, an identifier segment.
+
+    Returns
+    -------
+    str
+        ``parent.$member``.
+
+    Raises
+    ------
+    ValueError
+        If the parent is empty or the member is not an identifier segment.
+    """
+    if not _SEGMENT.fullmatch(member):
+        raise ValueError(
+            f"hidden member {member!r} of {parent!r} is not an identifier segment"
+        )
+    if not parent:
+        raise ValueError("a generated name needs a non-empty parent name")
+    return f"{parent}{MEMBER_SEPARATOR}{HIDDEN_MARK}{member}"
+
+
+def is_hidden_name(name: str) -> bool:
+    """Whether a name is, or lies below, a hidden member.
+
+    Parameters
+    ----------
+    name : str
+        A plain, member, or flat-program name.
+
+    Returns
+    -------
+    bool
+        Whether a member segment of it begins with `HIDDEN_MARK`.
+    """
+    local = split_module(name)[1]
+    return any(
+        segment.startswith(HIDDEN_MARK) for segment in local.split(MEMBER_SEPARATOR)[1:]
+    )
+
+
+def hidden_member(name: str) -> tuple[str, str] | None:
+    """The parent and purpose of a hidden member's name.
+
+    Parameters
+    ----------
+    name : str
+        A flat-program name.
+
+    Returns
+    -------
+    tuple[str, str] | None
+        The parent and the member without its mark, when ``name`` is one
+        `hidden_member_name` writes, else ``None``.
+    """
+    split = split_member(name)
+    if split is None or not split[1].startswith(HIDDEN_MARK):
+        return None
+    return split[0], split[1][len(HIDDEN_MARK) :]
+
+
+_HIDDEN_MENTION = re.compile(
+    r"(?P<quote>['`]?)(?P<parent>[A-Za-z_][A-Za-z0-9_.:]*)"
+    + re.escape(MEMBER_SEPARATOR + HIDDEN_MARK)
+    + r"(?P<member>[A-Za-z_][A-Za-z0-9_]*)(?P=quote)"
+)
+
+
+def shown_names(text: str) -> str:
+    """A message with each hidden member named as its user would name it.
+
+    A hidden member's spelling is no name the user can write, so a message
+    that mentions one, quoted or not, says what it is instead: ``'G.$derive'``
+    reads "the generated `derive` of `G`".
+
+    Parameters
+    ----------
+    text : str
+        A diagnostic message.
+
+    Returns
+    -------
+    str
+        The message with every hidden member reworded.
+    """
+    return _HIDDEN_MENTION.sub(
+        lambda match: (
+            f"the generated `{match.group('member')}` of `{match.group('parent')}`"
+        ),
+        text,
+    )
+
+
+type ValueReading = Literal["local", "constructor", "computation"]
+"""What a name read as a value denotes."""
+
+
+def value_reading(
+    *, local: bool, constructor: bool, computation: bool
+) -> ValueReading | None:
+    """What a name written where a value is read denotes, of what it may name.
+
+    A local binder is read first, then a constructor, then a computation.
+    Source declares at most one module-level value of a name, so a
+    constructor and a computation share one only when a declaration
+    generates the computation beside a name the source declares. A
+    deduction generates none such: its helpers are hidden
+    (`hidden_member_name`) and the generated values a program names are
+    reserved against its vocabulary
+    (`quivers.dsl.deduction_interface.vocabulary_refusal`). Every reader of
+    a value-position name, whether it is lowered, run by the test runner, or
+    passed as a function, decides by this function.
+
+    Parameters
+    ----------
+    local : bool
+        Whether a local binder in scope has the name.
+    constructor : bool
+        Whether a constructor has it.
+    computation : bool
+        Whether a computation has it.
+
+    Returns
+    -------
+    ValueReading | None
+        What the name denotes, or ``None`` when it names none of these.
+    """
+    if local:
+        return "local"
+    if constructor:
+        return "constructor"
+    if computation:
+        return "computation"
+    return None
 
 
 def quoted_member_name(parent: str, member: str) -> str:
@@ -618,20 +774,27 @@ def target_names(names: Iterable[str]) -> dict[str, str]:
 
 
 __all__ = [
+    "HIDDEN_MARK",
     "MEMBER_SEPARATOR",
     "MODULE_SEPARATOR",
     "TARGET_DRAW_SEPARATOR",
     "TARGET_ESCAPE",
     "TARGET_MEMBER_SEPARATOR",
     "TARGET_MODULE_SEPARATOR",
+    "ValueReading",
     "deduction_of",
     "is_generated_by",
+    "is_hidden_name",
     "is_member_of",
     "local_segment",
+    "hidden_member",
+    "hidden_member_name",
     "member_name",
     "quoted_member_name",
+    "shown_names",
     "split_member",
     "unquote_member",
+    "value_reading",
     "member_path",
     "member_prefix",
     "module_qualified",

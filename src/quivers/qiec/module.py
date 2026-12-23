@@ -19,18 +19,21 @@ from typing import TYPE_CHECKING, get_args
 import weakref
 
 from quivers.qiec.checking import (
+    HOLE_OBSERVER,
     ComputationSignature,
     CheckContext,
     KernelError,
     KernelRegistry,
     infer_computation,
 )
+from quivers.qiec.holes import holes_in
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.axes import FiniteAxisError, registration_order
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
+    DeductionQuotient,
     DeductionWitness,
     StringGraphBeliefQuery,
     StringGraphQuery,
@@ -103,6 +106,7 @@ from quivers.qiec.terms import (
     CaseMotive,
     Computation,
     Handle,
+    HoleValue,
     If,
     InstanceAddress,
     Local,
@@ -132,6 +136,7 @@ if TYPE_CHECKING:
     from quivers.qiec import (
         _deduction_guards,
         _deduction_witness,
+        _structural_quotient,
         _text_relation_contract,
     )
 else:
@@ -142,6 +147,7 @@ else:
     # module imports this one; they are read only for deduction handlers
     _deduction_guards = lazy_module("quivers.qiec._deduction_guards")
     _deduction_witness = lazy_module("quivers.qiec._deduction_witness")
+    _structural_quotient = lazy_module("quivers.qiec._structural_quotient")
 
 
 type _BinderMaps = tuple[
@@ -842,7 +848,11 @@ def _require_unique(values: object, *, subject: str) -> None:
 
 
 _RECHECKED = "_quivers_rechecked"
-"""The instance entry that marks a module whose bodies passed the recheck."""
+"""The instance entry that marks a module whose bodies passed the recheck;
+it holds the typed holes the recheck met."""
+
+type HoleObservation = tuple[str, HoleValue, CheckContext]
+"""A typed hole the recheck met: its computation, the hole, and its context."""
 
 
 def declaration_registry(module: QiecModule) -> KernelRegistry:
@@ -1216,6 +1226,10 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                 from quivers.qiec._boolean_chart import validate_boolean_chart
 
                 validate_boolean_chart(handler, handler.foreign, registry)
+            elif isinstance(handler.foreign, DeductionQuotient):
+                _structural_quotient.validate_quotient(
+                    handler, handler.foreign, registry
+                )
             elif isinstance(handler.foreign, DeductionWitness):
                 presentation = _deduction_witness.validate_witness(
                     handler, handler.foreign, registry, module.module
@@ -1253,12 +1267,12 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                 from quivers.qiec.deduction_outcomes import validate_outcome_law
 
                 validate_outcome_law(handler, handler.foreign, registry)
-        _recheck_bodies(module, registry)
+        observations = _recheck_bodies(module, registry)
         require_control_flow_linearity(module)
         from quivers.qiec._resumption_intervals import _check_interval_installations
 
         _check_interval_installations(module)
-        module.__dict__[_RECHECKED] = True
+        module.__dict__[_RECHECKED] = observations
     return registry
 
 
@@ -1369,8 +1383,14 @@ def require_control_flow_linearity(module: QiecModule) -> None:
         raise KernelError(violations[0].message(), "qiec-linearity")
 
 
-def _recheck_bodies(module: QiecModule, registry: KernelRegistry) -> None:
+def _recheck_bodies(
+    module: QiecModule, registry: KernelRegistry
+) -> tuple[HoleObservation, ...]:
     """Recheck every handler row and computation body of a module.
+
+    A body that contains a typed hole is checked with an observer
+    installed, so the one inference of the recheck also reports each hole
+    with the context it is checked in; `hole_observations` reads them.
 
     Parameters
     ----------
@@ -1378,6 +1398,12 @@ def _recheck_bodies(module: QiecModule, registry: KernelRegistry) -> None:
         The module.
     registry : KernelRegistry
         The registry resolved from its declarations.
+
+    Returns
+    -------
+    tuple[HoleObservation, ...]
+        Each typed hole the recheck met, in the order it met them, with
+        the computation it is in.
 
     Raises
     ------
@@ -1388,6 +1414,7 @@ def _recheck_bodies(module: QiecModule, registry: KernelRegistry) -> None:
     instance_interfaces = {
         instance.entry.instance: instance.entry.effect for instance in module.instances
     }
+    observations: list[HoleObservation] = []
     for handler in module.handlers:
         _validate_effect_instances(
             handler.introduced,
@@ -1421,7 +1448,31 @@ def _recheck_bodies(module: QiecModule, registry: KernelRegistry) -> None:
             computation.body,
             subject=f"computation {computation.name!r}",
         )
-        actual = _infer_named_body(computation, registry)
+        if holes_in(computation.body):
+
+            def observe(
+                hole: HoleValue, context: CheckContext, owner: str = computation.name
+            ) -> None:
+                """Record one hole the recheck met.
+
+                Parameters
+                ----------
+                hole : HoleValue
+                    The hole.
+                context : CheckContext
+                    The context it is checked in.
+                owner : str
+                    The computation it is in.
+                """
+                observations.append((owner, hole, context))
+
+            token = HOLE_OBSERVER.set(observe)
+            try:
+                actual = _infer_named_body(computation, registry)
+            finally:
+                HOLE_OBSERVER.reset(token)
+        else:
+            actual = _infer_named_body(computation, registry)
         expected = computation.type
         description = "type"
         if isinstance(computation, _WeakenedComputation):
@@ -1437,6 +1488,34 @@ def _recheck_bodies(module: QiecModule, registry: KernelRegistry) -> None:
                 f"not declared {description} "
                 f"{render_computation_type(expected, registry.instance_names)}"
             )
+    return tuple(observations)
+
+
+def hole_observations(module: QiecModule) -> tuple[HoleObservation, ...]:
+    """The typed holes of a module's bodies, as its recheck met them.
+
+    The recheck of `validate_module` infers every body once; the holes it
+    meets there are the module's goals, so reading them costs no further
+    inference.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+
+    Returns
+    -------
+    tuple[HoleObservation, ...]
+        Each hole occurrence with its computation and the context it is
+        checked in, in the order the recheck met them.
+
+    Raises
+    ------
+    KernelError
+        If the module does not check.
+    """
+    validate_module(module)
+    return module.__dict__[_RECHECKED]
 
 
 def render_computation_type(
@@ -1821,7 +1900,11 @@ def _validate_index_sorts(module: QiecModule) -> None:
             # sorts. The operation exchanges only ordinary outer types.
             continue
         if isinstance(
-            node, DeductionOutcomes | DeductionBooleanChart | DeductionWitness
+            node,
+            DeductionOutcomes
+            | DeductionBooleanChart
+            | DeductionWitness
+            | DeductionQuotient,
         ):
             # Its rule presentation validates a separate module of index
             # sorts and can have nominal sorts named by another scope.

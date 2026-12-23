@@ -23,6 +23,7 @@ from quivers.qiec.checking import ComputationSignature, KernelError
 from quivers.qiec.contracts import InterpretationId
 from quivers.qiec.effects import ComputationType
 from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
+from quivers.qiec._structural_obligations import check_index_map_laws
 from quivers.qiec.identifiers import ComputationId, ConstructorId
 from quivers.qiec.index_maps import IndexMap, IndexMapClause
 from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
@@ -213,6 +214,9 @@ def declare_reindexed_source(
     presented = system.presentation_cell[0]
     assert presented is not None
     try:
+        check_index_map_laws(
+            f"the index map {map_name!r}", presented.presentation, mapping
+        )
         specialized, reindexed = ReindexedDeductionProofs.prepare(
             presented.presentation, mapping, names, entries, declaration.name
         )

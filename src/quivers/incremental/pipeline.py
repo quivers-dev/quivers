@@ -74,7 +74,7 @@ from quivers.qiec.content_hash import ModuleHashes, content_digest, module_hashe
 from quivers.qiec.effects import ComputationType
 from quivers.qiec.execution import parse_static_arguments
 from quivers.qiec.module import QiecModule
-from quivers.qiec.serialization import dumps, loads
+from quivers.qiec.serialization import dumps, exported, loads
 from quivers.qiec.substitution import (
     instantiate_telescope,
     substitute_row,
@@ -249,7 +249,7 @@ class ModuleBuild:
             self._elaborate,
             lambda module: content_digest(dumps(module).encode("utf-8")),
             codec=QueryCodec(
-                lambda module: dumps(module).encode("utf-8"),
+                lambda module: exported(module).encode("utf-8"),
                 _decode_module,
                 "qiec-json",
             ),

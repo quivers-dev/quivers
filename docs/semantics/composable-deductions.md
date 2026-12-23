@@ -100,7 +100,9 @@ so every instance that fires trains the shared weight.
 ## 5. Items of an extension
 
 The item family of a deduction has one constructor per atom, typed by the slots the rules give
-it: a chart position is `Int`, anything else an item. For a signature $S$ extended by $G$, the
+it: a chart position is `Int`, a slot a string literal fills is a string, a slot filled by an
+application of a constructor of a type a declared slot holds is that type, and anything else an
+item. For a signature $S$ extended by $G$, the
 constructors of $G.\mathrm{Item}$ are those of $S.\mathrm{Item}$, renamed into $G$, together with
 a row $\rho$ of the constructors the other parts add: $G.\mathrm{Item} = \mathrm{Item}[S \mid
 \rho]$ in the sense of extensible variants [@morris2019abstracting]. The inclusion
@@ -123,6 +125,102 @@ wildcard.
 At each call, specialization replaces $\star$ with the actual row. A deduction matches
 the signature when it includes $S$ and gives each of its constructors the slots
 specified by $S$.
+
+*Provided members.* A deduction $G$ that runs in a semiring instance has a semiring
+$\mathrm{sem}(G) = (A_G, C_G)$, an algebra $A_G$ on a carrier type $C_G$, and generates over it
+the members [`DEDUCTION_INTERFACE`][quivers.dsl.deduction_interface.DEDUCTION_INTERFACE]
+states: a weight sort $W$ with $W.\mathrm{zero}, W.\mathrm{one} : W$ and
+$W.\mathrm{plus}, W.\mathrm{times} : W \times W \to W$, a fact list
+$\mathrm{WeightedItems} \cong \mathrm{List}(\mathrm{Item} \times W)$ with its
+[catamorphism](https://en.wikipedia.org/wiki/Catamorphism)
+$\mathrm{fold}_R : (1 \to R) \times (\mathrm{Item} \times W \times R \to R) \times
+\mathrm{WeightedItems} \to R$, polymorphic in the carrier $R$, and pure queries
+$\mathrm{goals}, \mathrm{closure} : \mathrm{WeightedItems} \to \mathrm{WeightedItems}$. At
+$G$, $W$ is $C_G$ and the operations are $A_G$'s $0$, $1$, $\oplus$ and $\otimes$. A deduction
+whose algebra is the Boolean one also has the witness part $\Omega$: the certificate, path and
+verdict families with the queries $\mathrm{search}$ and $\mathrm{check}$. Writing
+$\Sigma(S)$ for the items of `Deduction extends S` above, the two bounds are the signatures
+
+$$
+\begin{aligned}
+\texttt{Deduction extends } S &= \Sigma(S) + \Pi_W, \\
+\texttt{Deduction[W = } I\texttt{] extends } S &= \Sigma(S) + \Pi_W[W := C_I]
+  + \Omega \text{ when } A_I \text{ is Boolean},
+\end{aligned}
+$$
+
+where $\Pi_W$ is the weight and fact part over an abstract type $W$ and $\mathrm{sem}(I) =
+(A_I, C_I)$. The first holds $W$ abstract, as a signature of ML holds an opaque type
+specification [@macqueen1984modules]; the second makes it manifest, the sharing constraint
+$W = C_I$ of a translucent signature [@harper1994type; @leroy1994manifest]. Matching is
+
+$$
+\frac{G \text{ extends } S \qquad \mathrm{sem}(G) \text{ defined}}
+      {G : \texttt{Deduction extends } S}
+\qquad
+\frac{G : \texttt{Deduction extends } S \qquad \mathrm{sem}(G) = \mathrm{sem}(I)}
+      {G : \texttt{Deduction[W = } I\texttt{] extends } S}
+$$
+
+so the constraint shares the whole semiring, algebra and carrier, and not the carrier alone: two
+instances on `LogWeight`, `LogProb` and `Viterbi`, give $W$ one type and $W.\mathrm{plus}$
+two meanings, log-sum-exp and maximum, and code over one is not code over the other. A deduction generic
+over a semiring theory has no $\mathrm{sem}(G)$ and matches neither bound. A parameter bounded by
+the second passes to code over the first, forgetting the constraint and $\Omega$; the converse is
+refused, since the abstract $W$ need not be $C_I$.
+
+Generic code is checked against the bound once. Under the first, $W$ is a fresh abstract type, so
+the code holds weights as values it passes on and combines by the four operations, and its result
+at $G$ is that of the same terms read in $A_G$: `two(D) = D.W.plus(D.W.one(), D.W.one())` is
+$1 \oplus 1$, `true` in the Boolean algebra and $2$ in `Counting`. Under the second, $W$ is
+$C_I$ and the code may use $C_I$'s own values. Specialization at $G$ sends each provided member to
+$G$'s and $W$ to $C_G$. The fact queries the bound states are those of a deduction that reads its
+facts alone with fixed weights; a deduction with a lexicon takes the tokens before the facts, and
+one with learned weights carries its parameters' effect, so a call of such a query at either is
+refused at specialization, and the bound's items remain usable at both.
+
+*Names.* The names below a deduction $G$ fall into three namespaces: the types (the item family,
+$W$, the fact list and the witness families), the handlers, and the values. The vocabulary $V$ of
+$G$, its atoms, binders and item constructors, lives among the values, beside the provided values
+$P$ (`closure`, `goals`, `run`, `show`, the constructors of the fact list and of the chart, and
+the constructors of the outcome and proof rows). Every other value the elaboration generates is a
+helper with a hidden name, $G.\$h$, which no identifier spells, so it shares no name with $V$. Each
+name a program writes below $G$ is read by its position: a type position or a path below a family
+reads the type namespace, and a value position reads a local binder, then a constructor (so $V$),
+then a computation. Since a program reaches a member of $P$ by its name, $V \cap P = \emptyset$ is
+required, and a symbol of $V$ in $P$ is refused where it is declared or applied. A symbol of $V$
+named as a type, such as an atom `W` or `Certificate`, leaves the type and every member below it
+in place, so under a bound every member stays in $\Pi_W$ and $\Omega$.
+
+*Labels.* A pattern, a view's template and the image of an equation are read in the module $M$
+that writes them. A label there is a variable of the template, a symbol of $V$, or a constructor
+$c$ of a data type $D$ written by one of its spellings in $M$: $c$ or $D.c$ when $M$ declares $D$,
+and otherwise the flat name of $c$ or of $D.c$, which name resolution gives a label written through
+an import or an imported type, or the bare name of a constructor that exactly one `open` of $M$
+brings into scope. The reading order is the template's variables, then $V$, then the constructors
+$M$ declares, then the opened constructors, then, in a rule, a fresh variable; a bare label that
+two opens bring in as different constructors is ambiguous and refused.
+
+*Data.* A data slot holds a value of a type $D$ that is first-order data: `String`, or a family
+whose constructors bind no static variables and return the family at its own parameters, with
+fields that are `Int`, `String`, or such data; an object sort of a term syntax qualifies when no
+constructor of the sort binds and the syntax states no equations, since its family is then free.
+The values of such a $D$ are finite trees, and two items are one exactly when their trees are
+equal, so the derivable items are those of the deduction in which every data constructor is an
+item constructor of its own, labelled by its type. A pattern matches data by first-order
+matching, and a variable filling two slots must hold one type in both. `Real` is excluded
+because equality on it is not reflexive, so it cannot decide which items are one, and a type
+whose equality identifies distinct trees (a syntax with equations) is excluded because the
+chart keys items by their trees.
+
+The key of an item is its rendering: the item constructor's name, then its arguments in
+parentheses separated by commas, each data constructor named `KEY::NAME` by its type's key and
+each string written between quotation marks with every quotation mark and backslash in it
+escaped. The rendering is injective. A name contains no parenthesis or quotation mark, a key is
+a type expression whose brackets balance, and a quoted string is a prefix-free code, since its
+first unescaped quotation mark after the opening one ends it. Reading a rendering from the left
+and splitting at the commas outside brackets, parentheses, and strings thus recovers each
+argument, and with it the tree.
 
 ## 6. Folds and naturality
 
@@ -176,3 +274,169 @@ with a witness: a sentence over the lexical entries whose categories are in $S$'
 which $G$'s chart holds an item of $S$'s language that the chart of $S$'s rules lacks. Anything
 else is *undetermined*; the checker never classifies by trust, and `qvr check` reports every
 extension that is not established conservative.
+
+## 8. Structural laws
+
+A view $v : T \to S$ into a deduction signature sends each sort of $T$ to the item sort and each
+operation $f$ of $T$ to a linear template $\tau_f$, an application of an item constructor in which
+each argument variable of $f$ occurs once. Each equation $l = r$ of $T$ and of the theories $T$
+includes gives the law $\tau(l) = \tau(r)$ between item terms, which keeps the equation's name and
+the theory declaring it, so two views reaching one theory along different paths contribute its
+laws once (section 2). Write $E$ for the laws of a deduction and $\approx_E$ for the congruence
+they generate on ground items, the closure of the laws under substitution, every position, and
+both directions [@baader1998term]. The calculi NL, NLP, L, and LP of the Lambek tradition
+[@lambek1958mathematics; @moortgat1997categorial] are the item sort with a binary structure
+operation and no law, exchange, associativity, or both.
+
+Every law must be *permutative*: its sides contain the same multiset of operations and the same
+multiset of variables. Then members of one class have one size and one multiset of leaves, so
+every class is finite. A law without this property, such as a unit law, idempotence, or
+absorption, can make a class infinite or relate items of different sizes, and the checker refuses
+it with the property it lacks.
+
+*Derivations.* Give each leaf occurrence of an item a distinct label, so that a labelled member
+of a class fixes which occurrence went where. A *match* of a premise $p$ against the class of an
+item $c$ assigns a labelled class to each variable of $p$ such that $p$ under the assignment is
+$\approx_E$-equal to the labelled $c$. A derivation is a finite tree of input nodes (an
+occurrence of a fact or a lexical entry) and rule nodes, a rule node carrying its rule, one match
+per premise against the class its child concludes, and its children; the occurrences of a
+variable must agree up to $\approx_E$. Two derivations are equal when their roots have the same
+rule or input occurrence, the same matches, and equal children. The weight of a class is the
+semiring sum of the weights of its derivations, each the product of its rule and input weights.
+
+Three consequences follow from the definition. First, structural steps are not nodes: a law
+applied and then undone yields the same labelled term, the same match, and so the same
+derivation, adding no derivation and no weight. Second, two occurrences with equal labels in
+`fork(plain, np, np)` give the two matches $\{X \mapsto 1, Y \mapsto 2\}$ and
+$\{X \mapsto 2, Y \mapsto 1\}$ under exchange, so both derivations count. Third, a rule node
+keeps its rule, so two rules of weights 2 and 3 with one premise and one conclusion give two
+derivations of total weight 5, as does an input fact of weight 2 beside one of weight 3 whose item
+is $\approx_E$-equal to it.
+
+*Chart.* The chart keeps one entry per class under a canonical member. When the laws that
+mention a binary operation are exactly its associativity, its commutativity, or both, and mention
+no other operation, the canonical member is the standard normal form modulo those laws
+([Baader and Nipkow 1998](https://doi.org/10.1017/CBO9781139172752)): the nested
+applications of the operation are flattened, their arguments sorted under the order comparing the
+head, then the arguments from left to right (with commutativity), and nested to the right (with
+associativity). This takes $O(n \log n)$ comparisons for $n$ arguments. Commutativity alone sorts
+the two arguments. Terms with bound variables are compared by their de Bruijn spelling, so the
+order respects $\alpha$-equivalence. For any other permutative laws the canonical member is the
+least member of the class in that order, found by enumerating the class's top decompositions:
+the ways of writing a member as a template applied to argument classes, closed under every law
+applied at the root in both directions. A premise is matched at each template node against the
+top decompositions it admits. For a recognized operation these are generated directly as the
+splits of the flattened arguments into two parts, and a pattern argument that cannot be an image
+of the operation admits only a single argument, so picking one hypothesis out of a context of $n$
+takes $n$ splits rather than $2^n - 2$. Matches are compared as labelled classes, so equal results
+are counted once. The number of decompositions enumerated per class is bounded by a fixed limit,
+and reaching it stops the run with the class and the limit. Every class member reached, law step
+tried and match attempted spends the fuel of the run that asks for it.
+
+*Cycles.* The laws add no derivation step, so a cycle runs through rules only, but a rule may
+close one by deriving an item $\approx_E$-equal to its premise: `s(fork(plain, a, b)) |-
+s(fork(plain, b, a))` is a cycle under exchange and none without it. The check that refuses a
+cyclic deduction in a semiring without a guaranteed fixed point thus compares a conclusion with a
+premise up to the laws, reading each subterm headed by an operation the laws relate as a fresh
+variable. This is sound, since a law rewrites only inside such subterms, and it keeps the size
+measure that rules out shrinking cycles, since a permutative law preserves every operation and
+variable occurrence that the measure counts. In an idempotent semiring, or one declared closed
+or $\omega$-continuous, the cycle runs to its fixed point as in any chart.
+
+*Certificates.* A finite witness records, for each premise of a rule node, the conversion from
+the child's conclusion to the premise instance the rule matched: a list of steps, each a law by
+name, a direction, a substitution of the law's variables, and a position as a path of argument
+indices. Replay applies each step to the term it is given, refuses a step whose law the deduction
+does not select or whose side does not occur at the position under the substitution, and then
+checks the rule as in a deduction without laws.
+
+*Obligations.* The quotient establishes the equations of the view that states the laws. It does
+not establish those of an interpretation $h$ of the deduction's proofs, which must satisfy
+$h(d) = h(d')$ whenever $d$ and $d'$ differ only in which member of a class a term stands for.
+The checker establishes this by a sufficient condition: no operation binds a term of a sort a law
+rewrites and no result type depends on one, so $h$ reads each premise only through its value. An
+index map $m$ must satisfy $m(\tau(l)) = m(\tau(r))$ for each law. A rule guard may read only
+natural-number coordinates. Each condition is sound and incomplete, and a failure names the law
+and its theory.
+
+## 9. Schematic rules
+
+A variable of a rule that occurs in its conclusion and in no premise is *schematic*. Write
+$\mathrm{gr}(t)$ for the set of ground instances of a term $t$ with variables, each variable
+replaced by a ground term of its sort. A rule $r$ with schematic variables stands for all its
+instances, so the ground meaning of a deduction is unchanged: the derivable ground items are the
+least set closed under every ground instance of every rule. A *schematic item* is an item with
+metavariables, and stands for $\mathrm{gr}$ of itself.
+
+*Search.* Certificate search computes the closure by hyperresolution
+[@robinson1965machine; @robinson1965hyper]: a rule fires on admitted items, renamed apart, by the
+most general unifier $\sigma$ of its premises with them, and admits $\sigma$ applied to its
+conclusion unless an admitted item is a variant of it. A ground goal $g$ is proved when
+$g \in \mathrm{gr}(c)$ for an admitted $c$.
+
+1. *Soundness.* An instance of a rule under a substitution is an instance of the rule, so every
+   member of $\mathrm{gr}(c)$ of an admitted $c$ is derivable. A guard is a computation on ground
+   values, so the checker refuses a guard, or arithmetic, on a variable that a premise may bind to
+   an open term; which variables may is a groundness analysis over the slots of the judgments, an
+   over-approximation that keeps the refusal sound.
+2. *Completeness.* By the lifting lemma, every derivable ground item is in $\mathrm{gr}(c)$ for
+   some admitted $c$ of the closure under most general unifiers. A closure that finishes without
+   such a $c$ for $g$ shows $g$ is not derivable, which makes the refutation sound.
+3. *Certificates.* A certificate is the derivation of $c$ instantiated by the matcher of $c$ to
+   $g$, each metavariable the goal leaves open set to the least ground term of its sort. Every
+   instance of a derivation is a derivation, so the certificate is ground and replays as any
+   other; it needs the sort to be inhabited, which the checker requires.
+4. *Termination.* The closure up to variants may be infinite. The item and work limits bound it,
+   and a cut-off closure gives an incomplete result.
+
+Only the Boolean semiring is admitted. A schematic item stands for infinitely many ground
+derivations whose weights, in another semiring, depend on the instance; the Boolean sum over
+them is the existence of one.
+
+*Structural laws.* Under laws $E$ the closure needs unification modulo $\approx_E$, which is
+finitary for associativity and commutativity [@plotkin1972building; @stickel1981unification;
+@baader2001unification] but which the checker does not decide in general. It admits a schematic
+variable only at a sort $s$ the laws are *stratified* against: no law rewrites $s$ and no term of
+sort $s$ contains one a law rewrites. Then for a pattern $p$ and an item $t$ the class of
+$\gamma(t)$ is $\gamma$ applied to the class of $t$ for every substitution $\gamma$ of
+metavariables, since a law step never moves or inspects a subterm of sort $s$. Cutting every
+subterm of $p$ at a stratified sort out into a hole gives a skeleton whose matches against the
+class of $t$ are finite (section 8); unifying each hole with the subterm the match puts there,
+syntactically, gives a complete set of unifiers modulo $\approx_E$.
+
+## 10. Abstraction in a premise
+
+A slot whose sort has binders holds terms with de Bruijn indices, so items equal up to the names
+of bound variables are one item. Write $t[u_1, \dots, u_n]$ for the instantiation of a body $t$
+with $n$ parameters: each parameter replaced by its value, without capture. A premise
+instantiation $M[v_{i_1}, \dots, v_{i_n}]$ of a rule variable $M$ at variable terms $v_i$ with
+distinct indices, each index fixed by the earlier premises or positions, is an *abstraction*. It
+matches a term $s$ under a binding $\beta$ exactly when
+
+$$
+\beta(M)[v_{i_1}, \dots, v_{i_n}] = s
+\quad\text{and}\quad
+v_{i_1}, \dots, v_{i_n} \notin \mathrm{fv}(\beta(M)),
+$$
+
+and the body is then $\mathrm{abs}(s)$, the term $s$ with every free occurrence of each
+$v_{i_k}$ replaced by the $k$-th parameter. The second conjunct is the eigenvariable condition of
+the generalization rule [@gentzen1935untersuchungen]: in
+$\mathrm{has}(N + 1, P, M[v_N]) \vdash \mathrm{has}(N, \mathrm{Gen}(P), \forall x.\,M[x])$ the
+conclusion generalizes $v_N$ at every occurrence, and a body that mentions $v_N$ outside the
+abstraction does not match, though substitution alone would admit it. The solution is unique
+when it exists, since $\mathrm{abs}$ is a function, and it exists unless $s$ mentions a variable
+bound around the occurrence that is not named. At variables the scopes around it bind, an
+abstraction is a higher-order pattern [@miller1991logic], and the condition holds of every
+solution, so there it is the inverse of substitution. Any other premise instantiation is
+computed from variables bound before it and compared, and a conclusion's instantiations are
+built by substitution.
+
+The engines agree on this meaning. The elaborated closure and the checker abstract at the first
+occurrence and compare bodies at a later one. The agenda engine matches each premise alone and
+joins the matches, so an abstraction whose indices another premise binds is solved once the join
+is complete. Certificate search over schematic items abstracts a term only when the abstraction
+is exact for every instance: each metavariable in it has a scope at or below the least named
+variable, so no instance puts a named variable where the metavariable stands. Otherwise it lowers
+those scopes, which keeps a subset of the instances and so stays sound, and it reports a closure
+that finishes without the goal as incomplete, never refuted.

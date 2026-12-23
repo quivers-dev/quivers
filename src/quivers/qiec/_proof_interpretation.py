@@ -15,6 +15,7 @@ from quivers.qiec.checking import (
     StaticScope,
 )
 from quivers.qiec.coverage import constructor_skolems
+from quivers.qiec._structural_obligations import check_interpretation_laws
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.effects import EMPTY_ROW, ComputationType, EffectRow
 from quivers.qiec.identifiers import (
@@ -326,6 +327,14 @@ def prepare_closed_interpretation(
         for identity, source in sources.items()
         if identity in ordinary
     }
+    check_interpretation_laws(
+        f"the interpretation {', '.join(map(repr, names.values()))}",
+        presentation,
+        {identity: registry.computation(selected[identity]) for identity in operations},
+        sources,
+        judgments,
+        carriers,
+    )
     rows = _fold_rows(carriers, operations)
     if prefix is not None:
         _check_prefix_scope(prefix, presentation, carriers, rows, operations)

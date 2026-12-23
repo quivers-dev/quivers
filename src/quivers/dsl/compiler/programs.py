@@ -210,6 +210,7 @@ from quivers.dsl.compiler._deduction_terms import (
 )
 from quivers.dsl.compiler._call_lowering import (
     draws_a_law,
+    draws_a_parameter_law,
     has_structural_lets,
     lower_calls,
 )
@@ -297,6 +298,7 @@ from quivers.qiec import (
     PlateAxis,
     PlateShape,
     StaticSubstitution,
+    instantiate_telescope,
     substitute_computation,
     substitute_plate,
     substitute_static,
@@ -304,7 +306,7 @@ from quivers.qiec import (
 )
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.terms import Computation, Local
+from quivers.qiec.terms import Call as CheckedCall, Computation, Local
 from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.family_catalog import FamilyCatalog
@@ -603,21 +605,19 @@ def _static_extents(type_: TypeExpr) -> tuple[int, ...] | None:
 
 
 def _checked_local_extents(
-    parameters: tuple[Local, ...], body: Computation
+    parts: tuple[tuple[Local, ...] | Computation, ...],
 ) -> dict[str, tuple[int, ...]]:
-    """The extents of every value a checked computation binds by name.
+    """The extents of every value checked computations bind by name.
 
-    The computation's parameters and every local its body binds (each
-    site's draw and each let) are read off their checked types. A name
-    bound at two different types, or at an extent no literal fixes, is
-    left out, so no width is read for it.
+    The parameters given and every local the bodies bind (each site's
+    draw and each let) are read off their checked types. A name bound at
+    two different types, or at an extent no literal fixes, is left out,
+    so no width is read for it.
 
     Parameters
     ----------
-    parameters : tuple[Local, ...]
-        The computation's parameters.
-    body : Computation
-        The computation's body, a tree of checked terms.
+    parts : tuple[tuple[Local, ...] | Computation, ...]
+        Parameter lists and bodies, trees of checked terms.
 
     Returns
     -------
@@ -626,7 +626,7 @@ def _checked_local_extents(
     """
     types: dict[str, set[TypeExpr]] = {}
     seen: set[int] = set()
-    pending: list[Hashable] = [*parameters, body]
+    pending: list[Hashable] = [*parts]
     while pending:
         node = pending.pop()
         if id(node) in seen:
@@ -646,6 +646,71 @@ def _checked_local_extents(
         if static is not None:
             extents[name] = static
     return extents
+
+
+def _program_helpers(
+    module: QiecModule, body: Computation
+) -> tuple[tuple[Local, ...] | Computation, ...]:
+    """The parameters and bodies of the computations a program's elaboration calls.
+
+    Elaborating a program generates computations its body calls: a
+    ``marginalize`` block's helper, whose lets and draws are the block's,
+    a scan's step and recursion, and the cell a step runs. Each has an
+    origin under the ``programs`` path, unlike a ``define`` the program
+    calls, and a program drawn from another is inlined rather than
+    called. Each such computation the body calls, and each one those call
+    in turn, is instantiated once per static instantiation, at the call's
+    static arguments, so its locals are typed in the program's extents.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    body : Computation
+        The program's checked body.
+
+    Returns
+    -------
+    tuple[tuple[Local, ...] | Computation, ...]
+        Each called computation's instantiated parameters and body, in the
+        order they are reached.
+    """
+    by_id = {computation.id: computation for computation in module.computations}
+    parts: list[tuple[Local, ...] | Computation] = []
+    seen: set[int] = set()
+    instantiated: set[Hashable] = set()
+    pending: list[Hashable] = [body]
+    while pending:
+        node = pending.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, tuple | list):
+            pending.extend(node)
+            continue
+        if not isinstance(node, QiecModel):
+            continue
+        if isinstance(node, CheckedCall):
+            helper = by_id.get(node.callee)
+            instance = (node.callee, node.static_arguments)
+            if (
+                helper is not None
+                and helper.origin.structural_path[:1] == ("programs",)
+                and instance not in instantiated
+            ):
+                instantiated.add(instance)
+                substitution = instantiate_telescope(
+                    helper.telescope, node.static_arguments
+                )
+                parameters = tuple(
+                    local.with_(type=substitute_type(local.type, substitution))
+                    for local in helper.parameters
+                )
+                helper_body = substitute_computation(helper.body, substitution)
+                parts.extend((parameters, helper_body))
+                pending.append(helper_body)
+        pending.extend(getattr(node, name) for name in type(node).__field_specs__)
+    return tuple(parts)
 
 
 def _space_rows(space: AnySpace | None) -> tuple[int | None, int] | None:
@@ -2590,6 +2655,7 @@ class _ProgramsMixin:
     _output_expr: Expr | None
     _groups: dict[str, list[str]]
     _program_templates: dict[str, ProgramDecl]
+    _program_decls: dict[str, ProgramDecl]
     _instantiated_program_contracts: dict[str, tuple[ProgramEntry, StaticSubstitution]]
     _call_refusals: dict[str, CompileError]
     _qiec_gaps: dict[str, ProgramGapError]
@@ -3346,6 +3412,11 @@ class _ProgramsMixin:
                     self._program_templates.get(step.morphism)
                     or self._program_decls[step.morphism]
                 )
+                if _first_call_step(tmpl.draws) is not None:
+                    # The inlined body runs the callee's calls as compiling
+                    # the callee runs them: lowered to steps where they can
+                    # be, else refused at the call by `_instantiate_template`.
+                    tmpl = tmpl.with_(draws=self._inline_pure_calls(tmpl))
                 try:
                     refuse_standalone_cell(tmpl, step.line)
                 except StepResolutionError as error:
@@ -3768,6 +3839,69 @@ class _ProgramsMixin:
         self._lowered_site_plates[program] = site_plates
         self._lowered_value_extents[program] = extents
         return lowered
+
+    def _drawn_program_refusal(
+        self,
+        steps: tuple[ProgramStep, ...],
+        visited: frozenset[str] = frozenset(),
+    ) -> CompileError | None:
+        """Why a body's draws from programs keep a call the runtime cannot run.
+
+        A ``let x <- program sub(...)`` step inlines ``sub``'s body with
+        its calls lowered as compiling ``sub`` lowers them. When a call
+        stays (``sub`` itself runs as its checked computation), the
+        inlined body has no compiled step for it, so the drawing program
+        runs as its checked computation too, as a program that writes the
+        call itself does.
+
+        Parameters
+        ----------
+        steps : tuple[ProgramStep, ...]
+            The body, whose marginalization scopes are searched too.
+        visited : frozenset[str]
+            The programs whose bodies enclose these steps, which are not
+            searched again.
+
+        Returns
+        -------
+        CompileError | None
+            The located reason the first such call cannot be fit, or
+            ``None`` when every drawn program's calls are lowered.
+        """
+        for step in steps:
+            if isinstance(step, MarginalizeStep):
+                found = self._drawn_program_refusal(step.scope, visited)
+                if found is not None:
+                    return found
+                continue
+            if not (
+                isinstance(step, SampleStep)
+                and step.operation == "program"
+                and step.morphism not in visited
+            ):
+                continue
+            callee = self._program_templates.get(
+                step.morphism
+            ) or self._program_decls.get(step.morphism)
+            if callee is None:
+                continue
+            draws = callee.draws
+            if _first_call_step(draws) is not None:
+                draws = self._inline_pure_calls(callee)
+            call = _first_call_step(draws)
+            if call is not None:
+                return self._call_refusals.get(callee.name) or CompileError(
+                    f"program {callee.name!r} cannot be fit on the compiled "
+                    f"runtime: `let {call.name} <- {call.call.callee}(...)` has "
+                    f"no compiled step. The program still runs on the reference "
+                    f"machine",
+                    call.line,
+                    call.col,
+                )
+            found = self._drawn_program_refusal(draws, visited | {callee.name})
+            if found is not None:
+                return found
+        return None
 
     def _refuse_computation_calls(
         self, program: str, steps: tuple[ProgramStep, ...]
@@ -5029,6 +5163,11 @@ class _ProgramsMixin:
                     decl.col,
                 )
         decl, scan_effects = self._expand_cell_scans(decl)
+        # Read before call lowering folds a let that rebinds the parameter.
+        parameter_law = draws_a_parameter_law(
+            decl.draws,
+            frozenset(parameter.name for parameter in decl.value_parameters),
+        )
         decl = decl.with_(draws=self._inline_pure_calls(decl))
         sampleable_contexts: dict[tuple[str, str], tuple[ContinuousMorphism, str]] = {}
         decl = decl.with_(
@@ -5038,9 +5177,17 @@ class _ProgramsMixin:
                 set(decl.params or ()) | {p.name for p in decl.value_parameters},
             )
         )
+        if not step_program and decl.name not in self._call_refusals:
+            drawn_refusal = self._drawn_program_refusal(
+                decl.draws, frozenset({decl.name})
+            )
+            if drawn_refusal is not None:
+                self._call_refusals[decl.name] = drawn_refusal
         if not step_program and (
             any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
+            or parameter_law
+            or decl.name in self._call_refusals
             or _uses_checked_tensors(
                 decl,
                 has_finite_arrow_type=self._has_finite_arrow_type,
@@ -5049,7 +5196,8 @@ class _ProgramsMixin:
                 ),
             )
         ):
-            # Named calls and marginal draws execute their checked computation.
+            # Named calls, marginal draws, and draws whose law the compiled
+            # runtime has no steps for execute their checked computation.
             self._bind_checked_program(decl, domain, codomain)
             return None
         bound_vars: dict[str, AnySpace | None] = {}
@@ -6044,22 +6192,25 @@ class _ProgramsMixin:
         self._sampleable_context_stack.pop()
         self._value_extents_stack.pop()
         self._site_plate_stack.pop()
-        prog = MonadicProgram(
-            domain,
-            codomain,
-            steps,
-            decl.return_vars,
-            params=decl.params,
-            return_labels=decl.return_labels,
-            effect_set=(
-                get_program_effects(
-                    decl.options,
-                    line=decl.line,
-                    col=decl.col,
-                )
-                or frozenset(self._infer_effects(expanded_draws) | scan_effects)
-            ),
-        )
+        effect_set = get_program_effects(
+            decl.options,
+            line=decl.line,
+            col=decl.col,
+        ) or frozenset(self._infer_effects(expanded_draws) | scan_effects)
+        try:
+            prog = MonadicProgram(
+                domain,
+                codomain,
+                steps,
+                decl.return_vars,
+                params=decl.params,
+                return_labels=decl.return_labels,
+                effect_set=effect_set,
+            )
+        except ValueError as error:
+            # The steps are checked against the programs they call and scan
+            # when the program is built; a mismatch is located at the program.
+            raise CompileError(str(error), decl.line, decl.col) from error
         declared = {parameter.name for parameter in decl.value_parameters}
         if declared:
             prog._observed_host_inputs = frozenset(
@@ -6317,12 +6468,49 @@ class _ProgramsMixin:
         self._scan_step_declarations.update(declared)
         effects: set[str] = set()
         for name in _scanned_step_programs(draws):
+            cell = self._checked_callee(self._scan_step_declarations[name].draws)
+            if cell is not None:
+                # The cell runs as its checked computation, so the scan has
+                # no compiled step program and the program runs checked too.
+                refusal = cell.refusal
+                self._call_refusals.setdefault(
+                    decl.name,
+                    refusal
+                    if isinstance(refusal, CompileError)
+                    else CompileError(str(refusal), decl.line, decl.col),
+                )
+                continue
             effects |= self._scan_step(name).effect_set or set()
         if _marginal_chains(draws):
             # A marginalized chain scores its observations with its
             # states summed out.
             effects |= {"Score", "Marginal"}
         return decl.with_(draws=draws), effects
+
+    def _checked_callee(self, steps: tuple[ProgramStep, ...]) -> CheckedProgram | None:
+        """The first program a body calls that runs as its checked computation.
+
+        Parameters
+        ----------
+        steps : tuple[ProgramStep, ...]
+            The body, whose marginalization scopes are searched too.
+
+        Returns
+        -------
+        CheckedProgram | None
+            The callee, or ``None`` when every call reaches a program with
+            compiled steps or no program.
+        """
+        for step in steps:
+            if isinstance(step, MarginalizeStep):
+                found = self._checked_callee(step.scope)
+                if found is not None:
+                    return found
+            elif isinstance(step, CallStep):
+                callee = self._morphisms.get(step.call.callee)
+                if isinstance(callee, CheckedProgram):
+                    return callee
+        return None
 
     def _scan_step(self, name: str) -> MonadicProgram:
         """The compiled step program of a scan.
@@ -6441,6 +6629,71 @@ class _ProgramsMixin:
             reverse=scan.reverse,
         )
 
+    def _chain_entry(
+        self, cell: MarkovCell, scan: ScanCall, step: LetStep
+    ) -> tuple[AnySpace | None, int | None]:
+        """The space of a marginalized chain's entries and each entry's width.
+
+        An entry of a declared object takes its space: a finite set's
+        entries are indices, a real space's are rows of its width. An entry
+        of a static binder of the cell is an index of the binder, whose
+        extent the tables the cell reads by it fix, and has no space.
+
+        Parameters
+        ----------
+        cell : MarkovCell
+            The chain's cell.
+        scan : ScanCall
+            The marginalized scan, which names the cell's program.
+        step : LetStep
+            The let that runs the chain, for the location of a refusal.
+
+        Returns
+        -------
+        tuple[AnySpace | None, int | None]
+            The entries' space, ``None`` for a binder, and the width of one
+            entry, ``None`` for an index.
+
+        Raises
+        ------
+        CompileError
+            If the entry object is neither declared nor a static binder of
+            the cell.
+        """
+        name = (
+            cell.entry_object.name if isinstance(cell.entry_object, TypeName) else None
+        )
+        if name is not None:
+            space = self._objects.get(name) or self._spaces.get(name)
+            if space is not None:
+                width = None if isinstance(space, SetObject) else int(_event_dim(space))
+                return space, width
+        cell_decl = next(
+            (
+                statement
+                for statement in self._module.statements
+                if isinstance(statement, ProgramDecl) and statement.name == scan.step
+            ),
+            None,
+        )
+        binders = (
+            {
+                parameter.name
+                for parameter in static_program_parameters(cell_decl)
+                if isinstance(parameter, QiecIndexBinder)
+            }
+            if cell_decl is not None
+            else set()
+        )
+        if name is None or name not in binders:
+            raise CompileError(
+                f"the cell {cell.name!r} reads entries of an object that is "
+                f"neither declared nor a static binder of the cell",
+                step.line,
+                step.col,
+            )
+        return None, None
+
     def _compile_marginal_chain(
         self,
         step: LetStep,
@@ -6551,18 +6804,7 @@ class _ProgramsMixin:
         cardinality = (
             int(state_space.cardinality) if isinstance(state_space, FinSet) else None
         )
-        entry_space: AnySpace | None = None
-        if isinstance(cell.entry_object, TypeName):
-            entry_space = self._objects.get(cell.entry_object.name) or self._spaces.get(
-                cell.entry_object.name
-            )
-        if entry_space is None:
-            raise CompileError(
-                f"the cell {cell.name!r} reads entries of an object that is not "
-                f"declared",
-                step.line,
-                step.col,
-            )
+        entry_space, entry_width = self._chain_entry(cell, scan, step)
         source_key: str
         if scan.sequence in bound_vars:
             source_key = scan.sequence
@@ -6585,9 +6827,6 @@ class _ProgramsMixin:
         # The cell reads the program only through its input labels, each
         # the name the apply step binds it to.
         aliases = {binding.label: binding.name for binding in scan.bindings}
-        entry_width = (
-            None if isinstance(entry_space, SetObject) else int(_event_dim(entry_space))
-        )
         local_bv: dict[str, AnySpace | None] = {
             label: bound_vars[name]
             for label, name in aliases.items()
@@ -7152,18 +7391,7 @@ class _ProgramsMixin:
                 step.col,
             )
         width = int(_event_dim(state_space))
-        entry_space: AnySpace | None = None
-        if isinstance(cell.entry_object, TypeName):
-            entry_space = self._objects.get(cell.entry_object.name) or self._spaces.get(
-                cell.entry_object.name
-            )
-        if entry_space is None:
-            raise CompileError(
-                f"the cell {cell.name!r} reads entries of an object that is not "
-                f"declared",
-                step.line,
-                step.col,
-            )
+        entry_space, entry_width = self._chain_entry(cell, scan, step)
         source_key: str
         if scan.sequence in bound_vars:
             source_key = scan.sequence
@@ -7184,9 +7412,6 @@ class _ProgramsMixin:
                 step.col,
             )
         aliases = {binding.label: binding.name for binding in scan.bindings}
-        entry_width = (
-            None if isinstance(entry_space, SetObject) else int(_event_dim(entry_space))
-        )
         local_bv: dict[str, AnySpace | None] = {
             label: bound_vars[name]
             for label, name in aliases.items()
@@ -7414,6 +7639,16 @@ class _ProgramsMixin:
                 f"`let {step.name} <- {step.call.callee}(...)` calls a named "
                 "computation, which only the QIEC route runs; execute the program "
                 "through its checked module rather than the runtime compiler",
+                step.line,
+                step.col,
+            )
+        if isinstance(callee, CheckedProgram):
+            # A compiled call runs the callee's steps in place, and a
+            # checked program has none.
+            raise CompileError(
+                f"`let {step.name} <- {step.call.callee}(...)` calls a program "
+                f"that runs as its checked computation, which no compiled step "
+                f"runs: {callee.refusal}",
                 step.line,
                 step.col,
             )
@@ -8550,15 +8785,18 @@ class _ProgramsMixin:
         )
         if computation is None:
             return {}
+        parameters = computation.parameters
+        body = computation.body
         if instantiated is not None:
             substitution = instantiated[1]
             parameters = tuple(
                 local.with_(type=substitute_type(local.type, substitution))
-                for local in computation.parameters
+                for local in parameters
             )
-            body = substitute_computation(computation.body, substitution)
-            return _checked_local_extents(parameters, body)
-        return _checked_local_extents(computation.parameters, computation.body)
+            body = substitute_computation(body, substitution)
+        return _checked_local_extents(
+            (parameters, body, *_program_helpers(module, body))
+        )
 
     def _checked_site_plate(
         self, plates: Mapping[str, PlateShape], name: str, line: int, col: int

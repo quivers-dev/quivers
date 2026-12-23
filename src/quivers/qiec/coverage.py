@@ -37,6 +37,7 @@ from quivers.qiec.types import (
     EffectRef,
     EqualityType,
     IndexConstructor,
+    IndexInstantiation,
     IndexLiteral,
     IndexProduct,
     IndexSum,
@@ -329,6 +330,8 @@ def _static_children(term: StaticArgument) -> tuple[StaticArgument, ...]:
         return tuple(term.arguments)
     if isinstance(term, IndexConstructor):
         return tuple(term.arguments)
+    if isinstance(term, IndexInstantiation):
+        return (term.body, *term.values)
     if isinstance(term, IndexSum):
         return tuple(term.terms)
     if isinstance(term, IndexProduct):
@@ -381,8 +384,8 @@ def _unify(
                 return
             solution[key] = other
             return
-    if isinstance(left, IndexSum | IndexProduct) or isinstance(
-        right, IndexSum | IndexProduct
+    if isinstance(left, IndexSum | IndexProduct | IndexInstantiation) or isinstance(
+        right, IndexSum | IndexProduct | IndexInstantiation
     ):
         return
     if _closed_distinct(left, right):

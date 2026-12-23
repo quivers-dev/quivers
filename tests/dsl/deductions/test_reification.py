@@ -21,9 +21,10 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.deduction_composition import compose_deductions
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import check_module
 
 from tests.dsl.deductions._reification import SOURCE
+from tests._qvr_outcomes import qvr_outcomes
 
 LAW = "quote of CCGCore.Item is natural along its inclusion into Grammar.Item"
 
@@ -33,7 +34,7 @@ def _laws(source: str) -> list[tuple[str, str]]:
     expansion = expand_meta(parse(source), module_name="law", file_path="law.qvr")
     laws = [test for test in expansion.module.tests if test.kind == "property"]
     checked = check_module(expansion.module, "law.qvr")
-    return [(law.name, run_test(checked, law).status) for law in laws]
+    return list(qvr_outcomes(checked, laws).items())
 
 
 def test_the_core_family_and_the_inclusion_are_generated() -> None:

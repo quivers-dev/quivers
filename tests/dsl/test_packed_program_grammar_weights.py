@@ -170,8 +170,8 @@ def test_program_supplied_rule_and_lexical_probabilities_remain_live():
                     for event in result.result.trace
                     if event.event == "call.entered"
                 ]
-                assert calls.count("Vote.weighted_boolean_outcomes") == 1
-                assert "Vote.boolean_outcomes" not in calls
+                assert calls.count("Vote.$weighted_boolean_outcomes") == 1
+                assert "Vote.$boolean_outcomes" not in calls
         if phase == 0:
             with torch.no_grad():
                 logits.add_(0.5 * directions["fit"])

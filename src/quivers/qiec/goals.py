@@ -4,7 +4,7 @@ A hole is well typed at its type, so checking proceeds around it. What
 the author needs back is the hole's *goal*: the type a filling must have,
 and the bindings in scope where the hole stands, which are what a filling
 may mention. [`hole_goals`][quivers.qiec.goals.hole_goals] reads both off
-the kernel checker itself (through [`HOLE_OBSERVER`][quivers.qiec.checking.HOLE_OBSERVER]),
+the kernel recheck itself (through [`HOLE_OBSERVER`][quivers.qiec.checking.HOLE_OBSERVER]),
 so a goal reports exactly the context the checker checks the hole in.
 [`check_filling`][quivers.qiec.goals.check_filling] checks a proposed
 filling against a goal by the same rules.
@@ -16,22 +16,17 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec.checking import (
-    HOLE_OBSERVER,
     CheckContext,
     KernelError,
     KernelRegistry,
     infer_value,
 )
 from quivers.qiec.declarations import FamilyDecl
-from quivers.qiec.holes import HOLE_SIGIL, type_holes_in
+from quivers.qiec.holes import HOLE_SIGIL, holes_in, type_holes_in
 from quivers.qiec.identifiers import SourceOrigin
-from quivers.qiec.module import (
-    QiecModule,
-    declaration_registry,
-    inferred_computation_type,
-)
+from quivers.qiec.module import QiecModule, hole_observations
 from quivers.qiec.names import split_module
-from quivers.qiec.terms import HoleValue, Local, Value
+from quivers.qiec.terms import Local, Value
 from quivers.qiec.types import TypeExpr, render_static
 
 
@@ -102,9 +97,10 @@ def _binding_names(context: CheckContext) -> tuple[Local, ...]:
 def hole_goals(module: QiecModule) -> tuple[HoleGoal, ...]:
     """Every value hole of a module with its goal type and bindings.
 
-    The module's declarations are resolved and every handler clause and
-    computation body is checked once with an observer installed; each hole
-    the checker meets is reported with the context it was checked in.
+    The holes are the ones the module's kernel recheck meets
+    (`hole_observations`), each reported with the context it is checked
+    in, so the goals cost no inference beyond the recheck; a module with
+    no value hole has no goal and is not rechecked for one.
 
     Parameters
     ----------
@@ -115,46 +111,27 @@ def hole_goals(module: QiecModule) -> tuple[HoleGoal, ...]:
     -------
     tuple[HoleGoal, ...]
         One goal per hole occurrence, in the order the checker meets them
-        (handlers first, then computations in declaration order).
+        (computations in declaration order).
 
     Raises
     ------
     KernelError
         If the module does not check.
     """
+    if not holes_in(module):
+        return ()
     seen: dict[tuple[str, SourceOrigin], HoleGoal] = {}
-    owner = [""]
-
-    def observe(hole: HoleValue, context: CheckContext) -> None:
-        """Record one hole the checker met.
-
-        Parameters
-        ----------
-        hole : HoleValue
-            The hole.
-        context : CheckContext
-            The context it was checked in.
-        """
+    for declaration, hole, context in hole_observations(module):
         key = (hole.name, hole.origin)
         if key not in seen:
             seen[key] = HoleGoal(
                 name=hole.name,
                 type=hole.type,
                 bindings=_binding_names(context),
-                declaration=owner[0],
+                declaration=declaration,
                 origin=hole.origin,
                 context=context,
             )
-
-    token = HOLE_OBSERVER.set(observe)
-    try:
-        owner[0] = "handlers"
-        registry = declaration_registry(module)
-        for computation in module.computations:
-            owner[0] = computation.name
-            inferred_computation_type(module, registry, computation.name)
-    finally:
-        HOLE_OBSERVER.reset(token)
     return tuple(seen.values())
 
 

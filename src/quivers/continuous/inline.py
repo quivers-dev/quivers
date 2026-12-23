@@ -2964,11 +2964,7 @@ _PARAM_EVENT_RANKS: dict[str, tuple[int, ...]] = {
 }
 
 
-# Operator families that take Distribution-valued / list-valued args
-# rather than scalar / vector parameters. Dispatched separately by
-# `make_inline_distribution`; see the compositional measure algebra
-# in `quivers.continuous.measure`.
-_OPERATOR_FAMILIES: frozenset[str] = frozenset(
+OPERATOR_FAMILIES: frozenset[str] = frozenset(
     {
         "Mixture",
         "Restrict",
@@ -2980,6 +2976,15 @@ _OPERATOR_FAMILIES: frozenset[str] = frozenset(
         "Normalize",
     }
 )
+"""The operator families, whose arguments are distributions or lists of
+them rather than scalar or vector parameters.
+
+[`make_inline_distribution`][quivers.continuous.inline.make_inline_distribution]
+dispatches them apart from the parametric families, through the
+compositional measure algebra of
+[`quivers.continuous.measure`][quivers.continuous.measure]. `Truncate` is
+an alias of `Restrict`.
+"""
 
 
 def _unwrap_draw_arg(arg):
@@ -4085,7 +4090,7 @@ def _make_dynamic_operator_distribution(
         probes = {
             name: probe for name, (_, probe) in zip(parameters, children, strict=True)
         }
-        if current in _OPERATOR_FAMILIES:
+        if current in OPERATOR_FAMILIES:
             if current == "Normalize":
                 base = probes["base"]
                 prototype = _SupportOnlyDistribution(
@@ -4328,7 +4333,7 @@ def _raw_distribution_value(
             [torch.as_tensor(values[name]) for name in ("loc", "scale", "low", "high")],
             validate_args=False,
         )
-    if family in _OPERATOR_FAMILIES:
+    if family in OPERATOR_FAMILIES:
         return _build_operator_value(
             family,
             tuple(values.values()),
@@ -4566,7 +4571,7 @@ def make_inline_distribution(
             )
 
         builders = {**builders, family: (names, custom_builder, record.discrete)}
-    if family in _OPERATOR_FAMILIES:
+    if family in OPERATOR_FAMILIES:
         return _make_dynamic_operator_distribution(
             family,
             args,
@@ -5397,6 +5402,7 @@ def reload_inline_registry() -> None:
 
 
 __all__ = [
+    "OPERATOR_FAMILIES",
     "FixedDistribution",
     "MixedInlineDistribution",
     "get_inline_param_names",

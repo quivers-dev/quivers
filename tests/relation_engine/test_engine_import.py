@@ -5,8 +5,7 @@ checking and lowering a module of relation queries read the queries'
 contract alone. One script blocks numpy, imports quivers, and compiles a
 module with a relation query; another, with numpy available, compiles
 the same module and runs the query. PyTorch decides at its own import
-whether numpy is available, so the two cannot share a process. A third
-script checks the command line and relation queries with SciPy absent.
+whether numpy is available, so the two cannot share a process.
 """
 
 from __future__ import annotations
@@ -14,6 +13,10 @@ from __future__ import annotations
 import subprocess
 import sys
 import textwrap
+
+import numpy as np
+
+from quivers.core.relations.engine.reference import components_in_order
 
 _PREAMBLE = textwrap.dedent(
     '''
@@ -28,7 +31,7 @@ _PREAMBLE = textwrap.dedent(
             return None
 
 
-    if sys.argv[1] in {"numpy", "scipy"}:
+    if sys.argv[1] == "numpy":
         sys.meta_path.insert(0, _BlockDependency())
     import quivers
     from quivers.dsl import loads
@@ -107,31 +110,10 @@ def test_a_relation_query_loads_the_engine_only_when_it_runs():
     assert _script(_RUN, "available") == ["0.0625", "True"]
 
 
-def test_cli_and_relation_queries_run_without_scipy():
-    checks = _PREAMBLE + textwrap.dedent(
-        """
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-
-        import numpy as np
-        from quivers.cli import main
-
-        with TemporaryDirectory() as directory:
-            source = Path(directory, "echo.qvr")
-            source.write_text(SOURCE, encoding="utf-8")
-            assert main(["check", str(source), "--root", directory]) == 0
-
-        module = loads(SOURCE).qiec
-        assert float(invoke_entry(module, "mass", (0.5,)).value) == 0.0625
-        from quivers.core.relations.engine.reference import components_in_order
-
-        labels, cyclic = components_in_order(
-            5, np.array([0, 1, 1, 2, 2, 3]), np.array([1, 2, 2, 1, 3, 3])
-        )
-        assert labels[0] < labels[1] == labels[2] < labels[3]
-        assert len(set(labels)) == 4
-        assert cyclic[labels].tolist() == [False, True, True, True, False]
-        assert not loaded(("scipy",))
-        """
+def test_components_are_numbered_in_topological_order():
+    labels, cyclic = components_in_order(
+        5, np.array([0, 1, 1, 2, 2, 3]), np.array([1, 2, 2, 1, 3, 3])
     )
-    _script(checks, "scipy")
+    assert labels[0] < labels[1] == labels[2] < labels[3]
+    assert len(set(labels.tolist())) == 4
+    assert cyclic[labels].tolist() == [False, True, True, True, False]

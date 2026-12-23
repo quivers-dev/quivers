@@ -500,6 +500,42 @@ def _runtime_field_value(value: HeldValue) -> HeldValue:
     return (type(value), id(value))
 
 
+def _immutable_parts(value: HeldValue) -> tuple[HeldValue, ...] | None:
+    """The parts of a machine value that is immutable apart from them.
+
+    A tuple, a frozen set, a constructor value, a record, a variant and a
+    law value (a distribution, whose argument mapping is frozen when it is
+    constructed) are never mutated once built, so they share a part with
+    every copy exactly when the part itself is shared. A law's backend is
+    not one of its parts: it is the run's service for sampling and
+    scoring, shared by every law of the run and drawing from the generator
+    each call passes it. Whether such a value may be copied, for instance
+    into each shot of a multi-shot resumption, is therefore whether its
+    parts may.
+
+    Parameters
+    ----------
+    value : HeldValue
+        A machine value.
+
+    Returns
+    -------
+    tuple[HeldValue, ...] | None
+        Its parts, or None for a value that is not an immutable aggregate.
+    """
+    if isinstance(value, (tuple, frozenset)):
+        return tuple(value)
+    if isinstance(value, RuntimeConstructor):
+        return value.fields
+    if isinstance(value, RuntimeRecord):
+        return value.values
+    if isinstance(value, RuntimeVariant):
+        return (value.payload,)
+    if isinstance(value, RuntimeDistribution):
+        return tuple(value.arguments.values())
+    return None
+
+
 class RuntimeConstructor(QiecModel):
     """Erased runtime representation of a checked constructor value.
 
@@ -7630,9 +7666,12 @@ class Evaluator:
         -------
         bool
             True when the value is a scalar or a tensor, which the machine
-            never mutates, or an attachment explicitly marked
-            duplicable. Duplicability is asserted rather than inferred, because
-            `copy.copy` succeeding says nothing about whether copying is sound.
+            never mutates, an immutable aggregate (a tuple, set, constructor
+            value, record, variant, or law value) whose parts are all
+            duplicable, or an
+            attachment explicitly marked duplicable. Duplicability is asserted
+            rather than inferred, because `copy.copy` succeeding says nothing
+            about whether copying is sound.
         """
         if value is None or isinstance(
             value,
@@ -7648,12 +7687,9 @@ class Evaluator:
             ),
         ):
             return True
-        if isinstance(value, tuple):
-            return all(self._duplicable_value(item) for item in value)
-        if isinstance(value, frozenset):
-            return all(self._duplicable_value(item) for item in value)
-        if isinstance(value, RuntimeConstructor):
-            return all(self._duplicable_value(item) for item in value.fields)
+        parts = _immutable_parts(value)
+        if parts is not None:
+            return all(self._duplicable_value(item) for item in parts)
         return any(
             binding.value is value and binding.duplicable
             for binding in self.attachments.values.values()

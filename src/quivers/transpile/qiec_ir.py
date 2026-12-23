@@ -15,7 +15,7 @@ from typing import Literal, Self, cast, overload
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, HeldValue
 from quivers.qiec.builtins import RANDOM, SCORE
 from quivers.qiec.checking import KernelError
 from quivers.qiec.elimination import first_order_module
@@ -214,6 +214,18 @@ class IRQiecNatSort(IRQiecIndexSort):
     kind: Literal["nat"] = "nat"
 
 
+class IRQiecTextSort(IRQiecIndexSort):
+    """The sort of string indices.
+
+    Parameters
+    ----------
+    kind
+        The discriminator; always ``"text"``.
+    """
+
+    kind: Literal["text"] = "text"
+
+
 class IRQiecShapeSort(IRQiecIndexSort):
     """The sort of shapes, optionally restricted to a fixed rank.
 
@@ -258,7 +270,18 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
         ``constructors``.
     nat_fields
         Strictly increasing pairs of zero-based constructor and argument
-        indices for natural-number fields. Other fields recurse at this sort.
+        indices for natural-number fields.
+    text_fields
+        The same pairs for string fields. Other fields recurse at this sort.
+    binding_fields
+        Triples of a constructor, a recursive argument, and how many
+        variables the argument binds.
+    variable_constructors
+        The constructors whose terms are variables, each with one
+        natural-number field, its de Bruijn index.
+    reference_fields
+        Pairs of a constructor and a natural-number field whose value
+        names a variable by its de Bruijn index.
     kind
         The discriminator; always ``"user"``.
     """
@@ -267,6 +290,10 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     constructors: tuple[str, ...]
     arities: tuple[int, ...]
     nat_fields: tuple[tuple[int, ...], ...] = ()
+    text_fields: tuple[tuple[int, ...], ...] = ()
+    binding_fields: tuple[tuple[int, ...], ...] = ()
+    variable_constructors: tuple[int, ...] = ()
+    reference_fields: tuple[tuple[int, ...], ...] = ()
     kind: Literal["user"] = "user"
 
 
@@ -2404,8 +2431,34 @@ def _literal(value: object) -> IRQiecLiteral:
     raise TypeError(f"unsupported QIEC literal {value!r}")
 
 
-def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
-    """Recursively project a checked kernel record into structural IR."""
+type IRFieldValue = (
+    dx.Model | str | int | float | bool | None | tuple[IRFieldValue, ...]
+)
+"""A value of a structural IR field: a record, a scalar, or a tuple of them."""
+
+
+def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
+    """Recursively project a checked kernel record into structural IR.
+
+    Parameters
+    ----------
+    value : HeldValue
+        A kernel record, identifier, enum, scalar, or tuple of them.
+
+    Returns
+    -------
+    IRFieldValue
+        Its structural IR projection.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the value projects a field from a nominal record, which no
+        target represents.
+    TypeError
+        If the value is of a kind the IR has no model for, or is a
+        computation that states row predicates.
+    """
     if isinstance(value, StableId):
         return _id(value)
     if isinstance(value, Enum):
@@ -2452,7 +2505,7 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             domain=cast(IRQiecKind, _convert(value.domain)),
             codomain=cast(IRQiecKind, _convert(value.codomain)),
         )
-    sort_map = {k.NatSort: IRQiecNatSort}
+    sort_map = {k.NatSort: IRQiecNatSort, k.TextSort: IRQiecTextSort}
     if type(value) in sort_map:
         return sort_map[type(value)]()
     if isinstance(value, k.ShapeSort):
@@ -2465,6 +2518,10 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             constructors=value.constructors,
             arities=value.arities,
             nat_fields=value.nat_fields,
+            text_fields=value.text_fields,
+            binding_fields=value.binding_fields,
+            variable_constructors=value.variable_constructors,
+            reference_fields=value.reference_fields,
         )
     if isinstance(value, k.TypeBinder):
         return IRQiecTypeBinder(
@@ -2971,6 +3028,27 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
     }
     if weakened:
         values["type"] = _convert(value.type.with_(effects=value.body_effects))
+    return _construct(model, values)
+
+
+def _construct(model: type[dx.Model], values: Mapping[str, IRFieldValue]) -> dx.Model:
+    """Build an IR record from fields converted one by one.
+
+    The fields are typed only as IR values here, so the record's class
+    checks each one against its declared type at construction.
+
+    Parameters
+    ----------
+    model : type of dx.Model
+        The IR record class.
+    values : Mapping of str to IRFieldValue
+        Its fields by name.
+
+    Returns
+    -------
+    dx.Model
+        The record.
+    """
     return model(**values)
 
 
@@ -3007,8 +3085,45 @@ class IRQiecCheckedModule(QiecModel):
             raise SerializationError("the checked QIEC IR root must be a module")
         return cls(module=module)
 
-    def model_dump(self, *, by_alias: bool = False) -> dict[str, JsonValue]:
-        """Read the checked graph as a canonical QIEC document."""
+    def model_dump(
+        self,
+        *,
+        include: set[str] | None = None,
+        exclude: set[str] | None = None,
+        by_alias: bool = False,
+        exclude_none: bool = False,
+        exclude_defaults: bool = False,
+    ) -> dict[str, JsonValue]:
+        """Read the checked graph as a canonical QIEC document.
+
+        Parameters
+        ----------
+        include, exclude : set of str or None
+            Must be None: the document is the whole graph.
+        by_alias : bool
+            Ignored; the document's fields have no aliases.
+        exclude_none, exclude_defaults : bool
+            Must be False, for the same reason.
+
+        Returns
+        -------
+        dict[str, JsonValue]
+            The canonical document, as `to_data` writes it.
+
+        Raises
+        ------
+        ValueError
+            If a field selection is asked for.
+        """
+        if (
+            include is not None
+            or exclude is not None
+            or exclude_none
+            or exclude_defaults
+        ):
+            raise ValueError(
+                "a checked QIEC module is read whole; its document selects no fields"
+            )
         return self.to_data()
 
     @classmethod
@@ -3100,7 +3215,9 @@ def _lower_target_ir(module: QiecModule) -> IRQiecModule:
             m.program_computations(module), key=lambda identity: identity.digest
         )
     )
-    return IRQiecModule(**values)
+    lowered = _construct(IRQiecModule, values)
+    assert isinstance(lowered, IRQiecModule)
+    return lowered
 
 
 def project_for_target(
@@ -4538,6 +4655,7 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
         | fo.DeductionLinearGoal
         | fo.DeductionBooleanChart
         | fo.DeductionWitness
+        | fo.DeductionQuotient
         | fo.TextRelationQuery
         | fo.TapeSymbols
         | fo.StringGraphQuery
@@ -4625,6 +4743,11 @@ def outcome_capability_diagnostics(
             _outcome_dependents(module, fo.DeductionBooleanChart),
             "deduction-outcomes",
             "has no checked runtime for indexed Boolean charts",
+        ),
+        (
+            _outcome_dependents(module, fo.DeductionQuotient),
+            "deduction-outcomes",
+            "has no checked runtime for deductions taken modulo structural laws",
         ),
         (
             _outcome_dependents(module, None, _guarded_deduction_bodies(module)),
@@ -4795,6 +4918,7 @@ __all__ = [
     "IRQiecArrowKind",
     "IRQiecIndexSort",
     "IRQiecNatSort",
+    "IRQiecTextSort",
     "IRQiecShapeSort",
     "IRQiecContextSort",
     "IRQiecUserIndexSort",

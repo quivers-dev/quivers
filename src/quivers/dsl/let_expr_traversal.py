@@ -396,6 +396,94 @@ def free_let_names(
     return tuple(found)
 
 
+def free_gathers(
+    expr: surface.LetExprNode,
+) -> tuple[tuple[str, tuple[str | None, ...]], ...]:
+    """Return the free names an expression subscripts, with their free indices.
+
+    A subscript chain ``t[i, j][k]`` reads the free name ``t`` at the
+    flattened indices ``(i, j, k)``. An index that is a free name is given
+    by that name; any other index, or a name a lambda, factor, tabulation,
+    reduction or case branch binds around the subscript, is ``None``. A
+    chain whose base is bound inside the expression, or is not a name, is
+    not listed, though the subscripts in its indices are.
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression to scan.
+
+    Returns
+    -------
+    tuple[tuple[str, tuple[str | None, ...]], ...]
+        Each subscript chain over a free name, in document order, with the
+        name and one entry per index.
+
+    Raises
+    ------
+    TypeError
+        If the scan reaches an unsupported let-expression variant.
+    """
+    found: list[tuple[str, tuple[str | None, ...]]] = []
+
+    def visit(node: surface.LetExprNode, local_bound: frozenset[str]) -> None:
+        if isinstance(node, surface.LetExprIndex):
+            groups: list[tuple[surface.LetExprNode, ...]] = []
+            array: surface.LetExprNode = node
+            while isinstance(array, surface.LetExprIndex):
+                groups.append(tuple(array.indices))
+                array = array.array
+            indices = tuple(index for group in reversed(groups) for index in group)
+            if isinstance(array, surface.LetExprVar) and (
+                array.name not in local_bound
+                and array.name.partition(".")[0] not in local_bound
+            ):
+                found.append(
+                    (
+                        array.name,
+                        tuple(
+                            index.name
+                            if isinstance(index, surface.LetExprVar)
+                            and index.name not in local_bound
+                            else None
+                            for index in indices
+                        ),
+                    )
+                )
+            else:
+                visit(array, local_bound)
+            for index in indices:
+                visit(index, local_bound)
+            return
+        if isinstance(node, surface.LetExprLambda):
+            visit(node.body, local_bound | {node.param})
+            return
+        if isinstance(node, surface.LetExprFactor):
+            inner = local_bound | {binder.var for binder in node.binders}
+            if node.body is not None:
+                visit(node.body, inner)
+            for case in node.cases:
+                visit(case.value, inner)
+            return
+        if isinstance(node, LetExprTabulation | LetExprReduction):
+            visit(node.body, local_bound | {binder.name for binder in node.binders})
+            return
+        if isinstance(node, LetExprCaseValue):
+            for branch in node.branches:
+                visit(
+                    branch.body,
+                    local_bound
+                    if branch.binder is None
+                    else local_bound | {branch.binder},
+                )
+            return
+        for child in let_expr_children(node):
+            visit(child, local_bound)
+
+    visit(expr, frozenset())
+    return tuple(found)
+
+
 def free_let_callees(
     expr: surface.LetExprNode,
     *,

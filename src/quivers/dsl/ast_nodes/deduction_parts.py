@@ -6,7 +6,8 @@ A deduction names the deduction signatures it extends
 (`RuleInstantiation`). A schema's parameters range over domains that
 constraints narrow (`SchemaConstraint`). Composition records, on the
 monolithic deduction it produces, where each symbol was declared
-(`SymbolOrigin`) and which signatures it extends (`DeductionCore`).
+(`SymbolOrigin`), which signatures it extends (`DeductionCore`), and the
+structural laws of each view it extends (`DeductionStructure`).
 """
 
 from __future__ import annotations
@@ -16,7 +17,9 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
-from quivers.dsl.ast_nodes.qiec import DerivingClass
+from quivers.dsl.ast_nodes.objects import ObjectEffectApply, ObjectExpr
+from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecTypeExpr
+from quivers.qiec.names import split_module
 
 
 class SchemaConstraint(dx.TaggedUnion, discriminator="kind"):
@@ -75,13 +78,255 @@ type WeightMode = Literal["unweighted", "shared", "per instance"]
 """How an extending deduction weighs what it takes from a signature or lexicon."""
 
 
+class ItemSlot(dx.TaggedUnion, discriminator="kind"):
+    """A slot of an item constructor: an integer, an item, or a data value."""
+
+
+class IntSlot(ItemSlot):
+    """A slot written ``Int``, holding an integer such as a chart position.
+
+    Parameters
+    ----------
+    kind
+        The discriminator; always ``"int_slot"``.
+    """
+
+    kind: Literal["int_slot"] = "int_slot"
+
+
+class SubItemSlot(ItemSlot):
+    """A slot written ``Item``, holding another item of the same deduction.
+
+    Parameters
+    ----------
+    kind
+        The discriminator; always ``"sub_item_slot"``.
+    """
+
+    kind: Literal["sub_item_slot"] = "sub_item_slot"
+
+
+class DataSlot(ItemSlot):
+    """A slot holding a value of a first-order data type.
+
+    Parameters
+    ----------
+    type
+        The slot's type, such as ``Formula`` or ``F.Formula``.
+    kind
+        The discriminator; always ``"data_slot"``.
+    """
+
+    type: QiecTypeExpr
+    kind: Literal["data_slot"] = "data_slot"
+
+
 class DeductionItemConstructor(dx.Model):
-    """An explicit constructor of a deduction's generated Item family."""
+    """An explicit constructor of a deduction's generated Item family.
+
+    Parameters
+    ----------
+    name
+        The constructor's name.
+    slots
+        Its slots in order: ``"Int"`` for a position, ``"Item"`` for an
+        item, or the type of a first-order data value such as a declared
+        family.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    """
 
     name: str
-    slots: tuple[Literal["Int", "Item"], ...]
+    slots: tuple[ItemSlot, ...]
     line: int = 0
     col: int = 0
+
+
+INT_FIELD = "Int"
+"""The field type of a data constructor's integer fields."""
+
+TEXT_FIELD = "String"
+"""The field type of a data constructor's string fields, and the key of an
+item slot that holds a string."""
+
+LABEL_SEPARATOR = "::"
+"""The separator between a data type's key and a constructor's name in the
+label of the constructor's term; no identifier contains it."""
+
+
+class DeductionDataConstructor(dx.Model):
+    """A constructor of a data type that a deduction's item slots hold.
+
+    Parameters
+    ----------
+    name
+        The constructor's name, as the program spells it.
+    fields
+        The key of each field's type in order: ``"Int"``, or the key of
+        another data type of the same deduction.
+    binds
+        For a constructor of a syntax, per field, the keys of the types of
+        the variables the field binds, outermost first; empty for a field
+        that binds none, and empty throughout for a declared family.
+    variable
+        Whether its terms are the variables of its type: one ``Int``
+        field, a de Bruijn index.
+    references
+        For a constructor of a syntax, the zero-based positions of its
+        ``Int`` fields of an index sort, ascending: each names a variable
+        by its de Bruijn index, so shifting and substitution renumber it.
+    vocabularies
+        For a constructor of a syntax with a field of a data sort that
+        declares a vocabulary, per field, the values the vocabulary admits;
+        empty for a field no vocabulary closes, and empty throughout for a
+        constructor without such a field.
+    """
+
+    name: str
+    fields: tuple[str, ...] = ()
+    binds: tuple[tuple[str, ...], ...] = ()
+    variable: bool = False
+    references: tuple[int, ...] = ()
+    vocabularies: tuple[tuple[int | str | float, ...], ...] = ()
+
+
+class DeductionDataType(dx.Model):
+    """A first-order data type that a deduction's item slots hold.
+
+    Composition resolves each data slot of a deduction's item constructors
+    to its declared family and records the family's constructors, closed
+    under field types, so every engine reads the same description.
+
+    Parameters
+    ----------
+    key
+        The type written canonically, such as ``Formula`` or
+        ``Pair[Formula]``; it names the type within the deduction.
+    type
+        The type, with the names of the flat program.
+    constructors
+        The family's constructors in declaration order, with their field
+        types after substituting the type's arguments.
+    syntax
+        Whether the type is an object sort of a term syntax, whose terms
+        are de Bruijn terms that a rule may bind in scopes and instantiate.
+    """
+
+    key: str
+    type: QiecTypeExpr
+    constructors: tuple[DeductionDataConstructor, ...] = ()
+    syntax: bool = False
+
+    def variable(self) -> DeductionDataConstructor | None:
+        """The type's variable constructor.
+
+        Returns
+        -------
+        DeductionDataConstructor or None
+            The constructor whose terms are variables, if the type has one.
+        """
+        return next(
+            (constructor for constructor in self.constructors if constructor.variable),
+            None,
+        )
+
+    def named(
+        self, written: str, module: str | None
+    ) -> DeductionDataConstructor | None:
+        """The constructor a rule of a deduction names by a spelling.
+
+        Parameters
+        ----------
+        written : str
+            The head or atom as the rule writes it, after name resolution.
+        module : str | None
+            The module the deduction is declared in, ``None`` for the root.
+
+        Returns
+        -------
+        DeductionDataConstructor or None
+            The constructor `constructor_spellings` admits the spelling
+            for, if the type has one.
+        """
+        return next(
+            (
+                constructor
+                for constructor in self.constructors
+                if written in constructor_spellings(constructor.name, self.key, module)
+            ),
+            None,
+        )
+
+    def label(self, constructor: str) -> str:
+        """Name one of the type's constructors in the deduction's term sort.
+
+        Parameters
+        ----------
+        constructor : str
+            The constructor's name.
+
+        Returns
+        -------
+        str
+            ``KEY::NAME``. The separator occurs in no identifier, so a label
+            never names an atom or an item constructor.
+        """
+        return f"{self.key}{LABEL_SEPARATOR}{constructor}"
+
+
+def constructor_spellings(name: str, key: str, module: str | None) -> frozenset[str]:
+    """The spellings by which a deduction's rules name a data constructor.
+
+    A rule names a constructor as its module's code would: a constructor
+    declared in the deduction's own module by its name there, ``Conj``, or
+    through its type, ``Formula.Conj`` or ``Logic.Proof.Assumed``; one
+    declared elsewhere through the import or through its imported type,
+    ``K.Conj`` or ``K.Formula.Conj``, which name resolution rewrites to the
+    flat name or to the flat name of the type with the constructor below
+    it (`quivers.dsl.modules.resolve.pattern_label`). The flat program
+    qualifies an imported module's declarations by the module and keeps a
+    rule's labels as written, so the spelling is read in the module that
+    writes it, not the program's.
+
+    Parameters
+    ----------
+    name : str
+        The constructor's flat name.
+    key : str
+        The key of its type.
+    module : str | None
+        The module the deduction is declared in, ``None`` for the root.
+
+    Returns
+    -------
+    frozenset[str]
+        The flat name and the flat name through the type; and the two
+        spellings of the module when the constructor is declared there.
+    """
+    owner, local = split_module(name)
+    if owner != module:
+        return frozenset({name, f"{key}.{local}"})
+    return frozenset({name, local, f"{split_module(key)[1]}.{local}"})
+
+
+class DeductionDataSlot(dx.Model):
+    """An item slot, declared or implicit, that holds data or a string.
+
+    Parameters
+    ----------
+    symbol
+        The item symbol.
+    slot
+        The slot's index, from zero.
+    key
+        The key of the data type it holds, or ``"String"``.
+    """
+
+    symbol: str
+    slot: int
+    key: str
 
 
 class DeductionExtension(dx.Model):
@@ -200,14 +445,118 @@ class DeductionCore(dx.Model):
     includes: tuple[str, ...] = ()
 
 
+class StructuralOperationDecl(dx.Model):
+    """A theory operation and the item term a structural view sends it to.
+
+    Parameters
+    ----------
+    name
+        The operation.
+    origin
+        The theory that declares it.
+    template
+        Its image: an application of an atom of the view's codomain, with
+        one variable per input of the operation.
+    holes
+        The template's variables, in the order of the operation's inputs.
+    line
+        The 1-based source line of the view's mapping.
+    col
+        The 0-based source column of the view's mapping.
+    """
+
+    name: str
+    origin: str
+    template: ObjectEffectApply
+    holes: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+
+
+class StructuralLawDecl(dx.Model):
+    """An equation of a theory, as a law between a deduction's item terms.
+
+    Parameters
+    ----------
+    name
+        The equation's flat name, qualified by its origin.
+    origin
+        The theory that declares the equation.
+    local
+        Its name in that theory.
+    variables
+        Its variables, renamed apart from the deduction's atoms.
+    lhs
+        The image of its left side under the operations' templates.
+    rhs
+        The image of its right side.
+    line
+        The 1-based source line of the equation.
+    col
+        The 0-based source column of the equation.
+    """
+
+    name: str
+    origin: str
+    local: str
+    variables: tuple[str, ...] = ()
+    lhs: ObjectExpr
+    rhs: ObjectExpr
+    line: int = 0
+    col: int = 0
+
+
+class DeductionStructure(dx.Model):
+    """The structural laws a deduction takes from one view it extends.
+
+    Parameters
+    ----------
+    view
+        The view, from a theory into a deduction signature.
+    theory
+        The origin of the view's domain.
+    codomain
+        The deduction signature the view maps into.
+    operations
+        Each operation of the domain and its template.
+    laws
+        Each equation of the domain, as a law.
+    line
+        The 1-based source line of the view.
+    col
+        The 0-based source column of the view.
+    """
+
+    view: str
+    theory: str
+    codomain: str
+    operations: tuple[StructuralOperationDecl, ...] = ()
+    laws: tuple[StructuralLawDecl, ...] = ()
+    line: int = 0
+    col: int = 0
+
+
 __all__ = [
+    "INT_FIELD",
+    "TEXT_FIELD",
+    "LABEL_SEPARATOR",
+    "DataSlot",
     "DeductionCore",
+    "DeductionStructure",
+    "DeductionDataConstructor",
+    "DeductionDataSlot",
+    "DeductionDataType",
     "DeductionExtension",
     "DeductionItemConstructor",
+    "IntSlot",
+    "ItemSlot",
     "LexiconReference",
     "RuleInstantiation",
     "SchemaCondition",
     "SchemaConstraint",
     "SchemaMembership",
+    "StructuralLawDecl",
+    "StructuralOperationDecl",
+    "SubItemSlot",
     "SymbolOrigin",
 ]

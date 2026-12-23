@@ -38,7 +38,6 @@ from typing import Literal
 import didactic.api as dx
 import numpy as np
 import torch
-from scipy.special import roots_legendre
 from torch.distributions import transform_to
 
 from quivers.continuous.declared_laws import (
@@ -48,6 +47,7 @@ from quivers.continuous.declared_laws import (
 )
 from quivers.qiec.declared_bijectors import DeclaredBijection
 from quivers.qiec.module import QiecModule
+from quivers.special import gauss_legendre
 
 QUADRATURE_TOLERANCE = 1e-6
 """The largest quadrature error a check admits."""
@@ -287,7 +287,7 @@ def _change_of_variables(support: str, nodes: int) -> tuple[np.ndarray, np.ndarr
         Points in the support, ascending, and their weights including the
         Jacobian of the change of variables.
     """
-    t, w = roots_legendre(nodes)
+    t, w = (rule.numpy() for rule in gauss_legendre(nodes, dtype=torch.float64))
     if support == "real":
         # x = t / (1 - t^2) maps (-1, 1) onto the reals.
         x = t / (1.0 - t * t)
@@ -330,7 +330,7 @@ def _integral_below(
     numpy.ndarray
         One integral per point.
     """
-    t, w = roots_legendre(TAIL_NODES)
+    t, w = (rule.numpy() for rule in gauss_legendre(TAIL_NODES, dtype=torch.float64))
     u = 0.5 * (t + 1.0)
     rows = []
     for point in points:

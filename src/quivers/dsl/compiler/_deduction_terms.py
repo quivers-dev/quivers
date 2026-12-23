@@ -18,6 +18,8 @@ import itertools
 import re
 from collections.abc import Iterator
 
+from quivers._values import HeldValue
+from quivers.qiec.rules import Ground, ground_text
 from quivers.structural.binding import level_name
 
 
@@ -40,6 +42,64 @@ _LEVEL = re.compile(r"#v(\d+)\Z")
 def atom_term(name: str) -> tuple[str, str]:
     """Encode a nullary constant in the public chart representation."""
     return (TERM_ATOM_TAG, name)
+
+
+def ground_of_chart(value: HeldValue) -> Ground:
+    """Read a data value of the chart representation as a ground term.
+
+    The chart spells a nullary constructor as `atom_term` of its label and
+    an application as the label followed by its arguments; the ground
+    representation of `quivers.qiec.rules` spells the former by its bare
+    label. Strings and integers are the same in both.
+
+    Parameters
+    ----------
+    value : HeldValue
+        A data value as the chart holds it.
+
+    Returns
+    -------
+    Ground
+        The ground term.
+
+    Raises
+    ------
+    TypeError
+        If the value is no data value of a deduction.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, tuple) and value:
+        if len(value) == 2 and value[0] == TERM_ATOM_TAG and isinstance(value[1], str):
+            return value[1]
+        if ground_text(value) is not None:
+            return value
+        head = value[0]
+        if isinstance(head, str):
+            return (head, *(ground_of_chart(part) for part in value[1:]))
+    raise TypeError(f"{value!r} is no data value of a deduction")
+
+
+def chart_of_ground(value: Ground) -> HeldValue:
+    """Spell a ground term in the chart representation.
+
+    Parameters
+    ----------
+    value : Ground
+        A ground data term.
+
+    Returns
+    -------
+    HeldValue
+        The value as the chart holds it: `ground_of_chart`'s inverse.
+    """
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        return atom_term(value)
+    if ground_text(value) is not None:
+        return value
+    return (value[0], *(chart_of_ground(part) for part in value[1:]))
 
 
 def variable_term(name: str) -> tuple[str, str]:

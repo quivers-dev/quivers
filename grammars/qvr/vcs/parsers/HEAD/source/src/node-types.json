@@ -3202,7 +3202,46 @@
   {
     "type": "deduction_item_slot",
     "named": true,
-    "fields": {}
+    "fields": {
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_fin_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_tensor_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_hole",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      }
+    }
   },
   {
     "type": "deduction_lexical_rule",
@@ -13700,11 +13739,19 @@
             "named": true
           },
           {
+            "type": "object_offset",
+            "named": true
+          },
+          {
             "type": "object_paren",
             "named": true
           },
           {
             "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_scope",
             "named": true
           },
           {
@@ -13717,6 +13764,10 @@
           },
           {
             "type": "object_spine",
+            "named": true
+          },
+          {
+            "type": "string",
             "named": true
           }
         ]
@@ -13799,6 +13850,68 @@
     "type": "object_kind",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "object_offset",
+    "named": true,
+    "fields": {
+      "base": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "continuous_constructor",
+            "named": true
+          },
+          {
+            "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "object_atom",
+            "named": true
+          },
+          {
+            "type": "object_coproduct",
+            "named": true
+          },
+          {
+            "type": "object_effect_apply",
+            "named": true
+          },
+          {
+            "type": "object_features",
+            "named": true
+          },
+          {
+            "type": "object_paren",
+            "named": true
+          },
+          {
+            "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_slash",
+            "named": true
+          },
+          {
+            "type": "object_spine",
+            "named": true
+          }
+        ]
+      },
+      "offset": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "integer",
+            "named": true
+          }
+        ]
+      }
+    }
   },
   {
     "type": "object_paren",
@@ -13943,6 +14056,68 @@
           },
           {
             "type": "object_spine",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "object_scope",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "continuous_constructor",
+            "named": true
+          },
+          {
+            "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "object_atom",
+            "named": true
+          },
+          {
+            "type": "object_coproduct",
+            "named": true
+          },
+          {
+            "type": "object_effect_apply",
+            "named": true
+          },
+          {
+            "type": "object_features",
+            "named": true
+          },
+          {
+            "type": "object_paren",
+            "named": true
+          },
+          {
+            "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_slash",
+            "named": true
+          },
+          {
+            "type": "object_spine",
+            "named": true
+          }
+        ]
+      },
+      "names": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -20361,6 +20536,16 @@
             "named": true
           }
         ]
+      },
+      "scope": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
       }
     }
   },
@@ -22205,6 +22390,10 @@
         "types": [
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
             "named": true
           }
         ]
@@ -24564,6 +24753,16 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "semiring": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "deduction_semiring",
             "named": true
           }
         ]

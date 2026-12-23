@@ -297,8 +297,18 @@ def name_view(
         Each resolved token's flat reference and member split.
     """
     uses: list[NameUse] = []
+    opened: list[NameUse] = []
     for resolution in checked.resolutions:
         if resolution.role == "import":
+            continue
+        if resolution.opened and resolution.symbol is not None:
+            opened.append(
+                NameUse(
+                    start=resolution.start,
+                    end=resolution.end,
+                    reference=symbol_flat_name(resolution.symbol, root),
+                )
+            )
             continue
         if resolution.symbol is None:
             original = checked.source.text.encode("utf-8")[
@@ -325,7 +335,7 @@ def name_view(
                 members=resolution.members,
             )
         )
-    return NameView(uses=tuple(uses), line_offset=line_offset)
+    return NameView(uses=tuple(uses), line_offset=line_offset, opened=tuple(opened))
 
 
 def _line_count(text: str) -> int:

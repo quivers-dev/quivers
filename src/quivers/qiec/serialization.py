@@ -230,6 +230,11 @@ from quivers.qiec._proof_interpretation import (
 from quivers.qiec._packed_boolean_interpretation import (
     PackedBooleanInterpretationBinding,
 )
+from quivers.qiec.structural_laws import (
+    StructuralLaw,
+    StructuralLaws,
+    StructuralOperation,
+)
 from quivers.qiec.rules import (
     AxiomOccurrence,
     AxiomSlot,
@@ -248,6 +253,7 @@ from quivers.qiec.rules import (
     PresentationAnalysis,
     Rule,
     RulePresentation,
+    RuleScope,
     SideCondition,
 )
 from quivers.qiec.chain_messages import (
@@ -286,6 +292,7 @@ from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
+    DeductionQuotient,
     DeductionWitness,
     TextRelationQuery,
     TapeSymbols,
@@ -336,6 +343,7 @@ from quivers.qiec.kinds import (
     NatSort,
     RowKind,
     ShapeSort,
+    TextSort,
     TypeBinder,
     TypeKind,
     UserIndexSort,
@@ -411,6 +419,7 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexConstructor,
+    IndexInstantiation,
     IndexProduct,
     IndexSum,
     IndexLiteral,
@@ -430,6 +439,7 @@ from quivers.stochastic.planning import (
 
 from quivers.qiec.kinds import DataRowKind
 from quivers.qiec.rows import RowCombination, RowContainment, RowOptional
+from quivers._values import HeldValue
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.terms import (
     Apply,
@@ -607,6 +617,7 @@ _NODE_CLASSES = (
     RowKind,
     ArrowKind,
     NatSort,
+    TextSort,
     ShapeSort,
     ContextSort,
     UserIndexSort,
@@ -619,6 +630,7 @@ _NODE_CLASSES = (
     AxisExtent,
     AbstractAxisExtent,
     IndexConstructor,
+    IndexInstantiation,
     IndexSum,
     IndexProduct,
     ShapeIndex,
@@ -659,6 +671,7 @@ _NODE_CLASSES = (
     IndexMap,
     IndexMapClause,
     DeductionBooleanChart,
+    DeductionQuotient,
     DeductionWitness,
     TextRelationQuery,
     TapeSymbols,
@@ -894,6 +907,7 @@ _NODE_CLASSES = (
     Judgment,
     Premise,
     SideCondition,
+    RuleScope,
     Rule,
     AxiomSlot,
     RulePresentation,
@@ -904,6 +918,9 @@ _NODE_CLASSES = (
     OpenDerivation,
     Equation,
     ContextStructure,
+    StructuralOperation,
+    StructuralLaw,
+    StructuralLaws,
     FamilyComponent,
     PresentationAnalysis,
     InterpretationDecl,
@@ -931,22 +948,37 @@ _NODES: dict[str, type[dx.Model]] = {
 
 
 _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
-    UserIndexSort: frozenset({"nat_fields"}),
+    UserIndexSort: frozenset(
+        {
+            "nat_fields",
+            "text_fields",
+            "binding_fields",
+            "variable_constructors",
+            "reference_fields",
+        }
+    ),
     RationalRelationSpec: frozenset({"constants"}),
     QiecModule: frozenset({"declared_families", "declared_bijectors"}),
+    RulePresentation: frozenset({"laws"}),
+    Rule: frozenset({"scopes"}),
 }
 """Default-empty additions that do not change older records' wire identities."""
 
 
-def _encode(value: object) -> JsonValue:
+def _encode(
+    value: HeldValue, nested: Callable[[HeldValue], JsonValue] | None = None
+) -> JsonValue:
     """Encode one stable QIEC value.
 
     Parameters
     ----------
-    value : object
+    value : HeldValue
         The value to encode. Only allowlisted identifiers, enums, and
         records may cross the boundary, along with the JSON scalars and
         the tuples that hold them.
+    nested : Callable[[HeldValue], JsonValue] or None
+        How the items of a tuple and the fields of a record are encoded;
+        None encodes them in place, so the value is written as a tree.
 
     Returns
     -------
@@ -961,6 +993,7 @@ def _encode(value: object) -> JsonValue:
         boundary: a Python callable or a mutable resource must not be
         able to ride across it.
     """
+    child = _encode if nested is None else nested
     if isinstance(value, StableId):
         tag = _class_tag(type(value))
         if tag not in _IDS:
@@ -980,7 +1013,7 @@ def _encode(value: object) -> JsonValue:
     if isinstance(value, bytes):
         return {"$bytes": value.hex()}
     if isinstance(value, tuple):
-        return {"$tuple": [_encode(item) for item in value]}
+        return {"$tuple": [child(item) for item in value]}
     if callable(value):
         raise SerializationError("host callables cannot enter stable QIEC")
     if isinstance(value, HoleValue):
@@ -1001,7 +1034,7 @@ def _encode(value: object) -> JsonValue:
             "fields": [
                 {
                     "name": name,
-                    "value": _encode(
+                    "value": child(
                         tuple(value.targets.items())
                         if isinstance(value, DistributionFamily) and name == "targets"
                         else getattr(value, name)
@@ -1044,17 +1077,22 @@ def _exact_keys(value: dict[str, JsonValue], expected: set[str], subject: str) -
         )
 
 
-def _decode(value: JsonValue) -> object:
+def _decode(
+    value: JsonValue, nested: Callable[[JsonValue], HeldValue] | None = None
+) -> HeldValue:
     """Decode one value from the wire form.
 
     Parameters
     ----------
     value : JsonValue
         The decoded JSON to interpret.
+    nested : Callable[[JsonValue], HeldValue] or None
+        How the items of a tuple and the fields of a record are decoded;
+        None decodes them in place, as `_encode` writes them by default.
 
     Returns
     -------
-    object
+    HeldValue
         The reconstructed value.
 
     Raises
@@ -1064,6 +1102,7 @@ def _decode(value: JsonValue) -> object:
         field's contents do not inhabit its declared type, an identifier
         is malformed, or a float is non-finite.
     """
+    child = _decode if nested is None else nested
     if value is None or isinstance(value, (bool, int, str)):
         return value
     if isinstance(value, float):
@@ -1090,7 +1129,7 @@ def _decode(value: JsonValue) -> object:
         items = value["$tuple"]
         if not isinstance(items, list):
             raise SerializationError("$tuple must contain an array")
-        return tuple(_decode(item) for item in items)
+        return tuple(child(item) for item in items)
 
     if "$id" in value:
         _exact_keys(value, {"$id", "value"}, "identifier")
@@ -1143,7 +1182,7 @@ def _decode(value: JsonValue) -> object:
             if name in arguments:
                 raise SerializationError(f"duplicate kernel field {name!r}")
             actual_names.append(name)
-            arguments[name] = _decode(encoded_field["value"])
+            arguments[name] = child(encoded_field["value"])
         omitted = _OMIT_EMPTY_FIELDS.get(class_, ())
         expected_names = [
             name for name in expected_names if name not in omitted or name in arguments
@@ -1282,6 +1321,36 @@ def dumps(value: object) -> str:
     )
 
 
+def exported(value: HeldValue) -> str:
+    """Serialize a QIEC graph that leaves the process, confirming it survives.
+
+    A graph written to a store or a file is read back by another process,
+    and identities there are content addressed: a graph that changed under
+    serialization would hash differently on the other side. So the text is
+    read back here and compared with the graph before it is handed out.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The graph to serialize.
+
+    Returns
+    -------
+    str
+        Its canonical text, as `dumps` writes it.
+
+    Raises
+    ------
+    SerializationError
+        If the graph may not cross the boundary, or reading its text back
+        does not return an equal graph.
+    """
+    text = dumps(value)
+    if loads(text) != value:
+        raise SerializationError("QIEC graph changed during canonical serialization")
+    return text
+
+
 def fingerprint(value: object) -> str:
     """The SHA-256 digest of a value's canonical serialization.
 
@@ -1331,6 +1400,239 @@ def loads(text: str | bytes | bytearray) -> object:
     return from_data(data)
 
 
+QIEC_SHARED_FORMAT = "qiec-json-shared/v1"
+"""The format tag of a graph written as a table of shared nodes."""
+
+
+def _canonical_text(value: JsonValue) -> str:
+    """The canonical JSON text of a decoded value.
+
+    Parameters
+    ----------
+    value : JsonValue
+        The value.
+
+    Returns
+    -------
+    str
+        Compact, key-sorted JSON, as `dumps` writes it.
+    """
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+class _SharedEncoder:
+    """Write a graph as a table of distinct nodes referenced by index.
+
+    A tuple or a record becomes one table entry whose items and fields
+    refer to earlier entries as ``{"$n": k}``. Equal entries are stored
+    once, so a subterm the graph shares, or repeats, is written once
+    however often it occurs; a value met again by identity is not walked
+    again. Identifiers, enums, bytes, and scalars stay in place.
+    """
+
+    def __init__(self) -> None:
+        self.nodes: list[JsonValue] = []
+        self._index: dict[str, int] = {}
+        self._seen: dict[int, tuple[HeldValue, JsonValue]] = {}
+
+    def encode(self, value: HeldValue) -> JsonValue:
+        """Encode a value, adding its tuples and records to the table.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The value, as `_encode` accepts it.
+
+        Returns
+        -------
+        JsonValue
+            A reference to the value's table entry, or the value written in
+            place when it is not a tuple or a record.
+
+        Raises
+        ------
+        SerializationError
+            If the value may not cross the boundary.
+        """
+        known = self._seen.get(id(value))
+        if known is not None:
+            return known[1]
+        entry = _encode(value, self.encode)
+        if not isinstance(entry, dict) or not ("$tuple" in entry or "$type" in entry):
+            return entry
+        text = _canonical_text(entry)
+        index = self._index.get(text)
+        if index is None:
+            index = len(self.nodes)
+            self.nodes.append(entry)
+            self._index[text] = index
+        reference: JsonValue = {"$n": index}
+        # The value is kept alive with its entry, so its id is not reused.
+        self._seen[id(value)] = (value, reference)
+        return reference
+
+
+def to_shared_data(value: HeldValue) -> dict[str, JsonValue]:
+    """Encode a stable QIEC graph as a table of shared nodes.
+
+    The canonical form (`to_data`) writes a graph as a tree, so a subterm
+    it shares is written at every occurrence. This form writes each
+    distinct tuple and record once, and it is the form for storing a large
+    graph. It is not canonical text for hashing: identities are digests of
+    `dumps`.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The graph to encode.
+
+    Returns
+    -------
+    dict[str, JsonValue]
+        The envelope: the format, the ABI, the node table, and the root,
+        which is a reference into the table or a value in place.
+
+    Raises
+    ------
+    SerializationError
+        If the graph contains a value that may not cross the boundary, or a
+        typed hole; the message lists every hole.
+    """
+    try:
+        refuse_holes(value, action="serialization to stable QIEC")
+    except HoleError as error:
+        raise SerializationError(str(error)) from error
+    encoder = _SharedEncoder()
+    root = encoder.encode(value)
+    return {
+        "$schema": QIEC_SHARED_FORMAT,
+        "abi": QIEC_ABI,
+        "nodes": list(encoder.nodes),
+        "root": root,
+    }
+
+
+def _shared_reference(value: JsonValue, bound: int) -> int | None:
+    """The table index a value refers to, if it is a reference.
+
+    Parameters
+    ----------
+    value : JsonValue
+        An item or field value of a table entry, or the root.
+    bound : int
+        The number of entries it may refer to: those before the entry
+        that holds it, or the whole table for the root.
+
+    Returns
+    -------
+    int or None
+        The index, or None when the value is not a reference.
+
+    Raises
+    ------
+    SerializationError
+        If the value is a reference to an entry at or after ``bound``.
+    """
+    if not isinstance(value, dict) or "$n" not in value:
+        return None
+    _exact_keys(value, {"$n"}, "node reference")
+    index = value["$n"]
+    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < bound:
+        raise SerializationError(
+            f"node reference {index!r} does not name an earlier table entry"
+        )
+    return index
+
+
+def from_shared_data(data: JsonValue) -> HeldValue:
+    """Decode a graph written as a table of shared nodes (`to_shared_data`).
+
+    Entries are decoded in table order, each exactly once, and every
+    reference names an earlier entry, so the table is acyclic and decoding
+    takes one pass without recursion through it. A reference to an entry
+    returns the one decoded object, so the graph comes back with its
+    subterms shared. Every check `from_data` makes on a value it makes on
+    each entry.
+
+    Parameters
+    ----------
+    data : JsonValue
+        The decoded envelope.
+
+    Returns
+    -------
+    HeldValue
+        The reconstructed graph.
+
+    Raises
+    ------
+    SerializationError
+        If the envelope is malformed or declares another format or ABI, an
+        entry is not a tuple or a record, a tuple or record appears in
+        place of a reference, a reference does not name an earlier entry,
+        or an entry fails to decode.
+    """
+    if not isinstance(data, dict):
+        raise SerializationError("QIEC shared envelope must be an object")
+    _exact_keys(data, {"$schema", "abi", "nodes", "root"}, "QIEC shared envelope")
+    if data["$schema"] != QIEC_SHARED_FORMAT:
+        raise SerializationError(f"unsupported QIEC shared format {data['$schema']!r}")
+    if data["abi"] != QIEC_ABI:
+        raise SerializationError(
+            f"QIEC ABI mismatch: expected {QIEC_ABI!r}, got {data['abi']!r}"
+        )
+    entries = data["nodes"]
+    if not isinstance(entries, list):
+        raise SerializationError("the node table must be an array")
+    decoded: list[HeldValue] = []
+
+    def child(value: JsonValue) -> HeldValue:
+        """Decode an item or field of the entry being decoded.
+
+        Parameters
+        ----------
+        value : JsonValue
+            The item or field value.
+
+        Returns
+        -------
+        HeldValue
+            The decoded entry it refers to, or the value decoded in place.
+
+        Raises
+        ------
+        SerializationError
+            If it is a tuple or a record in place, or a reference that does
+            not name an earlier entry.
+        """
+        index = _shared_reference(value, len(decoded))
+        if index is not None:
+            return decoded[index]
+        if isinstance(value, dict) and ("$tuple" in value or "$type" in value):
+            raise SerializationError(
+                "a tuple or record inside a table entry must be a node reference"
+            )
+        return _decode(value, child)
+
+    for entry in entries:
+        if not isinstance(entry, dict) or not ("$tuple" in entry or "$type" in entry):
+            raise SerializationError("a table entry must be a tuple or a record")
+        decoded.append(_decode(entry, child))
+    root = data["root"]
+    index = _shared_reference(root, len(decoded))
+    if index is not None:
+        return decoded[index]
+    if isinstance(root, dict) and ("$tuple" in root or "$type" in root):
+        raise SerializationError("a tuple or record root must be a node reference")
+    return _decode(root)
+
+
 def _unique_object(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
     """Build a JSON object while rejecting duplicate keys at every depth.
 
@@ -1362,11 +1664,14 @@ def _unique_object(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
 
 __all__ = [
     "JsonValue",
+    "QIEC_SHARED_FORMAT",
     "QIEC_WIRE_FORMAT",
     "SerializationError",
     "dumps",
     "fingerprint",
     "from_data",
+    "from_shared_data",
     "loads",
     "to_data",
+    "to_shared_data",
 ]

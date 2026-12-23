@@ -20,7 +20,8 @@ from quivers.dsl.deduction_composition import compose_deductions
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import check_module
+from tests._qvr_outcomes import qvr_outcomes
 
 OWNERS = ("Categorial", "Reified")
 
@@ -123,9 +124,7 @@ def _outcomes(module: Module) -> dict[str, str]:
     """Each test's outcome, generated laws included, by title."""
     expansion = expand_meta(module, module_name="law", file_path="law.qvr")
     checked = check_module(expansion.module, "law.qvr")
-    return {
-        test.name: run_test(checked, test).status for test in expansion.module.tests
-    }
+    return qvr_outcomes(checked, expansion.module.tests)
 
 
 def _law(deduction: str, family: str = "Reified") -> str:

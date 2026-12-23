@@ -29,7 +29,8 @@ from quivers.qiec import (
 )
 from quivers.qiec.identifiers import EffectInstanceId, SourceOrigin
 from quivers.qiec.module import NamedComputation
-from quivers.qiec.serialization import SerializationError, dumps, loads
+from quivers.qiec import serialization
+from quivers.qiec.serialization import SerializationError, dumps, exported, loads
 from quivers.qiec.terms import (
     Call,
     Computation,
@@ -116,6 +117,28 @@ def test_each_new_term_survives_a_round_trip(label: str) -> None:
     """
     module = _module(label, _bodies()[label])
     assert loads(dumps(module)) == module
+
+
+def test_an_exported_module_is_its_canonical_text() -> None:
+    """`exported` hands out the text `dumps` writes for a module that
+    survives the round trip."""
+    module = _module("call", _bodies()["call"])
+    assert exported(module) == dumps(module)
+
+
+def test_an_export_that_changes_under_serialization_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mutation caught: a decoder that reads back a different module makes
+    the export fail rather than hand out text another process would hash
+    differently."""
+    module = _module("call", _bodies()["call"])
+    other = next(
+        _module(label, body) for label, body in _bodies().items() if label != "call"
+    )
+    monkeypatch.setattr(serialization, "loads", lambda text: other)
+    with pytest.raises(SerializationError, match="changed during canonical"):
+        exported(module)
 
 
 @pytest.mark.parametrize("label", sorted(_bodies()))

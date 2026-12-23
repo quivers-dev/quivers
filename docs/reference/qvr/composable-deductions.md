@@ -23,7 +23,8 @@ checking. [The semantics](../../semantics/composable-deductions.md) defines the 
 | `Y \|e Z ... n` | rule pattern of a schema | `Y` taking `n` arguments through the slash `e` |
 | `e(z ... n, B)` | rule pattern of a schema | `e` applied once per name `z_1` through `z_n`, nested to the right ([name sequences](#name-sequences)) |
 | `#[shared = F(n)]` | a rule's pragma | the rule's weight is the learnable family `F` at `n` |
-| `module D : Deduction extends S` | computation parameter | any deduction extending `S` |
+| `module D : Deduction extends S` | computation's module parameter | any deduction extending `S` that runs in a semiring instance |
+| `module D : Deduction[W = I] extends S` | computation's module parameter | any deduction extending `S` that runs in the instance `I` |
 
 The words `extends`, `rules`, and `Deduction` are keywords only where these forms start, so each
 can still name an atom, a rule, a computation, or a signature; `lexicon` starts a lexicon module
@@ -98,7 +99,8 @@ deduction signature Positions
 ```
 
 In a deduction `G` extending `Positions`, `G.silent(2, 1)` has type `G.Item`.
-The fields in a declaration can be `Int` or `Item`. An explicit constructor
+The fields in a declaration can be `Int`, `Item`, `String`, or a data type
+([Data in item slots](#data-in-item-slots)). An explicit constructor
 has a fixed arity and field types. A signature reached through several
 extensions contributes the declaration once. If two parts declare the same
 constructor name, the diagnostic names both origins.
@@ -122,10 +124,369 @@ If a field inside a term holds both literal coordinates and variables,
 declare the field as `Int`. In an undeclared term a numeral such as the
 degree in `Comp(2, F, G)` denotes schema data.
 
+## Data in item slots
+
+A slot of an item constructor can hold a value of a data type, so a calculus
+can state its rules over the formulas of the logic it is about. The slot's
+type is `String`, a declared family, or an object sort of a term
+[syntax](object-languages.md).
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+family Formula : Type deriving (Eq, Show)
+    constructor Atom : String -> Formula
+    constructor Conj : Formula * Formula -> Formula
+
+deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms need, done
+    constructor hyp : Formula -> Item
+    rule split : need(Conj(A, B)) |- need(A)
+    rule split_right : need(Conj(A, B)) |- need(B)
+    rule join : need(Conj(A, B)), done(A), done(B) |- done(Conj(A, B))
+    rule assume : need(A), hyp(A) |- done(A)
+```
+
+A rule pattern writes a data value as a program writes it: a constructor
+application, a nullary constructor, or a string literal, with pattern
+variables for its parts. An atom's slots need no declaration: a slot holds
+a string where a pattern puts a string literal, and data where a pattern
+applies a constructor of a type that a declared slot holds, the type
+inferred from the constructor. A variable that occurs in two slots must
+hold one type in both.
+
+A family qualifies when it is first-order data of one type: it has no index
+binders, none of its constructors binds static variables or refines the
+result type, and its fields are themselves `Int`, `String`, or such data.
+Type parameters are allowed and are fixed by the slot's type. An object sort
+`Sig.S` of a term syntax qualifies when no equation of the syntax acts on a
+sort its terms contain, since an equation makes terms built differently
+equal; its value is the family elaboration declares for the sort, with one
+constructor per syntax constructor into `S` and the variable constructor
+`Sig.S.var`. A sort with a binding constructor qualifies, and its terms are
+written with scopes ([Terms with bound variables](#terms-with-bound-variables)).
+
+A rule, a view's template, and the image of an equation a view sends all
+read a constructor in the module that writes them. A constructor that module
+declares is written by its name, `Conj`, or through its type,
+`Formula.Conj` (`Logic.Proof.Assumed` for a syntax), and keeps that reading
+when another module imports the deduction or the view. A constructor
+imported from another module is written through the import or through its
+imported type, as in a program: with `import logic as P`, the rule
+`need(P.Conj(A, B)) |- need(A)` names the constructor `Conj` of the module
+`logic`, as do `P.Formula.Conj`, `Formula.Conj` under `open P (Formula)`,
+and `Conj` under `open P (Conj)` or `open P`. An unknown member is refused as
+in any other position.
+
+A bare label is read in this order: a variable of the view's operation; a
+symbol of the deduction's vocabulary, its atoms, binders and item
+constructors, including those of a signature another module declares; a
+constructor the writing module declares; a constructor one `open` of the
+writing module brings into scope; and, in a rule, a pattern variable. A bare
+label that two opens bring in as different constructors is refused where it
+is written (`name-ambiguous`), with both constructors named, as any bare
+name two opens bring into scope is.
+
+| Label in a pattern | Reads as |
+| --- | --- |
+| a variable of the operation, in a view's template | the variable |
+| an atom, binder or item constructor of the deduction | that symbol, before any constructor of the same name |
+| `Conj`, `Formula.Conj`, declared by the writing module | that constructor |
+| `P.Conj`, `P.Formula.Conj`, `Formula.Conj` with `Formula` opened | the imported constructor |
+| `Conj` with `Conj` opened from one import | the imported constructor |
+| `Conj` opened from two imports that declare different constructors | refused (`name-ambiguous`) |
+| any other capitalized name, in a rule | a pattern variable |
+
+Two items are one exactly when they are built alike: the same constructors,
+the same numbers, and equal strings. The chart, the closure, the weighted
+goals, finite certificates, and the agenda engine all key items this way.
+`G.show` renders an item with each data constructor labelled by its family,
+as `hyp(Formula::Conj(Formula::Atom("p"),Formula::Atom("q")))`, and each
+string quoted, with every quotation mark and backslash inside it escaped,
+so two items render alike exactly when they are one.
+
+| Refused slot type | Diagnostic |
+| --- | --- |
+| `Real` | `... has type Real, which a deduction's item cannot hold: its equality is not reflexive (NaN differs from itself), so it cannot decide which items are one; a real payload belongs in the item's weight` |
+| `Bool` | `... has type Bool, which a deduction's item cannot hold: it is a primitive value, not a constructor; declare a family with two constructors for the same data` |
+| `Nat` | `... has type Nat, which a deduction's item cannot hold: it is an index sort; use Int` |
+| a sort whose terms contain terms of a sort an equation of the syntax acts on | `... which a slot cannot hold: its terms contain terms of Propositional.Formula, on which an equation of syntax 'Propositional' acts, so terms built differently may be equal, and a slot tells items apart by how their terms are built` |
+| a string in a slot of another type | `the string "true" is written where a value of Formula is expected` |
+| a variable in slots of two types | `variable 'N' holds both a string and a value of Formula` |
+
+### Terms with bound variables
+
+A slot whose sort has a binding constructor holds terms with
+[de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index), so two
+items are one exactly when their terms are equal up to the names of bound
+variables. A rule writes a binding argument as a scope `x. body`, with one
+name per variable the constructor binds, and names those variables in the
+body:
+
+| Form | Meaning |
+| --- | --- |
+| `All(x. Pred("p", x, x))` | a binder whose body uses its variable |
+| `All(x. M[x])` | in a premise, matches any body and binds `M` to it, with `x` its parameter |
+| `M[Sig.S.var(N)]` | in a premise, matches a term and binds `M` to it with every free occurrence of the variable `N` made its parameter |
+| `M[t]` | the body `M` holds, its parameter replaced by `t` without capture |
+| `All(x. B)` | a body that does not mention `x`: a premise matches only such bodies, and a conclusion moves `B` under the binder |
+| `Sig.S.var(N)` | the free variable with index `N`; in a premise, it matches a free variable and binds `N` to its index |
+
+In a premise, an instantiation of a rule variable at distinct variable
+terms is an *abstraction*: `M[x]` at a variable a scope around it binds, as
+in `All(x. M[x])`, or `M[Sig.S.var(N)]` at a variable free in the item,
+whose index `N` an earlier premise or position fixes. It matches a term
+when `M` is that term with every free occurrence of the named variables
+made its parameters, so it means that `M` has no free occurrence of them.
+This is the eigenvariable condition of the generalization rule
+([Gentzen 1935](https://doi.org/10.1007/BF01201353)), and at variables the
+scopes bind it is a higher-order pattern in the sense of
+[Miller (1991)](https://doi.org/10.1093/logcom/1.4.497): either way the
+solution is unique, found by abstracting the variables. The first
+occurrence binds `M`; at a later one, or when an earlier premise bound `M`,
+the term must abstract to the same body. Any other premise instantiation,
+such as `hyp(M[T])`, is computed once the premises before it fix `M` and
+`T`, and compared; a conclusion's instantiations are built by
+substitution. In the bracket `M[t]`, the brackets instantiate exactly when
+the position holds a term of a syntax; at any other position they select
+features.
+
+The condition is the meaning of the form, not a choice among solutions.
+Matched against `q(var 0, var 0)`, the premise `M[Logic.Term.var(0)]` binds
+`M` to `q(x, x)`, and never to `q(x, var 0)` or `q(var 0, x)`, though each
+of them instantiates to the term. A calculus whose body may mention the
+variable outside the abstraction states that with a variable the premises
+bind, `M[T]`, which is computed and compared rather than abstracted.
+
+Natural-deduction checking of universal introduction checks its body at a
+world with one more eigenvariable, and generalizes exactly that variable:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+syntax Logic
+    sorts
+        Term : object
+        Formula : object
+        Proof : object
+        Name : data
+    constructors
+        Con : Name -> Term
+        Rel : Name, Term, Term -> Formula
+        All : (x : Term).Formula -> Formula
+        Ax : Formula -> Proof
+        Gen : Proof -> Proof
+
+deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
+    constructor infer : Int * Logic.Proof -> Item
+    constructor has : Int * Logic.Proof * Logic.Formula -> Item
+    rule axiom : infer(N, Ax(A)) |- has(N, Ax(A), A)
+    rule gen_open : infer(N, Gen(P)) |- infer(N + 1, P)
+    rule gen : infer(N, Gen(P)), has(N + 1, P, M[Logic.Term.var(N)]) |- has(N, Gen(P), All(x. M[x]))
+
+define verdict(p : Logic.Proof, a : Logic.Formula) : String !{} =
+    let facts = Checks.weighted_cons(Checks.infer(0, p), true, Checks.weighted_nil)
+    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000)
+    case r
+        Checks.WitnessResult.Proved(_) =>
+            return "proved"
+        Checks.WitnessResult.Refuted =>
+            return "refuted"
+        _ =>
+            return "incomplete"
+
+test "generalization abstracts every occurrence of the eigenvariable" =
+    let x = Logic.Term.var(0)
+    let p = Gen(Ax(Rel("q", x, x)))
+    expect verdict(p, All(Rel("q", Logic.Term.var(0), Logic.Term.var(0)))) == "proved"
+    expect verdict(p, All(Rel("q", Logic.Term.var(0), Logic.Term.var(1)))) == "refuted"
+```
+
+At world `1` the axiom proves `q(var 0, var 0)`, and `gen` concludes
+`∀x.q(x, x)`. Under the binder, `Logic.Term.var(1)` is the free variable
+`var 0`, so the second goal is `∀x.q(x, var 0)`: it instantiates to the same
+formula, but its body mentions the eigenvariable, and it is refuted. The
+closure, certificate search and check, and the agenda engine agree. Certificate search over schematic items abstracts a term only when
+none of its metavariables may stand for a named variable, that is, when
+each is scoped below it; otherwise it lowers their scopes to keep the
+instances that avoid the variable, and a closure that then finishes
+without the goal returns `Incomplete` rather than `Refuted`.
+
+| Refused | Diagnostic |
+| --- | --- |
+| a first occurrence at a term not written as a variable | `premise 0 of 'r' instantiates M[Logic.Term::Con(c)] at Logic.Term::Con(c), which is not written as a variable term, so the matched term is an instance of many bodies or of none; ...` |
+| a variable whose index nothing fixes | `premise 0 of 'r' instantiates M[Logic.Term::Logic.Term.var(K)] at a variable whose index K no earlier premise or position fixes, so the variable it abstracts is undetermined; ...` |
+| one variable twice | `premise 1 of 'r' instantiates M[...] at one variable twice, so the matched term is an instance of many bodies or of none; ...` |
+| a variable of a sort no constructor binds | ``'FO.Derivation.var' is written where a FO.Derivation is expected, and FO.Derivation has no variables: a sort of a syntax has the variable constructor `FO.Derivation.var` when a constructor of the syntax binds a FO.Derivation, and none does`` |
+
+### Scoped rule variables and world numbers
+
+A rule binder `T : Sig.S[N]` declares a variable of the rule that ranges over
+the terms of `Sig.S` whose free variables all lie below the number `N`. A
+premise fixes `N`; a premise may also fix `T`, and if none does, `T` is
+schematic and certificate search picks it by unification. A number variable
+plus a numeral, `N + 1`, is written where an `Int` slot is: a premise matches
+a number of at least `1` and binds `N` to the number less one, and a
+conclusion holds `N`'s number plus one.
+
+Together they state the eigenvariable condition of a first-order sequent
+calculus. An item carries the number `N` of eigenvariables introduced so
+far, which are the free variables `0, ..., N - 1`. A rule that introduces an
+eigenvariable uses `Sig.S.var(N)` and moves to `N + 1`. A rule that picks a
+term is the one that is scoped: the term may mention only eigenvariables
+already introduced.
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+syntax Logic
+    sorts
+        Term : object
+        Formula : object
+        Name : data
+    constructors
+        Fun : Name -> Term
+        Pred : Name, Term, Term -> Formula
+        All : (x : Term).Formula -> Formula
+        Exists : (x : Term).Formula -> Formula
+
+deduction G[W = std.semiring.Boolean] : Domain -> Domain
+    constructor need : Int * Logic.Formula * Logic.Formula -> Item
+    constructor done : Int * Logic.Formula * Logic.Formula -> Item
+    constructor pick : Int * Logic.Formula * Logic.Term * Logic.Formula -> Item
+    rule identity : need(N, A, A) |- done(N, A, A)
+    rule all_right : need(N, B, All(x. M[x])) |- need(N + 1, B, M[Logic.Term.var(N)])
+    rule all_right_done : need(N, B, All(x. M[x])), done(N + 1, B, M[Logic.Term.var(N)]) |- done(N, B, All(x. M[x]))
+    rule exists_left : need(N, Exists(x. M[x]), C) |- need(N + 1, M[Logic.Term.var(N)], C)
+    rule exists_left_done : need(N, Exists(x. M[x]), C), done(N + 1, M[Logic.Term.var(N)], C) |- done(N, Exists(x. M[x]), C)
+    rule all_left[T : Logic.Term[N]] : need(N, All(x. M[x]), C) |- pick(N, All(x. M[x]), T, C)
+    rule all_left_need : pick(N, All(x. M[x]), T, C) |- need(N, M[T], C)
+    rule all_left_done : pick(N, All(x. M[x]), T, C), done(N, M[T], C) |- done(N, All(x. M[x]), C)
+    rule exists_right[T : Logic.Term[N]] : need(N, B, Exists(x. M[x])) |- pick(N, Exists(x. M[x]), T, B)
+    rule exists_right_need : pick(N, Exists(x. M[x]), T, B) |- need(N, B, M[T])
+    rule exists_right_done : pick(N, Exists(x. M[x]), T, B), done(N, B, M[T]) |- done(N, B, Exists(x. M[x]))
+
+define verdict(a : Logic.Formula, c : Logic.Formula) : String !{} =
+    let facts = G.weighted_cons(G.need(0, a, c), true, G.weighted_nil)
+    let r <- G.Certificate.search(facts, G.done(0, a, c), 2000, 200000)
+    case r
+        G.WitnessResult.Proved(_) =>
+            return "proved"
+        G.WitnessResult.Refuted =>
+            return "refuted"
+        _ =>
+            return "incomplete"
+
+test "quantifier exchange holds in one direction" =
+    let ea = Exists(All(Pred("p", Logic.Term.var(0), Logic.Term.var(1))))
+    let ae = All(Exists(Pred("p", Logic.Term.var(1), Logic.Term.var(0))))
+    expect verdict(ea, ae) == "proved"
+    expect verdict(ae, ea) == "refuted"
+```
+
+The left rule of `All` and the right rule of `Exists` carry the scope. The
+right rule of `All` and the left rule of `Exists` pick nothing: their
+eigenvariable is `var(N)`, fresh because every term at world `N` is scoped
+below `N`. Scoping those rules instead is refused, since the scoped name is
+then no variable of the rule. In the test, `∃y∀x.p(x, y) ⊢ ∀x∃y.p(x, y)`
+is proved, while its converse is refuted: proving it would need the
+existential's witness to be the eigenvariable the universal introduces
+later, and the scope rules that out. Without the two scopes the search
+proves the converse.
+
+A scoped sort need not have variables of its own: `Logic.Formula[N]` bounds
+the free variables of a formula, which are the variables of `Logic.Term` its
+terms hold, since the variables of every sort share one index space. A
+sort is scoped when it has a variable constructor or a constructor with a
+field of such a sort; a sort none of whose terms can hold a variable is
+refused. A variable the rule writes as the body of a scope, `x. M[x]` or
+`M[T]`, is scoped as the abstraction: `[M : Logic.Formula[N]]` holds when
+the free variables of `x. M[x]` lie below `N`, so those of the body lie
+below `N + 1`, with `x` counted. Every occurrence of a scoped variable
+takes the same number of values, and a rule that writes one both as a term
+and as a body is refused. The eigenvariable condition of existential
+elimination in natural deduction is a scope on a formula, and the rule
+that packs a witness scopes the abstraction it packs:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+syntax FO
+    sorts
+        Term : object
+        Formula : object
+        Derivation : object
+        Name : data
+    constructors
+        Con : Name -> Term
+        Pred : Name, Term -> Formula
+        Exists : (x : Term).Formula -> Formula
+        Assumed : Formula -> Derivation
+        Pack : (x : Term).Formula, Term, Derivation -> Derivation
+
+deduction ND[W = std.semiring.Boolean] : Domain -> Domain
+    constructor infer : Int * FO.Derivation -> Item
+    constructor has : Int * FO.Derivation * FO.Formula -> Item
+    rule assumption : infer(N, Assumed(A)) |- has(N, Assumed(A), A)
+    rule pack_open : infer(N, Pack(x. M[x], T, P)) |- infer(N, P)
+    rule pack[M : FO.Formula[N]] : infer(N, Pack(x. M[x], T, P)), has(N, P, M[T]) |- has(N, Pack(x. M[x], T, P), Exists(x. M[x]))
+
+define infers(n : Int, p : FO.Derivation, a : FO.Formula) : Bool !{} =
+    let facts = ND.weighted_cons(ND.infer(n, p), true, ND.weighted_nil)
+    let r <- ND.Certificate.search(facts, ND.has(n, p, a), 1000, 100000)
+    case r
+        ND.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "a packed abstraction is in scope" =
+    let c = Con("c")
+    let outer = Pred("q", FO.Term.var(1))
+    expect infers(0, Pack(Pred("p", FO.Term.var(0)), c, Assumed(Pred("p", c))), Exists(Pred("p", FO.Term.var(0))))
+    expect not infers(0, Pack(outer, c, Assumed(Pred("q", FO.Term.var(0)))), Exists(outer))
+    expect infers(1, Pack(outer, c, Assumed(Pred("q", FO.Term.var(0)))), Exists(outer))
+```
+
+In the body `q(var(1))`, index `0` is the packed variable and index `1` is
+the free variable `0` outside it, so the abstraction is in scope at world
+`1` and not at world `0`.
+
+The chart, the closure, certificate search and check, and the agenda engine
+all check a scope; the span and elimination planners and the Boolean chart
+for foreign queries refuse a scoped rule. Search carries the scope on the
+metavariable it makes for a schematic `T`: binding it to a term checks the
+bound and lowers the scope of every metavariable inside the term, as
+[Nadathur (1993)](https://doi.org/10.1007/BF00881902) does for the levels of
+logic variables.
+
+| Refused | Diagnostic |
+| --- | --- |
+| a bound the rule does not use | `` rule 'r' declares `T : Logic.Term[K]`, and 'K' is no variable of its premises or its conclusion `` |
+| a scoped variable the rule does not use | `` rule 'r' declares `T : Logic.Term[N]`, and 'T' is no variable of its premises or its conclusion `` |
+| a bound that is not a number | `` rule 'r' declares `T : Logic.Term[A]`, and its patterns write 'A' where a value of Logic.Formula is expected; the bound is a number `` |
+| a sort without variables | `` rule 'r' declares `T : Logic.Formula[N]`, and 'Logic.Formula' is no sort of a syntax whose terms have variables; ... `` |
+| a bound no premise binds | `'r' scopes 'T' below 'K', which no premise binds; the bound is the number of parameters an item has introduced, ...` |
+| a bound a schematic rule may leave open | `the scope of 'T' in 'r' is bounded by 'K', which a premise may bind to a term a schematic rule left open; ...` |
+| a scoped sort outside a rule | `the sort Logic.Term[k] bounds the free variables of a term, which only a binder of a deduction rule does` |
+| a number in a term slot | `` `A + 1` is a number, written where a value of Logic.Formula is expected `` |
+
 ## Weighted chart goals
 
-A lexical deduction with a chart exposes `G.goals(tokens, facts)`. Pass
-the tokens as `String[Fin n]` and the facts as `G.WeightedItems`.
+A deduction with a chart exposes `G.goals` and `G.closure`. `G.goals` lists
+the derived start items with their weights, and `G.closure` lists every
+derived item once, each with the semiring sum of its derivations. A lexical
+deduction takes the tokens first, as `String[Fin n]`, and then the facts as
+`G.WeightedItems`; a deduction without a lexicon takes the facts alone, so
+`G.goals(facts)` and `G.closure(facts)` settle its rules over the facts.
 
 ```qvr
 import std.semiring
@@ -143,11 +504,54 @@ define goals(tokens : String[Fin 1]) : G.WeightedItems !{} =
     G.goals(tokens, facts)
 ```
 
+A deduction without a lexicon reads its facts alone:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction R[W = std.semiring.Tropical] : Domain -> Domain [start=done]
+    atoms at, done, a, b, c
+    rule step_ab : at(a) |- at(b)
+    rule step_bc : at(b) |- at(c)
+    rule finish : at(c) |- done
+
+define reached() : R.WeightedItems !{} =
+    let facts = R.weighted_cons(R.at(R.a), 5.0, R.weighted_nil)
+    R.closure(facts)
+```
+
+A program reads a list of results with its fold,
+`G.WeightedItems.fold[R](algebra0, algebra1, xs)`, the fold
+[`deriving (Fold)`](meta-and-deriving.md#deriving) gives a declared list: `algebra0 : Unit -> R`
+answers the empty list, and `algebra1 : G.Item * G.W * R -> R` a cell from its item, its weight
+and the fold of its tail. Generic code over a
+[deduction bound](#what-every-deduction-provides) folds the same way:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction R[W = std.semiring.Tropical] : Domain -> Domain [start=done]
+    atoms at, done, a, b, c
+    rule step_ab : at(a) |- at(b)
+    rule step_bc : at(b) |- at(c)
+    rule finish : at(c) |- done
+
+define reached_count() : Int !{} =
+    let facts = R.weighted_cons(R.at(R.a), 5.0, R.weighted_nil)
+    let items <- R.closure(facts)
+    R.WeightedItems.fold[Int](u -> 0, cell -> cell[2] + 1, items)
+```
+
 The list uses the same constructors for facts and results. In each
 `G.weighted_cons(item, weight, tail)`, the item belongs to `G.Item` and the
 weight has the deduction's semiring carrier type. Use `G.weighted_nil` to run
-with only lexical axioms. Learned weights in rules or lexical entries add
-the deduction's `Param` instance to the query's effect row.
+with only lexical axioms, or, without a lexicon, with no axioms. Learned
+weights in rules or lexical entries add the deduction's `Param` instance to
+the query's effect row.
 
 ## Finite Boolean witnesses
 
@@ -188,8 +592,9 @@ the child certificates in source premise order. An instance of a rule schema,
 whose presentation name joins the rule and its judgment forms with `@`, has
 one member segment per part: `shape@span` becomes `D.Certificate.rule.shape.span`.
 `D.Certificate.fact(item, occurrence)` records a true row in the caller's facts.
-`D.Certificate.lexical(item, position, entry)` records a lexical occurrence by
-its zero-based token position and lexicon entry ordinal. Premise-free rules have
+`D.Certificate.lexical(item, position, entry)`, which only a deduction with a
+lexicon has, records a lexical occurrence by its zero-based token position and
+lexicon entry ordinal. Premise-free rules have
 their own rule constructors. Certificate checks reconstruct a shared rule
 substitution, evaluate the rule's guard, and require each rule conclusion to
 respect the declared `depth`. They accept finite derivations independently of
@@ -205,6 +610,138 @@ or one whose terms embed numerals or binder levels reports a diagnostic at the
 first reference to the surface, naming the reason. The checked interpreter runs
 these queries. An emitter without this runtime reports a capability diagnostic.
 See [Finding and replaying a finite proof](../../guides/deduction.md#finding-and-replaying-a-finite-proof).
+
+### Schematic rules
+
+A variable that occurs in a rule's conclusion and in none of its premises is
+*schematic*. The rule stands for its instances at every value of the variable,
+so its conclusion is derivable whatever term the variable denotes. In the rule
+below, `specialize` derives `need(pred(T), goal)` for every item `T`, and
+`axiom` reads the instance `c` back.
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms need, done, all, goal, c
+    constructor pred : Item -> Item
+    rule specialize : need(all, goal) |- need(pred(T), goal)
+    rule axiom : need(pred(c), goal) |- done(all, goal)
+
+define proved() : Bool !{} =
+    let facts = G.weighted_cons(G.need(G.all, G.goal), true, G.weighted_nil)
+    let result <- G.Certificate.search(facts, G.done(G.all, G.goal), 10, 100)
+    case result
+        G.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+```
+
+`D.Certificate.search` runs schematic rules by
+[unification](https://en.wikipedia.org/wiki/Unification_(computer_science)).
+An item it admits may hold *metavariables*, and stands for every ground item
+it has as an instance. A rule fires on admitted items by the most general
+unifier of its premises with them (with the occurs check), and an item is new
+unless an admitted item equals it up to a renaming of its metavariables. The
+goal is proved by the first admitted item it is an instance of. The
+certificate is that item's derivation instantiated to the goal, with every
+metavariable the goal leaves open at the least closed term of its sort: the
+term with the fewest constructors, `0` for a number and `""` for a string. Certificates are
+ground, so `D.Certificate.check` and `D.Certificate.check_step` replay them
+as any other, binding a schematic variable by matching the rule's conclusion.
+
+`Refuted` is sound: every derivable ground item is an instance of an item the
+closure admits, so a closure that finishes without the goal shows the goal
+has no derivation. The closure up to renaming may be infinite, in which case
+the item or work limit ends the search with `Incomplete`, never `Refuted`.
+
+A schematic variable has to range over terms whose identity search can decide
+without knowing them. Each of the following is refused, with the diagnostic
+quoted:
+
+| Refused | Diagnostic |
+| --- | --- |
+| a semiring other than Boolean | `rule 'r' concludes with 'T', which no premise binds; a schematic rule stands for infinitely many ground instances, so only the Boolean semiring gives it a meaning, ...` |
+| a `depth` bound | `...; the depth bound is checked when an item is concluded, and instantiating a schematic variable later deepens it` |
+| a schematic `Int` | `the conclusion of 'r' uses the number 'N', which no premise binds; a schematic variable must be a term, ...` |
+| a guard reading a variable a premise may bind to an open term | `the side condition of 'r' reads 'X', which a premise may bind to a term a schematic rule left open; a condition is decided on ground terms only` |
+| arithmetic on such a variable | `rule 'r' does arithmetic on 'N', which may be a term a schematic rule left open; arithmetic is decided on numbers only` |
+| hypothetical premises in the same deduction | `the conclusion of 'r' uses 'T', which no premise binds, and the deduction has hypothetical premises, ...` |
+| a sort with no closed term | `rule 'r' concludes with 'T', which no premise binds, at S, which has no closed term` |
+| under structural laws, a sort the laws rewrite or contain | `rule 'r' concludes with 'T', which no premise binds, at D.Item, which the structural laws of 'v' rewrite or contain` |
+| a chart query (`G.goals`, `G.closure`, `G.run`, `parse`) | `deduction 'G' cannot provide 'G.closure': rule 'r' concludes with 'T', which no premise binds; a chart holds ground items, ...` |
+
+The guard, arithmetic and scope refusals follow a groundness analysis: a
+variable is open when it is schematic, or when every premise occurrence of
+it lies in an open slot, since one occurrence in a slot no item leaves open
+fixes it to a ground value; a slot of a judgment is open when some rule
+concludes an open variable there.
+
+A schematic variable may be scoped
+([Scoped rule variables and world numbers](#scoped-rule-variables-and-world-numbers)),
+and its sort may have binders, but it stands for a term, not a body: a
+conclusion that instantiates it is refused with `the conclusion of 'r'
+instantiates 'M', which no premise binds; a schematic variable stands for a
+term, and a body to instantiate comes from a premise`. The least term a
+certificate puts for an open metavariable is closed, so it satisfies every
+scope.
+
+Under [structural laws](#structural-laws), a schematic variable is admitted
+when its sort is neither rewritten by the laws nor contains a sort they
+rewrite. Unification modulo the laws then reduces to enumerating the members
+of the class of the item with the schematic subterms cut out, as matching
+does, and unifying what remains syntactically, which finds every unifier.
+
+## Interpreting certificates
+
+An `interpret` declaration over a deduction whose proofs are its finite
+certificates folds each certificate into a value, one clause per rule. The
+same reading a lexical deduction gives its spans is thus available to a
+calculus whose proofs are rule trees.
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms need, done, both, a, b, c
+    rule identity : need(X) |- done(X)
+    rule widen : need(b) |- need(a)
+    rule pair : need(b), need(c) |- both
+
+interpret size : G -> Int
+    rule identity = one_premise
+    rule widen = one_premise
+    rule pair = two_premises
+    axiom fact = leaf
+
+define one_premise(child : Int) : Int !{} =
+    return child + 1
+
+define two_premises(left : Int, right : Int) : Int !{} =
+    return left + right + 1
+
+define leaf(item : G.Item) : Int !{} =
+    return 1
+```
+
+| Clause | The operation takes |
+| --- | --- |
+| `rule r` | the premise values in the rule's order, or the rule's bindings in telescope order followed by the premise values |
+| `axiom fact` | a prefix of the fact's item and its zero-based position among the facts |
+| `axiom lexical` | for a deduction with a lexicon, a prefix of the item, the token position, and the lexicon entry |
+| `rule l`, for a structural law `l` | the value of the item a step converts, or that value followed by the step's direction, substitution, and position |
+
+`size(proof)` then applies the fold to a certificate that
+`G.Certificate.search` returns. Every rule and every structural law needs a
+clause. Whether a value is invariant under a law cannot be read off the
+operations' types, so a clause whose operation returns its value unchanged
+states that the law leaves values alone. The fold reads a certificate without
+checking it; `G.Certificate.check` decides whether it proves its item.
 
 ## Inline rule guards
 
@@ -356,9 +893,10 @@ define category(module D : Deduction extends CCGCore, item : D.Item) : D.Item !{
             return item
 ```
 
-`Deduction extends S` is the signature of every deduction extending `S`: its members are the item
+`Deduction extends S` is the signature of every deduction extending `S`: its items are the item
 family `Item` and the constructors from `S`, such as `D.span` and `D.Fwd` (and `D.bound`,
-the bound-variable item, when `S` has binders). The body is checked
+the bound-variable item, when `S` has binders), and the members every deduction provides
+([below](#what-every-deduction-provides)). The body is checked
 once against an item family with the core constructors and an unnamed constructor that
 represents extensions. A case must also cover the extension constructor. If it covers
 only the core, the checker reports `module-abstraction`. A constructor outside the core is
@@ -367,8 +905,10 @@ unknown (`name-unknown`). Each call `category(CCG, item)` is specialized at the 
 deduction that does not extend `S`, a module passed instead of a deduction, and a deduction that
 types a core constructor's slots otherwise are refused (`signature-mismatch`).
 
-A constructor's slots are typed as `S`'s own rules type them. A slot they fill with a numeral (or
-a variable shared with such a slot) is `Int`; a slot they fill with an atom or an application, a
+A constructor's slots are typed as `S`'s own rules type them. A slot that holds data, such as the
+slot of `constructor hyp : Formula -> Item` or a slot the rules fill with a `Formula`, holds that
+type in every extension and in the skolem. A slot they fill with a numeral (or a variable shared
+with such a slot) is `Int`; a slot they fill with an atom or an application, a
 binder's bound variable, and any slot a variable connects to one, is an item; every other slot
 belongs to an *open class*, the slots a shared variable connects, whose sort each extension fixes.
 `span`'s first two slots are such a class in `CCGCore`: positions (`Int`) in a deduction reading a
@@ -396,8 +936,11 @@ export define is_sentence(module D : Deduction extends English, item : D.Item) :
             return false
 ```
 
-A slot is an item where a use puts a value of type `D.Item` there, `Int` where it puts a value of
-type `Int`, and otherwise an open class that generic code passes on unchanged. A value has the type
+A slot of an open atom is an item where a use puts a value of type `D.Item` there, `Int` where it
+puts a value of type `Int`, and otherwise an open class that generic code passes on unchanged. Uses
+fix only an open atom's slots: an open class of an atom `S`'s rules apply keeps the sort each
+extension gives it, so generic code passes a value of that slot on but cannot put an item or an
+`Int` there (`module-abstraction`). A value has the type
 its declarations give it: a parameter's or binder's annotation, a callee's declared result type,
 the declared type of a constructor's field at the type arguments of the value it matches, or the
 type a callee's parameter expects. With `std.data` imported as `Data`, the pattern
@@ -414,6 +957,127 @@ is refused at the second use (`module-abstraction`); a deduction giving a requir
 arity or other slot sorts is refused at the application, with the use that fixed the requirement
 (`signature-mismatch`). An open atom generic code never names is left to the wildcard over the
 extension's constructors and matches whatever arity a deduction gives it.
+
+### What every deduction provides
+
+A bound states, besides the item family and the core's constructors, the members every deduction
+generates for the programs that query it, as
+[`DEDUCTION_INTERFACE`][quivers.dsl.deduction_interface.DEDUCTION_INTERFACE] lists them. The
+deduction's weights are a model of `std.semiring`'s theory `Semiring`, so the bound names their
+carrier by that theory's sort, `D.W`, and their operations by its operations:
+
+| Member | Type | Part |
+| --- | --- | --- |
+| `D.W` | the weight sort | weights |
+| `D.W.zero`, `D.W.one` | `() -> D.W` | weights |
+| `D.W.plus`, `D.W.times` | `(D.W, D.W) -> D.W` | weights |
+| `D.WeightedItems`, `D.weighted_nil`, `D.weighted_cons(D.Item, D.W, D.WeightedItems)` | the weighted fact list | facts |
+| `D.goals`, `D.closure` | `(D.WeightedItems) -> D.WeightedItems` | facts |
+| `D.WeightedItems.fold[R]` | `(Unit -> R, D.Item * D.W * R -> R, D.WeightedItems) -> R` | facts |
+| `D.Certificate`, `D.CertificatePath`, `D.WitnessResult` and their constructors | the [finite witnesses](#finite-boolean-witnesses) | witness |
+| `D.Certificate.search` | `(D.WeightedItems, D.Item, Int, Int) -> D.WitnessResult` | witness |
+| `D.Certificate.check` | `(D.WeightedItems, D.Item, D.Certificate) -> D.WitnessResult` | witness |
+
+Every computation is pure. `D.WeightedItems.fold` is the fold
+[`deriving (Fold)`](meta-and-deriving.md#deriving) gives a declared list: it takes the carrier `R`
+as a static argument and one function per constructor of the list, `Unit -> R` for
+`weighted_nil` and `D.Item * D.W * R -> R` for `weighted_cons`, whose third component is the fold
+of the tail. Without a bracket, `D.W` is abstract: generic code holds weights
+as values it can only pass on and combine with `D.W.zero`, `D.W.one`, `D.W.plus` and
+`D.W.times`, and every deduction that runs in a semiring instance matches, whatever the instance.
+The bracket `[W = I]`, which a deduction's header also takes, fixes the instance: `D.W` is then
+`I`'s carrier, `Bool` for `std.semiring.Boolean`, and only a deduction whose semiring has `I`'s
+algebra on `I`'s carrier matches. As in the header, the bracket's label names nothing, so
+`[S = I]` reads alike. The witness part belongs to a deduction whose algebra is Boolean, so only a
+bound whose bracket fixes such an instance states it; under any other bound, naming
+`D.Certificate` or a member below it is refused with that reason and the bound to write
+(`name-unknown`). One proof search stated over a core then runs on every Boolean calculus that
+extends it:
+
+<!-- compile: standalone -->
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction signature Steps
+    atoms need, done, a
+    rule finish : need(a) |- done(a)
+
+deduction B[W = std.semiring.Boolean] : Domain -> Domain
+    extends Steps
+
+deduction C[W = std.semiring.Counting] : Domain -> Domain
+    extends Steps
+    rule twice : need(a) |- done(a)
+
+define two(module D : Deduction extends Steps) : D.W !{} =
+    let o <- D.W.one()
+    D.W.plus(o, o)
+
+define proved(module D : Deduction[W = std.semiring.Boolean] extends Steps) : Bool !{} =
+    let facts = D.weighted_cons(D.need(D.a), true, D.weighted_nil)
+    let r <- D.Certificate.search(facts, D.done(D.a), 100, 1000)
+    case r
+        D.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "generic weights and witnesses" =
+    expect two(B)
+    expect two(C) == 2
+    expect proved(B)
+```
+
+`two` runs in each deduction's own semiring, so `two(B)` is `true` and `two(C)` is `2`, while
+`proved(C)` is refused, since `C` runs in `Counting` on `Int` (`signature-mismatch`). Generic code
+passes its parameter on to code over a weaker bound; passing a parameter bounded without a bracket
+to code whose bracket fixes an instance is refused. A deduction generic over a semiring theory,
+`deduction G[W : T]`, runs in no instance and matches no bound, and a bound's bracket takes an
+instance, not a theory: `Deduction[W : T] extends S` is refused (`signature-item`).
+
+The queries a bound states are those of a deduction that reads its facts alone, with fixed
+weights. A deduction with a lexicon matches, but its queries take the tokens first, so generic code
+calling one on it is refused at that deduction (`signature-mismatch`); a deduction with learned
+weights matches, but its queries carry its `Param` effect, which the pure row of the generic code
+refuses. An atom of `S` follows the rule for names below a deduction
+([Names below a deduction](#names-below-a-deduction)): one named as a family, `W` or `Certificate`,
+is the atom where a value is read, and the family with every member below it stays stated; one
+named as a provided value, `closure` or `weighted_nil`, is refused where `S` declares it.
+
+### Names below a deduction
+
+A deduction's vocabulary (its atoms, binders and item constructors, declared or applied by its
+rules) and the members a program names share the names below it, in three namespaces, as
+[`PROGRAM_MEMBERS`][quivers.dsl.deduction_interface.PROGRAM_MEMBERS] lists them:
+
+| Namespace | Members a program names | Beside a vocabulary symbol of the same name |
+| --- | --- | --- |
+| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `WitnessResult`, `SpanProof`, `Term`, `Chart`, `Outcomes`, `Proofs`, `BooleanOutcomes` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` and `D.WeightedItems.fold` are read through their families |
+| handlers | `search`, `collect`, `settle` | both stand: a handler is named only after `with` |
+| values | `closure`, `goals`, `run`, `show`, `weighted_nil`, `weighted_cons`, `chart_nil`, `chart_cons`, and the row constructors `outcome_end`, `outcome_entry`, `proof_end`, `proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry` | refused where the symbol is declared or applied |
+
+Every other family, constructor and computation a deduction generates is a helper of its search,
+its chart or its equality, such as the derivation, the goal test and the structural equality
+that `==` calls. A helper is named `D.$derive`, with a member that begins with `$`, which no
+identifier holds, so no source names a helper and a vocabulary symbol of any other name is only
+that symbol: an atom `goal`, `derive`, `eq` or `Chain` is the atom, and the search, the check, the
+chart and `==` work as they do without it. A diagnostic that concerns a helper names it as "the
+generated `derive` of `D`" ([`deduction_member_name`][quivers.dsl.deduction_interface.deduction_member_name]
+decides every generated name). The effects, instances and handlers a deduction generates for its
+queries, such as `D.query_linear_goal`, keep their open names, since a runtime configuration names
+a handler it serves and no vocabulary symbol enters those namespaces.
+
+A value position reads a local binder first, then a constructor, then a computation
+([`value_reading`][quivers.qiec.names.value_reading]). The same rules hold for a bound
+`Deduction extends S`, whose atoms are the vocabulary.
+
+| Refusal | Diagnostic |
+| --- | --- |
+| an atom named as a value a program names | ``deduction signature Steps declares 'closure', which is the name of the query `closure` a deduction provides; both are values below the deduction, so rename the symbol`` |
+| a symbol a rule applies, named so | `deduction 'D' applies 'closure', which is the name of ...` |
+| binding a constructor as a computation | `'goal' names a constructor, which a value reads before a computation of that name; a constructor builds a value, as in ...` |
 
 ## Reification along an extension
 
@@ -526,12 +1190,110 @@ When a bounded witness search compares a guarded deduction with its core,
 both charts use the same checked constructor vocabulary and guard bodies.
 The core chart admits only the rules inherited from the signature.
 
+## Structural laws
+
+A [view](theories.md#views) whose codomain is a deduction signature reads the equations of its
+theory as structural laws of the items. Naming the view in an `extends` line, beside the
+signature it maps into, takes the deduction modulo those laws.
+
+<!-- compile: qiec -->
+```qvr
+import std.semiring
+
+theory NL
+    sorts Structure
+    operations
+        fork : Structure, Structure -> Structure
+
+theory NLP
+    include NL
+    equations
+        exchange : fork(x, y) = fork(y, x)
+
+deduction signature Sequents
+    atoms plain, fork, s, pair, goal, a, b
+
+view plain_nlp : NLP -> Sequents
+    Structure => Item
+    fork(x, y) => fork(plain, x, y)
+
+object Word : FinSet 1
+deduction Exchange[W = std.semiring.Counting] : Word -> Word
+    extends Sequents, plain_nlp
+    rule finish : s(Z) |- goal
+    rule split : s(fork(plain, X, Y)) |- pair(X, Y)
+```
+
+The view sends the theory's sort to `Item` and each operation to an item template: an
+application of an item constructor in which each of the operation's variables occurs once.
+Every equation of the theory, including those of the theories it includes, becomes a law
+between the templates' images, here `fork(plain, x, y) = fork(plain, y, x)`. A law keeps its
+name and the theory that declares it, so a deduction extending two views that reach `NL` along
+different paths states each law once.
+
+Under the laws, an item stands for its class, the items the laws relate to it. The chart keeps
+one entry per class, and a premise matches an item once for every distinct way of matching
+the item's class. In `Exchange`, `s(fork(plain, a, b))` and `s(fork(plain, b, a))` are one
+entry, and `split` concludes both `pair(a, b)` and `pair(b, a)` from it. The swap and its inverse
+are not derivation steps: applying a law twice to return to the same occurrence adds no
+derivation and no weight. Two occurrences with equal labels, as in `fork(plain, np, np)`, still
+give two matches, and two rules with the same premises and conclusion still give two
+derivations. A rule that rewrites a structure with its own weight, such as
+`rule swap : s(fork(plain, X, Y)) |- s(fork(plain, Y, X))`, is a derivation step and is not a law.
+
+Each law must be **permutative**: its two sides apply the same operations and the same
+variables, each as often. Exchange and associativity are permutative, so every class is finite.
+A unit law, idempotence or absorption is refused, with the law's name, its theory and the
+property it lacks. A class with more than 100,000 top decompositions (ways of writing a member
+as a template applied to argument classes) stops the run with a diagnostic naming the class and
+the limit, rather than enumerating it.
+
+Under an operation with both exchange and associativity, a class is a multiset of elements. A
+premise argument that can only be one element, such as `given(X)` in
+`take(X, with(given(X), R))`, is matched against each distinct element first. The rest of the
+class is built only for an element it matches. Once a variable fixes the element, as `X` does
+here, the match therefore costs the size of the class. When no variable fixes the element, it
+costs the size of the class for each element the argument matches, and each such element is a
+match of its own. A premise whose two arguments may both be several elements, such as
+`with(R1, R2)`, still enumerates every split of the multiset, up to the class limit.
+
+The laws add no derivation step, but a rule can still close a cycle through them: under exchange,
+`rule swap : s(fork(plain, a, b)) |- s(fork(plain, b, a))` derives its own premise's class. The
+cycle check compares conclusions with premises up to the laws, so such a deduction runs in
+`Boolean` or another semiring with a guaranteed fixed point and is refused in `Counting`,
+`LogProb` or `Viterbi` unless it declares `tolerance`.
+
+| Requirement | Refused otherwise |
+| --- | --- |
+| the codomain is a deduction signature the deduction also extends | `extends plain_nlp` without `Sequents` |
+| the `extends` line naming the view is a deduction's, since a deduction signature extends deduction signatures only | `deduction signature Swapped` with `extends Sequents, plain_nlp` |
+| the theory is closed, with no parameters | a view from `Monoid[C]` |
+| every template is linear and applies an item constructor | `fork(x, y) => fork(x, x)` |
+| every operation takes an input, so that its image is an application | a constant `e : -> Structure` sent to `np` |
+| no two templates unify | two operations sent to overlapping applications |
+| every law is permutative | `left_unit : fork(e, x) = x` |
+| no `assume` line, since the quotient establishes the view's equations | `assume exchange` |
+| a guard reads only `Int` coordinates | `when X != Y` with `X` an item |
+| a rule that derives an item equal to its premise up to the laws runs in a semiring with a fixed point | `swap` above, under exchange, in `Counting` |
+
+The quotient establishes the view's own equations, but it does not establish those of an
+interpretation of the deduction's proofs. A closed interpretation is accepted when no operation
+binds a term of a sort a law rewrites and no result type depends on one; otherwise the checker
+names each unmet law with its theory. An index map is accepted when it sends the two sides of
+every law to the same target term. [Finite witnesses](#finite-boolean-witnesses) record each
+structural step a rule application uses, with its law, direction, substitution and position, and
+the checker replays every step. A transpiler reports a capability diagnostic for a deduction
+taken modulo laws. [The semantics](../../semantics/composable-deductions.md#8-structural-laws)
+defines the classes and the derivations.
+
 ## Refusals
 
 | Code | Refused |
 | --- | --- |
+| `qiec-structural-law` | an interpretation or index map that does not establish a structural law of the deduction it reads |
 | `qiec-deduction` | an unknown signature or lexicon module, an atom or rule declared by two origins, an entry category using an atom its signature lacks, a lexicon for a signature the deduction does not extend, a signature rule applying an undeclared symbol, an ill-formed schema, constraint, or instance, `shared` with `parent` |
 | `qiec-deriving` | a fold over an extension's items with no clause for a constructor |
 | `module-abstraction` | generic code assuming the core's constructors are all there are, or using an open atom with two arities or one slot as an `Int` and as an item |
-| `signature-mismatch` | a deduction that does not extend the signature, a module for a deduction, other slot sorts, an open atom with another arity or other slot sorts than generic code's uses require |
-| `name-unknown` | an extension's constructor named in generic code over the core |
+| `signature-mismatch` | a deduction that does not extend the signature, a module for a deduction, other slot sorts, an open atom with another arity or other slot sorts than generic code's uses require, a deduction in another semiring than a bound's bracket fixes, a deduction generic over a semiring theory, a parameter bounded without a bracket passed to a bound with one, a fact query called on a deduction with a lexicon |
+| `signature-item` | a bound's bracket ranging over a theory, `Deduction[W : T] extends S` |
+| `name-unknown` | an extension's constructor named in generic code over the core, a witness member under a bound that fixes no Boolean instance, a provided member an atom of the core shadows |

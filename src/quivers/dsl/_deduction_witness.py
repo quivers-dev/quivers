@@ -14,7 +14,7 @@ uses that list without issuing a certificate query.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Container, Iterable
 from typing import TYPE_CHECKING, NoReturn
 
 import didactic.api as dx
@@ -22,6 +22,7 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl._deduction_chart import declare_chart
+from quivers.dsl.deduction_interface import admits_witnesses, fact_list_names
 from quivers.dsl._deduction_outcomes import _register_query_handler
 from quivers.qiec._deduction_witness import (
     CERTIFICATE,
@@ -92,19 +93,43 @@ def demanded_witness_members(elaborator: _Elaborator, system: _System) -> list[s
     -------
     list[str]
         The demanded names, sorted, that are one of the witness families or
-        lie below one of them.
+        lie below one of them; an interpretation of the deduction's
+        certificates demands the certificate family. A family whose name is
+        also a vocabulary symbol of the deduction is a value where the
+        program writes the name alone, so it is demanded by a type that
+        names it, a member below it, or a request from outside.
     """
-    roots = tuple(member_name(system.decl.name, family) for family in WITNESS_FAMILIES)
-    return sorted(
-        name
-        for name in elaborator.demanded_members
-        if any(
-            name == root or name.startswith(root + MEMBER_SEPARATOR) for root in roots
+    roots = {
+        member_name(system.decl.name, family): family for family in WITNESS_FAMILIES
+    }
+    interpreted = (
+        (member_name(system.decl.name, CERTIFICATE),)
+        if system.decl.name in elaborator._certificate_interpretations
+        else ()
+    )
+
+    def demands(name: str) -> bool:
+        """Whether a demanded name is the witness surface's or below it."""
+        if any(name.startswith(root + MEMBER_SEPARATOR) for root in roots):
+            return True
+        family = roots.get(name)
+        if family is None:
+            return False
+        return (
+            family not in system.symbols
+            or name in elaborator.demanded_types
+            or name in elaborator.source.members
         )
+
+    return sorted(
+        {
+            *interpreted,
+            *(name for name in elaborator.demanded_members if demands(name)),
+        }
     )
 
 
-def _reference(elaborator: _Elaborator, names: Iterable[str]) -> dx.Model | None:
+def first_reference(elaborator: _Elaborator, names: Iterable[str]) -> dx.Model | None:
     """Find the first source node that writes one of the given names.
 
     Parameters
@@ -187,7 +212,7 @@ def _declare_requested_facts(elaborator: _Elaborator, system: _System) -> None:
     family = system.name("WeightedItems")
     if system.semiring.algebra != BOOLEAN.subject or family in elaborator.families:
         return
-    members = (family, system.name("weighted_nil"), system.name("weighted_cons"))
+    members = fact_list_names(system.decl.name)
     requested = tuple(
         name
         for name in members
@@ -197,7 +222,7 @@ def _declare_requested_facts(elaborator: _Elaborator, system: _System) -> None:
         return
     taken = sorted(set(members) & _occupied_names(elaborator))
     if taken:
-        node = _reference(elaborator, requested)
+        node = first_reference(elaborator, requested)
         elaborator._fail(
             system.decl if node is None else node,
             f"deduction {system.decl.name!r} cannot provide its weighted fact list: "
@@ -255,7 +280,9 @@ def witness_queries(
         QiecDiagnosticError
             Always, located at the first source reference to the surface.
         """
-        node = _reference(elaborator, demanded)
+        node = first_reference(elaborator, demanded)
+        if node is None:
+            node = elaborator._certificate_interpretations.get(system.decl.name)
         elaborator._fail(
             system.decl if node is None else node,
             f"deduction {system.decl.name!r} cannot provide "
@@ -266,7 +293,7 @@ def witness_queries(
     presented = system.presentation_cell[0]
     if presented is None:
         refuse("finite witnesses require a checked rule presentation")
-    if system.semiring.algebra != BOOLEAN.subject:
+    if not admits_witnesses(system.semiring):
         refuse(
             "finite witnesses require the Boolean semiring, but the deduction "
             f"is weighted in {system.semiring.algebra!r}"
@@ -284,19 +311,22 @@ def witness_queries(
     if refusal is not None:
         refuse(f"finite witnesses require ordinary unit rules, but {refusal}")
     module = elaborator.source.module_name
-    item_constructors = tuple(
-        (label, declaration.id) for label, declaration in system.constructors.items()
-    )
     adapter = DeductionWitness(
         mode="witness",
         presentation=presented.presentation,
         lexicon=lexicon,
         depth=system.depth_cell[0],
         item_type=system.item,
-        item_constructors=item_constructors,
+        item_constructors=system.term_labels,
+        data_types=system.data_label_types,
     )
     try:
-        layout = witness_layout(adapter, module)
+        layout = witness_layout(
+            adapter,
+            module,
+            elaborator.registry.constructors,
+            elaborator.registry.families,
+        )
     except KernelError as error:
         refuse(str(error))
     facts = weighted_items_family(module, system.decl.name)
@@ -304,24 +334,38 @@ def witness_queries(
     new_facts = existing is None
     if existing is not None and existing != facts:
         refuse(f"{facts.name!r} is declared with other constructors")
-    generated = [
-        *(family.name for family in layout.families),
-        *(declaration.name for declaration in layout.constructors.values()),
+    # Each generated declaration takes a name in its own namespace: a family
+    # beside the families, a constructor or computation beside the values,
+    # and so on, so an atom named as a family (`Certificate`) is no clash.
+    values = {*elaborator.constructors, *elaborator.computation_signatures}
+    generated: list[tuple[str, Container[str]]] = [
+        *((family.name, elaborator.families) for family in layout.families),
+        *((declaration.name, values) for declaration in layout.constructors.values()),
         *(
-            member_name(system.decl.name, CERTIFICATE, f"{QUERY_MEMBERS[mode]}{suffix}")
+            (
+                member_name(
+                    system.decl.name, CERTIFICATE, f"{QUERY_MEMBERS[mode]}{suffix}"
+                ),
+                namespace,
+            )
             for mode in WITNESS_MODES
-            for suffix in ("", "_effect", "_instance", "_handler")
+            for suffix, namespace in (
+                ("", values),
+                ("_effect", elaborator.effects),
+                ("_instance", elaborator.instances),
+                ("_handler", elaborator.handlers),
+            )
         ),
     ]
     if new_facts:
         generated.extend(
             (
-                facts.name,
-                system.name("weighted_nil"),
-                system.name("weighted_cons"),
+                (facts.name, elaborator.families),
+                (system.name("weighted_nil"), values),
+                (system.name("weighted_cons"), values),
             )
         )
-    taken = sorted(set(generated) & _occupied_names(elaborator))
+    taken = sorted(name for name, namespace in generated if name in namespace)
     if taken:
         refuse(
             f"its generated declaration {taken[0]!r} would replace a declaration "

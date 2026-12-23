@@ -4,11 +4,11 @@ A property's variable ranges over its type. `generator_for` gives each
 checked QIEC type a `Generator`, by the type's structure alone, so every
 declared data family has one without code written for it:
 
-* ``Bool`` and ``Unit``, a product of finite types, a tensor of a finite
-  element type at a literal shape, and a closed family without parameters
-  that no constructor reaches again (no recursion) are *finite*: the
-  generator enumerates every value, and the property is checked
-  exhaustively;
+* ``Bool`` and ``Unit``, a product or a closed record of finite types, a
+  tensor of a finite element type at a literal shape, and a closed family
+  without parameters that no constructor reaches again (no recursion) are
+  *finite*: the generator enumerates every value, and the property is
+  checked exhaustively;
 * ``Int``, ``Real``, ``String``, and a recursive family are *generated*:
   the generator draws a value of a given size from a seeded random source
   (Claessen and Hughes 2000), and shrinks a failing value to smaller ones.
@@ -35,7 +35,7 @@ from typing import Protocol
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.distributions import seed_reference_rng
-from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord
 from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.execution import ExecutionFailure, run_named
 from quivers.qiec.module import NamedComputation
@@ -47,12 +47,14 @@ from quivers.qiec.types import (
     REAL,
     STRING,
     UNIT,
+    RecordType,
     TypeApplication,
     TypeExpr,
+    render_static,
 )
 from quivers.qiec.canonical import LOG_WEIGHT
 from quivers.testing.terms import TermEvaluator, type_argument, values_equal
-from quivers.testing.values import TestValue, _machine_held, read_value
+from quivers.testing.values import TestValue, _machine_held, field_value, read_value
 
 
 class GenerationError(ValueError):
@@ -537,6 +539,118 @@ class ProductGenerator:
                 yield value[:position] + (smaller,) + value[position + 1 :]
 
 
+class RecordGenerator:
+    """Records of a closed row, generated and shrunk field by field.
+
+    Parameters
+    ----------
+    type_ : RecordType
+        The record type, whose row has no tail.
+    fields : Sequence[Generator]
+        One generator per field, in the row's order.
+    evaluator : TermEvaluator
+        The run settings, which turn field values into the run's numbers.
+    """
+
+    def __init__(
+        self,
+        type_: RecordType,
+        fields: Sequence[Generator],
+        evaluator: TermEvaluator,
+    ) -> None:
+        self.labels = tuple(field.label for field in type_.row.fields)
+        self.field_types = tuple(field.type for field in type_.row.fields)
+        self.fields = ProductGenerator(fields)
+        self.evaluator = evaluator
+
+    def _build(self, values: TestValue) -> RuntimeRecord:
+        """A record from host field values.
+
+        Parameters
+        ----------
+        values : TestValue
+            The field values, a tuple in the row's order.
+
+        Returns
+        -------
+        RuntimeRecord
+            The record, fields in the run's numbers.
+
+        Raises
+        ------
+        GenerationError
+            If the values are not a tuple of one value per field.
+        """
+        if not isinstance(values, tuple) or len(values) != len(self.labels):
+            raise GenerationError("a record's fields are a tuple of its field values")
+        return RuntimeRecord(
+            labels=self.labels,
+            values=tuple(
+                value
+                if isinstance(value, RuntimeConstructor | RuntimeRecord)
+                else self.evaluator.machine_field(value, field_type, None)
+                for value, field_type in zip(values, self.field_types, strict=True)
+            ),
+        )
+
+    def finite(self) -> int | None:
+        """The number of records, when every field is finite.
+
+        Returns
+        -------
+        int | None
+            The product of the fields' counts.
+        """
+        return self.fields.finite()
+
+    def enumerate(self) -> Iterator[TestValue]:
+        """Every record, in lexicographic order of the fields'.
+
+        Returns
+        -------
+        Iterator[TestValue]
+            The records.
+        """
+        for values in self.fields.enumerate():
+            yield self._build(values)
+
+    def sample(self, source: random.Random, size: int) -> TestValue:
+        """One value per field.
+
+        Parameters
+        ----------
+        source : random.Random
+            The random source.
+        size : int
+            The size bound of each field.
+
+        Returns
+        -------
+        TestValue
+            The record.
+        """
+        return self._build(self.fields.sample(source, size))
+
+    def shrink(self, value: TestValue) -> Iterator[TestValue]:
+        """Shrink one field at a time.
+
+        Parameters
+        ----------
+        value : TestValue
+            A record this generator produced.
+
+        Returns
+        -------
+        Iterator[TestValue]
+            The candidates.
+        """
+        if not isinstance(value, RuntimeRecord) or value.labels != self.labels:
+            return
+        current = tuple(field_value(item) for item in value.values)
+        for smaller in self.fields.shrink(current):
+            yield self._build(smaller)
+
+
 class FamilyGenerator:
     """Values of a closed data family, by its constructors' fields.
 
@@ -975,7 +1089,7 @@ def generator_for(
     GenerationError
         If the type has none: a function type, an opaque or indexed family,
         a family reached again through another family (mutual recursion),
-        or a tensor of unknown shape.
+        a record with an open row, or a tensor of unknown shape.
     """
     if type_ == BOOL:
         return BoolGenerator()
@@ -996,6 +1110,17 @@ def generator_for(
         count = math.prod(dimensions)
         flat = ProductGenerator([element] * count)
         return _Reshaped(flat, dimensions)
+    if isinstance(type_, RecordType):
+        if type_.row.tail is not None:
+            raise GenerationError("a record with an open row has no generated values")
+        return RecordGenerator(
+            type_,
+            [
+                generator_for(field.type, evaluator, building)
+                for field in type_.row.fields
+            ],
+            evaluator,
+        )
     if isinstance(type_, TypeApplication):
         if type_.constructor.name.startswith("Product"):
             components: list[Generator] = []
@@ -1026,7 +1151,9 @@ def generator_for(
                 _arbitrary(evaluator, family, type_),
                 building,
             )
-    raise GenerationError(f"no values are generated for the type {type_!r}")
+    raise GenerationError(
+        f"no values are generated for the type {render_static(type_)}"
+    )
 
 
 class _Reshaped:
@@ -1160,6 +1287,7 @@ __all__ = [
     "ListedGenerator",
     "ProductGenerator",
     "RealGenerator",
+    "RecordGenerator",
     "StringGenerator",
     "UnitGenerator",
     "generator_for",

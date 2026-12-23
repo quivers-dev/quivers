@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 
+from quivers.qiec.names import shown_names
+
+
 class QiecDiagnosticError(ValueError):
     """A source-located, stable-code diagnostic from QIEC elaboration.
 
     Parameters
     ----------
     message : str
-        What was rejected.
+        What was rejected; a hidden member it mentions is reworded
+        (`quivers.qiec.names.shown_names`).
     code : str
         The stable diagnostic code.
     file : str
@@ -33,6 +37,7 @@ class QiecDiagnosticError(ValueError):
         column: int = 0,
         program: str | None = None,
     ) -> None:
+        message = shown_names(message)
         self.message = message
         self.code = code
         self.file = file

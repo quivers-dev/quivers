@@ -28,6 +28,7 @@ import math
 import pytest
 import torch
 
+from quivers.cli.check import check_file
 from quivers.continuous import MonadicProgram
 from quivers.diagnostics import ess as effective_sample_size
 from quivers.dsl import loads
@@ -956,15 +957,46 @@ export caller
 """
 
 
-def test_a_template_making_a_refused_call_is_refused_at_the_call() -> None:
-    with pytest.raises(CompileError) as raised:
-        loads(RECURSIVE_TEMPLATE)
-    message = str(raised.value)
+def test_a_program_drawing_a_template_with_a_refused_call_runs_checked() -> None:
+    # as a program that writes the call itself does: it runs on the
+    # reference machine and keeps the reason at the call for a fit
+    program = loads(RECURSIVE_TEMPLATE).morphism
+    assert isinstance(program, CheckedProgram)
+    message = str(program.refusal)
     line = RECURSIVE_TEMPLATE.splitlines().index("    let k <- triangle(3)") + 1
     assert message.startswith(f"line {line}, col 4: program 'part' cannot be fit")
     assert "reaches a recursive call (`triangle` -> `triangle`)" in message
     assert "a$k" not in message
     assert "triangle(3)" in RECURSIVE_TEMPLATE.splitlines()[line - 1]
+
+
+DRAWN_PURE_CALL = """
+define scale() : Real !{} =
+    return 2.0
+
+object Row : FinSet 4
+
+program inner : Row -> Row
+    let s <- scale()
+    let x : Row <- sample Uniform(low=0.0, high=s)
+    return x
+
+program outer : Row -> Row
+    let m <- program inner()
+    return m
+
+export outer
+"""
+
+
+def test_a_program_drawing_a_program_with_a_pure_call_is_fit() -> None:
+    # the drawn body's call is lowered as compiling `inner` lowers it
+    program = loads(DRAWN_PURE_CALL).morphism
+    assert isinstance(program, MonadicProgram)
+    joint = program.log_joint(
+        torch.zeros(1, 1), {"m": torch.tensor([0.25, 0.5, 1.0, 1.5], dtype=_F64)}
+    )
+    assert float(joint.sum()) == pytest.approx(4 * math.log(0.5), rel=1e-12)
 
 
 SCALAR_PARAMETER = """
@@ -1104,3 +1136,91 @@ export main
     )
     reference = loads(source).run("main", data={}, sites={"u": 0.3, "v": -0.4})
     assert reference.log_joint == pytest.approx(float(expected.detach()), rel=1e-6)
+
+
+SCANNED_CHECKED_CELL = """
+object In : FinSet 1
+object Val : Real 2
+object Once : FinSet 1
+
+define pick[N : Nat](e : Real[Fin N], r : Real[Fin N]) : Real !{} =
+    return min(e / r)
+
+program inner[N : Nat](r : Real[Fin N]) : Once -> Once
+    let e : N <- sample Exponential(rate=1.0)
+    let m <- pick(e, r)
+    return m
+
+program step(u_t, h_prev) : In * Val -> Val
+    let m <- program inner[2](rates)
+    let h = h_prev + [m, 0.0]
+    return h
+
+define run_all = scan(step, init=h0)
+
+program run(r : Real[Fin 2], start : Real[Fin 2]) : In -> Val
+    let h <- apply run_all [rates = r, h0 = start]
+    return h
+
+export run
+"""
+
+
+def test_a_scan_over_a_checked_cell_runs_checked(tmp_path) -> None:
+    # the cell keeps a call the compiled runtime cannot run, so it has no
+    # compiled steps for the scan to run, and the scanning program runs as
+    # its checked computation with the cell's reason, as a direct call does
+    program = loads(SCANNED_CHECKED_CELL).morphism
+    assert isinstance(program, CheckedProgram)
+    message = str(program.refusal)
+    line = SCANNED_CHECKED_CELL.splitlines().index("    let m <- pick(e, r)") + 1
+    assert message.startswith(f"line {line}, col 4: program 'inner' cannot be fit")
+    path = tmp_path / "scanned.qvr"
+    path.write_text(SCANNED_CHECKED_CELL, encoding="utf-8")
+    # `qvr check` passes and notes the kept reason at the call
+    notes = check_file(path)
+    assert notes
+    assert {(d.severity, d.code, d.line) for d in notes} == {
+        ("note", "checked-program", line)
+    }
+
+
+DECLARED_DENSITY_CALL = """
+object Once : FinSet 1
+
+distribution Flat(width : Real) [support=positive] : Real
+    define log_density(x : Real) : Real !{} =
+        return 0.0 - log(width)
+    define sample() : Real !{random} =
+        let u <- perform random.sample[Real](site("u"), Uniform(low=0.0, high=1.0))
+        return width * u
+
+define density(x : Real) : Real !{} =
+    return weight_value(log_prob(Flat(width=2.0), x))
+
+program scored() : Once -> Once
+    let d <- density(1.0)
+    return d
+
+export scored
+"""
+
+
+def test_a_call_reading_a_declared_law_density_runs_checked(tmp_path) -> None:
+    # a let expression cannot build a law of a family the module declares,
+    # since its member computations build it, so the program runs as its
+    # checked computation and keeps the reason, located at the call
+    program = loads(DECLARED_DENSITY_CALL).morphism
+    assert isinstance(program, CheckedProgram)
+    line = DECLARED_DENSITY_CALL.splitlines().index("    let d <- density(1.0)") + 1
+    message = str(program.refusal)
+    assert message.startswith(f"line {line}, col 4: program 'scored' cannot be fit")
+    assert "qiec:declared-family:Flat:scored" in message
+    value = program.rsample(torch.zeros(1, dtype=torch.long))
+    # float32, torch's default dtype, to its rounding
+    assert float(value.reshape(())) == pytest.approx(-math.log(2.0), abs=1e-6)
+    path = tmp_path / "declared.qvr"
+    path.write_text(DECLARED_DENSITY_CALL, encoding="utf-8")
+    (note,) = check_file(path)
+    assert (note.severity, note.code, note.line) == ("note", "checked-program", line)
+    assert "qiec:declared-family:Flat:scored" in note.message

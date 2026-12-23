@@ -180,6 +180,17 @@ python tools/verification.py record reports-of-a-run
 `python tools/verification.py prune` drops the durations of tests that were
 renamed or removed, which the check asks for.
 
+A job that the infrastructure failed is re-run once its attempt completes, up
+to the third attempt, by `.github/workflows/retry-infrastructure-failures.yml`
+for a push or a pull request of this repository. `tools/ci_retry.py` counts
+three failures as the infrastructure's: no hosted runner acquired the job, the
+runner shut down, lost its connection, or failed under the job, or the job's
+own setup or a pinned action lost the network before any code of the
+repository ran. A job that failed in a test or a check is never re-run, an
+attempt with such a failure is not re-run at all, and the job summary of each
+retry names what it re-ran and why, or why it re-ran nothing. `CI status`
+judges the attempt a retry makes like any other.
+
 ### Releasing
 
 A release publishes only a commit that CI certified. The `Release verification`

@@ -21,6 +21,7 @@ from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.module import NamedComputation, _first_handled_call
 from quivers.qiec.rules import RuleError
 from quivers.qiec.types import BOOL
+from quivers.dsl.deduction_interface import deduction_member_name
 from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
@@ -71,7 +72,7 @@ def declare_packed_boolean_computations(
             )
         prefix = "weighted_" if weighted else ""
         low_level = elaborator.computation_signatures.get(
-            member_name(deduction.name, f"{prefix}boolean_outcomes")
+            deduction_member_name(deduction.name, f"{prefix}boolean_outcomes")
         )
         if low_level is None:
             # The program's production binding check diagnoses invalid pairs

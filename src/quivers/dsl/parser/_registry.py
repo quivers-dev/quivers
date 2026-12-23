@@ -104,10 +104,17 @@ class NameView(dx.Model):
     line_offset : int
         Added to every line the walkers record, so the lines of the
         modules of one flat program do not overlap.
+    opened : tuple[NameUse, ...]
+        The bare labels of patterns and templates that an ``open`` or a
+        selection list reads as an imported constructor, each with the
+        constructor's flat name. A label reads as written, since a
+        deduction's vocabulary takes the name first; the walkers record
+        these beside the declaration that writes them.
     """
 
     uses: tuple[NameUse, ...] = ()
     line_offset: int = 0
+    opened: tuple[NameUse, ...] = ()
 
 
 class ParseTree:
@@ -129,6 +136,7 @@ class ParseTree:
         self._uses: dict[tuple[int, int], NameUse] = {}
         self._use_starts: list[int] = []
         self._use_list: list[NameUse] = []
+        self._opened: tuple[NameUse, ...] = ()
         self.line_offset = 0
         self._parents: dict[str, str] | None = None
 
@@ -145,6 +153,32 @@ class ParseTree:
         self._use_list = ordered
         self._use_starts = [use.start for use in ordered]
         self.line_offset = view.line_offset
+        self._opened = view.opened
+
+    def opened_in(self, vid: str) -> tuple[tuple[str, str], ...]:
+        """The opened labels a declaration writes.
+
+        Parameters
+        ----------
+        vid : str
+            The declaration's vertex.
+
+        Returns
+        -------
+        tuple[tuple[str, str], ...]
+            Each bare label within the vertex's span that an ``open`` reads
+            as an imported constructor, as written, with the constructor's
+            flat name, in source order and once each.
+        """
+        c = self.consts(vid)
+        start = int(c["start-byte"])
+        end = int(c["end-byte"])
+        found: dict[str, str] = {}
+        for use in sorted(self._opened, key=lambda item: item.start):
+            if start <= use.start and use.end <= end:
+                written = self.source[use.start : use.end].decode("utf-8")
+                found.setdefault(written, use.reference)
+        return tuple(found.items())
 
     def name_use(self, vid: str) -> NameUse | None:
         """The resolution of the name token spanning ``vid``, if any.

@@ -417,3 +417,34 @@ def test_a_fold_refuses_a_named_computation_of_the_wrong_arity() -> None:
         NAMED_COLLECTIONS.replace("fold(xs, 0.0, add)", "fold(xs, 0.0, center)")
     )
     assert "takes 1 parameter(s)" in str(error)
+
+
+def test_a_map_of_a_function_at_a_data_fixed_extent_names_traverse() -> None:
+    # `map` expands a function value one application per item, which needs a
+    # literal extent; the refusal names the traversal that takes any extent
+    with pytest.raises(QiecDiagnosticError, match="literal leading extent") as error:
+        _module(
+            """define half(e : Real) : Real !{} =
+    return e / 2.0
+
+define halves[n : Nat](xs : Real[Fin n]) : Real[Fin n] !{} =
+    return map(xs, half)
+"""
+        )
+    assert "`let ys <- traverse(xs, f)`" in str(error.value)
+    assert (
+        _run(
+            """define half(e : Real) : Real !{} =
+    return e / 2.0
+
+define halves[n : Nat](xs : Real[Fin n]) : Real[Fin n] !{} =
+    let ys <- traverse(xs, half)
+    return ys
+
+define main() : Real !{} =
+    let ys <- halves[3]([2.0, 4.0, 6.0])
+    return ys[2]
+"""
+        )
+        == 3.0
+    )

@@ -1,0 +1,427 @@
+================================================================================
+Category sets, semantic types, templates, and lexical rules
+================================================================================
+
+deduction Coord : Word -> Word [start=S, depth=4]
+    atoms S, NP, N, span, Fwd, Bwd, Lam, App, And
+    binders Lam
+    categories Arg = NP, N
+    categories Conj = S, N, Bwd(Conj, Arg), Fwd(Conj, Arg)
+    semantics Ty
+        S => T
+        NP => E
+        Fwd(A, B) => Arr(B, A)
+    template noun(p) : N = Lam(x, App(p, x)) #[learnable]
+    lexical rule raise : span(I, J, NP, x) |- span(I, J, Fwd(S, Bwd(S, NP)), Lam(k, App(k, x))) #[mode=chart]
+    rule fwd : span(I, K, Fwd(X, Y), F), span(K, J, Y, G) |- span(I, J, X, App(F, G))
+    lexicon
+        "and" : ∀ X in Conj. Fwd(Bwd(X, X), X) = coord[X] #[learnable]
+        "dog" : noun = dog
+
+---
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (signed_number
+          (integer))))
+    (deduction_atoms
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier))
+    (deduction_binders
+      (identifier))
+    (deduction_category_set
+      (identifier)
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))
+    (deduction_category_set
+      (identifier)
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))
+    (deduction_semantics
+      (identifier)
+      (semantic_clause
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (semantic_clause
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (semantic_clause
+        (object_effect_apply
+          (identifier)
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))
+        (object_effect_apply
+          (identifier)
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))))
+    (deduction_template
+      (identifier)
+      (identifier)
+      (object_atom
+        (identifier))
+      (let_call
+        (identifier)
+        (let_var
+          (identifier))
+        (let_call
+          (identifier)
+          (let_var
+            (identifier))
+          (let_var
+            (identifier))))
+      (lexicon_pragma
+        (pragma_entry
+          (identifier))))
+    (deduction_lexical_rule
+      (deduction_rule
+        (identifier)
+        (object_effect_apply
+          (identifier)
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))
+        (object_effect_apply
+          (identifier)
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier))
+          (object_effect_apply
+            (identifier)
+            (object_atom
+              (identifier))
+            (object_effect_apply
+              (identifier)
+              (object_atom
+                (identifier))
+              (object_atom
+                (identifier))))
+          (object_effect_apply
+            (identifier)
+            (object_atom
+              (identifier))
+            (object_effect_apply
+              (identifier)
+              (object_atom
+                (identifier))
+              (object_atom
+                (identifier)))))
+        (lexicon_pragma
+          (pragma_entry
+            (identifier)
+            (identifier)))))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_effect_apply
+          (identifier)
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_effect_apply
+          (identifier)
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))))
+    (deduction_lexicon
+      (lexicon_entry
+        (string)
+        (lexicon_polymorphic_category
+          (category_binder
+            (identifier)
+            (identifier))
+          (object_effect_apply
+            (identifier)
+            (object_effect_apply
+              (identifier)
+              (object_atom
+                (identifier))
+              (object_atom
+                (identifier)))
+            (object_atom
+              (identifier))))
+        (let_index
+          (let_var
+            (identifier))
+          (let_var
+            (identifier)))
+        (lexicon_pragma
+          (pragma_entry
+            (identifier))))
+      (lexicon_entry
+        (string)
+        (object_atom
+          (identifier))
+        (let_var
+          (identifier))))))
+
+================================================================================
+Refinements with features on atoms
+================================================================================
+
+deduction Agree : Word -> Word [start=S]
+    refines Coord
+    atoms NP[num : Num], N[Num], sg, pl
+    categories Num = sg, pl
+    rule bwd : span(I, K, NP[n]), span(K, J, Bwd(S, NP[n])) |- span(I, J, S)
+    lexicon
+        "the" : ∀ n in Num, m in Num. Fwd(NP[n], N[m]) = the
+        "cats" : N[pl] = cat
+
+---
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier)))
+    (deduction_refines
+      (identifier))
+    (deduction_atoms
+      (atom_features
+        (identifier)
+        (atom_feature
+          (identifier)
+          (identifier)))
+      (atom_features
+        (identifier)
+        (atom_feature
+          (identifier)))
+      (identifier)
+      (identifier))
+    (deduction_category_set
+      (identifier)
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_features
+          (identifier)
+          (object_atom
+            (identifier))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_effect_apply
+          (identifier)
+          (object_atom
+            (identifier))
+          (object_features
+            (identifier)
+            (object_atom
+              (identifier)))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))
+    (deduction_lexicon
+      (lexicon_entry
+        (string)
+        (lexicon_polymorphic_category
+          (category_binder
+            (identifier)
+            (identifier))
+          (category_binder
+            (identifier)
+            (identifier))
+          (object_effect_apply
+            (identifier)
+            (object_features
+              (identifier)
+              (object_atom
+                (identifier)))
+            (object_features
+              (identifier)
+              (object_atom
+                (identifier)))))
+        (let_var
+          (identifier)))
+      (lexicon_entry
+        (string)
+        (object_features
+          (identifier)
+          (object_atom
+            (identifier)))
+        (let_var
+          (identifier))))))
+
+================================================================================
+Lexical words stay names outside deduction body lines
+================================================================================
+
+deduction Reading : Word -> Word [start=S]
+    atoms span, A, S, lexical, categories, template, refines, semantics
+    rule first : span(I, K, A, lexical), span(K, J, A, template) |- span(I, J, S, refines)
+    lexicon
+        "item" : A = semantics
+
+program fit : A -> B [learnable]
+    return categories
+
+---
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier)))
+    (deduction_atoms
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))
+    (deduction_lexicon
+      (lexicon_entry
+        (string)
+        (object_atom
+          (identifier))
+        (let_var
+          (identifier)))))
+  (program_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (option_block
+      (option_entry
+        (identifier)))
+    (return_step
+      (identifier))))

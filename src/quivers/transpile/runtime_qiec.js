@@ -221,6 +221,9 @@ var _qvr_qiec_string_hash_from = function(bytes, position, value) {
 var _qvr_qiec_string_hash = function(text) {
   return _qvr_qiec_string_hash_from(_qvr_qiec_utf8(text), 0, 0x811c9dc5);
 };
+var _qvr_qiec_quote_string = function(text) {
+  return '"' + text.split("\\").join("\\\\").split('"').join('\\"') + '"';
+};
 var _qvr_qiec_string_compare = function(left, right) {
   var a = _qvr_qiec_utf8(left);
   var b = _qvr_qiec_utf8(right);
@@ -270,6 +273,7 @@ var _qvr_qiec_primitives = {
   concat: function(a, b) { return a + b; },
   string_hash: function(a) { return _qvr_qiec_string_hash(a); },
   string_compare: function(a, b) { return _qvr_qiec_string_compare(a, b); },
+  quote_string: function(a) { return _qvr_qiec_quote_string(a); },
   int_to_real: function(a) { return a; },
   int_to_string: function(a) { return a.toString(); },
   real_to_int: function(a) { return Math.trunc(a); },

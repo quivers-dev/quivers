@@ -74,10 +74,26 @@ from quivers.dsl._reindexed_interpretations import (
     declares_reindexing,
     proof_selector,
 )
-from quivers.dsl._deduction_chart import declare_chart, elaborate_chart
+from quivers.dsl._deduction_fact_fold import declare_fact_fold, elaborate_fact_fold
+from quivers.dsl._deduction_chart import (
+    ChartQuotient,
+    declare_chart,
+    declare_quotient,
+    elaborate_chart,
+    fact_listings,
+)
+from quivers.dsl.deduction_interface import (
+    FACT_QUERIES,
+    WEIGHT_OPERATIONS,
+    WEIGHT_SORT,
+    WeightMonoid,
+    deduction_member_name,
+    vocabulary_refusal,
+)
 from quivers.dsl._deduction_witness import (
     Query as WitnessQuery,
     elaborate_witness,
+    first_reference,
     witness_queries,
     witness_signatures,
 )
@@ -91,6 +107,7 @@ from quivers.dsl._deduction_outcomes import (
     OutcomeKey,
     OutcomeQuery,
     declare_lexical_proofs,
+    has_span_proofs,
     declare_outcome_key_types,
     declare_outcomes,
     elaborate_linear_goal,
@@ -133,6 +150,7 @@ from quivers.dsl.ast_nodes import (
     TypeFreeResiduated,
     TypeName,
 )
+from quivers.dsl.ast_nodes.deduction_parts import TEXT_FIELD, DataSlot, IntSlot
 from quivers.dsl.ast_nodes.lexical import SpecializedWeight
 from quivers.dsl.compiler._options import (
     find_option,
@@ -159,12 +177,20 @@ from quivers.dsl.compiler._deduction_presentation import (
     category_term,
     deduction_presentation,
 )
+from quivers.qiec._deduction_terms import DeductionTerms
+from quivers.qiec._schematic_search import SchematicSorts, schematic_refusal
 from quivers.qiec.rules import (
     ComputedRuleWeight,
     Ground,
     Judgment,
+    Rule,
     RulePresentation,
+    RuleScope,
     evaluate_index,
+    is_schematic,
+    scope_width,
+    schematic_variables,
+    text_ground,
 )
 from quivers.stochastic.categories import (
     AtomicCategory,
@@ -182,7 +208,7 @@ from quivers.stochastic.schema import (
     PatternUnarySchema,
     RuleSchema,
 )
-from quivers.core.algebras import LOG_PROB
+from quivers.core.algebras import BOOLEAN, LOG_PROB
 from quivers.core.laws import DISTRIBUTIVE, ZERO_ANNIHILATES, ZERO_SUM_FREE, Law
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.foreign import (
@@ -222,7 +248,7 @@ from quivers.qiec.identifiers import (
     OperationId,
     StaticScopeId,
 )
-from quivers.qiec.kinds import NAT
+from quivers.qiec.kinds import NAT, TEXT
 from quivers.qiec.module import (
     NamedComputation,
     NamedEffectInstance,
@@ -260,7 +286,9 @@ from quivers.qiec.types import (
     UNIT,
     IndexBinder,
     IndexConstructor,
+    IndexInstantiation,
     IndexLiteral,
+    IndexSum,
     IndexTerm,
     IndexVariable,
     TypeApplication,
@@ -268,8 +296,11 @@ from quivers.qiec.types import (
     TypeExpr,
     TypeVariable,
     product_type,
+    render_static,
 )
-from quivers.qiec.names import member_name
+from quivers.qiec.axes import constructor_field_types
+from quivers.dsl._signature_operations import SignatureOperations
+from quivers.qiec.names import hidden_member_name, member_name
 from quivers.dsl.semirings.instances import (
     SemiringError,
     declared_instances,
@@ -310,11 +341,58 @@ SPAN = "span"
 #: The computations of a deduction that read production weights, which
 #: its weighted variant elaborates again over a table argument.
 THREADED: tuple[str, ...] = ("axiom", "derive", "close", "inside", "converge", "run")
+
+CHART_MEMBERS: tuple[str, ...] = ("run", "derive", "goals", "closure")
+"""The members of a deduction that compute its chart."""
 #: The constructor holding a canonically numbered bound variable of a
 #: lexicon's logical forms.
 BOUND = BOUND_SYMBOL
 
-type Sort = Literal["int", "item"]
+
+class _DataSort(dx.Model):
+    """The sort of a slot that holds values of a declared data type.
+
+    Parameters
+    ----------
+    key
+        The data type's key in the deduction's description.
+    """
+
+    key: str
+
+
+type Sort = Literal["int", "text", "item"] | _DataSort
+"""A slot's sort: a position or integer, a string, an item, or data."""
+
+
+class _DataType(QiecModel):
+    """A data type a deduction's item slots hold, as the kernel declares it.
+
+    Parameters
+    ----------
+    key
+        The type's key in the deduction's description.
+    index
+        Its position among the deduction's data types, which names the
+        computations generated for it.
+    type
+        The applied family.
+    constructors
+        Each label with the family's constructor it names, in the
+        family's declaration order.
+    fields
+        Each label's field types at the applied family.
+    """
+
+    key: str
+    index: int
+    type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    constructors: tuple[tuple[str, ConstructorDecl], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    fields: tuple[tuple[str, tuple[TypeExpr, ...]], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 class _Atom(dx.Model):
@@ -353,6 +431,37 @@ class _Lit(dx.Model):
     value: int
 
 
+class _Offset(dx.Model):
+    """A number variable plus a numeral, ``N + 1``, in a pattern.
+
+    Matched against a number of at least ``offset`` it binds the variable
+    to the number less ``offset``; built, it is the variable's number plus
+    ``offset``.
+
+    Parameters
+    ----------
+    variable
+        The variable.
+    offset
+        The numeral added to it.
+    """
+
+    variable: str
+    offset: int
+
+
+class _Text(dx.Model):
+    """A string in a pattern, matched by equality.
+
+    Parameters
+    ----------
+    value
+        The string.
+    """
+
+    value: str
+
+
 class _Bound(dx.Model):
     """A bound variable of a logical form, by de Bruijn index.
 
@@ -367,6 +476,37 @@ class _Bound(dx.Model):
     """
 
     index: int
+
+
+class _Inst(ValueModel):
+    """A term of a syntax instantiated at values, in a pattern.
+
+    The variable holds the body of a scope with one variable per value, as
+    a term in the context of the whole item; the pattern denotes the body
+    with its variables replaced by the values, read under the ``depth``
+    variables the item's scopes bind around it
+    (`quivers.qiec.types.IndexInstantiation`).
+
+    Parameters
+    ----------
+    variable
+        The pattern variable holding the body.
+    values
+        One pattern per variable of the body, outermost first.
+    parameters
+        The label of the variable constructor of each value's type.
+    depth
+        The number of variables bound around the occurrence.
+    key
+        The instantiation with its depth, ``A[t]^1`` say, which names its
+        computed value among a rule's bindings and no variable spells.
+    """
+
+    variable: str
+    values: tuple[Pattern, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    parameters: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    depth: int
+    key: str
 
 
 class _App(ValueModel):
@@ -393,12 +533,13 @@ class _App(ValueModel):
             If the arguments are not a tuple of pattern records.
         """
         if not isinstance(self.args, tuple) or not all(
-            isinstance(arg, (_Atom, _Wild, _Lit, _Bound, _App)) for arg in self.args
+            isinstance(arg, (_Atom, _Wild, _Lit, _Offset, _Text, _Bound, _Inst, _App))
+            for arg in self.args
         ):
             raise TypeError("pattern arguments must be a tuple of pattern records")
 
 
-type Pattern = _Atom | _Wild | _Lit | _Bound | _App
+type Pattern = _Atom | _Wild | _Lit | _Offset | _Text | _Bound | _Inst | _App
 
 
 def ground_pattern(pattern: Pattern) -> LexicalField:
@@ -412,8 +553,9 @@ def ground_pattern(pattern: Pattern) -> LexicalField:
     Returns
     -------
     LexicalField
-        An atom's name, a literal's value, a bound variable as
-        ``(BOUND, index)``, or an application's symbol and arguments.
+        An atom's name, a literal's value, a string as `text_ground`
+        writes it, a bound variable as ``(BOUND, index)``, or an
+        application's symbol and arguments.
 
     Raises
     ------
@@ -424,6 +566,8 @@ def ground_pattern(pattern: Pattern) -> LexicalField:
         return pattern.name
     if isinstance(pattern, _Lit):
         return pattern.value
+    if isinstance(pattern, _Text):
+        return text_ground(pattern.value)
     if isinstance(pattern, _App):
         return (pattern.symbol, *map(ground_pattern, pattern.args))
     if isinstance(pattern, _Bound):
@@ -713,9 +857,18 @@ class _System(QiecModel):
         Owned one-element cell.
         Why a lexical system's derivations cannot be searched for by span
         or by yield, so its chart computes them; ``None`` when they can.
+    quotient_cell
+        Owned one-element cell.
+        The handlers that answer canonical items and premise members of a
+        system taken modulo structural laws, once declared; ``None``
+        otherwise.
     fresh_cell
         Owned one-element cell.
         The count of fresh locals minted so far.
+    data
+        The data types the item slots hold, by key.
+    data_labels
+        The key of the data type each data label is a constructor of.
     """
 
     decl: DeductionDecl = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
@@ -803,9 +956,178 @@ class _System(QiecModel):
     unsearchable_cell: list[str | None] = dx.field(
         default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    quotient_cell: list[ChartQuotient | None] = dx.field(
+        default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
     fresh_cell: list[int] = dx.field(
         default_factory=lambda: [0], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    data: dict[str, _DataType] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    data_labels: dict[str, str] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    def data_of(self, type_: TypeExpr) -> _DataType | None:
+        """The data type a type is, if it is one.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            A field type.
+
+        Returns
+        -------
+        _DataType or None
+            The data type whose applied family is ``type_``, or ``None``
+            for the item type and for integers.
+        """
+        return next((data for data in self.data.values() if data.type == type_), None)
+
+    def term_constructors(self, type_: TypeExpr) -> dict[str, ConstructorDecl]:
+        """The constructors of a term type, by label.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The item type or a data type.
+
+        Returns
+        -------
+        dict[str, ConstructorDecl]
+            The item family's constructors by symbol, or the data type's
+            by label.
+        """
+        data = self.data_of(type_)
+        if data is None:
+            return self.constructors
+        return dict(data.constructors)
+
+    def constructor_type(self, symbol: str) -> TypeApplication:
+        """The type of the values a symbol builds.
+
+        Parameters
+        ----------
+        symbol : str
+            An item symbol or a data label.
+
+        Returns
+        -------
+        TypeApplication
+            The item type, or the data label's applied family.
+        """
+        key = self.data_labels.get(symbol)
+        return self.item if key is None else self.data[key].type
+
+    def constructor_decl(self, symbol: str) -> ConstructorDecl:
+        """The kernel constructor of an item symbol or a data label.
+
+        Parameters
+        ----------
+        symbol : str
+            The symbol or label.
+
+        Returns
+        -------
+        ConstructorDecl
+            Its declaration.
+        """
+        key = self.data_labels.get(symbol)
+        if key is None:
+            return self.constructors[symbol]
+        return dict(self.data[key].constructors)[symbol]
+
+    def field_types(self, symbol: str) -> tuple[TypeExpr, ...]:
+        """The field types of an item symbol or a data label.
+
+        Parameters
+        ----------
+        symbol : str
+            The symbol or label.
+
+        Returns
+        -------
+        tuple of TypeExpr
+            The fields' types, a data label's at its applied family.
+        """
+        key = self.data_labels.get(symbol)
+        if key is None:
+            return tuple(field.type for field in self.constructors[symbol].fields)
+        return dict(self.data[key].fields)[symbol]
+
+    @property
+    def term_labels(self) -> tuple[tuple[str, ConstructorId], ...]:
+        """Every label of the deduction's terms with the constructor it names.
+
+        Returns
+        -------
+        tuple of tuple of str and ConstructorId
+            The item family's constructors by symbol, then each data
+            type's constructors by label.
+        """
+        return (
+            *(
+                (symbol, declaration.id)
+                for symbol, declaration in self.constructors.items()
+            ),
+            *(
+                (label, declaration.id)
+                for data in self.data.values()
+                for label, declaration in data.constructors
+            ),
+        )
+
+    @property
+    def data_label_types(self) -> tuple[tuple[str, TypeApplication], ...]:
+        """The applied family each data label builds.
+
+        Returns
+        -------
+        tuple of tuple of str and TypeApplication
+            One entry per data label.
+        """
+        return tuple(
+            (label, data.type)
+            for data in self.data.values()
+            for label, _ in data.constructors
+        )
+
+    def data_name(self, data: _DataType, suffix: str) -> str:
+        """The name of a computation generated for one data type.
+
+        Parameters
+        ----------
+        data : _DataType
+            The data type.
+        suffix : str
+            What the computation is for.
+
+        Returns
+        -------
+        str
+            ``<deduction>.$Data<index>.<suffix>``.
+        """
+        return member_name(self.hidden(f"Data{data.index}"), suffix)
+
+    def term_names(self, type_: TypeExpr, suffix: str) -> str:
+        """The computation of a term type for a purpose: its rendering, say.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The item type or a data type.
+        suffix : str
+            ``"show"`` or ``"depth"``.
+
+        Returns
+        -------
+        str
+            The item computation's name for the item type, the data
+            type's otherwise.
+        """
+        data = self.data_of(type_)
+        return self.name(suffix) if data is None else self.data_name(data, suffix)
 
     @property
     def by_yield(self) -> bool:
@@ -834,7 +1156,40 @@ class _System(QiecModel):
             search by span or by yield bounds; a system without a lexicon,
             or one whose derivations no search bounds, iterates a chart.
         """
-        return bool(self.entries) and self.unsearchable_cell[0] is None
+        return (
+            bool(self.entries)
+            and self.unsearchable_cell[0] is None
+            and not self.schematic
+        )
+
+    @property
+    def schematic(self) -> bool:
+        """Whether a rule concludes with a variable no premise binds.
+
+        Returns
+        -------
+        bool
+            ``True`` when the deduction's items may hold metavariables, so
+            that only its certificate queries run it.
+        """
+        presented = self.presentation_cell[0]
+        return presented is not None and is_schematic(presented.presentation)
+
+    def schematic_reason(self) -> str:
+        """The first rule that makes the deduction schematic, in words.
+
+        Returns
+        -------
+        str
+            ``rule 'r' concludes with 'T', which no premise binds``.
+        """
+        presented = self.presentation_cell[0]
+        assert presented is not None
+        rule = next(
+            rule for rule in presented.presentation.rules if schematic_variables(rule)
+        )
+        names = ", ".join(schematic_variables(rule))
+        return f"rule {rule.name!r} concludes with {names!r}, which no premise binds"
 
     @property
     def closes(self) -> bool:
@@ -850,6 +1205,7 @@ class _System(QiecModel):
             and self.unsearchable_cell[0] is None
             and not self.schema_categories_cell[0]
             and bool(self.closure)
+            and not self.schematic
         )
 
     @property
@@ -903,19 +1259,76 @@ class _System(QiecModel):
         )
 
     def name(self, suffix: str) -> str:
-        """A module-level name derived from the deduction's.
+        """The name of a family, constructor or computation the deduction
+        generates.
+
+        Named by `deduction_member_name`: ``<deduction>.<suffix>`` for a
+        member a program names, hidden (``<deduction>.$<suffix>``) for
+        every other.
 
         Parameters
         ----------
         suffix : str
-            What the name is for.
+            What the declaration is for.
 
         Returns
         -------
         str
-            ``<deduction>.<suffix>``.
+            The declaration's name.
         """
-        return member_name(self.decl.name, suffix)
+        return deduction_member_name(self.decl.name, suffix)
+
+    def declared(self, name: str) -> str:
+        """The name below the deduction of a name its source declares.
+
+        A vocabulary symbol's item constructor and a selector's outcomes are
+        named by what the source wrote.
+
+        Parameters
+        ----------
+        name : str
+            The declared name.
+
+        Returns
+        -------
+        str
+            ``<deduction>.<name>``.
+        """
+        return member_name(self.decl.name, name)
+
+    def interface(self, name: str) -> str:
+        """The name of a generated effect, instance or handler.
+
+        These live in their own namespaces, which a vocabulary symbol never
+        enters, and a runtime configuration names a handler to serve it
+        (``Linear.query_linear_goal``), so they are named in the open.
+
+        Parameters
+        ----------
+        name : str
+            What the effect, instance or handler is for.
+
+        Returns
+        -------
+        str
+            ``<deduction>.<name>``.
+        """
+        return member_name(self.decl.name, name)
+
+    def hidden(self, suffix: str) -> str:
+        """The hidden name of a generated declaration, whatever its suffix.
+
+        Parameters
+        ----------
+        suffix : str
+            What the declaration is for.
+
+        Returns
+        -------
+        str
+            ``<deduction>.$<suffix>``.
+        """
+        return hidden_member_name(self.decl.name, suffix)
 
     def local(self, hint: str, type_: TypeExpr) -> Local:
         """A fresh local.
@@ -994,12 +1407,49 @@ def _pattern_variables(pattern: Pattern) -> list[str]:
         if isinstance(node, _Wild):
             if node.name not in found:
                 found.append(node.name)
+        elif isinstance(node, _Offset):
+            if node.variable not in found:
+                found.append(node.variable)
+        elif isinstance(node, _Inst):
+            if node.variable not in found:
+                found.append(node.variable)
+            for value in node.values:
+                visit(value)
         elif isinstance(node, _App):
             for argument in node.args:
                 visit(argument)
 
     visit(pattern)
     return found
+
+
+def _abstraction_indices(pattern: _Inst) -> tuple[Pattern, ...] | None:
+    """The indices of the variables an abstraction names, when it is one.
+
+    Parameters
+    ----------
+    pattern : _Inst
+        The instantiation.
+
+    Returns
+    -------
+    tuple of Pattern or None
+        The index of each value's variable, outermost first, when every
+        value is a variable term of its parameter's type and no two are
+        written alike (`quivers.qiec.rules.abstraction_indices`); else
+        ``None``.
+    """
+    indices: list[Pattern] = []
+    for value, label in zip(pattern.values, pattern.parameters, strict=True):
+        if not (
+            isinstance(value, _App)
+            and value.symbol == label
+            and len(value.args) == 1
+            and value.args[0] not in indices
+        ):
+            return None
+        indices.append(value.args[0])
+    return tuple(indices)
 
 
 def _is_span(pattern: Pattern) -> bool:
@@ -1022,6 +1472,22 @@ def _is_span(pattern: Pattern) -> bool:
         and isinstance(pattern.args[0], _Wild)
         and isinstance(pattern.args[1], _Wild)
     )
+
+
+def _data_sort(key: str) -> Sort:
+    """The sort of a slot the data inference resolved.
+
+    Parameters
+    ----------
+    key : str
+        ``"String"`` or a data type's key.
+
+    Returns
+    -------
+    Sort
+        ``"text"`` for a string, the data sort otherwise.
+    """
+    return "text" if key == TEXT_FIELD else _DataSort(key=key)
 
 
 def _attach_deduction_guards(elaborator: _Elaborator, system: _System) -> None:
@@ -1078,6 +1544,9 @@ def _rule_positions(system: _System, rule: _Rule) -> list[str]:
             if isinstance(argument, _Wild):
                 if sorts[position] == "int" and argument.name not in found:
                     found.append(argument.name)
+            elif isinstance(argument, _Offset):
+                if argument.variable not in found:
+                    found.append(argument.variable)
             else:
                 walk(argument)
 
@@ -1130,6 +1599,11 @@ def _components(system: _System, pattern: Pattern) -> list[tuple[_Node, _Node]] 
             nodes.append(argument.name)
         elif isinstance(argument, _Lit):
             nodes.append(argument.value)
+        elif isinstance(argument, _Offset):
+            return (
+                f"fills a position slot of {pattern.symbol!r} with the sum "
+                f"`{argument.variable} + {argument.offset}`"
+            )
         else:
             return f"fills a position slot of {pattern.symbol!r} with a term"
     return [(nodes[index], nodes[index + 1]) for index in range(0, len(nodes), 2)]
@@ -1337,6 +1811,17 @@ def _unifiable(left: Pattern, right: Pattern) -> bool:
         if isinstance(b, _Wild):
             bindings[(side_b, b.name)] = (side_a, a)
             return True
+        if isinstance(a, _Inst) or isinstance(b, _Inst):
+            # An instantiation stands for the terms substitution computes,
+            # whose head no pattern fixes: it may meet any pattern.
+            return True
+        if isinstance(a, _Offset) or isinstance(b, _Offset):
+            # A sum stands for every number from its offset up; it meets a
+            # literal it does not exceed and any other number pattern.
+            literal = a if isinstance(a, _Lit) else b if isinstance(b, _Lit) else None
+            offset = a if isinstance(a, _Offset) else b
+            assert isinstance(offset, _Offset)
+            return literal is None or literal.value >= offset.offset
         if isinstance(a, _App) and isinstance(b, _App):
             return (
                 a.symbol == b.symbol
@@ -1541,6 +2026,9 @@ class _DeductionElaboration:
         self._linear_goal_queries: dict[str, LinearGoalQuery] = {}
         self._proof_queries: dict[str, OutcomeQuery] = {}
         self._lexical_proofs: dict[str, RulePresentation] = {}
+        # Interpretations of a deduction whose proofs are not lexical spans
+        # fold its finite certificates, by deduction.
+        self._certificate_interpretations: dict[str, QiecInterpretationDecl] = {}
         self._reindexed_sources: dict[str, ReindexedSource] = {}
         self._reindexed_queries: dict[tuple[str, str], OutcomeQuery] = {}
         self._outcome_keys: dict[tuple[str, str], OutcomeKey] = {}
@@ -1672,7 +2160,11 @@ class _DeductionElaboration:
                     self, system, boolean, boolean=True
                 )
             proof = proof_calls.get(declaration.name)
-            proof_declaration = interpretations.get(declaration.name, proof)
+            interpretation = interpretations.get(declaration.name)
+            if interpretation is not None and not has_span_proofs(system):
+                self._certificate_interpretations[declaration.name] = interpretation
+                interpretation = None
+            proof_declaration = interpretation or proof
             if proof_declaration is None and system.name("Term") in map_sort_names:
                 proof_declaration = declaration
             if proof_declaration is not None:
@@ -1683,8 +2175,37 @@ class _DeductionElaboration:
                 self._proof_queries[declaration.name] = declare_outcomes(
                     self, system, proof, proofs=True
                 )
-            if not system.searched:
+            if system.schematic:
+                refusal = schematic_refusal(
+                    SchematicSorts(
+                        presented.presentation,
+                        DeductionTerms(
+                            system.item,
+                            system.term_labels,
+                            system.data_label_types,
+                            self.registry.constructors,
+                            self.registry.families,
+                        ),
+                    )
+                )
+                if refusal is not None:
+                    self._fail(system.decl, refusal, code="qiec-program")
+                self._refuse_schematic_charts(
+                    system,
+                    tuple(
+                        call
+                        for call in (
+                            linear_calls.get(declaration.name),
+                            outcome_calls.get(declaration.name),
+                            boolean_calls.get(declaration.name),
+                            proof_calls.get(declaration.name),
+                        )
+                        if call is not None
+                    ),
+                )
+            elif not system.searched:
                 declare_chart(self, system)
+                declare_quotient(self, system)
             self._witness_queries[declaration.name] = witness_queries(
                 self,
                 system,
@@ -2333,12 +2854,27 @@ class _DeductionElaboration:
             decl=declaration, semiring=declared, start=start, depth_cell=[depth]
         )
         atoms = set(declaration.atoms)
+        for symbol in (
+            *declaration.atoms,
+            *declaration.binders,
+            *(constructor.name for constructor in declaration.item_constructors),
+        ):
+            self._check_vocabulary(system, symbol)
         for atom in declaration.atoms:
             system.symbols.setdefault(atom, [])
+        self._read_data_types(declaration, system)
+        data_slots = {
+            (slot.symbol, slot.slot): slot.key for slot in declaration.data_slots
+        }
         layouts: dict[str, list[Sort]] = {}
         for constructor in declaration.item_constructors:
             layout: list[Sort] = [
-                "int" if slot == "Int" else "item" for slot in constructor.slots
+                "int"
+                if isinstance(slot, IntSlot)
+                else _data_sort(data_slots[constructor.name, index])
+                if isinstance(slot, DataSlot)
+                else "item"
+                for index, slot in enumerate(constructor.slots)
             ]
             layouts[constructor.name] = layout
             system.symbols[constructor.name] = list(layout)
@@ -2359,6 +2895,12 @@ class _DeductionElaboration:
             self._fail(refusal, str(refusal), code="qiec-program")
         system.presentation_cell[0] = presented
         system.uses_forms_cell[0] = presented.uses_forms
+        if presented.presentation.laws:
+            # The view's operation images are item terms, so their heads
+            # are constructors of the item family at the arity the view
+            # gives them, whether or not a rule writes them.
+            for operation in presented.presentation.laws.operations:
+                self._term_pattern(operation.template, system)
         for item in presented.rules:
             rule = item.source
             premises = tuple(
@@ -2372,11 +2914,23 @@ class _DeductionElaboration:
             unbound = [
                 name for name in _pattern_variables(conclusion) if name not in bound
             ]
-            if unbound:
+            reason = (
+                None
+                if not unbound
+                else "a schematic rule stands for infinitely many ground "
+                "instances, so only the Boolean semiring gives it a meaning, "
+                f"and the deduction is weighted in {system.semiring.algebra!r}"
+                if system.semiring.algebra != BOOLEAN.subject
+                else "the depth bound is checked when an item is concluded, and "
+                "instantiating a schematic variable later deepens it"
+                if depth is not None
+                else None
+            )
+            if reason is not None:
                 self._fail(
                     rule,
                     f"rule {rule.name!r} concludes with {', '.join(unbound)!r}, "
-                    "which no premise binds",
+                    f"which no premise binds; {reason}",
                     code="qiec-program",
                 )
             if isinstance(item.rule.weight, ComputedRuleWeight) and (
@@ -2463,6 +3017,13 @@ class _DeductionElaboration:
                 _unbounded_span_search(system)
                 if system.span_shaped_cell[0]
                 else self._read_heads(system)
+            )
+        if system.entries and presented.presentation.laws:
+            # A search derives an item from the items it needs by their
+            # written shape; under structural laws an item stands for its
+            # class, which the chart matches.
+            system.unsearchable_cell[0] = (
+                "its items are taken modulo structural laws, which the chart matches"
             )
         return system
 
@@ -2628,6 +3189,69 @@ class _DeductionElaboration:
         self._note_symbol(system, head, len(args))
         return _App(symbol=head, args=args)
 
+    def _read_data_types(
+        self: _Elaborator, declaration: DeductionDecl, system: _System
+    ) -> None:
+        """Resolve the data types a deduction's slots hold to kernel families.
+
+        Composition described each data type and named its constructors
+        by label; here each type is lowered and each label is bound to
+        the family's checked constructor, with its field types at the
+        type's arguments.
+
+        Parameters
+        ----------
+        declaration : DeductionDecl
+            The deduction, as composed.
+        system : _System
+            The system, whose data tables are filled in.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a data type does not lower to a declared family's
+            application.
+        """
+        for index, described in enumerate(declaration.data):
+            type_ = self._lower_type(described.type, ())
+            family = next(
+                (
+                    family
+                    for family in self.families.values()
+                    if isinstance(type_, TypeApplication)
+                    and family.type_constructor == type_.constructor
+                ),
+                None,
+            )
+            if not isinstance(type_, TypeApplication) or family is None:
+                self._fail(
+                    declaration,
+                    f"deduction {declaration.name!r} holds {described.key!r}, which "
+                    "is not a declared family",
+                    code="qiec-program",
+                )
+            declared = {
+                constructor.name: constructor
+                for constructor in self.constructors.values()
+                if constructor.family == family.id
+            }
+            constructors = tuple(
+                (described.label(constructor.name), declared[constructor.name])
+                for constructor in described.constructors
+            )
+            system.data[described.key] = _DataType(
+                key=described.key,
+                index=index,
+                type=type_,
+                constructors=constructors,
+                fields=tuple(
+                    (label, constructor_field_types(family, constructor, type_))
+                    for label, constructor in constructors
+                ),
+            )
+            for label, _ in constructors:
+                system.data_labels[label] = described.key
+
     def _term_pattern(self: _Elaborator, term: IndexTerm, system: _System) -> Pattern:
         """The pattern of an argument of the deduction's presentation.
 
@@ -2641,7 +3265,8 @@ class _DeductionElaboration:
         Returns
         -------
         Pattern
-            A variable, a literal, an atom, or an application.
+            A variable, a literal, a string, an atom, an instantiation of
+            a syntax term, or an application.
         """
         presented = system.presentation_cell[0]
         assert presented is not None
@@ -2650,13 +3275,36 @@ class _DeductionElaboration:
         if isinstance(term, IndexLiteral):
             if isinstance(term.value, int):
                 return _Lit(value=term.value)
+            if term.sort == TEXT:
+                return _Text(value=term.value)
             if presented.forms[term.value].kind == "numeral":
                 return _Lit(value=int(term.value))
-            self._note_atom(system, term.value)
+            if term.value not in system.data_labels:
+                self._note_atom(system, term.value)
             return _Atom(name=term.value)
+        if isinstance(term, IndexSum):
+            # The presentation reads a sum only from `N + k`.
+            assert len(term.terms) == 1 and isinstance(term.terms[0], IndexVariable)
+            return _Offset(variable=term.terms[0].name, offset=term.constant)
+        if isinstance(term, IndexInstantiation):
+            # The presentation reads an instantiation from a pattern
+            # variable, which only substitution replaces.
+            assert isinstance(term.body, IndexVariable)
+            return _Inst(
+                variable=term.body.name,
+                values=tuple(self._term_pattern(item, system) for item in term.values),
+                parameters=term.parameters,
+                depth=term.depth,
+                key=(
+                    f"{render_static(term.body)}"
+                    f"[{', '.join(render_static(value) for value in term.values)}]"
+                    f"^{term.depth}"
+                ),
+            )
         assert isinstance(term, IndexConstructor)
         args = tuple(self._term_pattern(item, system) for item in term.arguments)
-        self._note_symbol(system, term.name, len(args))
+        if term.name not in system.data_labels:
+            self._note_symbol(system, term.name, len(args))
         return _App(symbol=term.name, args=args)
 
     def _note_atom(self: _Elaborator, system: _System, atom: str) -> None:
@@ -2680,7 +3328,37 @@ class _DeductionElaboration:
                 f"deduction {system.decl.name!r} uses {atom!r} both bare and applied",
                 code="qiec-program",
             )
+        self._check_vocabulary(system, atom)
         system.bare.add(atom)
+
+    def _check_vocabulary(self: _Elaborator, system: _System, symbol: str) -> None:
+        """Refuse a vocabulary symbol that takes a reserved member's name.
+
+        Composition refuses a symbol a signature declares; this reads the
+        symbols of the elaborated deduction, declared or applied by its
+        rules and entries.
+
+        Parameters
+        ----------
+        system : _System
+            The system.
+        symbol : str
+            The symbol.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If `vocabulary_refusal` refuses its name.
+        """
+        declared = {
+            *system.decl.atoms,
+            *system.decl.binders,
+            *(constructor.name for constructor in system.decl.item_constructors),
+        }
+        verb = "declares" if symbol in declared else "applies"
+        reason = vocabulary_refusal(f"deduction {system.decl.name!r} {verb}", symbol)
+        if reason is not None:
+            self._fail(system.decl, reason, code="qiec-program")
 
     def _note_symbol(
         self: _Elaborator, system: _System, symbol: str, arity: int
@@ -2708,6 +3386,7 @@ class _DeductionElaboration:
         """
         existing = system.symbols.get(symbol)
         if existing is None or (not existing and symbol not in system.bare):
+            self._check_vocabulary(system, symbol)
             system.symbols[symbol] = ["item"] * arity
         elif len(existing) != arity:
             self._fail(
@@ -3026,6 +3705,8 @@ class _DeductionElaboration:
             for index, positional in enumerate(flags[: len(sorts)]):
                 if positional:
                     sorts[index] = "int"
+        for slot in system.decl.data_slots:
+            system.symbols[slot.symbol][slot.slot] = _data_sort(slot.key)
 
     def deduction_item_families(self: _Elaborator) -> dict[str, str]:
         """Each declared deduction's name mapped to its item family's name.
@@ -3060,7 +3741,7 @@ class _DeductionElaboration:
         family_id = FamilyId.derive(self.source.module_name, "family", family_name)
         names = tuple(system.symbols)
         constructor_ids = tuple(
-            ConstructorId.derive(family_id, "constructor", system.name(symbol))
+            ConstructorId.derive(family_id, "constructor", system.declared(symbol))
             for symbol in names
         )
         family = FamilyDecl(
@@ -3076,13 +3757,22 @@ class _DeductionElaboration:
         self.registry.register_family(family)
         for symbol, identity in zip(names, constructor_ids, strict=True):
             fields = tuple(
-                FieldDef(name=f"arg{position}", type=INT if sort == "int" else item)
+                FieldDef(
+                    name=f"arg{position}",
+                    type=INT
+                    if sort == "int"
+                    else STRING
+                    if sort == "text"
+                    else system.data[sort.key].type
+                    if isinstance(sort, _DataSort)
+                    else item,
+                )
                 for position, sort in enumerate(system.symbols[symbol])
             )
             constructor = ConstructorDecl(
                 id=identity,
                 family=family_id,
-                name=system.name(symbol),
+                name=system.declared(symbol),
                 telescope=(),
                 fields=fields,
                 result_indices=(),
@@ -3170,7 +3860,7 @@ class _DeductionElaboration:
             The system.
         """
         search = self.effects[SEARCH_EFFECT]
-        choice_name = system.name("choice")
+        choice_name = system.interface("choice")
         entry = instantiate_effect(
             search.ref,
             module=self.source.module_name,
@@ -3185,7 +3875,7 @@ class _DeductionElaboration:
         )
         self.instances[choice_name] = system.choice_cell[0]
         weight_effect = self._prelude_effect("Weight")
-        weight_name = system.name("weight")
+        weight_name = system.interface("weight")
         entry = instantiate_effect(
             weight_effect.apply((system.carrier,)),
             module=self.source.module_name,
@@ -3199,7 +3889,7 @@ class _DeductionElaboration:
             ),
         )
         self.instances[weight_name] = system.weight_cell[0]
-        settle_name = system.name("settlement")
+        settle_name = system.interface("settlement")
         entry = instantiate_effect(
             self.effects[SETTLE_EFFECT].ref,
             module=self.source.module_name,
@@ -3301,7 +3991,11 @@ class _DeductionElaboration:
                     code="qiec-deduction-rule-weight",
                 )
             parameters = tuple(
-                INT if binder.sort == NAT else system.item
+                INT
+                if binder.sort == NAT
+                else STRING
+                if binder.sort == TEXT
+                else system.item
                 for binder in source.telescope
                 if isinstance(binder, IndexBinder)
             )
@@ -3314,7 +4008,14 @@ class _DeductionElaboration:
                 or operation.parameters != parameters
             ):
                 signature = ", ".join(
-                    f"{name}: {('Int' if type_ == INT else system.name('Item'))}"
+                    f"{name}: "
+                    + (
+                        "Int"
+                        if type_ == INT
+                        else "String"
+                        if type_ == STRING
+                        else system.name("Item")
+                    )
                     for name, type_ in zip(names, parameters, strict=True)
                 )
                 self._fail(
@@ -3443,6 +4144,12 @@ class _DeductionElaboration:
                     for i, rule in enumerate(system.rules)
                     for p in range(len(rule.premises) + 1)
                 ),
+                *(
+                    f"chart_members{i}_{p}"
+                    for i, rule in enumerate(system.rules)
+                    for p in range(len(rule.premises))
+                    if system.quotient_cell[0] is not None
+                ),
             ):
                 threaded[system.name(suffix)] = system.name(f"weighted_{suffix}")
 
@@ -3533,7 +4240,34 @@ class _DeductionElaboration:
 
         eq = declare(system.name("eq"), (), (item, item), BOOL, pure)
         show = declare(system.name("show"), (), (item,), STRING, pure)
+        data_shows = tuple(
+            (
+                data,
+                declare(system.data_name(data, "show"), (), (data.type,), STRING, pure),
+            )
+            for data in system.data.values()
+        )
         goal = declare(system.name("goal"), (), (item,), BOOL, pure)
+        # The operations of the weight semiring that the program names,
+        # each on the carrier and folded by the deduction's own handlers.
+        weight_operations = tuple(
+            (
+                monoid,
+                declare(
+                    member_name(system.decl.name, WEIGHT_SORT, operation),
+                    (),
+                    (carrier,) * arity,
+                    carrier,
+                    pure,
+                ),
+            )
+            for operation, (monoid, arity) in WEIGHT_OPERATIONS.items()
+            if not weighted
+            and member_name(system.decl.name, WEIGHT_SORT, operation)
+            in self.demanded_members
+        )
+        # The fold over the fact list, when the program names it.
+        fact_fold = None if weighted else declare_fact_fold(self, system)
         failing = declare(
             system.name("fail"),
             (),
@@ -3542,6 +4276,11 @@ class _DeductionElaboration:
             EffectRow(entries=(system.choice_cell[0].entry,)),
         )
         tokens_type = tensor_type(STRING, (n,))
+        # A schematic deduction has no chart, so it declares neither a
+        # derivation nor an entry; only its certificate queries run it.
+        axiom: ComputationSignature | None = None
+        derive: ComputationSignature | None = None
+        entry: ComputationSignature | None = None
         if system.searched:
             axiom = declare(
                 system.name("axiom"),
@@ -3592,7 +4331,7 @@ class _DeductionElaboration:
             entry = declare(
                 system.name("run"), (extent,), (tokens_type,), carrier, outer
             )
-        else:
+        elif not system.schematic:
             # A chart takes its axioms and their weights, or, for a system
             # with a lexicon, the sentence its lexicon reads them off.
             inputs: tuple[TypeExpr, ...] = (
@@ -3630,26 +4369,53 @@ class _DeductionElaboration:
                 ("chart_times", (carrier, carrier), carrier, pure),
             ):
                 declare(system.name(suffix), (extent,), parameters, result, effects)
-            if system.entries and not weighted:
+            listings = () if weighted else fact_listings(self, system)
+            if listings:
+                # The queries over facts: a lexical system reads the
+                # sentence too, and one without a lexicon iterates at
+                # extent zero, so its public queries bind no extent.
                 items = TypeApplication(
                     constructor=self.families[
                         system.name("WeightedItems")
                     ].type_constructor,
                     arguments=(),
                 )
-                for suffix, parameters, result, effects in (
-                    ("chart_with_facts", (chart, items), chart, pure),
-                    ("chart_weighted_goals", (chart,), items, pure),
+                public: tuple[TypeExpr, ...] = (tokens_type,) if system.entries else ()
+                public_extent = (extent,) if system.entries else ()
+                for suffix, telescope, parameters, result, effects in (
+                    ("chart_with_facts", (extent,), (chart, items), chart, pure),
                     (
                         "chart_step_with_facts",
-                        (chart, tokens_type, items),
+                        (extent,),
+                        (chart, *inputs, items),
                         chart,
                         outer,
                     ),
-                    ("derive_goals", (chart, INT, tokens_type, items), items, outer),
-                    ("goals", (tokens_type, items), items, outer),
+                    *(
+                        signature
+                        for query, listing in FACT_QUERIES.items()
+                        if listing in listings
+                        for signature in (
+                            (
+                                f"chart_weighted_{listing}",
+                                (extent,),
+                                (chart,),
+                                items,
+                                pure,
+                            ),
+                            (
+                                f"derive_{listing}",
+                                (extent,),
+                                (chart, INT, *inputs, items),
+                                items,
+                                outer,
+                            ),
+                            (query, public_extent, (*public, items), items, outer),
+                        )
+                    ),
                 ):
-                    declare(system.name(suffix), (extent,), parameters, result, effects)
+                    declare(system.name(suffix), telescope, parameters, result, effects)
+            quotient = system.quotient_cell[0]
             for rule_index, rule in enumerate(system.rules):
                 for position in range(len(rule.premises) + 1):
                     declare(
@@ -3659,6 +4425,23 @@ class _DeductionElaboration:
                         chart,
                         outer if rule_index in rule_reads else pure,
                     )
+                    if quotient is not None and position < len(rule.premises):
+                        declare(
+                            system.name(f"chart_members{rule_index}_{position}"),
+                            (extent,),
+                            (
+                                chart,
+                                quotient.members_type,
+                                chart,
+                                carrier,
+                                INT,
+                                carrier,
+                                INT,
+                                *((item,) * position),
+                            ),
+                            chart,
+                            outer if rule_index in rule_reads else pure,
+                        )
             entry = declare(
                 system.name("run"),
                 (extent,),
@@ -3666,8 +4449,18 @@ class _DeductionElaboration:
                 carrier,
                 outer,
             )
+        data_depths: tuple[tuple[_DataType, ComputationSignature], ...] = ()
         if system.depth_cell[0] is not None:
             declare(system.name("depth"), (), (item,), INT, pure)
+            data_depths = tuple(
+                (
+                    data,
+                    declare(
+                        system.data_name(data, "depth"), (), (data.type,), INT, pure
+                    ),
+                )
+                for data in system.data.values()
+            )
         normalizers: list[tuple[ComputationSignature, ProductionGroup]] = []
         queries: tuple[tuple[str, OutcomeQuery | None, TypeExpr], ...] = (
             (
@@ -3774,9 +4567,17 @@ class _DeductionElaboration:
                     context.failure(failing),
                 )
             )
+            computations.extend(
+                context.rendering(signature, data.type)
+                for data, signature in data_shows
+            )
             if system.depth_cell[0] is not None:
                 computations.append(
                     context.depth_measure(signatures[system.name("depth")])
+                )
+                computations.extend(
+                    context.depth_measure(signature, data.type)
+                    for data, signature in data_depths
                 )
             if system.chained:
                 computations.append(
@@ -3785,12 +4586,19 @@ class _DeductionElaboration:
         if axiom is not None:
             computations.append(context.axiom(axiom))
         if system.searched:
+            assert derive is not None
             computations.append(context.derivation(derive))
         if system.closes:
             computations.append(context.closure(signatures[system.name("close")]))
         if system.handlers_cell[0] is None:
             system.handlers_cell[0] = self._deduction_handlers(system)
         handlers = system.handlers_cell[0]
+        computations.extend(
+            context.weight_operation(monoid, signature)
+            for monoid, signature in weight_operations
+        )
+        if fact_fold is not None:
+            computations.append(elaborate_fact_fold(context, fact_fold))
         if system.chained:
             computations.append(
                 context.inside(signatures[system.name("inside")], handlers)
@@ -3799,10 +4607,53 @@ class _DeductionElaboration:
                 context.convergence(signatures[system.name("converge")])
             )
         if system.searched:
+            assert entry is not None
             computations.append(context.entry(entry, handlers))
-        else:
+        elif not system.schematic:
             computations.extend(elaborate_chart(context))
         return computations
+
+    def _refuse_schematic_charts(
+        self: _Elaborator, system: _System, calls: tuple[LetExprCall, ...]
+    ) -> None:
+        """Refuse every chart query a program asks of a schematic deduction.
+
+        Parameters
+        ----------
+        system : _System
+            The deduction, whose rules conclude variables no premise binds.
+        calls : tuple of LetExprCall
+            The program's parse, outcome and proof queries of it.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the program calls a chart query or names a chart member.
+        """
+        reason = (
+            f"{system.schematic_reason()}; a chart holds ground items, and a "
+            "schematic rule concludes items that stand for infinitely many, so "
+            "only its certificate queries and interpretations run it"
+        )
+        for call in calls:
+            self._fail(
+                call,
+                f"deduction {system.decl.name!r} cannot provide {call.func!r}: {reason}",
+                code="qiec-program",
+            )
+        demanded = [
+            system.name(member)
+            for member in CHART_MEMBERS
+            if system.name(member) in self.demanded_members
+        ]
+        if demanded:
+            node = first_reference(self, demanded)
+            self._fail(
+                system.decl if node is None else node,
+                f"deduction {system.decl.name!r} cannot provide {demanded[0]!r}: "
+                f"{reason}",
+                code="qiec-program",
+            )
 
     def _deduction_handlers(self: _Elaborator, system: _System) -> _Handlers:
         """Declare the search, collection and settlement handlers of one deduction.
@@ -3979,7 +4830,13 @@ class _Context:
             name, tuple(arguments), self.system.decl, (*self.path, "primitives", name)
         )
 
-    def call(self, name: str, arguments: tuple[Value, ...]) -> Call:
+    def call(
+        self,
+        name: str,
+        arguments: tuple[Value, ...],
+        *,
+        statics: tuple[IndexTerm, ...] | None = None,
+    ) -> Call:
         """Call one of the deduction's computations.
 
         Parameters
@@ -3988,23 +4845,27 @@ class _Context:
             The computation's name.
         arguments : tuple[Value, ...]
             The arguments.
+        statics : tuple[IndexTerm, ...] or None
+            The callee's static arguments; by default the caller's own
+            binders of the same names, which pass the extent along.
 
         Returns
         -------
         Call
             The call, with the extent passed along when the callee
-            binds one.
+            binds one and no static arguments are given.
         """
         signature = self.signatures[name]
         if name in self.threaded or name in self.threaded.values():
             assert self.table is not None
             name = self.threaded.get(name, name)
             arguments = (*arguments, Var(local=self.table))
-        statics = tuple(
-            IndexVariable(name=binder.name, sort=binder.sort)
-            for binder in signature.telescope
-            if isinstance(binder, IndexBinder)
-        )
+        if statics is None:
+            statics = tuple(
+                IndexVariable(name=binder.name, sort=binder.sort)
+                for binder in signature.telescope
+                if isinstance(binder, IndexBinder)
+            )
         return Call(
             callee=signature.id,
             name=name,
@@ -4258,25 +5119,25 @@ class _Context:
         return ParameterName(owner=owner, member=member)
 
     def constructor(self, symbol: str, fields: tuple[Value, ...]) -> ConstructorValue:
-        """Apply one of the item family's constructors.
+        """Apply an item constructor or a data constructor by its label.
 
         Parameters
         ----------
         symbol : str
-            The symbol.
+            The item symbol or data label.
         fields : tuple[Value, ...]
             The field values.
 
         Returns
         -------
         ConstructorValue
-            The item.
+            The item, or the data value at its applied family.
         """
         return ConstructorValue(
-            constructor=self.system.constructors[symbol].id,
+            constructor=self.system.constructor_decl(symbol).id,
             static_arguments=(),
             fields=fields,
-            result_type=self.system.item,
+            result_type=self.system.constructor_type(symbol),
         )
 
     def case(
@@ -4286,22 +5147,26 @@ class _Context:
         branches: dict[str, Callable[[tuple[Local, ...]], Computation]],
         otherwise: Callable[[], Computation],
         *path: str | int,
+        of: TypeExpr | None = None,
     ) -> Case:
-        """Analyze an item by constructor.
+        """Analyze an item, or a data value, by constructor.
 
         Parameters
         ----------
         scrutinee : Value
-            The item.
+            The item or data value.
         result : TypeExpr
             The type every branch produces.
         branches : dict[str, Callable[[tuple[Local, ...]], Computation]]
-            The bodies of the constructors matched, each given the
-            locals bound to the constructor's fields.
+            The bodies of the constructors matched, by symbol or label,
+            each given the locals bound to the constructor's fields.
         otherwise : Callable[[], Computation]
             The body of every other constructor.
         *path : str | int
             The case's path, which the branch scopes derive from.
+        of : TypeExpr or None
+            The scrutinee's type: a data type, or the item type when
+            omitted.
 
         Returns
         -------
@@ -4310,11 +5175,11 @@ class _Context:
         """
         built: list[CaseBranch] = []
         for position, (symbol, constructor) in enumerate(
-            self.system.constructors.items()
+            self.system.term_constructors(of or self.system.item).items()
         ):
             fields = tuple(
-                self.system.local(f"f{index}", definition.type)
-                for index, definition in enumerate(constructor.fields)
+                self.system.local(f"f{index}", type_)
+                for index, type_ in enumerate(self.system.field_types(symbol))
             )
             body = branches[symbol](fields) if symbol in branches else otherwise()
             built.append(
@@ -4565,20 +5430,30 @@ class _Context:
         )
         return self.computation(signature, (left, right), body)
 
-    def rendering(self, signature: ComputationSignature) -> NamedComputation:
-        """Render an item as the text the classic engine keys weights by.
+    def rendering(
+        self, signature: ComputationSignature, of: TypeExpr | None = None
+    ) -> NamedComputation:
+        """Render an item or a data value as the text the classic engine keys by.
+
+        Each constructor writes its symbol or label and its fields in
+        order, integers in decimal, strings quoted with their quotes and
+        backslashes escaped, and every other field by its own type's
+        rendering, so the rendering is injective on each type.
 
         Parameters
         ----------
         signature : ComputationSignature
             The computation's registered signature.
+        of : TypeExpr or None
+            The data type rendered, or the item type when omitted.
 
         Returns
         -------
         NamedComputation
             The computation.
         """
-        item = Local(name="item", type=self.system.item)
+        rendered_type = of or self.system.item
+        item = Local(name="item", type=rendered_type)
 
         def render(symbol: str) -> Callable[[tuple[Local, ...]], Computation]:
             """The branch rendering one constructor.
@@ -4643,10 +5518,21 @@ class _Context:
                                 self.primitive("int_to_string", Var(local=local)),
                             ],
                         )
+                    if local.type == STRING:
+                        return piece(
+                            position + 1,
+                            [
+                                *rendered,
+                                self.primitive("quote_string", Var(local=local)),
+                            ],
+                        )
                     return self.bind(
                         "text",
                         STRING,
-                        self.call(signature.name, (Var(local=local),)),
+                        self.call(
+                            self.system.term_names(local.type, "show"),
+                            (Var(local=local),),
+                        ),
                         lambda text: piece(position + 1, [*rendered, Var(local=text)]),
                     )
 
@@ -4657,9 +5543,13 @@ class _Context:
         body = self.case(
             Var(local=item),
             STRING,
-            {symbol: render(symbol) for symbol in self.system.constructors},
+            {
+                symbol: render(symbol)
+                for symbol in self.system.term_constructors(rendered_type)
+            },
             lambda: Return(value=_string("")),
-            "show",
+            *self.term_path("show", rendered_type),
+            of=rendered_type,
         )
         return self.computation(signature, (item,), body)
 
@@ -5059,7 +5949,8 @@ class _Context:
         -------
         Value
             The item, or the integer for a literal or an integer
-            variable.
+            variable; an instantiation is the value `computed` bound for
+            it.
         """
         if isinstance(pattern, _Atom):
             return self.constructor(pattern.name, ())
@@ -5067,8 +5958,18 @@ class _Context:
             return Var(local=bindings[pattern.name])
         if isinstance(pattern, _Lit):
             return _int(pattern.value)
+        if isinstance(pattern, _Offset):
+            return self.primitive(
+                "add_int", Var(local=bindings[pattern.variable]), _int(pattern.offset)
+            )
+        if isinstance(pattern, _Text):
+            return _string(pattern.value)
         if isinstance(pattern, _Bound):
             return self.constructor(BOUND, (_int(pattern.index),))
+        if isinstance(pattern, _Inst):
+            # `computed` binds every instantiation of a pattern before it is
+            # built.
+            return Var(local=bindings[pattern.key])
         return self.constructor(
             pattern.symbol,
             tuple(self.instantiate(argument, bindings) for argument in pattern.args),
@@ -5113,6 +6014,10 @@ class _Context:
             The match.
         """
         failure = failed or (lambda: self.fail(result, *path, "match"))
+        if isinstance(pattern, _Inst):
+            return self.match_instantiation(
+                value, pattern, bindings, result, continue_with, failure, *path
+            )
         if isinstance(pattern, _Wild):
             bound = bindings.get(pattern.name)
             if bound is None:
@@ -5127,7 +6032,7 @@ class _Context:
             return self.bind(
                 "same",
                 BOOL,
-                self.call(self.system.name("eq"), (Var(local=bound), Var(local=value))),
+                self.same_term(Var(local=bound), Var(local=value), value.type),
                 lambda same: If(
                     condition=Var(local=same),
                     then=continue_with(bindings),
@@ -5138,6 +6043,44 @@ class _Context:
             return If(
                 condition=self.primitive(
                     "eq_int", Var(local=value), _int(pattern.value)
+                ),
+                then=continue_with(bindings),
+                otherwise=failure(),
+            )
+        if isinstance(pattern, _Offset):
+            bound = bindings.get(pattern.variable)
+            if bound is not None:
+                return If(
+                    condition=self.primitive(
+                        "eq_int",
+                        self.primitive(
+                            "add_int", Var(local=bound), _int(pattern.offset)
+                        ),
+                        Var(local=value),
+                    ),
+                    then=continue_with(bindings),
+                    otherwise=failure(),
+                )
+            return If(
+                condition=self.primitive(
+                    "le_int", _int(pattern.offset), Var(local=value)
+                ),
+                then=self.bind(
+                    "less",
+                    INT,
+                    Return(
+                        value=self.primitive(
+                            "sub_int", Var(local=value), _int(pattern.offset)
+                        )
+                    ),
+                    lambda less: continue_with({**bindings, pattern.variable: less}),
+                ),
+                otherwise=failure(),
+            )
+        if isinstance(pattern, _Text):
+            return If(
+                condition=self.primitive(
+                    "eq_string", Var(local=value), _string(pattern.value)
                 ),
                 then=continue_with(bindings),
                 otherwise=failure(),
@@ -5213,6 +6156,670 @@ class _Context:
             lambda: failure(),
             *path,
             symbol,
+            of=value.type,
+        )
+
+    # -- terms of a syntax ----------------------------------------------
+
+    def syntax_sort(self, type_: TypeExpr) -> tuple[SignatureOperations, str]:
+        """The signature and sort of a data type a syntax declares.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            A data type of the deduction.
+
+        Returns
+        -------
+        tuple[SignatureOperations, str]
+            The generated operations of the signature and the sort.
+
+        Raises
+        ------
+        KernelError
+            If no signature with binders declares the type.
+        """
+        for structural in self.elaborator._structural_signatures.values():
+            families, operations = structural.families, structural.operations
+            if families is None or operations is None or not operations.binding:
+                continue
+            for sort, family in families.families.items():
+                if (
+                    isinstance(type_, TypeApplication)
+                    and family.type_constructor == type_.constructor
+                ):
+                    return operations, sort
+        raise KernelError(
+            f"deduction {self.system.decl.name!r} instantiates a term of "
+            f"{type_!r}, which no syntax with binders declares"
+        )
+
+    def operation(self, name: str, *arguments: Value) -> Call:
+        """Call a generated operation of a syntax.
+
+        Parameters
+        ----------
+        name : str
+            The operation, ``Sig.S.shift`` say.
+        *arguments : Value
+            Its arguments.
+
+        Returns
+        -------
+        Call
+            The call.
+        """
+        signature = self.elaborator.computation_signatures[name]
+        return Call(
+            callee=signature.id,
+            name=name,
+            static_arguments=(),
+            arguments=arguments,
+            result_type=signature.result,
+            effects=signature.effects,
+            origin=self.elaborator._origin(
+                self.system.decl, (*self.path, "calls", name), "call"
+            ),
+        )
+
+    def parameter_sort(self, label: str) -> tuple[TypeExpr, str]:
+        """The type and sort of the variables a parameter label constructs.
+
+        Parameters
+        ----------
+        label : str
+            The label of a variable constructor.
+
+        Returns
+        -------
+        tuple[TypeExpr, str]
+            The data type of its terms and its sort in the syntax.
+        """
+        type_ = self.system.data[self.system.data_labels[label]].type
+        return type_, self.syntax_sort(type_)[1]
+
+    def instance_defined(
+        self,
+        pattern: _Inst,
+        body: Local,
+        failure: Callable[[], Computation],
+        then: Computation,
+    ) -> Computation:
+        """Continue when an instantiation's body has an instance.
+
+        A body that names a parameter other than as a variable of its sort
+        (`Sig.S.clashes.V`), as a variable of another sort or at an
+        argument of an index sort, is ill-sorted there and has no instance,
+        as the engines over ground items find
+        (`quivers.qiec.rules.UndefinedInstance`). The values hold no
+        parameter, so each parameter is checked in the body as given.
+
+        Parameters
+        ----------
+        pattern : _Inst
+            The instantiation.
+        body : Local
+            The body's value.
+        failure : Callable[[], Computation]
+            What to run when the body has no instance.
+        then : Computation
+            What to run when it has one.
+
+        Returns
+        -------
+        Computation
+            The checks, innermost the continuation.
+        """
+        operations, sort = self.syntax_sort(body.type)
+        count = len(pattern.values)
+        checked = then
+        for position in reversed(range(count)):
+            _type, value_sort = self.parameter_sort(pattern.parameters[position])
+            if not operations.clashing(sort, value_sort):
+                continue
+            checked = self.bind(
+                "clash",
+                BOOL,
+                self.operation(
+                    operations.op(sort, "clashes", value_sort),
+                    Var(local=body),
+                    _int(count - 1 - position),
+                ),
+                lambda clash, rest=checked: If(
+                    condition=Var(local=clash), then=failure(), otherwise=rest
+                ),
+            )
+        return checked
+
+    def instantiation(
+        self, pattern: _Inst, body: Local, bindings: dict[str, Local]
+    ) -> Computation:
+        """Compute an instantiation from its body and its values.
+
+        The body's variables outside its parameters are weakened past the
+        ``depth`` variables around the occurrence, and each parameter,
+        innermost first, is replaced by its value, weakened past the
+        parameters still inside it. The body has an instance
+        (`instance_defined`).
+
+        Parameters
+        ----------
+        pattern : _Inst
+            The instantiation.
+        body : Local
+            The body's value.
+        bindings : dict[str, Local]
+            The bindings, which fix every variable of the values.
+
+        Returns
+        -------
+        Computation
+            The instantiated term.
+        """
+        operations, sort = self.syntax_sort(body.type)
+        count = len(pattern.values)
+        steps: list[Callable[[Value], Computation]] = []
+        if pattern.depth:
+            steps.append(
+                lambda term: self.operation(
+                    operations.op(sort, "shift"),
+                    term,
+                    _int(count),
+                    _int(pattern.depth),
+                )
+            )
+        for position in reversed(range(count)):
+            value = self.instantiate(pattern.values[position], bindings)
+            value_type, value_sort = self.parameter_sort(pattern.parameters[position])
+
+            def substituted(
+                term: Value,
+                value: Value = value,
+                value_type: TypeExpr = value_type,
+                value_sort: str = value_sort,
+                inside: int = position,
+            ) -> Computation:
+                """Replace the innermost parameter by its weakened value.
+
+                Parameters
+                ----------
+                term : Value
+                    The term so far.
+                value : Value
+                    The parameter's value.
+                value_type : TypeExpr
+                    The value's type.
+                value_sort : str
+                    The value's sort.
+                inside : int
+                    The parameters still inside the value's context.
+
+                Returns
+                -------
+                Computation
+                    The substitution.
+                """
+                return self.bind(
+                    "weakened",
+                    value_type,
+                    self.operation(
+                        operations.op(value_sort, "shift"),
+                        value,
+                        _int(0),
+                        _int(inside),
+                    ),
+                    lambda weakened: self.operation(
+                        operations.op(sort, "instantiate", value_sort),
+                        term,
+                        Var(local=weakened),
+                    ),
+                )
+
+            steps.append(substituted)
+
+        def run(position: int, term: Value) -> Computation:
+            """Run the steps from one position on.
+
+            Parameters
+            ----------
+            position : int
+                The next step.
+            term : Value
+                The term so far.
+
+            Returns
+            -------
+            Computation
+                The remaining steps.
+            """
+            if position == len(steps):
+                return Return(value=term)
+            return self.bind(
+                "instantiating",
+                body.type,
+                steps[position](term),
+                lambda next_: run(position + 1, Var(local=next_)),
+            )
+
+        return run(0, Var(local=body))
+
+    def computed(
+        self,
+        pattern: Pattern,
+        bindings: dict[str, Local],
+        failure: Callable[[], Computation],
+        then: Callable[[dict[str, Local]], Computation],
+    ) -> Computation:
+        """Bind the value of every instantiation in a pattern, then continue.
+
+        Parameters
+        ----------
+        pattern : Pattern
+            A pattern whose variables the bindings fix.
+        bindings : dict[str, Local]
+            The bindings.
+        failure : Callable[[], Computation]
+            What to run when an instantiation has no instance.
+        then : Callable[[dict[str, Local]], Computation]
+            What to run with the instantiations bound.
+
+        Returns
+        -------
+        Computation
+            The computations, innermost the continuation.
+        """
+        pending: list[_Inst] = []
+
+        def collect(node: Pattern) -> None:
+            """Collect the instantiations of a pattern, innermost first.
+
+            Parameters
+            ----------
+            node : Pattern
+                The pattern.
+            """
+            if isinstance(node, _Inst):
+                for value in node.values:
+                    collect(value)
+                if node.key not in {item.key for item in pending}:
+                    pending.append(node)
+            elif isinstance(node, _App):
+                for argument in node.args:
+                    collect(argument)
+
+        collect(pattern)
+
+        def step(position: int, current: dict[str, Local]) -> Computation:
+            """Bind the instantiations from one position on.
+
+            Parameters
+            ----------
+            position : int
+                The next instantiation.
+            current : dict[str, Local]
+                The bindings so far.
+
+            Returns
+            -------
+            Computation
+                The remaining bindings, innermost the continuation.
+            """
+            if position == len(pending):
+                return then(current)
+            node = pending[position]
+            if node.key in current:
+                return step(position + 1, current)
+            body = current[node.variable]
+            return self.instance_defined(
+                node,
+                body,
+                failure,
+                self.bind(
+                    "instantiated",
+                    body.type,
+                    self.instantiation(node, body, current),
+                    lambda local: step(position + 1, {**current, node.key: local}),
+                ),
+            )
+
+        return step(0, bindings)
+
+    def match_instantiation(
+        self,
+        value: Local,
+        pattern: _Inst,
+        bindings: dict[str, Local],
+        result: TypeExpr,
+        continue_with: _Continuation,
+        failure: Callable[[], Computation],
+        *path: str | int,
+    ) -> Computation:
+        """Match a value against an instantiation.
+
+        An instantiation of the variable at distinct variable terms is an
+        abstraction: the body is the value with every free occurrence of
+        those variables made its parameters, as for a higher-order pattern
+        in the sense of
+        [Miller (1991)](https://doi.org/10.1093/logcom/1.4.497), and the
+        value matches only when no other variable bound around it occurs,
+        so the body is the unique solution with no free occurrence of the
+        abstracted variables. A first occurrence binds the variable to the
+        body, and a later one compares them. A variable may be bound
+        around the occurrence or free in the item, its index a number an
+        earlier premise fixes. Otherwise every input is bound by an earlier
+        premise, as the presentation's validation requires, and the value
+        is compared with the computed instantiation.
+
+        Parameters
+        ----------
+        value : Local
+            The value matched.
+        pattern : _Inst
+            The instantiation.
+        bindings : dict[str, Local]
+            The variables bound so far.
+        result : TypeExpr
+            The type the continuation produces.
+        continue_with : _Continuation
+            What to run once the pattern matches.
+        failure : Callable[[], Computation]
+            What to run when it does not.
+        *path : str | int
+            The match's path.
+
+        Returns
+        -------
+        Computation
+            The match.
+        """
+        del path
+        indices = _abstraction_indices(pattern)
+        if indices is not None:
+            unbound = [
+                name
+                for index in indices
+                for name in _pattern_variables(index)
+                if name not in bindings
+            ]
+            if unbound:
+                raise TypeError(
+                    f"the abstraction {pattern.key} reads {unbound[0]!r} before a "
+                    "premise binds it, which the presentation's validation excludes"
+                )
+            bound = bindings.get(pattern.variable)
+            if bound is None:
+                return self.abstracted(
+                    value,
+                    pattern,
+                    tuple(self.instantiate(index, bindings) for index in indices),
+                    failure,
+                    lambda body: continue_with({**bindings, pattern.variable: body}),
+                )
+            return self.abstracted(
+                value,
+                pattern,
+                tuple(self.instantiate(index, bindings) for index in indices),
+                failure,
+                lambda body: self.bind(
+                    "same",
+                    BOOL,
+                    self.same_term(Var(local=bound), Var(local=body), bound.type),
+                    lambda same: If(
+                        condition=Var(local=same),
+                        then=continue_with(bindings),
+                        otherwise=failure(),
+                    ),
+                ),
+            )
+        return self.computed(
+            pattern,
+            bindings,
+            failure,
+            lambda current: self.bind(
+                "same",
+                BOOL,
+                self.same_term(
+                    Var(local=current[pattern.key]), Var(local=value), value.type
+                ),
+                lambda same: If(
+                    condition=Var(local=same),
+                    then=continue_with(bindings),
+                    otherwise=failure(),
+                ),
+            ),
+        )
+
+    def abstracted(
+        self,
+        value: Local,
+        pattern: _Inst,
+        indices: tuple[Value, ...],
+        failure: Callable[[], Computation],
+        then: Callable[[Local], Computation],
+    ) -> Computation:
+        """Abstract a value over the variables an abstraction names.
+
+        The value is lifted past the body's parameters; each named
+        variable is replaced by its parameter, keeping every other index;
+        each variable bound around the occurrence must then be absent,
+        and the indices above them are lowered past them. A negative index
+        or two equal indices name no unique body, and fail the match, as
+        does a value that names a variable other than as one of its
+        parameter's sort (`Sig.S.clashes.V`), since no body's instance is
+        then the value.
+
+        Parameters
+        ----------
+        value : Local
+            The value, in the context of the item and the variables bound
+            around the occurrence.
+        pattern : _Inst
+            The instantiation.
+        indices : tuple of Value
+            The index of each value's variable at the occurrence,
+            outermost first.
+        failure : Callable[[], Computation]
+            What to run when the indices name no unique body or a variable
+            bound around the occurrence that is no parameter occurs.
+        then : Callable[[Local], Computation]
+            What to run with the body.
+
+        Returns
+        -------
+        Computation
+            The abstraction.
+        """
+        operations, sort = self.syntax_sort(value.type)
+        count, depth = len(indices), pattern.depth
+        shift = operations.op(sort, "shift")
+
+        def strengthen(bound: int, term: Local) -> Computation:
+            """Check the variables bound around the occurrence are gone, then lower.
+
+            Parameters
+            ----------
+            bound : int
+                The next variable bound around the occurrence.
+            term : Local
+                The term so far.
+
+            Returns
+            -------
+            Computation
+                The remaining checks, innermost the continuation.
+            """
+            if bound == depth:
+                if not depth:
+                    return then(term)
+                return self.bind(
+                    "strengthened",
+                    value.type,
+                    self.operation(
+                        shift, Var(local=term), _int(count + depth), _int(-depth)
+                    ),
+                    then,
+                )
+            return self.bind(
+                "occurs",
+                BOOL,
+                self.operation(
+                    operations.op(sort, "occurs"), Var(local=term), _int(count + bound)
+                ),
+                lambda occurs: If(
+                    condition=Var(local=occurs),
+                    then=failure(),
+                    otherwise=strengthen(bound + 1, term),
+                ),
+            )
+
+        def replace(position: int, term: Local) -> Computation:
+            """Replace the named variables from one on by their parameters.
+
+            Parameters
+            ----------
+            position : int
+                The next parameter, counted from the outermost.
+            term : Local
+                The term so far.
+
+            Returns
+            -------
+            Computation
+                The remaining replacements, innermost the continuation.
+            """
+            if position == count:
+                return strengthen(0, term)
+            label = pattern.parameters[position]
+            _type, variable_sort = self.parameter_sort(label)
+            index = self.primitive("add_int", indices[position], _int(count))
+            parameter = self.constructor(label, (_int(count - 1 - position),))
+            abstracting = self.bind(
+                "abstracting",
+                value.type,
+                self.operation(
+                    operations.op(sort, "subst", variable_sort),
+                    Var(local=term),
+                    index,
+                    parameter,
+                ),
+                lambda substituted: self.bind(
+                    "abstracted",
+                    value.type,
+                    self.operation(shift, Var(local=substituted), index, _int(1)),
+                    lambda next_: replace(position + 1, next_),
+                ),
+            )
+            if not operations.clashing(sort, variable_sort):
+                return abstracting
+            return self.bind(
+                "clash",
+                BOOL,
+                self.operation(
+                    operations.op(sort, "clashes", variable_sort),
+                    Var(local=term),
+                    index,
+                ),
+                lambda clash: If(
+                    condition=Var(local=clash),
+                    then=failure(),
+                    otherwise=abstracting,
+                ),
+            )
+
+        def guarded(position: int) -> Computation:
+            """Check the indices from one on are natural and distinct, then abstract.
+
+            Parameters
+            ----------
+            position : int
+                The next index.
+
+            Returns
+            -------
+            Computation
+                The remaining checks, innermost the abstraction.
+            """
+            if position == count:
+                if not count:
+                    return strengthen(0, value)
+                return self.bind(
+                    "lifted",
+                    value.type,
+                    self.operation(shift, Var(local=value), _int(0), _int(count)),
+                    lambda lifted: replace(0, lifted),
+                )
+            checks = [
+                self.primitive("lt_int", indices[position], _int(0)),
+                *(
+                    self.primitive("eq_int", indices[earlier], indices[position])
+                    for earlier in range(position)
+                ),
+            ]
+            rest = guarded(position + 1)
+            for condition in reversed(checks):
+                rest = If(condition=condition, then=failure(), otherwise=rest)
+            return rest
+
+        return guarded(0)
+
+    def term_path(self, purpose: str, type_: TypeExpr) -> tuple[str | int, ...]:
+        """The path of a case analysis over one term type for one purpose.
+
+        Parameters
+        ----------
+        purpose : str
+            The computation the case belongs to, ``"show"`` say.
+        type_ : TypeExpr
+            The item type or a data type.
+
+        Returns
+        -------
+        tuple of str or int
+            The purpose alone for the item type, and with the data type's
+            index otherwise, so cases over one family at two types have
+            distinct scopes.
+        """
+        data = self.system.data_of(type_)
+        return (purpose,) if data is None else (purpose, "data", data.index)
+
+    def same_term(self, left: Value, right: Value, type_: TypeExpr) -> Computation:
+        """Whether two items, two strings, or two data values of one type, are equal.
+
+        Items compare by the deduction's equality, strings by their text,
+        and data values by their renderings, which are injective on their
+        type.
+
+        Parameters
+        ----------
+        left, right : Value
+            The values.
+        type_ : TypeExpr
+            Their type: the item type or a data type.
+
+        Returns
+        -------
+        Computation
+            The comparison.
+        """
+        if type_ == self.system.item:
+            return self.call(self.system.name("eq"), (left, right))
+        if type_ == STRING:
+            return Return(value=self.primitive("eq_string", left, right))
+        show = self.system.term_names(type_, "show")
+        return self.bind(
+            "left_text",
+            STRING,
+            self.call(show, (left,)),
+            lambda left_text: self.bind(
+                "right_text",
+                STRING,
+                self.call(show, (right,)),
+                lambda right_text: Return(
+                    value=self.primitive(
+                        "eq_string", Var(local=left_text), Var(local=right_text)
+                    )
+                ),
+            ),
         )
 
     # -- derivation -----------------------------------------------------
@@ -5690,6 +7297,38 @@ class _Context:
         Computation
             The weighted conclusion.
         """
+        return self.computed(
+            rule.conclusion,
+            bindings,
+            lambda: self.fail(self.system.item, "derive", "rule", index, "instance"),
+            lambda computed: self.concluded(index, rule, computed, then),
+        )
+
+    def concluded(
+        self,
+        index: int,
+        rule: _Rule,
+        bindings: dict[str, Local],
+        then: Callable[[Value], Computation],
+    ) -> Computation:
+        """Build a rule's conclusion once its instantiations are bound.
+
+        Parameters
+        ----------
+        index : int
+            The rule's index.
+        rule : _Rule
+            The rule.
+        bindings : dict[str, Local]
+            The bindings, with every instantiation of the conclusion.
+        then : Callable[[Value], Computation]
+            What to run with the conclusion once its weight is added.
+
+        Returns
+        -------
+        Computation
+            The weighted conclusion.
+        """
         system = self.system
         conclusion = self.instantiate(rule.conclusion, bindings)
         if system.depth_cell[0] is not None:
@@ -5720,7 +7359,32 @@ class _Context:
         admitted: Computation,
         rejected: Callable[[], Computation],
     ) -> Computation:
-        """Decide the presentation's guard on the complete matching bindings."""
+        """Decide the rule's scopes and guard on the complete matching bindings.
+
+        A scope ``T : S[N]`` holds when every free variable of ``T`` lies
+        below ``N``, that is when shifting the variables of ``T`` from ``N``
+        up leaves it unchanged.
+
+        Parameters
+        ----------
+        rule : _Rule
+            The rule.
+        bindings : dict[str, Local]
+            The complete bindings.
+        admitted : Computation
+            What runs when every scope and the guard hold.
+        rejected : Callable[[], Computation]
+            What runs otherwise.
+
+        Returns
+        -------
+        Computation
+            The decision.
+        """
+        for scope in reversed(rule.presented.rule.scopes):
+            admitted = self.scope_check(
+                rule.presented.rule, scope, bindings, admitted, rejected
+            )
         condition = rule.presented.rule.side_condition
         if condition is None:
             return admitted
@@ -5747,6 +7411,64 @@ class _Context:
             ),
             lambda decision: If(
                 condition=Var(local=decision), then=admitted, otherwise=rejected()
+            ),
+        )
+
+    def scope_check(
+        self,
+        rule: Rule,
+        scope: RuleScope,
+        bindings: dict[str, Local],
+        admitted: Computation,
+        rejected: Callable[[], Computation],
+    ) -> Computation:
+        """Require a term's free variables to lie below its scope's bound.
+
+        A variable the rule writes as the body of a scope with ``k``
+        variables is scoped as the abstraction, so its body's free
+        variables lie below the bound plus ``k`` (`scope_width`).
+
+        Parameters
+        ----------
+        rule : Rule
+            The presented rule.
+        scope : RuleScope
+            The scope.
+        bindings : dict[str, Local]
+            The complete bindings, the scoped variable's and the bound's
+            among them.
+        admitted : Computation
+            What runs when the scope holds.
+        rejected : Callable[[], Computation]
+            What runs otherwise.
+
+        Returns
+        -------
+        Computation
+            The check.
+        """
+        term = bindings[scope.variable]
+        operations, sort = self.syntax_sort(term.type)
+        width = scope_width(rule, scope)
+        bound: Value = Var(local=bindings[scope.bound])
+        if width:
+            bound = self.primitive("add_int", bound, _int(width))
+        return self.bind(
+            "raised",
+            term.type,
+            self.operation(
+                operations.op(sort, "shift"),
+                Var(local=term),
+                bound,
+                _int(1),
+            ),
+            lambda raised: self.bind(
+                "in_scope",
+                BOOL,
+                self.same_term(Var(local=raised), Var(local=term), term.type),
+                lambda same: If(
+                    condition=Var(local=same), then=admitted, otherwise=rejected()
+                ),
             ),
         )
 
@@ -5845,18 +7567,23 @@ class _Context:
             return self.rule_weight(rule, index, bindings, then)
         return then(self.weight_of(None))
 
-    def depth_measure(self, signature: ComputationSignature) -> NamedComputation:
-        """The constructor-tree depth of an item's category.
+    def depth_measure(
+        self, signature: ComputationSignature, of: TypeExpr | None = None
+    ) -> NamedComputation:
+        """The constructor-tree depth of an item's category, or of a data value.
 
         Atoms, bound variables, and positions have depth zero; a ``span``
-        has its category's depth; any other constructor adds one to the
-        deepest of its item fields. This is the agenda engine's measure,
-        which its ``depth`` side condition compares against the bound.
+        has its category's depth; any other constructor, a data
+        constructor included, adds one to the deepest of its fields that
+        are not integers. This is the agenda engine's measure, which its
+        ``depth`` side condition compares against the bound.
 
         Parameters
         ----------
         signature : ComputationSignature
             The computation's registered signature.
+        of : TypeExpr or None
+            The data type measured, or the item type when omitted.
 
         Returns
         -------
@@ -5864,7 +7591,8 @@ class _Context:
             The computation.
         """
         system = self.system
-        item = Local(name="item", type=system.item)
+        measured = of or system.item
+        item = Local(name="item", type=measured)
 
         def branch(symbol: str) -> Callable[[tuple[Local, ...]], Computation]:
             """The depth of one constructor applied to its fields.
@@ -5893,11 +7621,11 @@ class _Context:
                 Computation
                     The depth.
                 """
-                if symbol == SPAN:
+                if symbol == SPAN and of is None:
                     return self.call(signature.name, (Var(local=fields[2]),))
-                if symbol == BOUND:
+                if symbol == BOUND and of is None:
                     return Return(value=_int(0))
-                nested = [field for field in fields if field.type != INT]
+                nested = [field for field in fields if field.type not in (INT, STRING)]
                 if not fields:
                     return Return(value=_int(0))
 
@@ -5918,10 +7646,14 @@ class _Context:
                     """
                     if position == len(nested):
                         return Return(value=self.primitive("add_int", most, _int(1)))
+                    field = nested[position]
                     return self.bind(
                         "inner",
                         INT,
-                        self.call(signature.name, (Var(local=nested[position]),)),
+                        self.call(
+                            system.term_names(field.type, "depth"),
+                            (Var(local=field),),
+                        ),
                         lambda inner: deepest(
                             position + 1,
                             self.primitive("max_int", most, Var(local=inner)),
@@ -5935,9 +7667,10 @@ class _Context:
         body = self.case(
             Var(local=item),
             INT,
-            {symbol: branch(symbol) for symbol in system.constructors},
+            {symbol: branch(symbol) for symbol in system.term_constructors(measured)},
             lambda: Return(value=_int(0)),
-            "depth",
+            *self.term_path("depth", measured),
+            of=measured,
         )
         return self.computation(signature, (item,), body)
 
@@ -7888,6 +9621,45 @@ class _Context:
             ),
         )
 
+    def weight_operation(
+        self, monoid: WeightMonoid, signature: ComputationSignature
+    ) -> NamedComputation:
+        """An operation of the weight semiring: the sum or product of its operands.
+
+        Parameters
+        ----------
+        monoid : WeightMonoid
+            ``"sum"`` to fold the operands by the deduction's search,
+            ``"product"`` to fold them by its collector.
+        signature : ComputationSignature
+            The operation's registered signature, whose parameters are the
+            operands, all of the carrier.
+
+        Returns
+        -------
+        NamedComputation
+            The operation: with no operands, the identity of its monoid,
+            the semiring's zero or unit.
+        """
+        operands = tuple(
+            Local(name=f"operand{position}", type=type_)
+            for position, type_ in enumerate(self.inputs(signature))
+        )
+        values = tuple(Var(local=operand) for operand in operands)
+        semiring = self.system.semiring
+        body: Computation
+        if not values:
+            body = Return(
+                value=self.element(
+                    semiring.zero() if monoid == "sum" else semiring.unit()
+                )
+            )
+        elif monoid == "sum":
+            body = self.semiring_sum(values)
+        else:
+            body = self.semiring_product(values)
+        return self.computation(signature, operands, body)
+
     def semiring_product(self, values: tuple[Value, ...]) -> Computation:
         """The semiring product of elements in order, by the deduction's collector.
 
@@ -8192,7 +9964,11 @@ class _Context:
         parameters: tuple[Local, ...],
         body: Computation,
     ) -> NamedComputation:
-        """Check a body against its signature and wrap it as a computation.
+        """Wrap a generated body as a computation of its signature.
+
+        The body is generated from a checked deduction, so it is not
+        inferred here: the kernel recheck of the lowered module infers it
+        once and refuses it if its type does not conform to the signature.
 
         Parameters
         ----------
@@ -8208,16 +9984,14 @@ class _Context:
         NamedComputation
             The computation.
 
-        Raises
-        ------
-        QiecDiagnosticError
-            If the body fails to check or its type differs from the
-            signature's.
         """
         if self.table is not None and signature.name in self.threaded.values():
             parameters = (*parameters, self.table)
-        return self.elaborator._checked_computation(
-            signature, parameters, body, self.system.decl, self.path
+        return self.elaborator._declared_computation(
+            signature,
+            parameters,
+            body,
+            self.elaborator._origin(self.system.decl, self.path, "computation"),
         )
 
 

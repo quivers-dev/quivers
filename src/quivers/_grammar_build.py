@@ -15,7 +15,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import shlex
+import struct
 import shutil
 import subprocess
 import sys
@@ -245,14 +247,84 @@ def _parser_artifacts() -> tuple[Path, Path]:
     return grammar_dir, _build_shared_lib(grammar_dir)
 
 
+_BUILD_ENVIRONMENT = ("CC", "CPPFLAGS", "CFLAGS", "ARCHFLAGS", "LDFLAGS", "CL")
+"""The environment variables `_compile_command` reads, which shape the binary."""
+
+
+def _build_key(grammar_dir: Path) -> str:
+    """Return the key of the binary a build in this process produces.
+
+    The key covers everything that determines the shared library: the
+    generated parser sources, the operating system, the machine architecture
+    and pointer width of the running interpreter (an x86_64 process under
+    Rosetta and a native arm64 process on one Mac load different binaries),
+    and the compiler and flags taken from the environment.
+
+    Parameters
+    ----------
+    grammar_dir : Path
+        The grammar directory whose generated sources are compiled.
+
+    Returns
+    -------
+    str
+        A hexadecimal SHA-256 digest.
+    """
+    identity = {
+        "grammar": _grammar_source_digest(grammar_dir),
+        "system": sys.platform,
+        "machine": platform.machine(),
+        "pointer_bits": 8 * struct.calcsize("P"),
+        "environment": {name: os.environ.get(name, "") for name in _BUILD_ENVIRONMENT},
+    }
+    return hashlib.sha256(
+        json.dumps(identity, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
+def _shared_lib_path(grammar_dir: Path, cache_root: Path) -> Path:
+    """Return the cached library path a build in this process uses.
+
+    Parameters
+    ----------
+    grammar_dir : Path
+        The grammar directory whose generated sources are compiled.
+    cache_root : Path
+        The cache directory.
+
+    Returns
+    -------
+    Path
+        ``qvr_grammar-<key>`` with the platform's library extension, the
+        key from `_build_key`.
+    """
+    key = _build_key(grammar_dir)
+    return cache_root / f"qvr_grammar-{key[:24]}{_shared_lib_extension()}"
+
+
 def _build_shared_lib(grammar_dir: Path) -> Path:
-    """Compile ``parser.c`` to a content-addressed shared library."""
+    """Compile ``parser.c`` to a shared library cached by its build key.
+
+    The library is compiled into a temporary directory inside the cache and
+    moved into place with one ``os.replace``, so a process never loads a
+    partly written file and two processes building the same key publish
+    the same bytes.
+
+    Parameters
+    ----------
+    grammar_dir : Path
+        The grammar directory whose generated sources are compiled.
+
+    Returns
+    -------
+    Path
+        The cached library.
+    """
     cache_root = (
         Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "quivers"
     )
     cache_root.mkdir(parents=True, exist_ok=True)
-    digest = _grammar_source_digest(grammar_dir)
-    out = cache_root / (f"qvr_grammar-{digest[:24]}{_shared_lib_extension()}")
+    out = _shared_lib_path(grammar_dir, cache_root)
 
     if out.exists():
         return out

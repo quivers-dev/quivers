@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quivers"
-version = "0.96.0"
+version = "0.97.0"
 description = "A typed functional probabilistic programming language with a PyTorch runtime and eleven transpilation targets."
 readme = "README.md"
 license = {text = "MIT"}
@@ -39,6 +39,7 @@ dependencies = [
     "pygments>=2.10",
     "tree-sitter>=0.21",
     "tomlkit>=0.13,<1",
+    "scipy>=1.14",
 ]
 
 [project.optional-dependencies]
@@ -57,7 +58,6 @@ dev = [
     "pandas",
     "polars",
     "pyarrow",
-    "scipy>=1.14",
     "mne>=1.13",
 ]
 docs = [
@@ -103,7 +103,6 @@ lsp = [
 targets = [
     "pyro-ppl>=1.9",
     "pymc>=5.20",
-    "scipy>=1.14",
 ]
 
 [project.urls]

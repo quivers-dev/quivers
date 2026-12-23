@@ -974,7 +974,8 @@ def supports_boolean_chart(presentation: RulePresentation) -> bool:
     Returns
     -------
     bool
-        Whether every rule uses the unit weight and ordinary premises.
+        Whether every rule uses the unit weight and ordinary premises, and
+        has no side condition and no scope.
     """
     return not (
         presentation.conditions
@@ -982,6 +983,7 @@ def supports_boolean_chart(presentation: RulePresentation) -> bool:
         or any(
             rule.weight is not None
             or rule.side_condition is not None
+            or rule.scopes
             or rule.values
             or any(premise.hypotheses for premise in rule.premises)
             for rule in presentation.rules
@@ -1055,7 +1057,11 @@ class DeductionWitness(QiecModel):
     item_type : TypeApplication
         The generated runtime item family.
     item_constructors : tuple[tuple[str, ConstructorId], ...]
-        The nominal constructor identity of each source label.
+        The nominal constructor identity of each source label: the item
+        family's constructors and the data constructors item slots hold.
+    data_types : tuple[tuple[str, TypeApplication], ...]
+        The applied family each data label builds; a label not listed
+        builds items.
     """
 
     mode: Literal["witness", "check_certificate", "check_step"]
@@ -1068,7 +1074,54 @@ class DeductionWitness(QiecModel):
     item_constructors: tuple[tuple[str, ConstructorId], ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
+    data_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     tag: Literal["deduction-witness"] = "deduction-witness"
+
+
+class DeductionQuotient(QiecModel):
+    """Items of a deduction taken modulo its structural laws.
+
+    ``"canonical"`` answers the item that stands for an item's class.
+    ``"members"`` answers, for a rule's premise and a chart item, one
+    instance of the premise per distinct match against the item's class,
+    in the order `quivers.qiec.rules.judgment_matches` gives.
+
+    Parameters
+    ----------
+    mode : str
+        ``"canonical"`` or ``"members"``.
+    presentation : RulePresentation
+        The checked rule presentation with its laws. Its model base in the
+        annotation keeps the rule checker's dependency on effects acyclic
+        at import; `quivers.qiec._structural_quotient.validate_quotient`
+        checks that it is a presentation with laws.
+    item_type : TypeApplication
+        The generated runtime item family.
+    item_constructors : tuple[tuple[str, ConstructorId], ...]
+        The nominal constructor identity of each source label: the item
+        family's constructors and the data constructors item slots hold.
+    empty, entry
+        The constructors of the item list a ``"members"`` query answers;
+        the canonical query reads neither.
+    data_types : tuple[tuple[str, TypeApplication], ...]
+        The applied family each data label builds; a label not listed
+        builds items.
+    """
+
+    mode: Literal["canonical", "members"]
+    presentation: QiecModel = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    item_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    item_constructors: tuple[tuple[str, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    entry: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    data_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    tag: Literal["deduction-quotient"] = "deduction-quotient"
 
 
 class DeductionOutcomeGrouping(QiecModel):
@@ -1599,6 +1652,7 @@ type ForeignSemantics = (
     | DeductionBooleanOutcomes
     | DeductionBooleanChart
     | DeductionWitness
+    | DeductionQuotient
     | DeductionOutcomeGrouping
     | DeductionOutcomeLaw
     | TextRelationQuery
@@ -1614,6 +1668,7 @@ __all__ = [
     "TextRelationQuery",
     "DeductionBooleanChart",
     "DeductionWitness",
+    "DeductionQuotient",
     "DeductionBooleanOutcomes",
     "DeductionLinearGoal",
     "DeductionOutcomeGrouping",

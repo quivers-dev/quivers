@@ -178,13 +178,13 @@ def test_a_deduction_becomes_a_checked_family_and_computations() -> None:
     assert constructors["AB.S"] == []
     names = [computation.name for computation in module.computations]
     assert names == [
-        "AB.eq",
+        "AB.$eq",
         "AB.show",
-        "AB.goal",
-        "AB.fail",
-        "AB.depth",
-        "AB.axiom",
-        "AB.derive",
+        "AB.$goal",
+        "AB.$fail",
+        "AB.$depth",
+        "AB.$axiom",
+        "AB.$derive",
         "AB.run",
     ]
     entry = next(item for item in module.computations if item.name == "AB.run")
@@ -250,7 +250,7 @@ deduction Choices : Token -> Token [start=S]
 """
     module = _module(source)
     derive = next(
-        item.body for item in module.computations if item.name == "Choices.derive"
+        item.body for item in module.computations if item.name == "Choices.$derive"
     )
     pending = [(derive, 0)]
     max_depth = 0
@@ -607,12 +607,12 @@ def test_schema_chart_parser_elaborates_as_a_checked_deduction() -> None:
     assert loads(dumps(module)) == module
     assert [family.name for family in module.families] == ["lp_parser.Item"]
     assert [computation.name for computation in module.computations] == [
-        "lp_parser.eq",
+        "lp_parser.$eq",
         "lp_parser.show",
-        "lp_parser.goal",
-        "lp_parser.fail",
-        "lp_parser.axiom",
-        "lp_parser.derive",
+        "lp_parser.$goal",
+        "lp_parser.$fail",
+        "lp_parser.$axiom",
+        "lp_parser.$derive",
         "lp_parser.run",
     ]
     assert [handler.name for handler in module.handlers] == [
@@ -728,7 +728,7 @@ def test_a_premise_over_the_whole_span_is_computed_by_the_chart(semiring: str) -
         "rule bwd_app : span(I, J, Y), span(K, J, Bwd(X, Y))",
     ).replace("start=S, depth=6]", "start=S, depth=6, tolerance=0.0]")
     module = _module(source, semiring)
-    assert any(item.name == "AB.chart_lexicon" for item in module.computations)
+    assert any(item.name == "AB.$chart_lexicon" for item in module.computations)
     for sentence in ("the dog runs", "the dog", "runs"):
         tokens = sentence.split()
         classic = float(_classic(source, "AB", semiring)(tokens).goal_weight())

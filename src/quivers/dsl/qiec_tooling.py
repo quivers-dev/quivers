@@ -1367,6 +1367,7 @@ def _collect_calls(
     owner: str,
     out: list[CallSite],
     computations: frozenset[str],
+    constructors: frozenset[str],
     macros: frozenset[str] = frozenset(),
 ) -> None:
     """Collect the calls a computation or a program step tree makes.
@@ -1381,12 +1382,15 @@ def _collect_calls(
         Accumulator, appended to in source order.
     computations : frozenset[str]
         Module computation names that direct operands may call.
+    constructors : frozenset[str]
+        Module constructor names, which a direct operand's head is read as
+        before a computation (`quivers.qiec.names.value_reading`).
     macros : frozenset[str]
         Lexically bound pure macros that shadow operand calls.
     """
     if isinstance(node, tuple):
         for item in node:
-            _collect_calls(item, owner, out, computations, macros)
+            _collect_calls(item, owner, out, computations, constructors, macros)
         return
     if isinstance(node, QiecWeightedTotal):
         out.extend(
@@ -1407,7 +1411,7 @@ def _collect_calls(
     if isinstance(node, QiecCallComputation):
         if node.callee not in computations and (lifted := _contextual_rule_call(node)):
             operation, _, _ = lifted
-            _collect_calls(operation, owner, out, computations, macros)
+            _collect_calls(operation, owner, out, computations, constructors, macros)
             return
         out.append(
             CallSite(
@@ -1423,7 +1427,9 @@ def _collect_calls(
             )
         )
         for value in node.arguments:
-            operand = _call_operand(value, computations, FAMILIES, macros)
+            operand = _call_operand(
+                value, computations, constructors.__contains__, FAMILIES, macros
+            )
             if operand is not None:
                 _collect_calls(
                     QiecCallComputation(
@@ -1435,43 +1441,44 @@ def _collect_calls(
                     owner,
                     out,
                     computations,
+                    constructors,
                     macros,
                 )
         return
     if isinstance(node, CallStep):
-        _collect_calls(node.call, owner, out, computations, macros)
+        _collect_calls(node.call, owner, out, computations, constructors, macros)
         return
     if isinstance(node, MarginalizeStep):
-        _collect_calls(node.scope, owner, out, computations, macros)
+        _collect_calls(node.scope, owner, out, computations, constructors, macros)
         return
     if isinstance(node, QiecPureBinding | QiecBindComputation):
         if isinstance(node, QiecBindComputation):
-            _collect_calls(node.first, owner, out, computations, macros)
+            _collect_calls(node.first, owner, out, computations, constructors, macros)
         elif isinstance(node.value, LetExprLambda):
             macros = macros | {node.binder.name}
-        _collect_calls(node.then, owner, out, computations, macros)
+        _collect_calls(node.then, owner, out, computations, constructors, macros)
         return
     if isinstance(node, QiecSequenceComputation):
-        _collect_calls(node.first, owner, out, computations, macros)
-        _collect_calls(node.then, owner, out, computations, macros)
+        _collect_calls(node.first, owner, out, computations, constructors, macros)
+        _collect_calls(node.then, owner, out, computations, constructors, macros)
         return
     if isinstance(node, QiecInstanceComputation | QiecHandleComputation):
-        _collect_calls(node.body, owner, out, computations, macros)
+        _collect_calls(node.body, owner, out, computations, constructors, macros)
         return
     if isinstance(node, QiecIfComputation):
-        _collect_calls(node.then, owner, out, computations, macros)
-        _collect_calls(node.otherwise, owner, out, computations, macros)
+        _collect_calls(node.then, owner, out, computations, constructors, macros)
+        _collect_calls(node.otherwise, owner, out, computations, constructors, macros)
         return
     if isinstance(node, QiecPatternBinding):
-        _collect_calls(node.then, owner, out, computations, macros)
+        _collect_calls(node.then, owner, out, computations, constructors, macros)
         return
     if isinstance(node, QiecPatternBind):
-        _collect_calls(node.first, owner, out, computations, macros)
-        _collect_calls(node.then, owner, out, computations, macros)
+        _collect_calls(node.first, owner, out, computations, constructors, macros)
+        _collect_calls(node.then, owner, out, computations, constructors, macros)
         return
     if isinstance(node, QiecCaseComputation):
         for branch in node.branches:
-            _collect_calls(branch.body, owner, out, computations, macros)
+            _collect_calls(branch.body, owner, out, computations, constructors, macros)
 
 
 def call_sites(module: Module) -> tuple[CallSite, ...]:
@@ -1497,16 +1504,30 @@ def call_sites(module: Module) -> tuple[CallSite, ...]:
             statement, QiecComputationDecl | QiecInterpretationDecl | ProgramDecl
         )
     )
+    constructors = frozenset(
+        constructor.name
+        for statement in module.statements
+        if isinstance(statement, QiecFamilyDecl)
+        for constructor in statement.constructors
+    )
     for statement in module.statements:
         if isinstance(statement, QiecComputationDecl):
-            _collect_calls(statement.body, statement.name, out, computations)
+            _collect_calls(
+                statement.body, statement.name, out, computations, constructors
+            )
         elif isinstance(statement, QiecHandlerDecl):
             for clause in statement.clauses:
                 _collect_calls(
-                    getattr(clause, "body", None), statement.name, out, computations
+                    getattr(clause, "body", None),
+                    statement.name,
+                    out,
+                    computations,
+                    constructors,
                 )
         elif isinstance(statement, ProgramDecl):
-            _collect_calls(statement.draws, statement.name, out, computations)
+            _collect_calls(
+                statement.draws, statement.name, out, computations, constructors
+            )
     return tuple(out)
 
 
