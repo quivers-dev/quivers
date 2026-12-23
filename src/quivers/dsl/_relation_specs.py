@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field as dataclass_field
 from functools import cache
-from graphlib import CycleError, TopologicalSorter
+from graphlib import CycleError
 import re
 from typing import Literal, cast
 
@@ -396,6 +396,75 @@ def _layout_text(field: WeightField) -> str:
     return "indexed by " + ", ".join(axis.label for axis in field.axes)
 
 
+def _cause(error: TypeError | ValueError | dx.ValidationError) -> str:
+    """The reason a relation specification was refused.
+
+    Parameters
+    ----------
+    error : TypeError | ValueError | dx.ValidationError
+        The refusal. A validation error reports each failed check of the
+        specification it could not build.
+
+    Returns
+    -------
+    str
+        The failed checks' own messages, each prefixed by the field it
+        concerns when it concerns one, one per line.
+    """
+    if not isinstance(error, dx.ValidationError):
+        return str(error)
+    return "\n".join(
+        f"{'.'.join(str(part) for part in entry.loc)}: {entry.msg}"
+        if entry.loc
+        else entry.msg
+        for entry in error.entries
+    )
+
+
+def _dependencies_first(
+    dependencies: Mapping[str, tuple[str, ...]],
+) -> tuple[str, ...]:
+    """The relations in source order, each after the operands it reaches.
+
+    A relation is built once its operands are, and otherwise in the order
+    it is declared, so the first refusal is the earliest declaration whose
+    own construction fails.
+
+    Parameters
+    ----------
+    dependencies : Mapping[str, tuple[str, ...]]
+        Each relation's operands, in source order; every operand is a key.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Every relation once.
+
+    Raises
+    ------
+    CycleError
+        If a relation reaches itself; its second argument is the cycle.
+    """
+    order: dict[str, None] = {}
+    active: list[str] = []
+
+    def visit(name: str) -> None:
+        if name in order:
+            return
+        if name in active:
+            cycle = [*active[active.index(name) :], name]
+            raise CycleError("cyclic authored relation", cycle)
+        active.append(name)
+        for operand in dependencies[name]:
+            visit(operand)
+        active.pop()
+        order[name] = None
+
+    for name in dependencies:
+        visit(name)
+    return tuple(order)
+
+
 def authored_relation_specs(
     syntax: Module,
     module_name: str,
@@ -488,7 +557,7 @@ def authored_relation_specs(
                     column=error.col if error.line else declaration.col,
                 ) from error
             except (TypeError, ValueError, dx.ValidationError) as error:
-                raise diagnostic(declaration, str(error)) from error
+                raise diagnostic(declaration, _cause(error)) from error
             expansions[declaration.name] = expanded
             for name, used in expanded.fields.items():
                 owner, known = layouts.setdefault(name, (declaration.name, used))
@@ -513,7 +582,7 @@ def authored_relation_specs(
                     declarations[name], f"unknown authored relation {operand!r}"
                 )
     try:
-        order = tuple(TopologicalSorter(dependencies).static_order())
+        order = _dependencies_first(dependencies)
     except CycleError as error:
         names = tuple(cast(list[str], error.args[1]))
         raise diagnostic(
@@ -566,7 +635,7 @@ def authored_relation_specs(
                 other = primitive[operands[1]] if len(operands) == 2 else None
                 result[name] = _transform_spec(declaration, source, other)
         except (TypeError, ValueError, dx.ValidationError) as error:
-            raise diagnostic(declaration, str(error)) from error
+            raise diagnostic(declaration, _cause(error)) from error
     # a recipe lifted from an operand is reached only through its owner
     return {
         name: result[name]
