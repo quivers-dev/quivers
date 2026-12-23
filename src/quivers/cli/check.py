@@ -43,11 +43,13 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import HeldValue
 from quivers.cli._targets import interpret_target, parse_target
 from quivers.dsl import (
     CompileError,
@@ -57,13 +59,14 @@ from quivers.dsl import (
     non_qiec_projection,
 )
 from quivers.dsl._hole_elaboration import surface_holes
-from quivers.dsl.ast_nodes import Module
+from quivers.dsl.ast_nodes import Module, ProgramDecl
 from quivers.dsl.ast_nodes.holes import QiecTypeHole
 from quivers.dsl.compiler._validate import validate_family_arg_shapes
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.deduction_conservativity import extension_notes
 from quivers.dsl.modules import FlatProgram, ModuleError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.effects.checked_program import CheckedProgram
 from quivers.dsl.qiec_tooling import (
     analyze_module,
     compile_error_code,
@@ -240,6 +243,60 @@ def _generic_hole_notes(
         for note in hole_notes(checking, flat.checking, str(path))
         if note.message.startswith("goal ") and (note.line, note.col) not in seen
     ]
+
+
+def checked_program_notes(
+    module: Module, env: Mapping[str, HeldValue], file: str
+) -> list[CheckDiagnostic]:
+    """A note for each program of a module that runs as its checked computation.
+
+    Such a program loads and runs on the reference machine, but has no
+    compiled steps to fit, so the note gives the reason the compiler kept:
+    the call it could not lower, located where it is written.
+
+    Parameters
+    ----------
+    module : Module
+        The parsed source, which declares the programs.
+    env : Mapping[str, HeldValue]
+        The compiled environment, by name.
+    file : str
+        The checked file, named in each note.
+
+    Returns
+    -------
+    list[CheckDiagnostic]
+        One ``checked-program`` note per such program, in declaration
+        order.
+    """
+    notes: list[CheckDiagnostic] = []
+    for statement in module.statements:
+        if not isinstance(statement, ProgramDecl):
+            continue
+        program = env.get(statement.name)
+        if not isinstance(program, CheckedProgram):
+            continue
+        refusal = program.refusal
+        line, col, reason = statement.line, statement.col, str(refusal)
+        if isinstance(refusal, CompileError):
+            reason = refusal.message
+            if refusal.line > 0:
+                line, col = refusal.line, refusal.col
+        notes.append(
+            CheckDiagnostic(
+                file=file,
+                line=line,
+                col=col,
+                severity="note",
+                code="checked-program",
+                message=(
+                    f"program {statement.name!r} runs as its checked computation "
+                    f"on the reference machine and has no compiled steps to fit: "
+                    f"{reason}"
+                ),
+            )
+        )
+    return notes
 
 
 def _law_diagnostics(flat: FlatProgram, checked: QiecModule) -> list[CheckDiagnostic]:
@@ -556,6 +613,7 @@ def check_file(
             )
             for verdict in extension_notes(module, checked_env=analysis.env)
         )
+        diags.extend(checked_program_notes(module, analysis.env, str(path)))
 
     if target is not None and analysis.qiec_module is not None:
         diags.extend(

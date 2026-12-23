@@ -1177,7 +1177,12 @@ def test_a_scan_over_a_checked_cell_runs_checked(tmp_path) -> None:
     assert message.startswith(f"line {line}, col 4: program 'inner' cannot be fit")
     path = tmp_path / "scanned.qvr"
     path.write_text(SCANNED_CHECKED_CELL, encoding="utf-8")
-    assert check_file(path) == []
+    # `qvr check` passes and notes the kept reason at the call
+    notes = check_file(path)
+    assert notes
+    assert {(d.severity, d.code, d.line) for d in notes} == {
+        ("note", "checked-program", line)
+    }
 
 
 DECLARED_DENSITY_CALL = """
@@ -1216,4 +1221,6 @@ def test_a_call_reading_a_declared_law_density_runs_checked(tmp_path) -> None:
     assert float(value.reshape(())) == pytest.approx(-math.log(2.0), abs=1e-6)
     path = tmp_path / "declared.qvr"
     path.write_text(DECLARED_DENSITY_CALL, encoding="utf-8")
-    assert check_file(path) == []
+    (note,) = check_file(path)
+    assert (note.severity, note.code, note.line) == ("note", "checked-program", line)
+    assert "qiec:declared-family:Flat:scored" in note.message

@@ -18,8 +18,9 @@ import torch
 from quivers._values import HeldValue
 from quivers.cli import main as qvr
 from quivers.continuous import MonadicProgram
-from quivers.dsl import Compiler, CompileError, check_module_language, loads, parse
+from quivers.dsl import Compiler, check_module_language, loads, parse
 from quivers.dsl.modules import interpret_source
+from quivers.effects.checked_program import CheckedProgram
 from quivers.qiec import run_named
 from quivers.qiec.elimination import (
     EliminationError,
@@ -702,23 +703,27 @@ export composed
 )
 
 
-def test_a_refused_module_is_a_located_compile_error_where_its_programs_compile(
+def test_a_refused_module_keeps_its_located_refusal_where_its_programs_compile(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The refusal reaches the compiler, `load`, and `qvr check` as a diagnostic.
+    """The refusal is kept, located at the call, for a fit.
 
-    Each program records it at the first step of its body; a program that
-    runs on the reference machine still runs, and composing it into
-    another program, which needs its compiled steps, raises it.
+    A program whose call has no compiled form runs on the reference
+    machine and keeps the reason at the first step of its body; a program
+    that draws from it lowers the drawn body's calls as compiling it does,
+    so it keeps the same located reason, runs on the reference machine,
+    and passes `qvr check`, which notes the reason at the call.
     """
     line = _line_of(PROGRAMS_OF_REFUSED, "let n <- main()")
-    with pytest.raises(CompileError) as caught:
-        loads(PROGRAMS_OF_REFUSED)
-    assert caught.value.line == line
-    assert "program 'counted' cannot be fit on the compiled runtime" in str(
-        caught.value
+    composed = loads(PROGRAMS_OF_REFUSED)
+    program = composed.morphism
+    assert isinstance(program, CheckedProgram)
+    message = str(program.refusal)
+    assert message.startswith(
+        f"line {line}, col 4: program 'counted' cannot be fit on the compiled runtime"
     )
-    assert "computation 'total': calls template 'pick'" in str(caught.value)
+    assert "computation 'total': calls template 'pick'" in message
+    assert _flat(composed.run("composed").value) == [12.0]
 
     alone = PROGRAMS_OF_REFUSED.replace("export composed", "export counted")
     alone = alone[: alone.index("program composed")] + "export counted\n"
@@ -726,8 +731,14 @@ def test_a_refused_module_is_a_located_compile_error_where_its_programs_compile(
 
     path = tmp_path / "refused.qvr"
     path.write_text(PROGRAMS_OF_REFUSED)
-    assert qvr(["check", str(path)]) == 1
+    assert qvr(["check", str(path)]) == 0
     output = capsys.readouterr().err
-    assert f"refused.qvr:{line}:4: error[compile]:" in output
-    assert "computation 'total': calls template 'pick'" in output
+    assert "error[" not in output
+    for name in ("counted", "composed"):
+        note = next(
+            row for row in output.splitlines() if f"program {name!r} runs as" in row
+        )
+        assert note.startswith(f"{path}:{line}:4: note[checked-program]: ")
+        assert "program 'counted' cannot be fit on the compiled runtime" in note
+        assert "computation 'total': calls template 'pick'" in note
     assert "Traceback" not in output

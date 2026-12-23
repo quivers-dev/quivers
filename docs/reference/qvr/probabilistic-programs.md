@@ -774,7 +774,7 @@ When a well-typed call cannot be expressed as a chain of steps, the program beco
 reference machine. This includes recursive calls, case analysis, and handlers that remain
 in the computation. A draw `let y <- program sub(...)` inlines `sub`'s body with its calls lowered
 as they are when `sub` is compiled. When one of them has no chain of steps, the drawing program
-becomes a `CheckedProgram` too, keeping the reason located at the call in `sub`. A program that scans a program cell which runs as a `CheckedProgram` becomes one too, with the cell's reason, since the scan has no chain of steps to run at each position. MCMC and SVI read site types and addresses from a trace and use the
+becomes a `CheckedProgram` too, keeping the reason located at the call in `sub`. Such a program loads, runs, and passes `qvr check`, which prints a `note[checked-program]` at the call it could not lower with the reason; the reason is also the program's [`refusal`][quivers.effects.checked_program.CheckedProgram.refusal]. A program that scans a program cell which runs as a `CheckedProgram` becomes one too, with the cell's reason, since the scan has no chain of steps to run at each position. MCMC and SVI read site types and addresses from a trace and use the
 program's differentiable log joint. A call scores or draws its runs in one pass when the runs
 follow the same control flow and the active handlers permit it. The program reports the number
 of passes and the reason for separate runs. A sampling run that reaches a different set of sites
