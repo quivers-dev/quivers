@@ -86,6 +86,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - The cell of a marginalized chain over `Real n` reads and returns one object wherever each `Real n` is written; the state check compared the two by their source positions and refused the cell.
 - A define that calls a program the checked elaboration cannot express reports the program's `qiec-program-gap` diagnostic, located in the program. It reported `[qiec-route] unknown computation` at the call.
 - An exact run refuses a floating operand with an infinite or NaN entry wherever it does not compare it, as it refuses any floating operand that is not an integer ("a floating tensor with an infinite or NaN entry is not a tensor of rational numbers"). A deduction over `std.semiring.Tropical`, whose zero is an infinity, is thus refused in an exact test on every machine and runs in a test with `[numbers=float64]`. Such an entry was read as the largest or the smallest 64-bit integer, whichever the processor's conversion of an infinity gives, so the outcome of an exact test depended on the machine it ran on.
+- A program whose plan calls a helper that elaboration made for it, such as the loop of `parse(D, corpus, Rows, ...)` over a corpus, is refused on every transpile target with `qiec:call:helper:<name>:<program>`: no target defines such a helper as a function, so the call would name nothing in the output.
 
 ## [0.96.0] - 2026-12-22
 

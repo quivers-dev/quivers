@@ -67,7 +67,7 @@ from quivers.qiec.discharge import DischargedModule, discharge_module
 from quivers.qiec.holes import hole_sites
 from quivers.qiec._models import QiecModel
 from quivers.qiec.effects import EffectRequest
-from quivers.qiec.module import NamedComputation
+from quivers.qiec.module import NamedComputation, program_computations
 from quivers.qiec.programs import ProgramEntry, ProgramParameter
 from quivers.qiec.terms import (
     AffineMap,
@@ -384,6 +384,10 @@ class _Planner:
         }
         self.callees = Callees(preparation.discharged, module)
         self.entries = {entry.name: entry for entry in module.entries}
+        # The programs and the helpers elaboration made for them: a target
+        # renders these from a program's plan and carries none of them as a
+        # function of its own.
+        self.program_computations = program_computations(module)
         shapes = object_shapes(source)
         self.cards = {
             name: shape.extent
@@ -1721,8 +1725,9 @@ class _ProgramWalk:
         ------
         UnsupportedConstruct
             If the callee performs on an instance other than the
-            program's ``random`` and ``score``, or is not a computation
-            of the module.
+            program's ``random`` and ``score``, is not a computation of
+            the module, or is a program or a helper elaboration made for
+            one, which no target carries as a function.
         """
         callee = self.planner.callees.get(call.name)
         if callee is None:
@@ -1772,6 +1777,19 @@ class _ProgramWalk:
             )
             yield from nodes
             return
+        if call.callee in self.planner.program_computations:
+            # A helper elaboration made for a program, such as the loop of
+            # `parse` over a corpus, is rendered from a program's plan or
+            # not at all: no target defines it as a function of its own,
+            # so a call made through the host runtime would name nothing.
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [
+                    f"qiec:call:helper:{call.name}:{self.program.name}: the "
+                    f"program calls {call.name!r}, a computation elaboration "
+                    "made for a program, which no target defines as a function"
+                ],
+            )
         arguments = tuple(self._expr(argument) for argument in call.arguments)
         allowed = {self.entry.random_instance, self.entry.score_instance}
         for row_entry in call.effects.entries:
