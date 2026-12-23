@@ -96,7 +96,7 @@ module Discourse(W : WorldModel)
     message = str(caught.value)
     assert (
         "constructor 'main.Boolean:Here' builds main.Boolean:World, "
-        "but main.Discourse#W:World is expected"
+        "but W.World is expected"
     ) in message
 
 
@@ -130,7 +130,7 @@ define leak(n : Int) : Bool !{} =
 """
         )
     assert caught.value.code == "module-abstraction"
-    assert "(main.Boolean:>main.WorldModel)#main.Sealed:World" in str(caught.value)
+    assert "but Sealed.World is expected" in str(caught.value)
 
 
 def test_a_sealed_module_runs_through_its_signature() -> None:

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 
 from quivers.qiec.names import shown_names
+from quivers.qiec.phrases import Phrase
+from quivers.qiec.types import TypeExpr, as_stored
 
 
 class QiecDiagnosticError(ValueError):
@@ -11,9 +14,10 @@ class QiecDiagnosticError(ValueError):
 
     Parameters
     ----------
-    message : str
-        What was rejected; a hidden member it mentions is reworded
-        (`quivers.qiec.names.shown_names`).
+    message : str | Phrase
+        What was rejected: text, or a phrase that keeps the names and types
+        it mentions so that `written` spells them; a hidden member it
+        mentions is reworded (`quivers.qiec.names.shown_names`).
     code : str
         The stable diagnostic code.
     file : str
@@ -25,27 +29,66 @@ class QiecDiagnosticError(ValueError):
     program : str | None
         The program whose elaboration raised the diagnostic, when it was
         raised inside a program body; ``None`` for any other declaration.
+    expected : TypeExpr | None
+        For a rejected type, the type the position requires.
+    actual : TypeExpr | None
+        For a rejected type, the type the position was given.
+    operand : TypeExpr | None
+        For a rejected operand, at a position that needs its values or
+        operations known, its type.
+    concrete_use : bool
+        Whether the refusal uses a family a module hides as a concrete
+        type, as `quivers.qiec.abstract_families.concrete_use` decides
+        from the types above.
     """
 
     def __init__(
         self,
-        message: str,
+        message: str | Phrase,
         *,
         code: str,
         file: str,
         line: int = 0,
         column: int = 0,
         program: str | None = None,
+        expected: TypeExpr | None = None,
+        actual: TypeExpr | None = None,
+        operand: TypeExpr | None = None,
+        concrete_use: bool = False,
     ) -> None:
-        message = shown_names(message)
-        self.message = message
+        self.phrase = message if isinstance(message, Phrase) else None
+        self.message = shown_names(
+            message if isinstance(message, str) else message.render()
+        )
         self.code = code
         self.file = file
         self.line = line
         self.column = column
         self.program = program
+        self.expected = expected
+        self.actual = actual
+        self.operand = operand
+        self.concrete_use = concrete_use
         location = f"{file}:{line}:{column}" if line else file
-        super().__init__(f"{location}: [{code}] {message}")
+        super().__init__(f"{location}: [{code}] {self.message}")
+
+    def written(self, spell: Callable[[str], str] = as_stored) -> str:
+        """The message with each name it mentions written by a spelling.
+
+        Parameters
+        ----------
+        spell : Callable[[str], str]
+            How a stored name is written; the name as stored by default.
+
+        Returns
+        -------
+        str
+            The message; a message given as text has no mentions to spell
+            and is returned as it is.
+        """
+        if self.phrase is None:
+            return self.message
+        return shown_names(self.phrase.render(spell))
 
 
 __all__ = ["QiecDiagnosticError"]

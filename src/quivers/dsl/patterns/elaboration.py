@@ -72,6 +72,7 @@ from quivers.dsl.patterns.unification import (
     unify,
     unsolved,
 )
+from quivers.qiec.phrases import mention_name, mention_type, phrase
 from quivers.qiec.checking import (
     CheckContext,
     ComputationSignature,
@@ -973,9 +974,15 @@ class _PatternElaboration:
                 family = self._family_by_id(candidates[0].family)
                 self._fail(
                     authored,
-                    f"constructor {name!r} builds {family.name}, but "
-                    f"{render_static(expected)} is expected",
+                    phrase(
+                        f"constructor {name!r} builds ",
+                        mention_name(family.name),
+                        ", but ",
+                        mention_type(expected),
+                        " is expected",
+                    ),
                     code="qiec-index",
+                    operand=expected,
                 )
         if len(candidates) == 1:
             return candidates[0]
@@ -1641,7 +1648,9 @@ class _PatternElaboration:
             try:
                 resolved.append(resolver.resolve(clause.pattern, scrutinee_type))
             except PatternError as error:
-                self._fail(error.node, error.message, code=error.code)
+                self._fail(
+                    error.node, error.message, code=error.code, operand=error.operand
+                )
             self._check_pattern_vocabularies(resolved[-1])
         report = check_coverage(
             tuple(

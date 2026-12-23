@@ -94,6 +94,8 @@ from quivers.qiec.scoped_elaboration import (
 )
 from quivers.qiec.types import IndexProduct, multiply_indices, render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec.abstract_families import concrete_use
+from quivers.qiec.phrases import Mention, Phrase, mention_type, phrase
 from quivers.qiec.digests import NameRecord
 from quivers.qiec.module_names import renamed
 import quivers.dsl.meta.phase as meta_phase
@@ -4374,10 +4376,16 @@ class _Elaborator(
         if actual.result != computation.type.result:
             self._fail(
                 declaration,
-                f"computation body returns {render_static(actual.result)}, "
-                f"expected {render_static(computation.type.result)}"
-                f"{permuted_axes_note(actual.result, computation.type.result)}",
+                phrase(
+                    "computation body returns ",
+                    mention_type(actual.result),
+                    ", expected ",
+                    mention_type(computation.type.result),
+                    permuted_axes_note(actual.result, computation.type.result),
+                ),
                 code="qiec-kind",
+                expected=computation.type.result,
+                actual=actual.result,
             )
         if not computation_type_conforms(
             actual, computation.type
@@ -7437,12 +7445,21 @@ class _Elaborator(
         """
         name = table.get(type_)
         if name is None:
-            admitted = ", ".join(self._render(item) for item in table)
+            admitted: list[str | Mention] = []
+            for item in table:
+                admitted.extend(
+                    (", ", mention_type(item)) if admitted else (mention_type(item),)
+                )
             self._fail(
                 authored,
-                f"`{operator}` is not defined at {self._render(type_)}; it takes "
-                f"{admitted}",
+                phrase(
+                    f"`{operator}` is not defined at ",
+                    mention_type(type_),
+                    "; it takes ",
+                    *admitted,
+                ),
                 code="qiec-primitive",
+                operand=type_,
             )
         return name
 
@@ -11739,26 +11756,50 @@ class _Elaborator(
         QiecDiagnosticError
             Always.
         """
+        if isinstance(error, KernelError):
+            self._fail(
+                node,
+                error.message if error.phrase is None else error.phrase,
+                code=error.code,
+                expected=error.expected,
+                actual=error.actual,
+            )
         code = getattr(error, "code", None)
         self._fail(node, str(error), code=code if isinstance(code, str) else fallback)
 
     def _fail(
         self,
         node: object,
-        message: str,
+        message: str | Phrase,
         *,
         code: str = "qiec-kind",
+        expected: TypeExpr | None = None,
+        actual: TypeExpr | None = None,
+        operand: TypeExpr | None = None,
     ) -> NoReturn:
         """Raise a source-located diagnostic and stop lowering.
+
+        Every refusal of lowering is raised here, so this is where a
+        refusal that carries the types it compared is read for whether it
+        uses a hidden family as a concrete type
+        (`quivers.qiec.abstract_families.concrete_use`).
 
         Parameters
         ----------
         node : object
             The source node to blame, read for its line and column.
-        message : str
-            What went wrong, in prose.
+        message : str | Phrase
+            What went wrong, in prose, or as a phrase that keeps the names
+            and types it mentions.
         code : str
             The stable diagnostic code.
+        expected : TypeExpr or None
+            For a rejected type, the type the position requires.
+        actual : TypeExpr or None
+            For a rejected type, the type the position was given.
+        operand : TypeExpr or None
+            For a rejected operand, at a position that needs its values or
+            operations known, its type.
 
         Raises
         ------
@@ -11772,6 +11813,15 @@ class _Elaborator(
             file=self.source.file_path,
             line=getattr(node, "line", 0),
             column=getattr(node, "col", 0),
+            expected=expected,
+            actual=actual,
+            operand=operand,
+            concrete_use=concrete_use(
+                self.registry.families.values(),
+                expected=expected,
+                actual=actual,
+                operand=operand,
+            ),
         )
 
 

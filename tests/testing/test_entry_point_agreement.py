@@ -297,7 +297,17 @@ module Swap(A : Carrier, B : Carrier)
         return x
 """
 
-ACROSS_REFUSAL = "computation body returns subject.Swap#A:T, expected subject.Swap#B:T"
+ACROSS_REFUSAL = "computation body returns A.T, expected B.T"
+
+CONCRETE_USE = """signature Carrier
+    family T : Type
+
+module Leak(A : Carrier)
+    export define count(x : A.T) : Int !{} =
+        return x
+"""
+
+CONCRETE_REFUSAL = "[qiec-kind] computation body returns A.T, expected Int"
 
 ABSTRACTION_NOTE = "is used as a concrete type"
 
@@ -392,15 +402,17 @@ def test_a_judgment_refused_by_the_core_and_the_statements_is_reported_once(
 @pytest.mark.parametrize(
     ("source", "code", "message", "noted"),
     [
-        (SELECTION, "module-abstraction", SELECTION_REFUSAL, True),
+        (CONCRETE_USE, "module-abstraction", CONCRETE_REFUSAL, True),
         (ACROSS_PARAMETERS, "qiec-kind", ACROSS_REFUSAL, False),
+        (SELECTION, "qiec-axis", SELECTION_REFUSAL, False),
     ],
     ids=[
         "generic code using one parameter's family as a concrete type",
         "generic code relating the families of two parameters",
+        "generic code selecting axes out of their order",
     ],
 )
-def test_a_generic_refusal_is_an_abstraction_only_when_it_names_one_abstraction(
+def test_a_generic_refusal_is_an_abstraction_only_when_it_uses_a_family_concretely(
     tmp_path: Path, source: str, code: str, message: str, noted: bool
 ) -> None:
     path = _write(tmp_path, "subject.qvr", source)
@@ -448,7 +460,7 @@ def test_a_module_without_tests_is_checked_by_the_test_runner(tmp_path: Path) ->
     path = _write(tmp_path, "selection.qvr", SELECTION)
     report = _tested(path)
     assert not report.ok
-    assert report.error.startswith("ModuleError: ")
+    assert report.error.startswith("QiecDiagnosticError: ")
     assert SELECTION_REFUSAL in report.error
 
 

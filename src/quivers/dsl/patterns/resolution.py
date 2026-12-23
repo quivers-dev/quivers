@@ -68,13 +68,24 @@ class PatternError(Exception):
         What is wrong and what to write instead.
     code : str
         The diagnostic code.
+    operand : TypeExpr | None
+        The type matched against, when the pattern names a constructor it
+        does not have: matching needs that type's constructors known.
     """
 
-    def __init__(self, node: object, message: str, code: str = "qiec-pattern"):
+    def __init__(
+        self,
+        node: object,
+        message: str,
+        code: str = "qiec-pattern",
+        *,
+        operand: TypeExpr | None = None,
+    ):
         super().__init__(message)
         self.node = node
         self.message = message
         self.code = code
+        self.operand = operand
 
 
 class ResolvedPattern(dx.TaggedUnion, discriminator="kind"):
@@ -576,6 +587,7 @@ class PatternResolver(ValueModel):
                 f"{_type_name(type_)!r}; a dotted name in a pattern names a "
                 "constructor and never binds",
                 code="qiec-coverage",
+                operand=type_,
             )
         if frame is not None:
             raise PatternError(
@@ -656,6 +668,7 @@ class PatternResolver(ValueModel):
                 f"constructor {pattern.constructor!r} does not belong to "
                 f"{_type_name(type_)!r}",
                 code="qiec-coverage",
+                operand=type_,
             )
         (alternative,) = alternatives
         if statics and len(statics) != len(alternative.telescope):

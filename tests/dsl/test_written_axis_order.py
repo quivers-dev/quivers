@@ -24,7 +24,6 @@ from quivers._values import HeldValue
 from quivers.cli import main
 from quivers.dsl import check_flat_program, load, loads
 from quivers.dsl.modules import interpret_source
-from quivers.dsl.modules.errors import ModuleError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.packages.workspace import Workspace
 from quivers.qiec import render_static
@@ -249,7 +248,7 @@ def test_selection_that_passes_a_family_not_apart_is_refused_at_the_functor(
     instance: str,
 ) -> None:
     source = _sums("Rows", "Cols", "c, r", instance.format(rows="Rows", cols="Cols"))
-    with pytest.raises(ModuleError) as caught:
+    with pytest.raises(QiecDiagnosticError) as caught:
         loads(source)
     message = str(caught.value)
     assert "Sums#S:Cols" in message and "after passing" in message
@@ -274,7 +273,7 @@ def test_a_body_that_needs_two_families_equal_is_refused() -> None:
         "    export define apply(m : Real[S.Rows, S.Cols]) : Real[S.Rows] !{} =\n"
         "        diagonal(m)\n"
     )
-    with pytest.raises(ModuleError) as refused:
+    with pytest.raises(QiecDiagnosticError) as refused:
         loads(source)
     assert (
         "call to 'diagonal' argument 0: expected Real[main.Diag#S:Rows, "
@@ -328,7 +327,7 @@ def test_a_call_whose_axes_really_mismatch_is_refused_with_the_written_order() -
         "apply(m : Real[S.Rows, S.Cols]) : Real[S.Rows]",
         "apply(m : Real[S.Rows, S.Cols]) : Real[S.Cols]",
     )
-    with pytest.raises(ModuleError) as caught:
+    with pytest.raises(QiecDiagnosticError) as caught:
         loads(source)
     assert "Real[main.Reader#S:Rows, main.Reader#S:Cols]" in str(caught.value)
 
@@ -340,7 +339,7 @@ def test_returning_the_argument_with_its_axes_exchanged_is_refused_at_the_functo
         "    export define same(m : Real[S.Rows, S.Cols]) : Real[S.Cols, S.Rows] !{} =\n"
         "        return m\n"
     )
-    with pytest.raises(ModuleError, match="write the transpose"):
+    with pytest.raises(QiecDiagnosticError, match="write the transpose"):
         loads(source)
     written = source.replace("return m", "return for c : S.Cols, r : S.Rows. m[r, c]")
     loads(written)
@@ -439,10 +438,10 @@ def test_a_closed_and_an_abstract_axis_are_not_apart() -> None:
         "    export define pick(t : Real[World, S.Rows]) : Real[World] !{} =\n"
         "        return for w : World. sum over r : S.Rows. t[r, w]\n"
     )
-    with pytest.raises(ModuleError, match="after passing World"):
+    with pytest.raises(QiecDiagnosticError, match="after passing World"):
         loads(source)
     loads(source.replace("t[r, w]", "t[w, r]"))
-    with pytest.raises(ModuleError, match="write the transpose"):
+    with pytest.raises(QiecDiagnosticError, match="write the transpose"):
         loads(
             source.replace(
                 "pick(t : Real[World, S.Rows]) : Real[World] !{} =\n"
@@ -462,7 +461,9 @@ def test_an_int_may_not_pass_an_abstract_axis() -> None:
         "    export define bad(t : Real[S.Rows, Fin 3]) : Real !{} =\n"
         "        return sum over r : S.Rows. t[2]\n"
     )
-    with pytest.raises(ModuleError, match="an Int selects a positional axis"):
+    with pytest.raises(
+        QiecDiagnosticError, match="an Int selects a positional axis"
+    ):
         loads(source)
 
 

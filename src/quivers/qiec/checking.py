@@ -39,6 +39,7 @@ from quivers.qiec.effects import (
     render_instance,
     elaborated_row,
     render_row,
+    render_rows,
     restore_tunneled,
     tunneled_instance,
 )
@@ -210,6 +211,7 @@ from quivers.qiec.family_shapes import match_family_shapes
 from quivers.qiec.kernel_application import kernel_result_type
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.tensor_kernels import KernelTypeError
+from quivers.qiec.phrases import Phrase
 from quivers.qiec.types import (
     IndexTerm,
     RowField,
@@ -273,8 +275,10 @@ class KernelError(TypeError):
 
     Parameters
     ----------
-    message : str
-        What was rejected, in prose, for a human reader.
+    message : str | Phrase
+        What was rejected, in prose, for a human reader: text, or a phrase
+        that keeps the names and types it mentions so that the reporter
+        writes them as its user spells them.
     code : str
         A member of the published code set. Defaults to ``"qiec-kind"``,
         which is where a rejection with no more specific classification
@@ -289,27 +293,32 @@ class KernelError(TypeError):
 
     def __init__(
         self,
-        message: str,
+        message: str | Phrase,
         code: str = "qiec-kind",
         *,
         expected: TypeExpr | None = None,
         actual: TypeExpr | None = None,
     ) -> None:
-        super().__init__(message)
-        self.message = message
+        self.phrase = message if isinstance(message, Phrase) else None
+        self.message = message if isinstance(message, str) else message.render()
+        super().__init__(self.message)
         self.code = code
         self.expected = expected
         self.actual = actual
 
 
 def type_mismatch(
-    message: str, code: str = "qiec-kind", *, expected: TypeExpr, actual: TypeExpr
+    message: str | Phrase,
+    code: str = "qiec-kind",
+    *,
+    expected: TypeExpr,
+    actual: TypeExpr,
 ) -> KernelError:
     """The rejection of a value whose type is not the one its position takes.
 
     Parameters
     ----------
-    message : str
+    message : str | Phrase
         What was rejected, in prose, for a human reader.
     code : str
         A member of the published code set.
@@ -5492,10 +5501,13 @@ def _infer_lambda(
             actual=body.result,
         )
     if not _row_conforms(body.effects, type_.effects, inner):
+        # Two distinct row variables of one name read apart.
+        performed, allowed = render_rows(
+            (body.effects, type_.effects), registry.instance_names
+        )
         raise KernelError(
-            f"function {function.name!r} performs "
-            f"{render_row(body.effects, registry.instance_names)}, which its type's row "
-            f"{render_row(type_.effects, registry.instance_names)} does not allow",
+            f"function {function.name!r} performs {performed}, which its "
+            f"type's row {allowed} does not allow",
             "qiec-function",
         )
     return type_

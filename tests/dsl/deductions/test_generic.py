@@ -80,7 +80,7 @@ define width(module D : Deduction extends CCGCore, item : D.Item) : Int !{} =
 """
     )
     assert error.code == "module-abstraction"
-    assert "main.width#D:Item#span.1" in str(error)
+    assert "`-` is not defined at the type of slot 1 of D.span" in str(error)
 
 
 def test_a_case_that_assumes_the_core_is_all_there_is_is_refused() -> None:

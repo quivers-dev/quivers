@@ -45,7 +45,7 @@ from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.modules.elaborate import (
     LawObligation,
     LawOperation,
-    abstract_openings,
+    written_item,
 )
 
 from quivers.dsl.theories import (
@@ -198,17 +198,18 @@ def check_module_language(
     ------
     ModuleError
         With code ``signature-mismatch`` when a witnessed match fails, or
-        ``module-abstraction`` when the refusal names the items of exactly
-        one functor parameter or sealed module: generic code uses that
-        abstraction's families as concrete types.
+        ``module-abstraction`` when generic code uses a hidden family of a
+        functor parameter or a sealed module where a concrete type is
+        required, as the refusal's types decide
+        (`quivers.qiec.abstract_families.concrete_use`).
     CompileError
-        If the checking program fails to compile for another reason,
-        including a refusal relating the items of two abstractions, with
+        If the checking program fails to compile for another reason, with
         its own message.
     QiecDiagnosticError
         If QIEC elaboration of the checking program fails for another
-        reason, including a refusal relating the items of two
-        abstractions, with its own code and message.
+        reason, such as a refusal relating the families of two
+        abstractions, with its own code and its message, each generated
+        item it mentions written as source writes it (`written_item`).
     """
     if flat.checking is None:
         return None
@@ -237,25 +238,37 @@ def check_module_language(
                 ) from error
         located = flat.source_map.locate(line, column)
         location = located or SourceLocation(file=file_path, line=line, column=column)
-        # A refusal naming the items of one abstraction is generic code
-        # relying on what only an instantiation of it fixes; one relating
-        # the items of two abstractions is its own diagnostic, reported as
-        # it stands, since an instantiation may or may not equate them.
-        if len(abstract_openings(message)) == 1:
-            raise ModuleError(
-                ModuleDiagnostic(
-                    code="module-abstraction",
-                    message="an abstract family of a functor parameter or a sealed "
-                    "module is used as a concrete type (abstract items are "
-                    f"spelled `module#item`): {message}",
-                    location=location,
-                )
+        if isinstance(error, QiecDiagnosticError):
+            # The refusal says what it compared: a hidden family of a
+            # parameter or a sealed module used where a concrete type is
+            # required is generic code relying on what only an
+            # instantiation fixes. Any other refusal, including one that
+            # relates the families of two abstractions, is reported as it
+            # stands. Either way the generated items it mentions are
+            # written as source writes them.
+            written = error.written(written_item)
+            if error.concrete_use:
+                raise ModuleError(
+                    ModuleDiagnostic(
+                        code="module-abstraction",
+                        message="an abstract family of a functor parameter or a "
+                        "sealed module is used as a concrete type: "
+                        f"[{error.code}] {written}",
+                        location=location,
+                    )
+                ) from error
+            raise QiecDiagnosticError(
+                written,
+                code=error.code,
+                file=error.file,
+                line=error.line,
+                column=error.column,
+                program=error.program,
+                expected=error.expected,
+                actual=error.actual,
+                operand=error.operand,
             ) from error
-        if (
-            isinstance(error, QiecDiagnosticError)
-            or located is None
-            or flat.source_map.module_at(line) == flat.root
-        ):
+        if located is None or flat.source_map.module_at(line) == flat.root:
             raise
         raise CompileError(
             f"{located.file}: {message}", located.line, located.column
