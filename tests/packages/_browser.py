@@ -25,6 +25,7 @@ def fixture_git(directory, arguments, stdin=None):
                     Repo(local_path(source)) as src,
                     Repo.init_bare(target, mkdir=True) as dest,
                 ):
+                    porcelain.remote_add(dest, "origin", str(local_path(source)))
                     copy_refs(src, dest, prune=True)
                 return ""
             case ["clone", "--depth=1", source, target]:
