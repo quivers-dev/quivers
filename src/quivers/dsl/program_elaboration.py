@@ -4920,6 +4920,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     barrier.refuse(name)
         if constraint is not None:
             state.parameter_constraints[name] = constraint
+        # An input first read after a use fixed an open extent of its type
+        # is bound at the fixed extent, as the inputs bound before are
+        # retyped when it is fixed.
+        type_ = substitute_type(type_, self._extent_substitution(state))
         root = scope
         while root.outer is not None:
             root = root.outer

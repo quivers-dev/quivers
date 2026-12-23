@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Fixed
+
+- A marginalized chain's block may read a table of the scanning program at the marginalized state in a `score` or a `let`, as its draws already could: `score after = tails[k, z]`, or `let center = centers[z]` then `observe landing <- Normal(loc=center, scale=1.0)`, in a cell `program step_cell[State : Nat](k, z_prev) : Position * State -> State`. A table the cell first reads after a use has fixed the number of states was refused with "unbound index variable '$enclosing$State'" or "unbound or mistyped local 'centers'"; it is now read at that number, as the tables read before it are.
+
 ## [0.97.0] - 2026-12-22
 
 ### Added

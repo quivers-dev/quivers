@@ -279,3 +279,133 @@ def test_the_module_reads_the_chain_evidence_against_the_forward_recursion(
     report = run_module(path)
     assert report.error == ""
     assert [result.status for result in report.results] == ["passed", "passed"]
+
+
+# The block reads a host table at the marginalized state after the first
+# state's distribution and the emission have fixed the number of states:
+# a let reads a per-state bonus, which a score adds.
+BLOCK_READS = """\
+object Symbol : FinSet 2
+
+program switch_step[S : Nat](symbol, z_prev) : Symbol * S -> S
+    marginalize z : S <- Categorical(probs=transition[z_prev])
+        observe symbol <- Categorical(probs=emission[z])
+        let here = bonuses[z]
+        score bonus = here
+    return z
+
+define chain = scan(switch_step, init=start)
+
+program switching[S : Nat](initial : Real[Fin S], transition : Real[Fin S, Fin S], emission : Real[Fin S, Fin 2], bonuses : Real[Fin S]) : Symbol -> Symbol
+    let path <- apply chain [transition, emission, bonuses, start = initial]
+    let level = sum(initial)
+    return level
+"""
+
+BONUSES = {
+    2: torch.tensor([0.25, -0.5], dtype=_F64),
+    3: torch.tensor([0.25, -0.5, 0.75], dtype=_F64),
+}
+
+
+def _forward_with_bonuses(states: int, *, at_previous: bool) -> float:
+    """The forward algorithm adding a per-state bonus at each position.
+
+    The bonus is read at the state the block marginalizes, or, for the
+    wrong model, at the previous state.
+    """
+    initial, transition, emission = MODELS[states]
+    bonuses = BONUSES[states]
+    log_alpha = torch.log(initial / initial.sum())
+    moves = torch.log(transition / transition.sum(-1, keepdim=True))
+    emits = torch.log(emission / emission.sum(-1, keepdim=True))
+    for symbol in SYMBOLS:
+        if at_previous:
+            log_alpha = log_alpha + bonuses
+        log_alpha = (
+            torch.logsumexp(log_alpha[:, None] + moves, dim=0) + emits[:, symbol]
+        )
+        if not at_previous:
+            log_alpha = log_alpha + bonuses
+    return float(torch.logsumexp(log_alpha, dim=0))
+
+
+# The same block with the score reading the table itself.
+SCORE_READS = BLOCK_READS.replace(
+    "        let here = bonuses[z]\n        score bonus = here\n",
+    "        score bonus = bonuses[z]\n",
+)
+
+
+@pytest.mark.parametrize("states", [2, 3])
+@pytest.mark.parametrize("source", [BLOCK_READS, SCORE_READS], ids=["let", "score"])
+def test_a_block_reads_host_tables_at_the_marginalized_state(
+    source: str, states: int
+) -> None:
+    assert source.count("bonuses[z]") == 1
+    expected = _forward_with_bonuses(states, at_previous=False)
+    wrong = _forward_with_bonuses(states, at_previous=True)
+    assert abs(expected - wrong) > _TOLERANCE
+    host = {**_host(states), "bonuses": BONUSES[states]}
+    run = loads(source).run("switching", data=host, seed=0)
+    assert run.log_joint is not None
+    assert float(run.log_joint) == pytest.approx(expected, abs=_TOLERANCE)
+    data = {**_data(states), "bonuses": BONUSES[states]}
+    symbols = torch.tensor([list(SYMBOLS)], dtype=torch.long)
+    program = Model(source, entry="switching").bind(data, input=symbols).program
+    assert isinstance(program, MonadicProgram)
+    compiled = float(program.log_joint(symbols, data)[0])
+    assert compiled == pytest.approx(expected, abs=_TOLERANCE)
+
+
+# A cell whose entry is a position and whose block binds a let reading a
+# host table at the marginalized state, which the observation reads; the
+# module's test pins the forward algorithm's value over two positions.
+LET_FEEDS_OBSERVATION = """\
+import std.weights as weights
+
+object Visit : FinSet 1
+object Position : FinSet 1
+
+program step_cell[State : Nat](k, z_prev) : Position * State -> State
+    let row = logits[k, z_prev]
+    let before = scores[k, z_prev]
+    marginalize z : State <- Categorical(logits=row)
+        score segment = before
+        let center = centers[z]
+        observe landing <- Normal(loc=center, scale=1.0)
+    return z
+
+define step_chain = scan(step_cell, init=start)
+
+program stepped_chain[Saccade : Nat, State : Nat](start : Real[Fin State], scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], centers : Real[Fin State]) : Position -> Visit
+    let path <- apply step_chain [scores, logits, centers, start]
+    let total = sum(start)
+    return total
+
+program outer[Saccade : Nat, State : Nat](scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], landings : Real[Fin Saccade], centers : Real[Fin State]) : Visit -> Visit
+    let order = for k : Fin Saccade. int(k)
+    let start = for z : Fin State. select(int(z) == 0, 1.0, 0.0)
+    let path <- stepped_chain[Saccade, State, Saccade](order, start, scores, logits, centers, landings)
+    score extra = 0.5
+    return extra
+
+define outer_value() : Real !{} =
+    let run <- outer_weight()
+    return weight_value(run[1])
+
+define outer_weight() : Real * LogWeight !{} =
+    handle score with weights.weigh in
+        outer[2, 2]([[0.1, 0.2], [0.3, 0.4]], [[[log(0.5), log(0.5)], [log(0.25), log(0.75)]], [[log(0.9), log(0.1)], [log(0.2), log(0.8)]]], [0.5, 1.0], [0.0, 2.0])
+
+test "a chain with static extents" [numbers=float64] =
+    expect outer_value() == -1.914870372237203 within 1e-12
+"""
+
+
+def test_a_block_let_reading_a_table_feeds_the_observation(tmp_path: Path) -> None:
+    path = tmp_path / "positions.qvr"
+    path.write_text(LET_FEEDS_OBSERVATION, encoding="utf-8")
+    report = run_module(path)
+    assert report.error == ""
+    assert [result.status for result in report.results] == ["passed"]
