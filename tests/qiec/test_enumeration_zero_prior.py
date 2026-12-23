@@ -152,21 +152,19 @@ _LOGITS = [0.0, float("-inf"), -0.5, float("-inf"), 1.0, float("-inf")]
 
 
 @pytest.mark.parametrize(
-    ("form", "values", "tolerance"),
-    [("probs=law", _PROBS, 0.0), ("logits=law", _LOGITS, 1e-16)],
+    ("form", "values"),
+    [("probs=law", _PROBS), ("logits=law", _LOGITS)],
     ids=["probs", "logits"],
 )
 def test_skipping_zero_prior_values_is_exact_with_gradients(
-    form: str, values: list[float], tolerance: float, monkeypatch: pytest.MonkeyPatch
+    form: str, values: list[float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The log marginal is bitwise equal, and so is its gradient by ``probs``.
+    """The log marginal and its gradient are bitwise equal, by either form.
 
-    By ``logits``, the gradient through the log normalizer sums the
-    contributions of a log-sum-exp with more or fewer ``-inf`` entries, in a
-    different order, so it is pinned at an absolute ``1e-16`` (the observed
-    difference is ``5.6e-17``, below one unit in the last place of the
-    largest entry), and the entries of the impossible values are bitwise
-    equal.
+    A skipped value keeps its prior, every entry ``-inf``, in its place in
+    the stack, so the log-sum-exp reads the same shots in the same order as
+    when the value is resumed; its gradient through every skipped shot is
+    exactly zero on both paths.
     """
     # Every skipped value has a finite, nonzero downstream score: the
     # observation's chance grows with a + b + c, so it differs at every value.
@@ -175,10 +173,7 @@ def test_skipping_zero_prior_values_is_exact_with_gradients(
     resumed = _three(form, _law(values))
     assert torch.isfinite(skipped[0])
     assert torch.equal(skipped[0], resumed[0])
-    assert float((skipped[1] - resumed[1]).abs().max()) <= tolerance
-    zero = 0.0 if form == "probs=law" else float("-inf")
-    impossible = torch.tensor([value == zero for value in values])
-    assert torch.equal(skipped[1][impossible], resumed[1][impossible])
+    assert torch.equal(skipped[1], resumed[1])
 
 
 def test_three_draws_resume_only_the_positive_values(checks: list[bool]) -> None:

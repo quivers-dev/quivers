@@ -1092,11 +1092,15 @@ def enumerate_handler(
         if reduction == "log_expectation":
             return _enumerate_log_expectation(sampleable, resume)
         weights: list[torch.Tensor] = []
+        # A value of zero prior keeps its prior, every entry negative
+        # infinity, in its place: the reduction then reads the same shots
+        # in the same order as when the value is resumed, so the marginal
+        # and its gradient are those of the resumed enumeration exactly.
+        resumed: list[torch.Tensor] = []
         skips = reduction in ("logsumexp", "table")
         for value, prior in _weighted_support(sampleable):
             if skips and _impossible(prior):
-                if reduction == "table":
-                    weights.append(prior)
+                weights.append(prior)
                 continue
             answer = resume(value)
             if not isinstance(answer, tuple) or len(answer) != 2:
@@ -1104,8 +1108,9 @@ def enumerate_handler(
                     "enumeration expects each shot to answer with a value and "
                     "its accumulated weight"
                 )
-            weights.append(add_weights(prior, answer[1]))
-        if not weights:
+            resumed.append(add_weights(prior, answer[1]))
+            weights.append(resumed[-1])
+        if not resumed:
             raise InvalidHandlerError(
                 "enumeration found no support value of positive probability"
             )
@@ -1116,8 +1121,8 @@ def enumerate_handler(
                     "only for a single latent whose shots answer one weight"
                 )
             return torch.stack([weight.reshape(()) for weight in weights])
-        widest = max((tuple(weight.shape) for weight in weights), key=len)
-        if any(tuple(weight.shape) not in ((), widest) for weight in weights):
+        widest = max((tuple(weight.shape) for weight in resumed), key=len)
+        if any(tuple(weight.shape) not in ((), widest) for weight in resumed):
             raise InvalidHandlerError(
                 "enumeration answers per-position weights only when every "
                 "shot's weights share one shape"
