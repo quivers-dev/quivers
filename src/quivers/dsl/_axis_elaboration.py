@@ -126,6 +126,7 @@ from quivers.qiec.types import (
     TypeExpr,
     VariantType,
     divide_indices,
+    fin_type,
     product_type,
     render_axis,
     render_static,
@@ -174,6 +175,219 @@ TABULATION_OBSERVER: ContextVar[TabulationObserver | None] = ContextVar(
 A tool that compares the layouts of tabulations, such as a migration that
 verifies it kept each tabulation's layout, sets it around a check; the
 elaboration does not depend on it."""
+
+class WrittenOption(QiecModel):
+    """A static option of a kernel call, as the call writes it.
+
+    Parameters
+    ----------
+    name : str
+        The option's name, such as ``axis``, ``inner`` or ``outer``.
+    value : KernelOptionValue
+        Its value as written: a literal, or an index term for a static
+        binder.
+    """
+
+    name: str
+    value: KernelOptionValue = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class KernelCallObservation(QiecModel):
+    """One ``flatten``, ``unflatten`` or ``concat`` call, as elaborated.
+
+    Parameters
+    ----------
+    line : int
+        The call's line in the elaborated program.
+    col : int
+        Its column.
+    written : str
+        The builtin as the call names it.
+    kernel : str or None
+        The tensor kernel the call applies, or ``None`` for a ``concat``
+        of literal extents, which elaborates into selections.
+    arguments : tuple[tuple[IndexTerm, ...], ...]
+        The dimensions of each tensor operand, in layout order; empty for
+        an operand that is no tensor.
+    options : tuple[WrittenOption, ...]
+        The static options the call writes, in written order; options a
+        kernel derives, such as an omitted factor, are absent.
+    """
+
+    line: int
+    col: int
+    written: str
+    kernel: str | None = None
+    arguments: tuple[tuple[IndexTerm, ...], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    options: tuple[WrittenOption, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class SelectedIndex(QiecModel):
+    """One index of a selection and the axis it selects.
+
+    Parameters
+    ----------
+    position : int
+        The position, among the selected value's dimensions, of the axis
+        the selection rule matched the index to.
+    binder_axis : TypeExpr or None
+        The declared axis ``Fin e`` of the binder the index is, when it is
+        the binder of a tabulation or reduction over a positional axis;
+        ``None`` for any other index.
+    """
+
+    position: int
+    binder_axis: TypeExpr | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class SelectionObservation(QiecModel):
+    """One selection ``m[i, ...]`` of a tensor, as elaborated.
+
+    Parameters
+    ----------
+    line : int
+        The selection's line in the elaborated program.
+    col : int
+        Its column.
+    dimensions : tuple[IndexTerm, ...]
+        The selected value's dimensions, in layout order.
+    indices : tuple[SelectedIndex, ...]
+        Each index in written order, with the axis it selects.
+    """
+
+    line: int
+    col: int
+    dimensions: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    indices: tuple[SelectedIndex, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+type AxisObservation = KernelCallObservation | SelectionObservation
+"""What the axis observer is told about: a reshaping call or a selection."""
+
+AxisObserver = Callable[[AxisObservation], None]
+"""Called with each reshaping call and each selection elaborated."""
+
+AXIS_OBSERVER: ContextVar[AxisObserver | None] = ContextVar(
+    "AXIS_OBSERVER", default=None
+)
+"""The observer of every reshaping call and selection elaborated in this
+context, if any.
+
+A tool that checks how a program's axes are laid out and read, such as a
+migration that verifies it kept each selection on the axis it selected,
+sets it around a check; the elaboration does not depend on it."""
+
+OBSERVED_KERNELS = frozenset({"flatten", "unflatten", "concat_axis"})
+"""The kernels whose calls the axis observer is told about."""
+
+
+def observe_kernel_call(
+    authored: surface.LetExprCall,
+    kernel: str | None,
+    types: tuple[TypeExpr, ...],
+    written: Mapping[str, KernelOptionValue],
+) -> None:
+    """Tell the axis observer, if one is set, about a reshaping call.
+
+    Parameters
+    ----------
+    authored : surface.LetExprCall
+        The call.
+    kernel : str or None
+        The kernel it applies, or ``None`` when it elaborates into
+        selections.
+    types : tuple[TypeExpr, ...]
+        The operands' types.
+    written : Mapping[str, KernelOptionValue]
+        The static options the call writes.
+    """
+    observer = AXIS_OBSERVER.get()
+    if observer is None:
+        return
+    observer(
+        KernelCallObservation(
+            line=authored.line,
+            col=authored.col,
+            written=authored.func,
+            kernel=kernel,
+            arguments=tuple(_layout(type_) for type_ in types),
+            options=tuple(
+                WrittenOption(name=name, value=value) for name, value in written.items()
+            ),
+        )
+    )
+
+
+def observe_selection(
+    authored: surface.LetExprIndex,
+    dimensions: tuple[IndexTerm, ...],
+    positions: tuple[int, ...],
+    fin_binders: Mapping[str, IndexTerm],
+) -> None:
+    """Tell the axis observer, if one is set, about a selection.
+
+    Parameters
+    ----------
+    authored : surface.LetExprIndex
+        The selection.
+    dimensions : tuple[IndexTerm, ...]
+        The selected value's dimensions, in layout order.
+    positions : tuple[int, ...]
+        The axis each index selects, in written order.
+    fin_binders : Mapping[str, IndexTerm]
+        The extent of each binder over a positional axis in scope, by the
+        name its body reads it through.
+    """
+    observer = AXIS_OBSERVER.get()
+    if observer is None:
+        return
+    indices: list[SelectedIndex] = []
+    for index, position in zip(authored.indices, positions, strict=True):
+        extent = (
+            fin_binders.get(index.name)
+            if isinstance(index, surface.LetExprVar)
+            else None
+        )
+        indices.append(
+            SelectedIndex(
+                position=position,
+                binder_axis=None if extent is None else fin_type(extent),
+            )
+        )
+    observer(
+        SelectionObservation(
+            line=authored.line,
+            col=authored.col,
+            dimensions=dimensions,
+            indices=tuple(indices),
+        )
+    )
+
+
+def _layout(type_: TypeExpr) -> tuple[IndexTerm, ...]:
+    """A tensor type's dimensions in layout order; none for another type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        An operand's type.
+
+    Returns
+    -------
+    tuple[IndexTerm, ...]
+        The dimensions.
+    """
+    split = tensor_shape(type_)
+    return () if split is None else tuple(split[1])
+
 
 class _AxisBinding(QiecModel):
     """A binder ranging over a named axis.
@@ -256,13 +470,18 @@ class _AxisElaboration:
     _axis_binders : dict[str, _AxisBinding]
         The binders of the enclosing tabulations and reductions that range
         over named axes, by the fresh name their body reads them through.
+    _fin_binders : dict[str, IndexTerm]
+        The extent of each binder of a tabulation or reduction over a
+        positional axis, by the ``Int`` local its body reads it through.
     """
 
     _axis_binders: dict[str, _AxisBinding]
+    _fin_binders: dict[str, IndexTerm]
 
     def _init_axes(self: _Elaborator) -> None:
         """Start with no axis binder in scope."""
         self._axis_binders = {}
+        self._fin_binders = {}
 
     # -----------------------------------------------------------------
     # types
@@ -986,6 +1205,7 @@ class _AxisElaboration:
                 code="kernel:unflatten:axis",
             )
         dimension = dimensions[axis % len(dimensions)]
+        observe_kernel_call(authored, "unflatten", (operand_type,), given)
         given.update(self._unflatten_factors(authored, dimension, given))
         try:
             options = checked_options("unflatten", (operand_type,), given)
@@ -1156,6 +1376,7 @@ class _AxisElaboration:
                 renames[binder.name] = surface.LetExprVar(
                     name=index.name, line=binder.line, col=binder.col
                 )
+                self._fin_binders[index.name] = dimension
                 continue
             # A binder over an index sort or an abstract alphabet selects
             # and compares positions; only an enumerable type's binder is
@@ -1922,6 +2143,7 @@ class _AxisElaboration:
                 outer = outer.extend(shared)
                 ordinal = Var(local=shared)
             selected[target] = ordinal
+        observe_selection(authored, dimensions, tuple(selected), self._fin_binders)
         remaining = tuple(
             position for position in range(len(dimensions)) if position not in selected
         )
@@ -2024,20 +2246,32 @@ class _AxisElaboration:
             passed = dimensions[earlier]
             if apart(passed, chosen) if named else int_apart(passed):
                 continue
-            rendered = ", ".join(axis_name(item) for item in dimensions)
-            what = (
-                f"the index selects the axis {axis_name(chosen)}"
+            what: tuple[str | Mention, ...] = (
+                ("the index selects the axis ", mention_dimension(chosen))
                 if named
-                else "an Int selects a positional axis"
+                else ("an Int selects a positional axis",)
             )
+            axes: list[str | Mention] = []
+            for item in dimensions:
+                axes.extend(
+                    (", ", mention_dimension(item))
+                    if axes
+                    else (mention_dimension(item),)
+                )
             self._fail(
                 index,
-                f"{what} of this tensor's axes [{rendered}] after passing "
-                f"{axis_name(passed)}, which may be the same "
-                f"{'type' if named else 'kind of axis'} once modules are "
-                "supplied for a functor's parameters, and would then be "
-                "selected instead; write the indices in the order of the "
-                "tensor's axes",
+                phrase(
+                    *what,
+                    " of this tensor's axes [",
+                    *axes,
+                    "] after passing ",
+                    mention_dimension(passed),
+                    ", which may be the same "
+                    f"{'type' if named else 'kind of axis'} once modules are "
+                    "supplied for a functor's parameters, and would then be "
+                    "selected instead; write the indices in the order of the "
+                    "tensor's axes",
+                ),
                 code="qiec-axis",
             )
         return position, ordinal
@@ -2829,4 +3063,17 @@ def _without(context: CheckContext, bindings: list[LetBinding]) -> CheckContext:
     )
 
 
-__all__: list[str] = ["TABULATION_OBSERVER", "TabulationObserver"]
+__all__: list[str] = [
+    "AXIS_OBSERVER",
+    "OBSERVED_KERNELS",
+    "TABULATION_OBSERVER",
+    "AxisObservation",
+    "AxisObserver",
+    "KernelCallObservation",
+    "SelectedIndex",
+    "SelectionObservation",
+    "TabulationObserver",
+    "WrittenOption",
+    "observe_kernel_call",
+    "observe_selection",
+]

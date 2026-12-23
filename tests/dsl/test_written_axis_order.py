@@ -250,10 +250,14 @@ def test_selection_that_passes_a_family_not_apart_is_refused_at_the_functor(
     source = _sums("Rows", "Cols", "c, r", instance.format(rows="Rows", cols="Cols"))
     with pytest.raises(QiecDiagnosticError) as caught:
         loads(source)
-    message = str(caught.value)
-    assert "Sums#S:Cols" in message and "after passing" in message
-    assert "Sums#S:Rows" in message
-    assert ":7:" in message
+    assert caught.value.code == "qiec-axis"
+    assert caught.value.message == (
+        "the index selects the axis S.Cols of this tensor's axes [S.Rows, S.Cols] "
+        "after passing S.Rows, which may be the same type once modules are supplied "
+        "for a functor's parameters, and would then be selected instead; write the "
+        "indices in the order of the tensor's axes"
+    )
+    assert ":7:" in str(caught.value)
 
 
 def test_qvr_test_refuses_the_selection_that_depends_on_the_realization(

@@ -153,7 +153,12 @@ from quivers.dsl.structural_elaboration import _StructuralElaboration
 from quivers.structural.families import SignatureFamilies
 from quivers.dsl.patterns.elaboration import _PatternElaboration
 from quivers.dsl.patterns.unification import _StaticInference, unsolved
-from quivers.dsl._axis_elaboration import _AxisElaboration
+from quivers.dsl._axis_elaboration import (
+    OBSERVED_KERNELS,
+    _AxisElaboration,
+    observe_kernel_call,
+    observe_selection,
+)
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl._hole_elaboration import _HoleElaboration, qualify_holes
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
@@ -7743,6 +7748,14 @@ class _Elaborator(
             )
             for position, index in enumerate(authored.indices)
         )
+        split = tensor_shape(source_type)
+        assert split is not None, "a gather selects from a tensor"
+        observe_selection(
+            authored,
+            tuple(split[1]),
+            tuple(range(len(indices))),
+            self._fin_binders,
+        )
         index_types = tuple(
             self._value_type(index_value, context, index)
             for index_value, index in zip(indices, authored.indices, strict=True)
@@ -7947,6 +7960,8 @@ class _Elaborator(
                 error.message if error.phrase is None else error.phrase,
                 code=error.code,
             )
+        if applied in OBSERVED_KERNELS:
+            observe_kernel_call(authored, applied, types, given)
         return TensorKernel(
             kernel=applied,
             arguments=arguments,
@@ -8129,7 +8144,9 @@ class _Elaborator(
                     "concat joins two or more tensors along their last axis",
                     code="qiec-primitive",
                 )
-            if any(_open_last_extent(argument_type) for argument_type in types):
+            joined = any(_open_last_extent(argument_type) for argument_type in types)
+            observe_kernel_call(authored, "concat_axis" if joined else None, types, {})
+            if joined:
                 return self._concat_kernel(authored, arguments, types)
             tensors = arguments
             tensor_types = types

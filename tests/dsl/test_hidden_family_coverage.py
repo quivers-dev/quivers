@@ -115,3 +115,9 @@ def test_a_hidden_family_is_an_abstract_axis() -> None:
             + "    return for d : D.Item. sum over s : Side. t[s, d]\n"
         )
     assert caught.value.code == "qiec-axis"
+    assert caught.value.message == (
+        "the index selects the axis Side of this tensor's axes [D.Item, Side] after "
+        "passing D.Item, which may be the same type once modules are supplied for a "
+        "functor's parameters, and would then be selected instead; write the indices "
+        "in the order of the tensor's axes"
+    )
