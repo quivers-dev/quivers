@@ -1169,7 +1169,9 @@ class Compiler(
         Every check `compile` makes is made, but no compiled program
         leaves the call, so a module with typed holes is checked around
         them: a hole is well typed at its goal, and only a compiled form
-        has nowhere to put it.
+        has nowhere to put it. Likewise an object whose size data gives,
+        with no data bound, is checked at its open size in the checked
+        core, and only a compiled form needs the size.
 
         Raises
         ------
@@ -1183,16 +1185,20 @@ class Compiler(
             and isinstance(statement.init, TypeAbstractAlphabet)
             for name in statement.names
         }
-        # The signature checking program has no runtime data when checked
-        # generically. Its open sizes stay in the checked entry telescopes.
-        if not alphabets or getattr(self, "_data_bindings", {}):
+        # Without data, an abstract alphabet of a signature's checking
+        # program and an object whose size data gives have no size: their
+        # open sizes stay in the checked entry telescopes, and the checked
+        # core checks the declarations over them, as `compile_env` does.
+        bound = bool(getattr(self, "_data_bindings", {}))
+        if bound:
             self._specialize_data_objects()
-
         deferred = (
             self._inferred_dependency_projection(alphabets)
-            if alphabets
+            if alphabets or not bound
             else frozenset()
         )
+        if not bound and not deferred:
+            self._specialize_data_objects()
         if deferred:
             from quivers.dsl.program_elaboration import _object_table
 
@@ -1218,8 +1224,8 @@ class Compiler(
                 if module is not None and module.gap:
                     raise self._qiec_gaps[module.gap]
                 raise CompileError(
-                    "declarations over an abstract alphabet require checked "
-                    "elaboration",
+                    "declarations over an abstract alphabet or an object whose "
+                    "size data gives require checked elaboration",
                     statement.line,
                     statement.col,
                 )

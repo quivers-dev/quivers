@@ -268,6 +268,27 @@ STRAY_REFUSAL = (
 )
 
 
+SIZED_BY_DATA = """object Row : FinSet _
+object Out : Real 1
+
+define double(x : Real) : Real !{} =
+    return x + x
+
+define doubled[n : Nat](xs : Real[Fin n]) : Real[Fin n] !{} =
+    let ys <- traverse(xs, x -> double(x))
+    return ys
+
+export program fit(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Out
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let d <- doubled(x)
+    let mu = b * d
+    observe y : Row <- Normal(loc=mu, scale=1.0)
+    return b
+"""
+
+INCONSISTENT_DATA = "cannot infer extents from x, y: inconsistent natural-number shape equations for Row"
+
+
 ACROSS_PARAMETERS = """signature Carrier
     family T : Type
 
@@ -330,6 +351,26 @@ def test_every_entry_point_refuses_with_one_message(
     assert report.results == ()
     assert any(message in error for error in _check_errors(path))
     assert message in _load_refusal(path)
+
+
+def test_a_program_sized_by_its_data_is_checked_on_the_data_it_runs_on(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write(tmp_path, "subject.qvr", SIZED_BY_DATA)
+    assert _check_errors(path) == []
+    assert _tested(path).ok
+    rows = {"x": [1.0, 2.0, 3.0], "y": [2.0, 4.1, 6.0]}
+    load(path, roots=(path.parent,), data=rows)
+    bound = ["--data", "x=[1.0, 2.0, 3.0]", "--data", "y=[2.0, 4.1, 6.0]"]
+    assert main(["run", str(path), "fit", *bound, "--seed", "1"]) == 0
+    assert "fit = " in capsys.readouterr().out
+    short = {"x": [1.0, 2.0, 3.0], "y": [2.0, 4.1]}
+    with pytest.raises(CompileError) as refusal:
+        load(path, roots=(path.parent,), data=short)
+    assert INCONSISTENT_DATA in str(refusal.value)
+    unequal = ["--data", "x=[1.0, 2.0, 3.0]", "--data", "y=[2.0, 4.1]"]
+    assert main(["run", str(path), "fit", *unequal, "--seed", "1"]) != 0
+    assert INCONSISTENT_DATA in capsys.readouterr().err
 
 
 def test_a_judgment_refused_by_the_core_and_the_statements_is_reported_once(

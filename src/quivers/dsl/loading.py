@@ -786,6 +786,7 @@ def verdict_key(
     module_name: str,
     file_path: str,
     members: Iterable[str] = (),
+    data_identity: str | None = None,
 ) -> str:
     """The key of a flat program's verdict, without the compiler's identity.
 
@@ -801,13 +802,16 @@ def verdict_key(
     members : Iterable[str]
         The generated members declared although the program does not write
         them.
+    data_identity : str | None
+        The content identity of the data the program is checked on, or
+        None when it is checked without data.
 
     Returns
     -------
     str
         The digest of the flat program, of the lowering key of its run-time
         program and of its checking program (which cover the names and the
-        bytes of every relation table each reads).
+        bytes of every relation table each reads), and of its data.
     """
     chosen = tuple(sorted(members))
     form: dict[str, CoreJson] = {
@@ -828,6 +832,7 @@ def verdict_key(
             members=(),
             elaborate_programs=True,
         ),
+        "data": data_identity,
     }
     return tagged_digest(VERDICT_TAG, form)
 
@@ -920,6 +925,7 @@ def check_flat_program(
     module_name: str,
     file_path: str,
     data: dict | None = None,
+    data_identity: str | None = None,
     members: Iterable[str] = (),
     compiled: bool = False,
 ) -> CheckedFlatProgram:
@@ -943,11 +949,15 @@ def check_flat_program(
        (`check_signature_laws`).
 
     Compiling adds what only a compiled program needs: no typed hole in the
-    checking program and no unfilled hole. The verdict of a program that
-    passes without compiling and without data is kept by the command's
-    project cache under the program's key, which holds the keys of its
-    checked lowerings, so a program a command checked once is not checked
-    again until its source, its tables, or the compiler change.
+    checking program and no unfilled hole. Data an entry point runs the
+    program on is part of what is checked: an object whose size the data
+    give is checked at that size, and without data at its open size. The
+    verdict of a program that passes without compiling is kept by the
+    command's project cache under the program's key, which holds the keys
+    of its checked lowerings and the content identity of its data, so a
+    program a command checked once on some data is not checked again until
+    its source, its data, its tables, or the compiler change; data with no
+    identity given is checked afresh.
 
     Parameters
     ----------
@@ -958,7 +968,10 @@ def check_flat_program(
     file_path : str
         The root module's file.
     data : dict | None
-        Bindings for ``from_data("KEY")`` initializers.
+        The data the program runs on: bindings for ``from_data("KEY")``
+        initializers and the parameters that size open objects.
+    data_identity : str | None
+        The content identity of ``data``, which keys its kept verdict.
     members : Iterable[str]
         Generated relation and string-graph members to declare beyond those
         the source names.
@@ -985,7 +998,7 @@ def check_flat_program(
         If the QIEC core does not check; located as a `CompileError` is.
     """
     chosen = tuple(members)
-    if compiled or data is not None:
+    if compiled or (data is not None and data_identity is None):
         return _checked(
             flat,
             module_name=module_name,
@@ -1001,7 +1014,7 @@ def check_flat_program(
             flat,
             module_name=module_name,
             file_path=file_path,
-            data=None,
+            data=data,
             members=chosen,
             compiled=False,
         )
@@ -1009,7 +1022,11 @@ def check_flat_program(
         return _Verdict(laws=checked.laws).model_dump_json()
 
     key = verdict_key(
-        flat, module_name=module_name, file_path=file_path, members=chosen
+        flat,
+        module_name=module_name,
+        file_path=file_path,
+        members=chosen,
+        data_identity=data_identity,
     )
     verdict = _Verdict.model_validate_json(checked_verdicts().judged(key, judge))
     if fresh:

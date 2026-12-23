@@ -179,6 +179,7 @@ def module_key(
     engine: str,
     command: str,
     members: tuple[str, ...] = (),
+    data_identity: str | None = None,
 ) -> str | None:
     """The store key of a module file's checked module.
 
@@ -195,6 +196,9 @@ def module_key(
     members : tuple of str
         The generated members the command asks for beyond those the module
         writes (`quivers.dsl.Compiler`'s ``members``).
+    data_identity : str or None
+        The content identity of the data the command checks the module on,
+        or None when it checks the module without data.
 
     Returns
     -------
@@ -216,6 +220,7 @@ def module_key(
             "roots": None
             if roots is None
             else [str(Path(root).resolve()) for root in roots],
+            "data": data_identity,
         },
     )
 

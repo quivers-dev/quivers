@@ -200,7 +200,9 @@ diagnostics of that transpile target beside the module's own, as
 
 Execute one entry point of a checked module: a `define` computation or a
 `program`. The module is checked first as `quivers.dsl.load` and `qvr test` check it
-([`check_flat_program`][quivers.dsl.check_flat_program]), and a module it refuses does not run.
+([`check_flat_program`][quivers.dsl.check_flat_program]), on the data the run binds with
+`--data`, so an object whose size the data give is checked at that size; a module the check
+refuses does not run.
 With no entry name, or with `--list`, the command prints every
 entry point with its signature. A computation's signature gives its value
 parameters, static parameters, performed effects, and result type. A program's
