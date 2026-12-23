@@ -1,7 +1,7 @@
 """Collection operations run along a named leading axis.
 
 ``fold``, ``map``, and ``traverse`` read their source's leading axis in its
-canonical order whether the axis is positional or named by a finite type,
+element order whether the axis is positional or named by a finite type,
 and ``map`` keeps the axis's name. Each target renders or refuses a program
 folding along a named axis exactly as it does the same program over
 ``Fin n``. An ``Int`` written as an index still selects only a positional
@@ -79,7 +79,7 @@ def _run(module: QiecModule, name: str, argument: torch.Tensor) -> torch.Tensor:
     return value
 
 
-def test_fold_reads_a_named_axis_in_canonical_order() -> None:
+def test_fold_reads_a_named_axis_in_element_order() -> None:
     module = _module(NAMED)
     places = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64)
     worlds = torch.tensor([1.0, 0.0, 0.0, 1.0], dtype=torch.float64)

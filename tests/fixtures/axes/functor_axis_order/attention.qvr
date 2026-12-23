@@ -1,0 +1,31 @@
+export family Attn[d : Nat, k : Nat, g : Nat] : Type = {gain : Real[Fin d], key : Real[Fin g, Fin d, Fin k]}
+
+define attend[n : Nat, d : Nat, k : Nat, g : Nat](p : Attn[d, k, g], x : Real[Fin n, Fin d]) : Real[Fin n, Fin d] !{} =
+    return for i : Fin n, j : Fin d. x[i, j] * p.gain[j] + p.key[0, j, 0]
+
+signature Shape
+    family Rows : Type
+    family Width : Type
+    family Key : Type
+    family Banks : Type
+
+module Attention(S : Shape)
+    export family P : Type = {gain : Real[S.Width], key : Real[S.Banks, S.Width, S.Key]}
+    export family X : Type = {rows : Real[S.Rows, S.Width]}
+    export define apply(p : P, x : X) : Real[S.Rows, S.Width] !{} =
+        let a <- attend(p, x.rows)
+        return a
+
+module Small : Shape
+    export family Rows : Type = Fin 2
+    export family Width : Type = Fin 3
+    export family Key : Type = Fin 2
+    export family Banks : Type = Fin 1
+
+module A = Attention(Small)
+
+define run() : Real[Fin 2, Fin 3] !{} =
+    A.apply({gain = [1.0, 2.0, 3.0], key = [[[0.0, 5.0], [10.0, 5.0], [20.0, 5.0]]]}, {rows = [[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]]})
+
+test "an attention record over four abstract families reaches a dimension-generic computation" [numbers=float64] =
+    expect run() == [[1.0, 12.0, 23.0], [2.0, 14.0, 26.0]] within 1e-12

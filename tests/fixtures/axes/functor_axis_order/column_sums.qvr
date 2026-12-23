@@ -1,0 +1,19 @@
+signature Shape
+    family Rows : Type
+    family Cols : Type
+
+module Sums(S : Shape)
+    export define col_sums(m : Real[S.Rows, S.Cols]) : Real[S.Cols] !{} =
+        return for c : S.Cols. sum over r : S.Rows. m[c, r]
+
+module Square : Shape
+    export family Rows : Type = Fin 2
+    export family Cols : Type = Fin 2
+
+module F = Sums(Square)
+
+define run() : Real[Fin 2] !{} =
+    F.col_sums([[1.0, 2.0], [3.0, 4.0]])
+
+test "column sums of [[1, 2], [3, 4]] are [4, 6]" [numbers=float64] =
+    expect run() == [4.0, 6.0] within 1e-12

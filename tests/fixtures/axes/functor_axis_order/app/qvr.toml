@@ -1,0 +1,10 @@
+[package]
+name = "app"
+version = "0.1.0"
+description = "consumer"
+quivers = ">=0.95"
+source = "src"
+modules = ["app"]
+
+[dependencies]
+lib = { path = "../lib" }

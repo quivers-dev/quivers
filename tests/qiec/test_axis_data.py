@@ -50,9 +50,9 @@ CELLS = {
     ("Cy", "I1"): 5.0,
     ("Cy", "I2"): 6.0,
 }
-"""Each cell's value; the canonical layout is Item-major, as Item < Subject."""
+"""Each cell's value; the layout is Subject-major, as `Real[Subject, Item]` is written."""
 
-CANONICAL = ((1.0, 3.0, 5.0), (2.0, 4.0, 6.0))
+LAYOUT = ((1.0, 2.0), (3.0, 4.0), (5.0, 6.0))
 
 
 @pytest.fixture(scope="module")
@@ -91,13 +91,13 @@ ROW_ORDERS = [
 
 
 @pytest.mark.parametrize("order", ROW_ORDERS)
-def test_columnar_rows_in_any_order_align_to_the_canonical_layout(
+def test_columnar_rows_in_any_order_align_to_the_written_layout(
     module, order
 ) -> None:
     aligned = align_value(
         _columns(order), _y_type(module), ModuleDeclarations(module), name="y"
     )
-    assert aligned == CANONICAL
+    assert aligned == LAYOUT
 
 
 def test_arrays_tables_and_their_dictionary_forms_align_alike(module) -> None:
@@ -108,10 +108,10 @@ def test_arrays_tables_and_their_dictionary_forms_align_alike(module) -> None:
         dims=("Subject", "Item"),
         coords={"Subject": ["Ann", "Cy", "Bo"], "Item": ["I2", "I1"]},
     )
-    assert align_value(array, y, declarations, name="y") == CANONICAL
-    assert align_value(array.to_dict(), y, declarations, name="y") == CANONICAL
+    assert align_value(array, y, declarations, name="y") == LAYOUT
+    assert align_value(array.to_dict(), y, declarations, name="y") == LAYOUT
     frame = pd.DataFrame(_columns(ROW_ORDERS[3])["columns"])
-    assert align_value(frame, y, declarations, name="y") == CANONICAL
+    assert align_value(frame, y, declarations, name="y") == LAYOUT
 
 
 def test_a_labeled_tensor_aligns_as_a_tensor_that_keeps_its_gradient(module) -> None:
@@ -124,11 +124,11 @@ def test_a_labeled_tensor_aligns_as_a_tensor_that_keeps_its_gradient(module) -> 
     }
     aligned = align_value(labeled, y, ModuleDeclarations(module), name="y")
     assert isinstance(aligned, torch.Tensor)
-    assert aligned.tolist() == [list(row) for row in CANONICAL]
+    assert aligned.tolist() == [list(row) for row in LAYOUT]
     # each given entry reaches the cell it labels, once
-    (aligned * torch.arange(6.0).reshape(2, 3)).sum().backward()
+    (aligned * torch.arange(6.0).reshape(3, 2)).sum().backward()
     assert data.grad is not None
-    assert data.grad.tolist() == [[3.0, 0.0], [5.0, 2.0], [4.0, 1.0]]
+    assert data.grad.tolist() == [[1.0, 0.0], [5.0, 4.0], [3.0, 2.0]]
 
 
 def test_a_record_axis_reads_one_column_per_field(module) -> None:
@@ -152,7 +152,7 @@ def test_a_record_axis_reads_one_column_per_field(module) -> None:
 @pytest.mark.parametrize(
     ("value", "message"),
     [
-        (_columns(sorted(CELLS)[1:]), "missing the cell Item = I1, Subject = Ann"),
+        (_columns(sorted(CELLS)[1:]), "missing the cell Subject = Ann, Item = I1"),
         (
             {
                 "dims": ["Subject", "Item"],
@@ -179,7 +179,7 @@ def test_a_record_axis_reads_one_column_per_field(module) -> None:
         ),
         (
             _columns([*sorted(CELLS), ("Ann", "I1")]),
-            "states the cell Item = I1, Subject = Ann twice",
+            "states the cell Subject = Ann, Item = I1 twice",
         ),
         (
             {
@@ -187,7 +187,7 @@ def test_a_record_axis_reads_one_column_per_field(module) -> None:
                 "coords": {"Person": ["Ann", "Bo", "Cy"], "Item": ["I1", "I2"]},
                 "data": [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]],
             },
-            "dimensions \\[Person, Item\\] are not the axes \\[Item, Subject\\]",
+            "dimensions \\[Person, Item\\] are not the axes \\[Subject, Item\\]",
         ),
         (((1.0, 3.0, 5.0), (2.0, 4.0, 6.0)), "never by position"),
     ],
@@ -217,7 +217,7 @@ def test_permuted_rows_give_identical_runs_and_an_identical_data_hash(
 
 def test_a_run_with_a_missing_coordinate_fails_naming_it(module) -> None:
     with pytest.raises(
-        ExecutionFailure, match="missing the cell Item = I2, Subject = Cy"
+        ExecutionFailure, match="missing the cell Subject = Cy, Item = I2"
     ):
         invoke_entry(module, "irt", data={"y": _columns(sorted(CELLS)[:-1])}, seed=7)
 
@@ -235,6 +235,6 @@ def test_permuted_rows_key_and_bind_a_model_alike(tmp_path: Path) -> None:
     }
     assert len(keys) == 1
     aligned = model.aligned_data({"y": _columns(ROW_ORDERS[3])})
-    assert torch.equal(aligned["y"], torch.tensor(CANONICAL, dtype=torch.float64))
+    assert torch.equal(aligned["y"], torch.tensor(LAYOUT, dtype=torch.float64))
     with pytest.raises(AxisDataError, match="missing the cell"):
         model.aligned_data({"y": _columns(sorted(CELLS)[1:])})

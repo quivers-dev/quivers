@@ -11,18 +11,24 @@ from quivers.qiec import (
     BOOL,
     REAL,
     UNIT,
+    AbstractAxisExtent,
     AxisExtent,
     FiniteAxisError,
     IndexLiteral,
+    IndexVariable,
     RecordType,
     RowField,
+    TypeApplication,
+    TypeConstructorRef,
+    TypeId,
     TypeRow,
+    apart,
     axis_cardinality,
     axis_elements,
     axis_extent,
-    canonical_axis_order,
-    canonical_dimensions,
     check_axis_extent,
+    int_apart,
+    permuted_axes_note,
     element_ordinal,
     erase_axes,
     first_order_module,
@@ -115,23 +121,69 @@ def test_named_axes_differ_from_positional_axes_of_one_extent() -> None:
     assert render_static(named) == "Real[{knows : Bool, linguist : Bool}]"
 
 
-def test_canonical_order_puts_named_axes_first_and_keeps_positional_order() -> None:
+def _abstract(name: str) -> AbstractAxisExtent:
+    """The extent of an abstract family of a functor parameter."""
+    return AbstractAxisExtent(
+        axis=TypeApplication(
+            constructor=TypeConstructorRef(id=TypeId.derive("tests", name), name=name),
+            arguments=(),
+        )
+    )
+
+
+def test_tensor_axes_follow_the_written_order() -> None:
     three = IndexLiteral(value=3, sort=NAT)
     two = IndexLiteral(value=2, sort=NAT)
     world = axis_extent(WORLD, _NoDeclarations())
     evidence = axis_extent(EVIDENCE, _NoDeclarations())
-    written = (three, world, two, evidence)
-    assert canonical_dimensions(written) == (evidence, world, three, two)
-    assert canonical_axis_order(written) == (3, 1, 0, 2)
-    axes = tensor_axes(canonical_dimensions(written), _NoDeclarations())
+    axes = tensor_axes((three, world, two, evidence), _NoDeclarations())
     assert [axis.name for axis in axes] == [
-        "Evidence",
-        "{knows : Bool, linguist : Bool}",
         "Fin 3",
+        "{knows : Bool, linguist : Bool}",
         "Fin 2",
+        "Evidence",
     ]
-    assert axes[0].coordinates == ("Answered", "Predict")
-    assert axes[2].coordinates == ("0", "1", "2")
+    assert axes[0].coordinates == ("0", "1", "2")
+    assert axes[3].coordinates == ("Answered", "Predict")
+
+
+def test_apartness_holds_only_where_no_realization_equates_two_axes() -> None:
+    world = axis_extent(WORLD, _NoDeclarations())
+    evidence = axis_extent(EVIDENCE, _NoDeclarations())
+    three = IndexLiteral(value=3, sort=NAT)
+    two = IndexLiteral(value=2, sort=NAT)
+    n = IndexVariable(name="n", sort=NAT)
+    rows, cols = _abstract("Rows"), _abstract("Cols")
+    # closed types are apart from one another and from positional literals
+    assert apart(world, evidence) and apart(evidence, world)
+    assert apart(world, three) and apart(three, world)
+    assert not apart(world, world)
+    assert apart(three, two) and not apart(three, three)
+    # an abstract family may be realized by any finite type or by Fin n
+    for other in (cols, world, three, rows):
+        assert not apart(rows, other) and not apart(other, rows)
+    # an extent variable may be solved to a named extent
+    for other in (world, three, n):
+        assert not apart(n, other) and not apart(other, n)
+    # an Int index can never select a closed named axis, and nothing else
+    assert int_apart(world) and int_apart(evidence)
+    assert not int_apart(rows) and not int_apart(three) and not int_apart(n)
+
+
+def test_the_transpose_note_names_the_permutation() -> None:
+    world = axis_extent(WORLD, _NoDeclarations()).with_(label="World")
+    evidence = axis_extent(EVIDENCE, _NoDeclarations())
+    three = IndexLiteral(value=3, sort=NAT)
+    have = tensor_type(REAL, (evidence, world, three))
+    want = tensor_type(REAL, (three, evidence, world))
+    note = permuted_axes_note(have, want)
+    assert note.endswith(
+        "write the transpose, as `for x0 : Fin 3, x1 : Evidence, x2 : World. "
+        "t[x1, x2, x0]` for the tensor `t`"
+    )
+    assert permuted_axes_note(have, have) == ""
+    assert permuted_axes_note(have, tensor_type(REAL, (evidence, world))) == ""
+    assert permuted_axes_note(have, tensor_type(BOOL, (three, evidence, world))) == ""
 
 
 def test_first_order_readers_see_positional_extents() -> None:

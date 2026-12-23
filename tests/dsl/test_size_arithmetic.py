@@ -196,7 +196,7 @@ define pick(x : Real[A, B]) : Real !{} =
     let y = flatten(x)
     return y[(A.a2, B.b1)]
 
-define swapped(y : Real[B * A]) : Real[A, B] !{} =
+define swapped(y : Real[B * A]) : Real[B, A] !{} =
     return unflatten(y)
 """
 
@@ -206,10 +206,17 @@ def test_named_axes_flatten_to_their_product_type_and_back() -> None:
     assert _run(module, "flat", (_TABLE,)) == (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
     assert _run(module, "round", (_TABLE,)) == _TABLE
     assert _run(module, "pick", (_TABLE,)) == 4.0
-    # B * A lists (b1, a1), (b1, a2), ...; the split axes are put in the
-    # canonical order A, B.
+    # B * A lists (b1, a1), (b1, a2), ...; the split axes take its place,
+    # B outermost, as the product is written.
     pairs = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
-    assert _run(module, "swapped", (pairs,)) == ((1.0, 3.0, 5.0), (2.0, 4.0, 6.0))
+    assert _run(module, "swapped", (pairs,)) == ((1.0, 2.0), (3.0, 4.0), (5.0, 6.0))
+    with pytest.raises(QiecDiagnosticError, match="write the transpose"):
+        _module(
+            _NAMED.replace(
+                "swapped(y : Real[B * A]) : Real[B, A]",
+                "swapped(y : Real[B * A]) : Real[A, B]",
+            )
+        )
 
 
 def test_a_named_axis_takes_its_factors_from_its_type() -> None:
