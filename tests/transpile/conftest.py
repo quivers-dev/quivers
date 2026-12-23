@@ -256,20 +256,12 @@ def _build_missing_docker_images_locked(tags: tuple[str, ...]) -> None:
         )
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def _ensure_docker_environment() -> None:
-    """Session-scope autouse fixture: bring Docker up and build every
-        probe image before the first test runs.
+    """Prepare the requested images once, when the first probe needs them.
 
-        Replaces the per-test "skip when daemon down / image missing"
-        pattern. Either the environment is brought into the state the
-        suite needs, or a clear configuration error fires at session
-        start (no silent per-test skips).
-
-        Set `QUIVERS_SKIP_DOCKER=1` to opt out (only for environments
-    where Docker tests cannot run, such as a pure
-        documentation build). Tests that need Docker will then raise
-        a configuration error rather than skip silently.
+    Set `QUIVERS_SKIP_DOCKER=1` when an external runner provisions
+    the probe images. A missing dependency still fails the probe.
     """
     if os.environ.get("QUIVERS_SKIP_DOCKER") == "1":
         return
@@ -300,16 +292,7 @@ def pytest_configure(config: pytest.Config) -> None:
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    """Apply per-marker xfails at collection time.
-
-    A missing binary or probe runtime fails the test that declares
-    it (see `_required_tools`), naming what to install, since a
-    skipped or expected-failing test would hide the gap. The
-    Docker daemon and probe images are checked by the
-    session-scope `_ensure_docker_environment` autouse fixture, so
-    the `requires_docker` / `requires_image` markers reduce to a
-    declaration-of-intent here and don't introduce per-test skips.
-    """
+    """Mark container-backed modules before selection and fixture setup."""
     del config
     for item in items:
         if item.path.parent == _TRANSPILE_DIR and item.path.stem in PROBE_MODULES:
@@ -331,6 +314,13 @@ def _required_tools(request: pytest.FixtureRequest) -> None:
     RuntimeError
         If a required binary is not on ``PATH``.
     """
+    # Request the session fixture only for tests that actually run. A
+    # deselected probe or an unmarked renderer must never open Docker.
+    if any(
+        request.node.get_closest_marker(marker) is not None
+        for marker in ("probe", "requires_docker", "requires_image")
+    ):
+        request.getfixturevalue("_ensure_docker_environment")
     for marker in request.node.iter_markers(name="requires_tool"):
         require_tool(marker.args[0])
     for marker in request.node.iter_markers(name="requires_probe"):

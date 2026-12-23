@@ -202,7 +202,7 @@ def test_log_density_equivalence(
     if not _docker.probe_available(image):
         raise RuntimeError(
             f"docker image {image!r} not available; the session-scope "
-            f"`_ensure_docker_environment` autouse fixture should have "
+            f"`_ensure_docker_environment` session fixture should have "
             f"built it. Re-check `tests/transpile/docker/build.sh` and "
             f"the conftest setup."
         )
