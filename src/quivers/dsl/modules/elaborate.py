@@ -300,6 +300,33 @@ def mentions_abstract_item(text: str) -> bool:
     return _ABSTRACT_NAME.search(text) is not None
 
 
+_ABSTRACT_OPENING = re.compile(
+    r"(\([^()]*:>[^()]*\)#[A-Za-z0-9_.]+|[A-Za-z0-9_.]+#[A-Za-z_][A-Za-z0-9_]*):"
+)
+
+
+def abstract_openings(text: str) -> frozenset[str]:
+    """The abstractions whose items a diagnostic names.
+
+    An abstraction is a functor parameter, whose items are named
+    ``F#W:item`` and which is named ``F#W``, or a sealed module, whose
+    items are named ``(M:>S)#site:item`` and which is named
+    ``(M:>S)#site``. Items of one abstraction share its families; items of
+    two are distinct families that an instantiation may or may not equate.
+
+    Parameters
+    ----------
+    text : str
+        A diagnostic message.
+
+    Returns
+    -------
+    frozenset[str]
+        The names of the abstractions it names an item of.
+    """
+    return frozenset(match.group(1) for match in _ABSTRACT_OPENING.finditer(text))
+
+
 class RegionRef(dx.Model):
     """A region of a file: its body of declarations, or the file itself.
 

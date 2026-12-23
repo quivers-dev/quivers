@@ -253,6 +253,19 @@ IMPORTED_INSTANCE_REFUSAL = (
 )
 
 
+ACROSS_PARAMETERS = """signature Carrier
+    family T : Type
+
+module Swap(A : Carrier, B : Carrier)
+    export define across(x : A.T) : B.T !{} =
+        return x
+"""
+
+ACROSS_REFUSAL = "computation body returns subject.Swap#A:T, expected subject.Swap#B:T"
+
+ABSTRACTION_NOTE = "is used as a concrete type"
+
+
 def _write(directory: Path, name: str, source: str) -> Path:
     path = directory / name
     path.write_text(source, encoding="utf-8")
@@ -302,6 +315,39 @@ def test_every_entry_point_refuses_with_one_message(
     assert report.results == ()
     assert any(message in error for error in _check_errors(path))
     assert message in _load_refusal(path)
+
+
+@pytest.mark.parametrize(
+    ("source", "code", "message", "noted"),
+    [
+        (SELECTION, "module-abstraction", SELECTION_REFUSAL, True),
+        (ACROSS_PARAMETERS, "qiec-kind", ACROSS_REFUSAL, False),
+    ],
+    ids=[
+        "generic code using one parameter's family as a concrete type",
+        "generic code relating the families of two parameters",
+    ],
+)
+def test_a_generic_refusal_is_an_abstraction_only_when_it_names_one_abstraction(
+    tmp_path: Path, source: str, code: str, message: str, noted: bool
+) -> None:
+    path = _write(tmp_path, "subject.qvr", source)
+    with pytest.raises((ModuleError, QiecDiagnosticError)) as refusal:
+        load(path, roots=(path.parent,))
+    assert refusal.value.code == code
+    assert message in str(refusal.value)
+    assert (ABSTRACTION_NOTE in str(refusal.value)) is noted
+    report = _tested(path)
+    assert message in report.error
+    assert (ABSTRACTION_NOTE in report.error) is noted
+    errors = [
+        diagnostic
+        for diagnostic in check_file(path, roots=(path.parent,))
+        if diagnostic.severity == "error"
+    ]
+    assert [diagnostic.code for diagnostic in errors] == [code]
+    assert message in errors[0].message
+    assert (ABSTRACTION_NOTE in errors[0].message) is noted
 
 
 @pytest.mark.parametrize(

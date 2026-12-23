@@ -45,7 +45,7 @@ from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.modules.elaborate import (
     LawObligation,
     LawOperation,
-    mentions_abstract_item,
+    abstract_openings,
 )
 
 from quivers.dsl.theories import (
@@ -198,13 +198,17 @@ def check_module_language(
     ------
     ModuleError
         With code ``signature-mismatch`` when a witnessed match fails, or
-        ``module-abstraction`` when code uses an abstract family of a
-        functor parameter or a sealed module as a concrete type.
+        ``module-abstraction`` when the refusal names the items of exactly
+        one functor parameter or sealed module: generic code uses that
+        abstraction's families as concrete types.
     CompileError
-        If the checking program fails to compile for another reason.
+        If the checking program fails to compile for another reason,
+        including a refusal relating the items of two abstractions, with
+        its own message.
     QiecDiagnosticError
         If QIEC elaboration of the checking program fails for another
-        reason.
+        reason, including a refusal relating the items of two
+        abstractions, with its own code and message.
     """
     if flat.checking is None:
         return None
@@ -233,7 +237,11 @@ def check_module_language(
                 ) from error
         located = flat.source_map.locate(line, column)
         location = located or SourceLocation(file=file_path, line=line, column=column)
-        if mentions_abstract_item(message):
+        # A refusal naming the items of one abstraction is generic code
+        # relying on what only an instantiation of it fixes; one relating
+        # the items of two abstractions is its own diagnostic, reported as
+        # it stands, since an instantiation may or may not equate them.
+        if len(abstract_openings(message)) == 1:
             raise ModuleError(
                 ModuleDiagnostic(
                     code="module-abstraction",

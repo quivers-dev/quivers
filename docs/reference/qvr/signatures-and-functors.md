@@ -567,7 +567,12 @@ determined by the module, so the specialization takes it at that type [@white201
 | `signature-mismatch` | a module that lacks an item or has one of another kind or type |
 | `sharing-mismatch` | an argument for which a sharing constraint does not hold |
 | `signature-item` | an item a signature cannot state, or a specification outside a signature |
-| `module-abstraction` | an abstract family of a parameter or a sealed module used as a concrete type |
+| `module-abstraction` | an abstract family of a parameter or a sealed module used as a concrete type: a refusal of generic code that names the items of that one parameter or sealed module |
 | `module-application` | applying a non-functor, the wrong number of arguments, a functor's members before application, a module where a value is expected |
 | `module-recursion` | modules or family aliases defined in terms of themselves |
 | `implicit-ambiguous`, `implicit-missing` | an implicit module parameter with two solutions, or none |
+
+A refusal of generic code that relates the items of two parameters or sealed modules, such as a join
+of one parameter's relation with another's over their own alphabets, keeps its own code and message:
+the two abstractions' families are distinct in the generic code, and an instantiation may or may not
+equate them.
