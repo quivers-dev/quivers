@@ -124,10 +124,9 @@ def _contrasts(values: torch.Tensor, label: str) -> torch.Tensor:
     ValueError
         If a sample axis is absent or any axis is empty.
     """
-    values = real_samples(values, label=label)
-    if values.ndim < 2 or not all(values.shape):
+    if isinstance(values, torch.Tensor) and (values.ndim < 2 or not all(values.shape)):
         raise ValueError(f"{label} requires nonempty chain and draw axes")
-    return values.flatten(0, 1)
+    return real_samples(values, label=label).flatten(0, 1)
 
 
 def _null_value(null: float | int | torch.Tensor, values: torch.Tensor) -> torch.Tensor:
