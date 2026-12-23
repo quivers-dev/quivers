@@ -56,6 +56,7 @@ async function runPython(options, {setup, source, outputs}, services) {
   }
   py.runPython("import qvr_browser_stack");
   py.runPython(setup);
+  self.postMessage({ready: true});
   try {
     py.runPython(`
 def execute_script(code):

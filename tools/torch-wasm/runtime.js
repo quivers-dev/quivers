@@ -85,11 +85,16 @@ export async function runIsolated(python, services = {}) {
   try {
     worker = new Worker(url, {type: "module"});
     return await new Promise((ok, fail) => {
-      if (python.timeout) timer = setTimeout(() => fail(Error("Interpreter timeout")), python.timeout * 1000);
+      // Loading the offline filesystem and linking PyTorch are worker setup.
+      // Bound startup separately from the caller's script budget.
+      timer = setTimeout(() => fail(Error("Interpreter startup timeout")), 180000);
       worker.onerror = event => fail(Error(event.message));
       worker.onmessageerror = () => fail(Error("Unreadable interpreter response"));
       worker.onmessage = async ({data, ports}) => {
-        if (ports.length && Object.hasOwn(services, data.service)) {
+        if (data.ready) {
+          clearTimeout(timer);
+          if (python.timeout) timer = setTimeout(() => fail(Error("Interpreter timeout")), python.timeout * 1000);
+        } else if (ports.length && Object.hasOwn(services, data.service)) {
           try {
             ports[0].postMessage({result: await services[data.service](data.request)});
           } catch (error) {
