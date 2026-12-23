@@ -315,8 +315,9 @@ module Swap(C : Part, B : Part)
 module Applied = Swap(Flow, Venous)
 """
     )
-    with pytest.raises(ModuleError, match="is not a free axis"):
+    with pytest.raises(QiecDiagnosticError, match="is not a free axis") as caught:
         loads(source)
+    assert caught.value.code == "qiec-axis"
 
 
 def test_an_abstract_alphabet_binder_compares_only_with_binders() -> None:
@@ -331,8 +332,10 @@ module Pick(C : Part)
 module Applied = Pick(Flow)
 """
     )
-    with pytest.raises(ModuleError):
+    with pytest.raises(QiecDiagnosticError) as caught:
         loads(source)
+    assert caught.value.code == "qiec-axis"
+    assert "is an abstract alphabet, whose symbols are not known" in caught.value.message
 
 
 def test_an_alphabet_is_not_matched_by_a_type_without_symbols() -> None:

@@ -15,7 +15,14 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.types import TypeExpr, as_stored, render_static
+from quivers.qiec.types import (
+    AxisType,
+    IndexTerm,
+    TypeExpr,
+    as_stored,
+    render_axis,
+    render_static,
+)
 
 
 class NameMention(QiecModel):
@@ -77,7 +84,63 @@ class TypeMention(QiecModel):
         return render_static(self.type, spell)
 
 
-type Mention = NameMention | TypeMention
+class AxisMention(QiecModel):
+    """What a named axis ranges over, written as `render_axis` writes it.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A finite type or a finite index sort.
+    """
+
+    axis: AxisType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    def render(self, spell: Callable[[str], str]) -> str:
+        """The axis as the message writes it.
+
+        Parameters
+        ----------
+        spell : Callable[[str], str]
+            How a stored name inside the axis is written.
+
+        Returns
+        -------
+        str
+            The rendered axis.
+        """
+        return render_axis(self.axis, spell)
+
+
+class SizeMention(QiecModel):
+    """A size term, written as `render_static` writes it.
+
+    Parameters
+    ----------
+    size : IndexTerm
+        A ``Nat`` size: a literal, a static variable, a size atom of an
+        abstract family, or a polynomial in them.
+    """
+
+    size: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    def render(self, spell: Callable[[str], str]) -> str:
+        """The size as the message writes it.
+
+        Parameters
+        ----------
+        spell : Callable[[str], str]
+            How a stored name inside the size, such as the family of a
+            size atom, is written.
+
+        Returns
+        -------
+        str
+            The rendered size.
+        """
+        return render_static(self.size, spell)
+
+
+type Mention = NameMention | TypeMention | AxisMention | SizeMention
 """A name or a type a diagnostic message mentions."""
 
 
@@ -193,6 +256,38 @@ def mention_name(stored: str, *, quoted: bool = False) -> NameMention:
     return NameMention(name=stored, quoted=quoted)
 
 
+def mention_axis(axis: AxisType) -> AxisMention:
+    """A mention of what a named axis ranges over.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A finite type or a finite index sort.
+
+    Returns
+    -------
+    AxisMention
+        The mention.
+    """
+    return AxisMention(axis=axis)
+
+
+def mention_size(size: IndexTerm) -> SizeMention:
+    """A mention of a size term.
+
+    Parameters
+    ----------
+    size : IndexTerm
+        A ``Nat`` size.
+
+    Returns
+    -------
+    SizeMention
+        The mention.
+    """
+    return SizeMention(size=size)
+
+
 def mention_type(written: TypeExpr) -> TypeMention:
     """A mention of a type.
 
@@ -210,11 +305,15 @@ def mention_type(written: TypeExpr) -> TypeMention:
 
 
 __all__ = [
+    "AxisMention",
     "Mention",
     "NameMention",
     "Phrase",
+    "SizeMention",
     "TypeMention",
+    "mention_axis",
     "mention_name",
+    "mention_size",
     "mention_type",
     "phrase",
 ]
