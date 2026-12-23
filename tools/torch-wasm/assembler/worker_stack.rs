@@ -113,10 +113,9 @@ fn instrument(image: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
             code = CodeSection::new();
         }
         if let Some((id, range)) = raw {
-            module.section(&RawSection {
-                id,
-                data: &image[range],
-            });
+            let span = usize::try_from(range.start)?..usize::try_from(range.end)?;
+            let data = image.get(span).ok_or("section lies outside pyjs image")?;
+            module.section(&RawSection { id, data });
         }
     }
     if !changed {
