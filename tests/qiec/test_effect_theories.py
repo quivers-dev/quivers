@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from quivers.dsl import Compiler, parse
-from quivers.dsl._effect_law_declarations import _check_local_effect_theories
+from quivers.dsl._effect_law_declarations import _check_effect_laws
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
 _THEORY = """
@@ -72,7 +72,7 @@ def test_an_installed_handler_that_satisfies_the_theory_is_checked() -> None:
     compiler = _compiler(_THEORY)
     module = compiler.qiec_module
     assert module is not None
-    (decision,) = _check_local_effect_theories(parse(_THEORY), module, "w.qvr")
+    (decision,) = _check_effect_laws(parse(_THEORY), module, "w.qvr")
     assert decision.handler_name == "identity_world"
     assert decision.status == "checked"
 
@@ -95,17 +95,23 @@ def test_an_installed_handler_that_violates_the_theory_is_refused() -> None:
 
 
 def test_listing_handlers_keeps_the_law_off_other_installations() -> None:
-    """The explicit form checks only the handlers it names, at plan time."""
+    """The explicit form decides only the handlers it names, at compile time.
+
+    The installed ``flipping`` violates the law, but the law lists
+    ``identity_world`` only, so the one decision is that handler's.
+    """
     listed = (_THEORY + _FLIPPING).replace(
         "right=agreed]", "right=agreed, handlers=[identity_world]]"
     )
     compiler = _compiler(listed)
     module = compiler.qiec_module
     assert module is not None
-    assert _check_local_effect_theories(parse(listed), module, "w.qvr") == ()
+    (decision,) = _check_effect_laws(parse(listed), module, "w.qvr")
+    assert decision.handler_name == "identity_world"
+    assert decision.status == "checked"
 
 
-def test_an_undecidable_theory_is_recorded_as_assumed() -> None:
+def test_an_undecidable_theory_marked_assumed_is_recorded_as_assumed() -> None:
     source = """
 effect Scale
     transform : Real -> Real
@@ -127,15 +133,18 @@ define once(a : Real) : Real !{scaling} =
 define same(a : Real) : Real !{scaling} =
     perform scaling.transform(a)
 
-effect_law reflexive [instance=scaling, operations=[transform], left=once, right=same, method=polynomial]
+effect_law reflexive [instance=scaling, operations=[transform], left=once, right=same, method=polynomial, assumed]
 
 define run(a : Real) : Real !{} =
     handle scaling with halving in
         once(a)
 """
+    # The law is marked `assumed`: unmarked, the same law is refused.
+    with pytest.raises(QiecDiagnosticError, match="cannot be decided"):
+        _compiler(source.replace(", assumed]", "]"))
     compiler = _compiler(source)
     module = compiler.qiec_module
     assert module is not None
-    (decision,) = _check_local_effect_theories(parse(source), module, "s.qvr")
+    (decision,) = _check_effect_laws(parse(source), module, "s.qvr")
     assert decision.status == "assumed"
     assert decision.reason

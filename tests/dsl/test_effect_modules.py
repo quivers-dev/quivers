@@ -26,7 +26,7 @@ from quivers.dsl.modules import (
     interpret_file,
     interpret_source,
 )
-from quivers.dsl._effect_law_declarations import _check_local_effect_theories
+from quivers.dsl._effect_law_declarations import _check_effect_laws
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import QiecModule, discharge_module, run_named
 from quivers.qiec.evidence_passing import continuation_captures
@@ -161,18 +161,45 @@ def test_a_generic_modules_local_theory_refuses_a_linked_handler() -> None:
     Compiler(flat.module, module_name="stable").compile()
 
 
-def test_the_discourse_law_is_recorded_for_each_world_model() -> None:
+def test_the_discourse_law_is_recorded_as_assumed_for_each_world_model() -> None:
+    """The law is marked ``assumed``: a world model over integer facts is
+    outside the finite fragment, so it is recorded as assumed, never as
+    checked."""
     for experiment in ("experiment_parity", "experiment_threshold"):
         flat = interpret_file(_HERE / f"{experiment}.qvr", roots=(_HERE,))
         compiler = Compiler(flat.module, module_name=experiment)
         compiler.compile()
         assert compiler.qiec_module is not None
-        (decision,) = _check_local_effect_theories(
-            flat.module, compiler.qiec_module, experiment
-        )
-        # A world model over integer facts is outside the finite fragment,
-        # so the law is assumed for it, never reported as checked.
+        (decision,) = _check_effect_laws(flat.module, compiler.qiec_module, experiment)
         assert decision.status == "assumed"
+        assert "Int" in decision.reason
+
+
+def test_the_discourse_law_without_its_marker_is_refused() -> None:
+    """Without ``assumed`` the undecidable law is refused, naming the remedy."""
+    marked = (_HERE / "discourse.qvr").read_text()
+    unmarked = marked.replace(", assumed]", "]")
+    assert unmarked != marked
+    experiment = (_HERE / "experiment_parity.qvr").read_text()
+    flat = interpret_source(
+        experiment,
+        loader=MappingLoader(
+            {
+                **{
+                    path.stem: path.read_text()
+                    for path in _HERE.glob("*.qvr")
+                    if path.stem != "discourse"
+                },
+                "discourse": unmarked,
+            }
+        ),
+    )
+    with pytest.raises(QiecDiagnosticError) as error:
+        Compiler(flat.module, module_name="experiment_parity").compile()
+    assert error.value.code == "qiec-effect-law"
+    message = str(error.value)
+    assert "stable_facts" in message and "cannot be decided" in message
+    assert "adding `assumed` to its options" in message
 
 
 def test_a_module_cannot_handle_an_instance_it_was_not_given() -> None:

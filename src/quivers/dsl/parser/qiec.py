@@ -127,6 +127,7 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.ast_nodes._shared import (
     OptionEntry,
+    OptionFlag,
     OptionList,
     OptionName,
     OptionNumber,
@@ -643,6 +644,7 @@ def _walk_effect_law(
             *completion_keys,
             "handlers",
             "method",
+            "assumed",
             "interchange",
             "residual",
             "checkpoint",
@@ -657,6 +659,18 @@ def _walk_effect_law(
                 f"{entry.line}, col {entry.col}"
             )
         options[entry.key] = entry
+    assumed = options.pop("assumed", None)
+    if assumed is not None:
+        if not isinstance(assumed.value, OptionFlag):
+            raise ParseError(
+                f"effect law option 'assumed' takes no value at line "
+                f"{assumed.line}, col {assumed.col}"
+            )
+        if not set(options) <= {*keys, "handlers", "method"}:
+            raise ParseError(
+                "only an equation between two computations may be assumed, "
+                f"at line {assumed.line}, col {assumed.col}"
+            )
 
     def name(key: str) -> str:
         """Read one identifier-valued law option."""
@@ -822,6 +836,7 @@ def _walk_effect_law(
         line=line,
         col=col,
         method=cast(Literal["finite", "polynomial", "rational"], method),
+        assumed=assumed is not None,
     )
 
 

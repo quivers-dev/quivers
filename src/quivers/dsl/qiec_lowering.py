@@ -45,12 +45,14 @@ from quivers.dsl._bijections import (
     lower_bijection_chain,
 )
 from quivers.dsl._effect_law_declarations import (
+    AssumedEffectLaw,
+    assumed_effect_laws,
     _authored_bernoulli_completions,
     _authored_checkpoint_derivatives,
     _authored_derivative_rules,
     _authored_effect_interchanges,
     _authored_effect_law_obligations,
-    _check_local_effect_theories,
+    _check_effect_laws,
     _authored_implicit_derivatives,
 )
 from quivers.dsl._symbol_families import (
@@ -474,6 +476,10 @@ class CheckedQvrQiec(QiecModel):
         Source declarations and their provenance from the checked meta expansion.
     local_arrow_programs : tuple of str
         Programs whose local arrow operations require a checked runtime.
+    assumed_effect_laws : tuple of AssumedEffectLaw
+        The effect laws their author marks ``assumed`` that the method
+        cannot decide, one per law and installed handler, each recorded
+        and never checked.
     """
 
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -487,6 +493,9 @@ class CheckedQvrQiec(QiecModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     local_arrow_programs: tuple[str, ...] = ()
+    assumed_effect_laws: tuple[AssumedEffectLaw, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 def has_qiec_surface(module: surface.Module) -> bool:
@@ -1023,7 +1032,7 @@ class QvrQiecLowerer:
         registry = validate_module(module)
         check_prefold_interpretations(elaborator, module, registry)
         _authored_effect_law_obligations(source.syntax, module, source.file_path)
-        _check_local_effect_theories(source.syntax, module, source.file_path)
+        theories = _check_effect_laws(source.syntax, module, source.file_path)
         _authored_effect_interchanges(source.syntax, module, source.file_path)
         _authored_derivative_rules(source.syntax, module, source.file_path)
         _authored_bernoulli_completions(source.syntax, module, source.file_path)
@@ -1038,6 +1047,9 @@ class QvrQiecLowerer:
             closed_interpretations=closed,
             packed_interpretations=packed,
             local_arrow_programs=tuple(sorted(elaborator.local_arrow_programs)),
+            assumed_effect_laws=assumed_effect_laws(
+                source.syntax, theories, source.file_path
+            ),
         )
 
     def lower(self, checked: CheckedQvrQiec, /) -> QiecModule:

@@ -41,6 +41,7 @@ from quivers.qiec.effect_law_schema import (
     EffectLawObligation,
     _module_digest,
 )
+from quivers.qiec.effect_theories import decide_local_theory
 from quivers.qiec.effect_laws import (
     FiniteEffectLawDecision,
     ScalarEffectLawDecision,
@@ -693,6 +694,9 @@ class _ClaimRequest:
         Finite assignment, scalar work, and interpreter fuel limits.
     interchange_names : tuple[str, ...]
         Source names for the leading block of authored interchanges.
+    authored : frozenset[EffectLawObligation]
+        The obligations of laws written in the source, which compilation
+        has already decided; each is reported from that one judgement.
     """
 
     bundle: EffectLawBundle
@@ -702,6 +706,7 @@ class _ClaimRequest:
     max_work: int
     fuel: int
     interchange_names: tuple[str, ...] = ()
+    authored: frozenset[EffectLawObligation] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -4002,6 +4007,32 @@ def _compare_jvp(
     )
 
 
+def _authored_law_report(
+    module: QiecModule, obligation: EffectLawObligation
+) -> EffectLawReport:
+    """Report the judgement compilation made of a law written in the source.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked source.
+    obligation : EffectLawObligation
+        An obligation of a law the source declares.
+
+    Returns
+    -------
+    EffectLawReport
+        The method's decision, or, for a law its author marks ``assumed``
+        that the method cannot decide, no decision and the reason.
+    """
+    decision = decide_local_theory(module, obligation)
+    if decision.evidence is None:
+        return EffectLawReport(
+            obligation, None, f"assumed by its declaration: {decision.reason}"
+        )
+    return EffectLawReport(obligation, decision.evidence, None)
+
+
 def _law_report(
     module: QiecModule,
     obligation: EffectLawObligation,
@@ -4119,6 +4150,7 @@ def checked_effect_plan(
     max_assignments: int = 65_536,
     max_work: int = 65_536,
     fuel: int = 65_536,
+    authored: frozenset[EffectLawObligation] = frozenset(),
 ) -> EffectPlan:
     """Report actual carrier shapes, exact law evidence, and ordinary discharge.
 
@@ -4144,6 +4176,11 @@ def checked_effect_plan(
     fuel : int
         The interpreter step limit per side and assignment when used by a
         finite or rational check.
+    authored : frozenset[EffectLawObligation]
+        The obligations of laws written in the source. Compilation decides
+        each by `decide_local_theory`, refusing a refuted law and an
+        undecidable one not marked ``assumed``; the plan reports the same
+        judgement rather than deciding it again under its own limits.
 
     Returns
     -------
@@ -4168,7 +4205,13 @@ def checked_effect_plan(
         if handler.id in reach
     )
     request = _ClaimRequest(
-        bundle, interchanges, law_evidence, max_assignments, max_work, fuel
+        bundle,
+        interchanges,
+        law_evidence,
+        max_assignments,
+        max_work,
+        fuel,
+        authored=authored,
     )
     laws, comparisons = _checked_claims(request)
     discharge = discharge_module(module)
@@ -4224,7 +4267,9 @@ def _checked_claims(
             by_obligation[assertion.obligation] = assertion
     laws = tuple(
         replace(
-            _law_report(
+            _authored_law_report(module, obligation)
+            if obligation in request.authored
+            else _law_report(
                 module,
                 obligation,
                 max_assignments=request.max_assignments,

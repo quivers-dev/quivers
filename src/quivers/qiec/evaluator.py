@@ -33,6 +33,7 @@ import didactic.api as dx
 import torch
 
 from quivers._lazy import lazy_module
+from quivers.qiec.handler_instances import instantiate_handler
 from quivers._positions import (
     branch,
     demand,
@@ -202,8 +203,6 @@ from quivers.qiec.substitution import (
     StaticSubstitution,
     instantiate_telescope,
     substitute_computation,
-    substitute_effect,
-    substitute_row,
     substitute_type,
 )
 from quivers.qiec.checking import CheckContext, KernelRegistry, infer_computation
@@ -7913,62 +7912,11 @@ class Evaluator:
             ill-kinded.
         """
         try:
-            substitution = instantiate_telescope(
-                definition.telescope,
-                arguments,
-            )
+            return instantiate_handler(definition, arguments)
         except (TypeError, ValueError) as error:
             raise InvalidHandlerError(
                 f"invalid static arguments for handler {definition.name!r}: {error}"
             ) from error
-        if not definition.telescope:
-            return definition
-        return definition.with_(
-            effect=substitute_effect(definition.effect, substitution),
-            clauses=tuple(
-                clause.with_(
-                    parameters=tuple(
-                        Local(
-                            name=local.name,
-                            type=substitute_type(local.type, substitution),
-                        )
-                        for local in clause.parameters
-                    ),
-                    body=(
-                        None
-                        if clause.body is None
-                        else substitute_computation(clause.body, substitution)
-                    ),
-                )
-                for clause in definition.clauses
-            ),
-            input_type=substitute_type(definition.input_type, substitution),
-            output_type=substitute_type(definition.output_type, substitution),
-            introduced=substitute_row(definition.introduced, substitution),
-            parameters=tuple(
-                Local(
-                    name=local.name,
-                    type=substitute_type(local.type, substitution),
-                )
-                for local in definition.parameters
-            ),
-            telescope=(),
-            return_clause=(
-                None
-                if definition.return_clause is None
-                else definition.return_clause.with_(
-                    binder=Local(
-                        name=definition.return_clause.binder.name,
-                        type=substitute_type(
-                            definition.return_clause.binder.type, substitution
-                        ),
-                    ),
-                    body=substitute_computation(
-                        definition.return_clause.body, substitution
-                    ),
-                )
-            ),
-        )
 
     @staticmethod
     def _drop_local_handlers(

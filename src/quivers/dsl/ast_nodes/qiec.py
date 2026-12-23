@@ -1702,6 +1702,10 @@ class QiecEffectLawDecl(Statement):
         The discriminator, always `"effect_law_decl"`.
     method
         The checking method requested for each listed handler.
+    assumed
+        Whether the author takes the law as an axiom: a law the method
+        cannot decide is then recorded as assumed rather than refused. A
+        law the method decides is decided either way.
     """
 
     name: str
@@ -1715,6 +1719,7 @@ class QiecEffectLawDecl(Statement):
     col: int = 0
     kind: Literal["effect_law_decl"] = "effect_law_decl"
     method: Literal["finite", "polynomial", "rational"] = "finite"
+    assumed: bool = False
 
 
 class QiecBernoulliCompletionDecl(Statement):

@@ -7,6 +7,7 @@ import json
 import pytest
 
 from quivers.dsl import Compiler, parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import (
     EffectDerivativeRequest,
     EffectTargetDerivativeEvidence,
@@ -82,13 +83,32 @@ def _roundtrip(receipt):
     return restored
 
 
+def test_a_listed_law_its_handler_refutes_is_refused():
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _ = Compiler(
+            parse(_LAWS.replace("right=read_again", "right=plus_one"))
+        ).qiec_module
+    assert raised.value.code == "qiec-effect-law"
+    assert (
+        "effect law `redundant_echo` of instance `feedback` is refuted by the "
+        "listed handler `identity`" in raised.value.message
+    )
+
+
 def test_same_public_artifact_and_native_action_distinguish_law_and_rule_proofs():
     parsed = parse(_LAWS)
-    altered_law = parse(_LAWS.replace("right=read_again", "right=plus_one"))
+    # The refuted claim is requested of a plan rather than stated in the
+    # source, which refuses a law its handler refutes.
+    lawless = parse(_LAWS.split("effect_law redundant_echo", 1)[0])
     code = transpile(parsed, target="pyro")
-    assert code == transpile(altered_law, target="pyro")
+    assert code == transpile(lawless, target="pyro")
     owner = Compiler(parsed).effect_plan("reciprocal")
-    altered = Compiler(altered_law).effect_plan("reciprocal")
+    (stated,) = owner.laws
+    roots = {item.name: item.id for item in owner.bundle.module.computations}
+    refuted = stated.obligation.with_(
+        equation=stated.obligation.equation.with_(right=roots["plus_one"])
+    )
+    altered = Compiler(lawless).effect_plan("reciprocal", obligations=(refuted,))
     request = _point("pyro", rule=_rule(owner))
     accidental = request.with_(rule=_rule(owner, "accidental"))
     exact = _roundtrip(owner.target_derivative_evidence(request))

@@ -25,6 +25,7 @@ from quivers.qiec import (
     run_named,
 )
 from quivers.qiec.numbers import host_value
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
 _SOURCE = """
 effect Scale
@@ -100,12 +101,71 @@ define divide_with_unused_pole(a : Real, b : Real, s : Real) : Real !{} =
 """
 
 _AUTHORED_LAWS = """
-effect_law linear_adds [instance=scaling, operations=[transform], left=combined, right=separate, handlers=[linear, polynomial_square], method=polynomial]
-effect_law divide_adds [instance=scaling, operations=[transform], left=combined, right=separate, handlers=[rational, rational_square, switch_scale], method=rational]
-effect_law pole [instance=scaling, operations=[transform], left=guarded, right=separate, handlers=[rational], method=rational]
-effect_law out_of_fragment [instance=scaling, operations=[transform], left=combined, right=separate, handlers=[rational], method=polynomial]
-effect_law legacy [instance=scaling, operations=[transform], left=combined, right=separate, handlers=[linear]]
+effect_law linear_adds [instance=scaling, operations=[transform], left=combined, right=separate, handlers=[linear], method=polynomial]
+effect_law divide_adds [instance=scaling, operations=[transform], left=combined, right=separate, handlers=[rational], method=rational]
 """
+
+_SIDES = "instance=scaling, operations=[transform]"
+
+# A listed handler that refutes its law: the law, and the method that refutes it.
+_REFUTED = {
+    "polynomial_square": (
+        f"effect_law linear_adds [{_SIDES}, left=combined, right=separate, "
+        "handlers=[polynomial_square], method=polynomial]",
+        "polynomial",
+    ),
+    "rational_square": (
+        f"effect_law divide_adds [{_SIDES}, left=combined, right=separate, "
+        "handlers=[rational_square], method=rational]",
+        "rational",
+    ),
+}
+
+# A listed law its method cannot decide: the law, the method the obligation
+# carries, and the reason the method gives.
+_UNDECIDED = {
+    "switch_scale": (
+        f"effect_law divide_adds [{_SIDES}, left=combined, right=separate, "
+        "handlers=[switch_scale], method=rational]",
+        "rational",
+        "branch comparisons must be constant",
+    ),
+    "pole": (
+        f"effect_law pole [{_SIDES}, left=guarded, right=separate, "
+        "handlers=[rational], method=rational]",
+        "rational",
+        "equal rational law domains",
+    ),
+    "out_of_fragment": (
+        f"effect_law out_of_fragment [{_SIDES}, left=combined, right=separate, "
+        "handlers=[rational], method=polynomial]",
+        "polynomial",
+        "division requires a nonzero constant divisor",
+    ),
+    "legacy": (
+        f"effect_law legacy [{_SIDES}, left=combined, right=separate, "
+        "handlers=[linear]]",
+        "finite",
+        "finite",
+    ),
+}
+
+
+def _assumed(law: str) -> str:
+    """The law with ``assumed`` added to its options.
+
+    Parameters
+    ----------
+    law : str
+        An ``effect_law`` declaration ending in its option block.
+
+    Returns
+    -------
+    str
+        The declaration marked as an axiom.
+    """
+    assert law.endswith("]")
+    return law[:-1] + ", assumed]"
 
 
 @pytest.fixture(scope="module")
@@ -258,13 +318,7 @@ def test_authored_methods_bind_exact_evidence_to_the_named_handlers(
     }
     assert {name: report.status for name, report in reports.items()} == {
         ("linear_adds", "linear"): "checked",
-        ("linear_adds", "polynomial_square"): "refuted",
         ("divide_adds", "rational"): "checked",
-        ("divide_adds", "rational_square"): "refuted",
-        ("divide_adds", "switch_scale"): "unresolved",
-        ("pole", "rational"): "unresolved",
-        ("out_of_fragment", "rational"): "unresolved",
-        ("legacy", "linear"): "unresolved",
     }
 
     linear = reports["linear_adds", "linear"].decision
@@ -279,42 +333,6 @@ def test_authored_methods_bind_exact_evidence_to_the_named_handlers(
     assert rational.result.domain_polynomial == (((0, 0, 1), Fraction(1)),)
     assert rational.result.difference_numerator == ()
 
-    for name, handler, method in (
-        ("linear_adds", "polynomial_square", "polynomial"),
-        ("divide_adds", "rational_square", "rational"),
-    ):
-        refuted = reports[name, handler].decision
-        assert isinstance(refuted, ScalarEffectLawDecision)
-        assert refuted.method == method
-        witness = refuted.result.counterexample
-        assert witness is not None
-        a, b, scale = map(Fraction, witness.arguments)
-        coefficient = scale if method == "polynomial" else 1 / scale
-        assert a * b * scale != 0
-        assert (witness.left, witness.right) == (
-            coefficient * (a + b) ** 2,
-            coefficient * (a * a + b * b),
-        )
-        assert witness.left != witness.right
-
-    for key, method, reason in (
-        (
-            ("divide_adds", "switch_scale"),
-            "rational",
-            "branch comparisons must be constant",
-        ),
-        (("pole", "rational"), "rational", "equal rational law domains"),
-        (
-            ("out_of_fragment", "rational"),
-            "polynomial",
-            "division requires a nonzero constant divisor",
-        ),
-        (("legacy", "linear"), "finite", "finite"),
-    ):
-        report = reports[key]
-        assert report.obligation.method == method
-        assert report.reason and reason in report.reason
-
     base = reports["divide_adds", "rational"].obligation
     guarded = base.with_(
         equation=base.equation.with_(name="guarded_additivity"),
@@ -328,6 +346,74 @@ def test_authored_methods_bind_exact_evidence_to_the_named_handlers(
     report = next(item for item in with_guard.laws if item.obligation == guarded)
     assert report.status == "unresolved"
     assert report.reason == "declared guard conditions remain unproved: claimed_nonzero"
+
+
+@pytest.mark.parametrize("handler", sorted(_REFUTED))
+def test_a_listed_handler_that_refutes_its_law_is_refused(
+    handler: str, authored_compiler: Compiler
+) -> None:
+    law, method = _REFUTED[handler]
+    for source in (law, _assumed(law)):
+        with pytest.raises(QiecDiagnosticError) as raised:
+            _ = Compiler(
+                parse(_SOURCE + _AUTHORED_WRAPPERS + source),
+                module_name="authored-scalar-law",
+            ).qiec_module
+        assert raised.value.code == "qiec-effect-law"
+        assert f"is refuted by the listed handler `{handler}`" in raised.value.message
+
+    # The counterexample the refusal rests on is the method's own.
+    plan = authored_compiler.effect_plan("multiply_one")
+    handlers = {item.name: item.id for item in plan.bundle.module.handlers}
+    checked = {item.obligation.method: item.obligation for item in plan.laws}
+    requested = checked[method].with_(handler=handlers[handler])
+    refuted = next(
+        item.decision
+        for item in authored_compiler.effect_plan(
+            "multiply_one", obligations=(requested,)
+        ).laws
+        if item.obligation == requested
+    )
+    assert isinstance(refuted, ScalarEffectLawDecision)
+    assert refuted.method == method
+    witness = refuted.result.counterexample
+    assert witness is not None
+    a, b, scale = map(Fraction, witness.arguments)
+    coefficient = scale if method == "polynomial" else 1 / scale
+    assert a * b * scale != 0
+    assert (witness.left, witness.right) == (
+        coefficient * (a + b) ** 2,
+        coefficient * (a * a + b * b),
+    )
+    assert witness.left != witness.right
+
+
+@pytest.mark.parametrize("name", sorted(_UNDECIDED))
+def test_a_listed_law_its_method_cannot_decide_is_refused_unless_assumed(
+    name: str,
+) -> None:
+    law, method, reason = _UNDECIDED[name]
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _ = Compiler(
+            parse(_SOURCE + _AUTHORED_WRAPPERS + law),
+            module_name="authored-scalar-law",
+        ).qiec_module
+    assert raised.value.code == "qiec-effect-law"
+    message = raised.value.message
+    assert "cannot be decided for the listed handler" in message
+    assert reason in message
+    assert "adding `assumed` to its options" in message
+
+    marked = Compiler(
+        parse(_SOURCE + _AUTHORED_WRAPPERS + _assumed(law)),
+        module_name="authored-scalar-law",
+    )
+    (report,) = marked.effect_plan("multiply_one").laws
+    assert report.status == "unresolved"
+    assert report.obligation.method == method
+    assert report.reason is not None
+    assert report.reason.startswith("assumed by its declaration: ")
+    assert reason in report.reason
 
 
 def test_authored_scalar_law_limits_and_round_trip_leave_execution_unchanged(
@@ -350,13 +436,25 @@ def test_authored_scalar_law_limits_and_round_trip_leave_execution_unchanged(
             assert original.decision.fingerprint != renewed.decision.fingerprint
     assert loads(dumps(plan.bundle)) == plan.bundle
 
-    bounded = authored_compiler.effect_plan("multiply_one", max_work=1)
-    certificates = {item.obligation for item in plan.laws if item.status == "checked"}
+    # A law the source states was decided when the module compiled; a work
+    # limit bounds the obligations a plan is asked for besides.
+    certificates = tuple(item.obligation for item in plan.laws)
+    assert all(item.status == "checked" for item in plan.laws)
     assert len(certificates) == 2
-    for item in bounded.laws:
-        if item.obligation in certificates:
-            assert item.status == "unresolved"
-            assert item.reason and "work limit" in item.reason
+    requested = tuple(
+        item.with_(equation=item.equation.with_(name=f"bounded_{index}"))
+        for index, item in enumerate(certificates)
+    )
+    bounded = authored_compiler.effect_plan(
+        "multiply_one", obligations=requested, max_work=1
+    )
+    by_obligation = {item.obligation: item for item in bounded.laws}
+    for item in plan.laws:
+        assert by_obligation[item.obligation].status == "checked"
+    for obligation in requested:
+        report = by_obligation[obligation]
+        assert report.status == "unresolved"
+        assert report.reason and "work limit" in report.reason
 
     plain = Compiler(
         parse(_SOURCE + _AUTHORED_WRAPPERS), module_name="authored-scalar-law"

@@ -935,7 +935,8 @@ class Compiler(
             The program or computation entry point's name.
         obligations : tuple[EffectLawObligation, ...]
             The additional nominal equations to check alongside this source's
-            authored finite laws.
+            authored laws. The source's laws are reported as compilation
+            decided them; the limits below apply to these additional ones.
         interchanges : tuple[FiniteHandlerInterchange, ...]
             The additional finite handler interchanges to check after
             those declared in the source.
@@ -973,16 +974,15 @@ class Compiler(
         else:
             root = next(item.id for item in module.computations if item.name == name)
         authored: tuple[tuple[str, FiniteHandlerInterchange], ...] = ()
+        declared: tuple[EffectLawObligation, ...] = ()
         if self._qiec_source is not None:
             authored = _authored_effect_interchanges(
                 self._qiec_source, module, self._qiec_file_path
             )
-            obligations = (
-                *_authored_effect_law_obligations(
-                    self._qiec_source, module, self._qiec_file_path
-                ),
-                *obligations,
+            declared = _authored_effect_law_obligations(
+                self._qiec_source, module, self._qiec_file_path
             )
+            obligations = (*declared, *obligations)
         plan = checked_effect_plan(
             EffectLawBundle(module=module, obligations=obligations),
             root,
@@ -991,6 +991,7 @@ class Compiler(
             max_assignments=max_assignments,
             max_work=max_work,
             fuel=fuel,
+            authored=frozenset(declared),
         )
         if authored:
             plan = plan._with_interchange_names(tuple(name for name, _ in authored))

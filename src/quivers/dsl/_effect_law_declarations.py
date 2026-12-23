@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from fractions import Fraction
-from typing import NoReturn
+from typing import Literal, NoReturn
+
+import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     Module,
@@ -26,10 +28,93 @@ from quivers.qiec.effect_theories import (
     decide_local_theory,
     installed_handlers_of,
 )
+from quivers.qiec.handler_instances import handles_instance
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.qiec.identifiers import ComputationId, EffectId, SiteId
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.polynomial_laws import PolynomialLawUnsupported, _scalar
+from quivers.qiec.types import render_static
+
+
+class AssumedEffectLaw(dx.Model):
+    """An effect law its author takes on trust for one installed handler.
+
+    A law marked ``assumed`` whose method cannot decide it for a handler
+    is recorded, never checked. `qvr check` and `qvr test` report each
+    record as a line with its location.
+
+    Parameters
+    ----------
+    law : str
+        The law's name.
+    instance : str
+        The instance the law is stated for.
+    handler : str
+        The handler the law is held to, as written.
+    method : {"finite", "polynomial", "rational"}
+        The method that cannot decide the law.
+    reason : str
+        Why the method cannot decide it.
+    file : str
+        The source file of the law's declaration.
+    line : int
+        The declaration's 1-based line.
+    column : int
+        The declaration's 0-based column.
+    """
+
+    law: str
+    instance: str
+    handler: str
+    method: Literal["finite", "polynomial", "rational"]
+    reason: str
+    file: str
+    line: int
+    column: int
+
+
+def assumed_effect_laws(
+    source: Module, decisions: tuple[TheoryDecision, ...], file_path: str
+) -> tuple[AssumedEffectLaw, ...]:
+    """The records of the local theories decided as assumed.
+
+    Parameters
+    ----------
+    source : Module
+        The parsed source the decisions were made for.
+    decisions : tuple[TheoryDecision, ...]
+        The decisions `_check_effect_laws` returned for it.
+    file_path : str
+        The source file, for the records' locations.
+
+    Returns
+    -------
+    tuple[AssumedEffectLaw, ...]
+        One record per decision whose status is assumed, in decision order.
+    """
+    declarations = {
+        item.name: item
+        for item in source.statements
+        if isinstance(item, QiecEffectLawDecl)
+    }
+    records: list[AssumedEffectLaw] = []
+    for decision in decisions:
+        if decision.status != "assumed":
+            continue
+        declaration = declarations[decision.equation.name]
+        records.append(
+            AssumedEffectLaw(
+                law=declaration.name,
+                instance=declaration.instance,
+                handler=decision.handler_name,
+                method=declaration.method,
+                reason=decision.reason,
+                file=file_path,
+                line=declaration.line,
+                column=declaration.col,
+            )
+        )
+    return tuple(records)
 
 
 def _authored_effect_law_obligations(
@@ -116,10 +201,13 @@ def _authored_effect_law_obligations(
             handler = handlers.get(name)
             if handler is None:
                 error(declaration, f"names unknown handler `{name}`")
-            if handler.effect != instance.effect:
+            if not handles_instance(handler, instance.effect):
                 error(
                     declaration,
-                    f"names handler `{name}` for a different effect application",
+                    f"names handler `{name}`, which handles "
+                    f"{render_static(handler.effect)}, at an instance of "
+                    f"{render_static(instance.effect)}: no instantiation of the "
+                    "handler handles the instance",
                 )
             obligations.append(
                 EffectLawObligation(
@@ -129,10 +217,14 @@ def _authored_effect_law_obligations(
     return tuple(obligations)
 
 
-def _check_local_effect_theories(
+def _check_effect_laws(
     source: Module, module: QiecModule, file_path: str
 ) -> tuple[TheoryDecision, ...]:
-    """Hold every installed handler to the local theories of its instance.
+    """Decide every authored effect law for each handler it is held to.
+
+    A law is a claim wherever it is written. A law that lists its handlers
+    is held to each of them; a law that lists none is a local theory of
+    its instance, held to every handler installed for it.
 
     Parameters
     ----------
@@ -146,32 +238,45 @@ def _check_local_effect_theories(
     Returns
     -------
     tuple[TheoryDecision, ...]
-        One decision per local theory and installed handler: checked, or
-        assumed when the method cannot decide.
+        One decision per law and handler, in declaration order: checked,
+        or assumed for a law its author marks ``assumed`` that the method
+        cannot decide.
 
     Raises
     ------
     QiecDiagnosticError
-        With code ``qiec-effect-law`` at the law, when an installed handler
-        refutes it.
+        With code ``qiec-effect-law`` at the law, when a handler refutes
+        it, marked or not, or when the law's method cannot decide it for a
+        handler and the law is not marked ``assumed``.
     """
-    local = {
+    declarations = {
         item.name: item
         for item in source.statements
-        if isinstance(item, QiecEffectLawDecl) and not item.handlers
+        if isinstance(item, QiecEffectLawDecl)
     }
-    if not local:
+    if not declarations:
         return ()
     decisions: list[TheoryDecision] = []
     for obligation in _authored_effect_law_obligations(source, module, file_path):
-        declaration = local.get(obligation.equation.name)
-        if declaration is None:
-            continue
+        declaration = declarations[obligation.equation.name]
         decision = decide_local_theory(module, obligation)
+        held = "listed" if declaration.handlers else "installed"
+        if decision.status == "assumed" and not declaration.assumed:
+            raise QiecDiagnosticError(
+                f"effect law `{declaration.name}` of instance "
+                f"`{declaration.instance}` cannot be decided for the {held} "
+                f"handler `{decision.handler_name}` by the {obligation.method} "
+                f"method: {decision.reason}; a law the compiler cannot decide "
+                "may be stated as an axiom by adding `assumed` to its options",
+                code="qiec-effect-law",
+                file=file_path,
+                line=declaration.line,
+                column=declaration.col,
+            )
         if decision.status == "refuted":
             raise QiecDiagnosticError(
                 f"effect law `{declaration.name}` of instance "
-                f"`{declaration.instance}` is refuted by the installed handler "
+                f"`{declaration.instance}` is refuted by the {held} handler "
                 f"`{decision.handler_name}`: {decision.reason}",
                 code="qiec-effect-law",
                 file=file_path,
