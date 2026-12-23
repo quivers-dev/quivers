@@ -152,6 +152,13 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
             (tag / "names.json").write_text(json.dumps(names))
             (tag / "objects").write_bytes(objects)
             bundle.add(tag, f"releases/{release}")
+            # Keep Git's committed lexicons separate from the working files.
+            committed = subprocess.check_output(
+                ["git", "archive", "HEAD", "lexicons"], cwd=build.ROOT
+            )
+            with tarfile.open(fileobj=io.BytesIO(committed)) as archive:
+                archive.extractall(tag.parent / "HEAD", filter="data")
+            bundle.add(tag.parent / "HEAD", "releases/HEAD")
             generated = Path(tmp) / "generated-grammar"
             generated.mkdir()
             for name in ("grammar.js", "tree-sitter.json", "package.json"):
