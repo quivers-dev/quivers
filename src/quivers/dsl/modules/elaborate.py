@@ -6240,6 +6240,27 @@ class ModuleSystem:
                     arguments=values,
                     static_arguments=statics,
                 )
+            if isinstance(node, QiecConstructorValue):
+                # ``f[n](S, x)`` written as a value, as a function value's
+                # body is: the head is the computation, not a constructor.
+                template = self._templates.get(node.constructor)
+                if template is None:
+                    return None
+                instance, values, statics = self.template_call(
+                    template,
+                    node.fields,
+                    node.static_arguments,
+                    node.line,
+                    node.col,
+                    context,
+                    enclosing,
+                )
+                pending.append(instance)
+                return node.with_(
+                    constructor=flat_name(instance, template_name(template)),
+                    static_arguments=statics,
+                    fields=values,
+                )
             if isinstance(node, LetExprCall):
                 template = self._templates.get(node.func)
                 if template is None:

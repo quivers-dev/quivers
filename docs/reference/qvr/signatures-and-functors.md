@@ -498,8 +498,10 @@ define main(n : Int) : Int !{} =
 
 `describe` is checked once at `Reader`, and each call is a call of its specialization at the module
 passed (`main.describe(main.Numbers):describe`), so no compiled computation takes a module. A call
-at the same module reuses one specialization. A value where a module parameter expects a module,
-or a module anywhere else, is refused (`module-application`).
+at the same module reuses one specialization. The call may be a function value's body, as in
+`traverse(xs, x -> scale[n](R, x))`, with static arguments, and the module it passes on is matched
+there in the same way. A value where a module parameter expects a module, or a module anywhere else,
+is refused (`module-application`).
 
 ### Implicit module parameters
 
