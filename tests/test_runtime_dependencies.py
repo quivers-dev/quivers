@@ -52,6 +52,11 @@ OPTIONAL_INTEGRATIONS: dict[str, str] = {
 }
 """The modules, or packages with every module below them, that need an extra."""
 
+if sys.platform == "emscripten":
+    # The worker publishes cell events via postMessage. Its kernel must
+    # import in the plain runtime, with neither ipykernel nor ZeroMQ.
+    del OPTIONAL_INTEGRATIONS["quivers.kernel.quivers_kernel"]
+
 TARGET_RUNTIME_SOURCES = frozenset(
     {
         "quivers.transpile.runtime_factor_edward2",
