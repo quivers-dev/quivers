@@ -88,7 +88,19 @@ def batches(nodes):
     for node in nodes:
         groups[test_file(node)].append(node)
     batch = []
-    for group in groups.values():
+    for path, group in groups.items():
+        # Give whole-corpus transpilation and high-watermark tensor tests
+        # fresh address spaces and independent clocks. Keep each file intact.
+        if (
+            path == "tests/transpile/test_support_matrix_docs.py"
+            or path.startswith("tests/benchmarks/parity/")
+            and path.endswith(("/test_spectral.py", "/test_ode.py"))
+        ):
+            if batch:
+                yield batch
+                batch = []
+            yield group
+            continue
         if batch and len(batch) + len(group) > 1800:
             yield batch
             batch = []
