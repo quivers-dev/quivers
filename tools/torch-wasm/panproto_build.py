@@ -200,7 +200,7 @@ def compile_extension(
         CARGO_TARGET_DIR=str(target),
         CARGO_PROFILE_RELEASE_WASM_LTO="false",
         CARGO_PROFILE_RELEASE_WASM_CODEGEN_UNITS="12",
-        RUSTFLAGS=f"-C relocation-model=pic -C link-arg=-sSIDE_MODULE=2 -C link-arg=-sEXPORTED_FUNCTIONS=_PyInit_{init or name} -C link-arg=-O2",
+        RUSTFLAGS=f"-C relocation-model=pic -C link-arg=-sSIDE_MODULE=2 -C link-arg=-sEXPORTED_FUNCTIONS=_PyInit_{init or name} -C link-arg=-Os",
     )
     subprocess.run(
         [

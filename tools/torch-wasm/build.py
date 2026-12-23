@@ -323,6 +323,32 @@ def bundle_workers(out: Path, pyjs: Path, cache: Path, offline: bool) -> None:
     subprocess.run(["node", HERE / "bundle-chains.mjs", out], check=True)
 
 
+def _compact_cpu_library(image: bytes, work: Path) -> bytes:
+    """Optimize the pinned CPU side module before packaging it for Chromium."""
+    compiler = shutil.which("emcc")
+    if not compiler:
+        raise FileNotFoundError("emcc")
+    optimizer = Path(compiler).resolve().parents[1] / "bin/wasm-opt"
+    original = work / "libtorch_cpu.so"
+    compact = work / "libtorch_cpu.compact.so"
+    original.write_bytes(image)
+    # Keep all exported operators and the original floating point semantics.
+    # Bound Binaryen's parallelism on the hosted builder.
+    subprocess.run(
+        [optimizer, original, "--all-features", "-Oz", "-o", compact],
+        env={**os.environ, "BINARYEN_CORES": "2"},
+        check=True,
+    )
+    result = compact.read_bytes()
+    print("LibTorch CPU image", len(image), "bytes before,", len(result), "after")
+    if len(result) >= len(image):
+        return image
+    subprocess.run(
+        ["node", HERE / "check-side-module.mjs", original, compact], check=True
+    )
+    return result
+
+
 def runtime_package(source: Path, dest: Path, work: Path, modules: WorkerFiles) -> None:
     """Keep build inputs on the builder, out of every worker's filesystem."""
     if not source.name.startswith(
@@ -365,6 +391,8 @@ def runtime_package(source: Path, dest: Path, work: Path, modules: WorkerFiles) 
             ):
                 modules.source("/" + item.name, content)
             elif content is not None and path.suffix == ".so" and item.size >= 2**20:
+                if item.name == "lib/libtorch_cpu.so":
+                    content = io.BytesIO(_compact_cpu_library(content.read(), work))
                 modules.store("/" + item.name, content)
             else:
                 runtime.addfile(item, content)
