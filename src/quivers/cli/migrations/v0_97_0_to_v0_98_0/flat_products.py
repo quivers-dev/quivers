@@ -18,7 +18,10 @@ a parameter, a type argument. In particular a released arity
 ``C : (A * B) * D -> T`` declared two arguments, the product ``A * B`` and
 ``D``: its outer ``*`` separated arguments (the feature ``arity_lists``
 rewrites it to ``C : (A * B), D -> T``), and the parenthesized product is
-an argument, not an operand. A type did not span lines at v0.97.0, so
+an argument, not an operand. A product that reaches an operand through an
+instance, as ``S.Rows * C`` with ``S.Rows`` realized by ``A * B``, was
+already nested at v0.97.0, since the splice read the written syntax, and
+keeps its text. A type did not span lines at v0.97.0, so
 dropping parentheses never leaves a line break inside a type.
 """
 
@@ -76,6 +79,18 @@ FEATURE = Feature(
     vertex_collectors={"qiec_product_type": operand_parentheses},
     probes=(
         IdentityProbe(
+            name="instance-product-under-a-written-product",
+            source=b"""signature Shape
+    family Rows : Type
+
+object C : {c0, c1}
+
+module Same(S : Shape)
+    export define total(t : Real[S.Rows * C]) : Real !{} =
+        return sum(t)
+""",
+        ),
+        IdentityProbe(
             name="parenthesized-products-that-are-not-operands",
             source=b"""family Pair : Type
     constructor Both : (Int * Bool) -> Pair
@@ -86,6 +101,25 @@ define swap(p : (Int * Bool), t : Real[(Bool * Bool)]) : Real !{} =
         ),
     ),
     rewrites=(
+        RewriteExample(
+            name="tensor-axes-and-tabulation-binders",
+            source=b"""object A : {a0, a1}
+object B : {b0, b1, b2}
+object C : {c0, c1}
+
+define cross(t : Real[(A * B) * C]) : Real[A * (B * C)] !{} =
+    let u = for p : (A * B) * C. 1.0
+    return t
+""",
+            expected=b"""object A : {a0, a1}
+object B : {b0, b1, b2}
+object C : {c0, c1}
+
+define cross(t : Real[A * B * C]) : Real[A * B * C] !{} =
+    let u = for p : A * B * C. 1.0
+    return t
+""",
+        ),
         RewriteExample(
             name="operands-at-every-depth",
             source=b"""define first(p : (Int * Bool) * Real, q : Int * ( Bool * Real ), r : ((Int * Bool) * Real) * String) : Int !{} =
