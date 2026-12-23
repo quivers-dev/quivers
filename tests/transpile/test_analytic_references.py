@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
+import sys
 
 import pytest
 import torch
 from torch import distributions as td
 
-from tests.transpile._analytic_references import kumaraswamy_terms
+from tests.transpile._analytic_references import (
+    beta_regression_terms,
+    kumaraswamy_terms,
+)
+from tests.transpile.probes._protocol import Point
 from tests.transpile.test_gallery_numeric_equivalence import reference_pin_atol
 from tests.transpile.test_oracle_reference_strength import _fixture
 
@@ -112,3 +119,39 @@ def test_analytic_reference_rejects_wrong_densities(defect: str) -> None:
         assert gap > reference_pin_atol(expected)
         gaps.append(gap)
     assert max(gaps) > 0.1
+
+
+@pytest.mark.parametrize("index", range(6))
+def test_beta_regression_replays_each_density_term(index: int) -> None:
+    """Separate changes to generated data from changes to the log density."""
+    fixture = _fixture("beta_regression")
+    point = fixture.points[index]
+    terms = beta_regression_terms(fixture.dataset, point)
+    for name, expected in terms.items():
+        value = float(expected.item())
+        assert abs(fixture.sites[index][name] - value) <= reference_pin_atol(value)
+    expected = float(sum(terms.values()).item())
+    assert abs(fixture.joints[index] - expected) <= reference_pin_atol(expected)
+    # Evaluate the density at precisely the same observations and coefficients
+    # on both platforms, independent of each build's seeded sampling path.
+    if sys.platform == "emscripten":
+        staged = json.loads(Path("/repo/beta-inputs.json").read_bytes())[index]
+        frozen = Point(**staged["point"])
+        double = beta_regression_terms(fixture.dataset, frozen, dtype=torch.float64)
+        single = beta_regression_terms(fixture.dataset, frozen)
+        print(
+            "Beta regression",
+            index,
+            {
+                "same_inputs": point == frozen,
+                "browser_joint": fixture.joints[index],
+                "native_inputs_browser_terms": {k: v.item() for k, v in single.items()},
+                "native_inputs_native_terms": staged["single"],
+            },
+            file=sys.__stdout__,
+            flush=True,
+        )
+        for name, value in double.items():
+            assert value.item() == pytest.approx(
+                staged["double"][name], rel=1e-11, abs=1e-11
+            )

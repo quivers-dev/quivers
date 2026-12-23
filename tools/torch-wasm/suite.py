@@ -72,6 +72,25 @@ def _add_wheel(bundle: tarfile.TarFile, path: Path) -> None:
                     bundle.addfile(entry, data)
 
 
+def beta_inputs():
+    """Freeze the six native input points and raw Torch terms, without QVR scores."""
+    import dataclasses
+    import torch
+    from tests.transpile import _gallery_data
+    from tests.transpile._analytic_references import beta_regression_terms
+
+    source = build.ROOT / "docs/examples/source/beta_regression.qvr"
+    dataset = _gallery_data.load_gallery_data(source)
+    if dataset is None:
+        raise ValueError("Missing beta regression input data")
+    for point in _gallery_data.points_from_dataset(dataset):
+        row = {"point": dataclasses.asdict(point)}
+        for key, dtype in [("single", torch.float32), ("double", torch.float64)]:
+            terms = beta_regression_terms(dataset, point, dtype=dtype)
+            row[key] = {name: x.item() for name, x in terms.items()}
+        yield row
+
+
 def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None:
     """Prepare a local test archive from the same checkout as the runtime."""
     out.mkdir(parents=True, exist_ok=True)
@@ -179,6 +198,8 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
             snapshot = Path(tmp) / "checkout.json"
             snapshot.write_text(json.dumps(inventory))
             bundle.add(snapshot, "checkout.json")
+            snapshot.write_text(json.dumps(list(beta_inputs()), allow_nan=False))
+            bundle.add(snapshot, "beta-inputs.json")
             for path in sorted(
                 set(paths) | set(inventory["including_untracked"]["*.qvr"])
             ):

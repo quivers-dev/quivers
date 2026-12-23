@@ -98,6 +98,7 @@ jobs:
             tests/packages/test_resolution.py::test_selection_takes_the_largest_minimum_never_a_newer_version \
             tests/packages/test_continuity.py::test_joined_history_continues \
             tests/cli/test_repl_tui.py::test_real_textual_app_executes_qiec_run_end_to_end \
+            tests/transpile/test_analytic_references.py::test_beta_regression_replays_each_density_term \
             tests/kernel/test_protocol.py \
             tests/lsp/test_protocol.py \
             tests/test_rational_algebra.py::test_exact_index_select_accepts_long_indices_without_truncating \
