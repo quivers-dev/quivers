@@ -105,6 +105,7 @@ from quivers.transpile._pure_calls import (
 )
 from quivers.dsl.let_expr_traversal import let_expr_children, substitute_let_expr
 from quivers.dsl.pure_builtins import (
+    BUILTIN_REGISTRY,
     HOST_ONLY_BUILTINS,
     LAYER_NORM_EPS,
     KERNEL_BUILTINS,
@@ -722,6 +723,9 @@ _SIZE_OPERATIONS: Mapping[str, Callable[..., IndexTerm]] = {
 }
 """The size operations a Nat index is written with, by name."""
 _CONTEXTUAL_LIFTS = frozenset({"lift_first", "lift_second"})
+# Operations only a computation statement performs: a call of one is a
+# step, never a value.
+_STATEMENT_OPERATIONS = frozenset({"traverse", *_CONTEXTUAL_LIFTS})
 
 
 def _static_index(argument: surface.LetExprNode) -> surface.QiecIndexExpr | None:
@@ -1680,31 +1684,29 @@ class _QvrQiecCompanionLowerer(QvrQiecLowerer):
         return checked.module
 
 
-def _lower_qvr_with_companions(
+def prepared_source(
     module: surface.Module,
     *,
-    module_name: str | None = None,
-    file_path: str = "<source>",
-    source_version: str = QVR_SOURCE_VERSION,
-    target_version: str = QIEC_ABI,
+    module_name: str,
+    file_path: str,
     elaborate_programs: bool = True,
     families: FamilyCatalog | None = None,
     members: Iterable[str] = (),
-) -> CheckedQvrQiec:
-    """Run the checked lowering route once, retaining its source companions.
+) -> tuple[QvrQiecSource, meta_phase.MetaExpansion]:
+    """Expand a parsed module into the source the checked lowering reads.
+
+    The expansion runs the module's notations, composes its deductions,
+    expands its lexicons and its meta phase, qualifies its holes and
+    expands its latent weights, in that order, and projects the result.
 
     Parameters
     ----------
     module : surface.Module
         The parsed module.
-    module_name : str or None
-        The name identities derive from; None takes it from `file_path`.
+    module_name : str
+        The name identities derive from.
     file_path : str
         The path recorded on diagnostics.
-    source_version : str
-        The source protocol the module is written against.
-    target_version : str
-        The kernel ABI to lower to.
     elaborate_programs : bool
         Whether ``program`` declarations become computations.
     families : FamilyCatalog or None
@@ -1715,16 +1717,15 @@ def _lower_qvr_with_companions(
 
     Returns
     -------
-    CheckedQvrQiec
-        The checked module with its source companions.
+    tuple[QvrQiecSource, meta_phase.MetaExpansion]
+        The source, and the meta expansion that locates diagnostics in
+        generated declarations.
 
     Raises
     ------
     QiecDiagnosticError
-        If the source is rejected.
+        If an expansion rejects the source.
     """
-    if module_name is None:
-        module_name = _module_name(file_path)
     _refuse_module_statements(module, file_path)
     spellings = name_spellings(module)
     imported = module.imported
@@ -1776,6 +1777,62 @@ def _lower_qvr_with_companions(
         spellings=spellings,
         members=tuple(sorted({*members, *written_names(non_qiec_projection(module))})),
         imported=imported,
+    )
+    return source, expansion
+
+
+def _lower_qvr_with_companions(
+    module: surface.Module,
+    *,
+    module_name: str | None = None,
+    file_path: str = "<source>",
+    source_version: str = QVR_SOURCE_VERSION,
+    target_version: str = QIEC_ABI,
+    elaborate_programs: bool = True,
+    families: FamilyCatalog | None = None,
+    members: Iterable[str] = (),
+) -> CheckedQvrQiec:
+    """Run the checked lowering route once, retaining its source companions.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The parsed module.
+    module_name : str or None
+        The name identities derive from; None takes it from `file_path`.
+    file_path : str
+        The path recorded on diagnostics.
+    source_version : str
+        The source protocol the module is written against.
+    target_version : str
+        The kernel ABI to lower to.
+    elaborate_programs : bool
+        Whether ``program`` declarations become computations.
+    families : FamilyCatalog or None
+        Compilation-local distribution contracts and native bindings.
+    members : Iterable[str]
+        Generated members to declare although the module does not write
+        their names.
+
+    Returns
+    -------
+    CheckedQvrQiec
+        The checked module with its source companions.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the source is rejected.
+    """
+    if module_name is None:
+        module_name = _module_name(file_path)
+    source, expansion = prepared_source(
+        module,
+        module_name=module_name,
+        file_path=file_path,
+        elaborate_programs=elaborate_programs,
+        families=families,
+        members=members,
     )
     lowerer = _QvrQiecCompanionLowerer()
     try:
@@ -2761,6 +2818,8 @@ class _Elaborator(
         self.closed_interpretations: list[ClosedInterpretationBinding] = []
         self.packed_interpretations: list[PackedBooleanInterpretationBinding] = []
         self._lambda_macros: dict[str, surface.LetExprLambda] = {}
+        # Whether the computation being lowered is a function value's body.
+        self._in_function_body = False
         # The lambda environment and number of value bindings at each definition.
         self._lambda_macro_scopes: dict[
             int, tuple[dict[str, surface.LetExprLambda], int]
@@ -5532,8 +5591,7 @@ class _Elaborator(
             if authored.func in self.computation_signatures:
                 self._fail(
                     authored,
-                    f"{authored.func!r} is a computation; bind its result "
-                    f"with `let x <- {authored.func}(...)` before using it as a value",
+                    self._computation_as_value(authored.func),
                     code="qiec-primitive",
                 )
             if authored.func in KERNEL_BUILTINS:
@@ -8150,6 +8208,42 @@ class _Elaborator(
         )
         return self._let(bindings, body, context, authored)
 
+    def _computation_as_value(self, name: str) -> str:
+        """The refusal of a computation's call written where a value is.
+
+        A computation of a module shadows a builtin of its name in that
+        module, so a call meant for the builtin names the computation;
+        the refusal says so, and where the computation is declared.
+
+        Parameters
+        ----------
+        name : str
+            The computation's flat name.
+
+        Returns
+        -------
+        str
+            The message.
+        """
+        local = split_module(name)[1].rsplit(".", 1)[-1]
+        binding = (
+            f"bind its result with `let x <- {name}(...)` before using it as a value"
+        )
+        if local not in BUILTIN_REGISTRY:
+            return f"{name!r} is a computation; {binding}"
+        declared = [
+            statement.line
+            for statement in self.source.syntax.statements
+            if isinstance(statement, surface.QiecComputationDecl)
+            and statement.name == name
+        ]
+        place = f", declared at line {declared[0]}," if declared else ""
+        return (
+            f"{local!r} here names the computation {name!r}{place} which shadows "
+            f"the builtin {local!r} in its module; rename the computation to call "
+            f"the builtin, or, to call the computation, {binding}"
+        )
+
     def _concat_kernel(
         self,
         authored: surface.LetExprCall,
@@ -10618,33 +10712,11 @@ class _Elaborator(
                     item_lambda.param: item,
                 },
             )
-            call = _call_operand(
-                body_expr,
-                self.computation_signatures,
-                self._names_constructor,
-                self.distribution_families,
-                self._lambda_macros,
-                context=body_context,
-            )
-            if call is None and isinstance(body_expr, surface.LetExprCall):
-                if (
-                    not body_expr.arg_names
-                    and self._function_value(body_expr.func, body_context) is not None
-                ):
-                    call = body_expr
-            statement: surface.QiecComputation = (
-                surface.QiecCallComputation(
-                    callee=call.func,
-                    arguments=call.args,
-                    line=call.line,
-                    col=call.col,
-                )
-                if call is not None
-                else surface.QiecReturnComputation(
-                    value=body_expr, line=authored.line, col=authored.col
-                )
-            )
-            with self._lambda_definition_scope(accumulator):
+            statement = self._function_body_step(body_expr, body_context)
+            with (
+                self._lambda_definition_scope(accumulator),
+                self._function_body_scope(),
+            ):
                 lowered = self._lower_computation(
                     statement, scope, body_context, (*path, "step"), static_bindings
                 )
@@ -10980,16 +11052,6 @@ class _Elaborator(
                 "traverse's second argument must be a lambda",
                 code="qiec-primitive",
             )
-        if (
-            not isinstance(function.body, surface.LetExprCall)
-            or function.body.arg_names
-        ):
-            self._fail(
-                function.body,
-                "traverse's lambda body must call a named computation or resume positionally",
-                code="qiec-primitive",
-            )
-
         calls: list[tuple[Local, Computation]] = []
         result_type: TypeExpr | None = None
         # A source other than a variable is bound once by the computation,
@@ -11031,28 +11093,11 @@ class _Elaborator(
                 context,
             )
             applied = substitute_let_expr(function.body, {function.param: item})
-            assert isinstance(applied, surface.LetExprCall)
-            call_surface: surface.QiecComputation
-            if applied.func == RESUME:
-                if len(applied.args) != 1:
-                    self._fail(
-                        applied,
-                        f"resume takes 1 argument here, got {len(applied.args)}",
-                        code="qiec-resumption",
-                    )
-                call_surface = surface.QiecResumeComputation(
-                    value=applied.args[0], line=applied.line, col=applied.col
-                )
-            else:
-                call_surface = surface.QiecCallComputation(
-                    callee=applied.func,
-                    arguments=applied.args,
-                    line=applied.line,
-                    col=applied.col,
-                )
+            call_surface = self._traversal_step(applied, context)
             with (
                 self._lambda_definition_scope(function),
                 self._expect_result(item_type),
+                self._function_body_scope(),
             ):
                 call = self._lower_computation(
                     call_surface,
@@ -11111,6 +11156,169 @@ class _Elaborator(
         if shared is not None:
             body = Bind(binder=shared, first=Return(value=source), then=body)
         return body
+
+    def _traversal_step(
+        self, applied: surface.LetExprNode, context: CheckContext
+    ) -> surface.QiecComputation:
+        """The computation a traversal runs for one item.
+
+        A body ``resume(x)`` resumes the enclosing handler clause; any
+        other body is a function value's body (`_function_body_step`).
+
+        Parameters
+        ----------
+        applied : surface.LetExprNode
+            The function's body with the item substituted for its
+            parameter.
+        context : CheckContext
+            Value bindings in scope at the item.
+
+        Returns
+        -------
+        surface.QiecComputation
+            The resumption, call, or return.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a resumption takes other than one argument.
+        """
+        if (
+            isinstance(applied, surface.LetExprCall)
+            and applied.func == RESUME
+            and not applied.arg_names
+        ):
+            if len(applied.args) != 1:
+                self._fail(
+                    applied,
+                    f"resume takes 1 argument here, got {len(applied.args)}",
+                    code="qiec-resumption",
+                )
+            return surface.QiecResumeComputation(
+                value=applied.args[0], line=applied.line, col=applied.col
+            )
+        return self._function_body_step(applied, context)
+
+    def _function_body_step(
+        self, applied: surface.LetExprNode, context: CheckContext
+    ) -> surface.QiecComputation:
+        """The computation a function value's body is at one application.
+
+        A body that calls a computation, written ``f(x, ...)`` or with
+        static arguments ``f[n](x, ...)``, or a function value in scope,
+        is that call, whose effects the application performs. Any other
+        body is a value returned, whose applications are bound before it
+        (`_function_body_scope`).
+
+        Parameters
+        ----------
+        applied : surface.LetExprNode
+            The body with the arguments substituted for its parameters.
+        context : CheckContext
+            Value bindings in scope at the application.
+
+        Returns
+        -------
+        surface.QiecComputation
+            The call, or the return of the body's value.
+        """
+        call = self._function_body_call(applied, context)
+        if call is not None:
+            return call
+        return surface.QiecReturnComputation(
+            value=applied,
+            line=getattr(applied, "line", 0),
+            col=getattr(applied, "col", 0),
+        )
+
+    def _function_body_call(
+        self, applied: surface.LetExprNode, context: CheckContext
+    ) -> surface.QiecCallComputation | None:
+        """The call a function value's body makes, when it is one call.
+
+        ``f[n](x, ...)`` reads as a constructor value where a value is
+        written; as a call, its head is read by `value_reading`, so it is
+        a call when the name denotes a computation.
+
+        Parameters
+        ----------
+        applied : surface.LetExprNode
+            The body with the arguments substituted for its parameters.
+        context : CheckContext
+            Value bindings in scope at the application.
+
+        Returns
+        -------
+        surface.QiecCallComputation or None
+            The positional call of a computation, of a function value in
+            scope, or of an operation only a statement performs, such as
+            ``traverse``, with its static arguments; ``None`` for any other
+            body.
+        """
+        if isinstance(applied, surface.QiecConstructorValue):
+            name = applied.constructor
+            reading = value_reading(
+                local=context.local_type(name) is not None,
+                constructor=self._names_constructor(name),
+                computation=name in self.computation_signatures,
+            )
+            if reading != "computation":
+                return None
+            return surface.QiecCallComputation(
+                callee=name,
+                static_arguments=applied.static_arguments,
+                arguments=applied.fields,
+                line=applied.line,
+                col=applied.col,
+            )
+        if not isinstance(applied, surface.LetExprCall) or applied.arg_names:
+            return None
+        call = _call_operand(
+            applied,
+            self.computation_signatures,
+            self._names_constructor,
+            self.distribution_families,
+            self._lambda_macros,
+            context=context,
+        )
+        operation = (
+            applied.func in _STATEMENT_OPERATIONS
+            and applied.func not in self.computation_signatures
+            and context.local_type(applied.func) is None
+        )
+        if (
+            call is None
+            and not operation
+            and self._function_value(applied.func, context) is None
+        ):
+            return None
+        return surface.QiecCallComputation(
+            callee=applied.func,
+            arguments=applied.args,
+            line=applied.line,
+            col=applied.col,
+        )
+
+    @contextmanager
+    def _function_body_scope(self) -> Iterator[None]:
+        """Lower the step of a function value's application.
+
+        In a function value's body a call of a named computation is an
+        application, as a call of a function value is: the A-normal form
+        binds each before the value that reads it. Elsewhere such a call
+        in value position is refused, naming the binding it needs.
+
+        Returns
+        -------
+        Iterator[None]
+            The scope, for a ``with`` block.
+        """
+        previous = self._in_function_body
+        self._in_function_body = True
+        try:
+            yield
+        finally:
+            self._in_function_body = previous
 
     def _lower_symbolic_traverse(
         self,
@@ -11179,40 +11387,23 @@ class _Elaborator(
             body_context,
         )
         applied = substitute_let_expr(function.body, {function.param: item})
-        assert isinstance(applied, surface.LetExprCall)
-        call_surface: surface.QiecComputation
-        if applied.func == RESUME:
-            # Outside a clause body there is no grade, and the resume below
-            # is refused as having no continuation.
-            if (
-                self._resuming_grade is not None
-                and self._resuming_grade is not ResumptionGrade.UNRESTRICTED
-            ):
-                self._fail(
-                    applied,
-                    f"traverse over a symbolic extent resumes once per item, "
-                    f"a number the data fixes, and the clause "
-                    f"{self._resuming_clause!r} does not allow it; declare the "
-                    f"clause 'resumes omega'",
-                    code="qiec-resumption",
-                )
-            if len(applied.args) != 1:
-                self._fail(
-                    applied,
-                    f"resume takes 1 argument here, got {len(applied.args)}",
-                    code="qiec-resumption",
-                )
-            call_surface = surface.QiecResumeComputation(
-                value=applied.args[0], line=applied.line, col=applied.col
+        call_surface = self._traversal_step(applied, body_context)
+        # Outside a clause body there is no grade, and a resume is refused
+        # as having no continuation.
+        if (
+            isinstance(call_surface, surface.QiecResumeComputation)
+            and self._resuming_grade is not None
+            and self._resuming_grade is not ResumptionGrade.UNRESTRICTED
+        ):
+            self._fail(
+                applied,
+                f"traverse over a symbolic extent resumes once per item, "
+                f"a number the data fixes, and the clause "
+                f"{self._resuming_clause!r} does not allow it; declare the "
+                f"clause 'resumes omega'",
+                code="qiec-resumption",
             )
-        else:
-            call_surface = surface.QiecCallComputation(
-                callee=applied.func,
-                arguments=applied.args,
-                line=applied.line,
-                col=applied.col,
-            )
-        with self._lambda_definition_scope(function):
+        with self._lambda_definition_scope(function), self._function_body_scope():
             call = self._lower_computation(
                 call_surface,
                 scope,

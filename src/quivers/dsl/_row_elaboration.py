@@ -3497,25 +3497,59 @@ class _NormalForm:
             return None
         return signature
 
-    def _named_application(
+    def _computation_call(
         self,
-        name: str,
-        signature: ComputationSignature,
-        arguments: tuple[surface.LetExprNode, ...],
-        authored: surface.LetExprNode,
-    ) -> surface.LetExprVar:
-        """Bind the call of a named computation a collection operation applies.
+        authored: surface.LetExprCall | surface.QiecConstructorValue,
+        bound: frozenset[str],
+    ) -> surface.QiecCallComputation | None:
+        """The call of a named computation in a function value's body.
+
+        A function value's body is the computation its application runs,
+        so a call there of a named computation, with or without static
+        arguments, is an application the A-normal form binds. Outside a
+        function value's body such a call in value position is refused,
+        naming the binding it needs.
 
         Parameters
         ----------
-        name : str
-            The computation's name.
-        signature : ComputationSignature
-            Its signature.
-        arguments : tuple[surface.LetExprNode, ...]
-            The arguments of one application.
+        authored : surface.LetExprCall or surface.QiecConstructorValue
+            ``f(x, ...)`` or ``f[n](x, ...)``.
+        bound : frozenset[str]
+            Names an enclosing lambda binds; a body is a function value's
+            when some lambda encloses it or the statement is the step of
+            an application.
+
+        Returns
+        -------
+        surface.QiecCallComputation or None
+            The call, or ``None`` when the expression calls no named
+            computation or is not in a function value's body.
+        """
+        if not (bound or self.elaborator._in_function_body):
+            return None
+        head = (
+            authored.constructor
+            if isinstance(authored, surface.QiecConstructorValue)
+            else authored.func
+        )
+        if head.split(".")[0] in bound or self._function_type(head, bound) is not None:
+            return None
+        call = self.elaborator._function_body_call(authored, self.context)
+        if call is None or call.callee not in self.elaborator.computation_signatures:
+            return None
+        return call
+
+    def _bound_call(
+        self, call: surface.QiecCallComputation, authored: surface.LetExprNode
+    ) -> surface.LetExprVar:
+        """Bind a pure call of a named computation in a function value's body.
+
+        Parameters
+        ----------
+        call : surface.QiecCallComputation
+            The call, its arguments normalized.
         authored : surface.LetExprNode
-            The name as written, for diagnostics.
+            The call as written, for diagnostics.
 
         Returns
         -------
@@ -3525,35 +3559,26 @@ class _NormalForm:
         Raises
         ------
         QiecDiagnosticError
-            If the computation performs effects, which a pure collection
-            operation cannot run, or takes a different number of
-            parameters than the operation supplies.
+            If the call does not lower, or performs effects, which only a
+            call that is the whole body may perform.
         """
-        if signature.effects.entries or signature.effects.tail is not None:
-            self.elaborator._fail(
-                authored,
-                f"`{name}` performs effects, which `map`, `fold`, and "
-                "`logsumexp_over` cannot run; use `traverse`",
-                code="qiec-primitive",
-            )
-        if len(signature.parameters) != len(arguments):
-            self.elaborator._fail(
-                authored,
-                f"`{name}` takes {len(signature.parameters)} parameter(s); the "
-                f"collection operation applies it to {len(arguments)}",
-                code="qiec-primitive",
-            )
-        return self._bind(
-            "apply",
-            surface.QiecCallComputation(
-                callee=name,
-                arguments=tuple(self.expression(item) for item in arguments),
-                line=getattr(authored, "line", 0),
-                col=getattr(authored, "col", 0),
-            ),
-            signature.result,
-            authored,
+        elaborator = self.elaborator
+        lowered = elaborator._lower_computation(
+            call, self.scope, self.context, (*self.path, "apply"), self.static_bindings
         )
+        try:
+            inferred = infer_computation(lowered, elaborator.registry, self.context)
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            elaborator._fail_kernel(authored, error)
+        if inferred.effects.entries or inferred.effects.tail is not None:
+            row = render_row(inferred.effects, elaborator.registry.instance_names)
+            elaborator._fail(
+                authored,
+                f"`{call.callee}` performs effects ({row}); bind its result "
+                "with `<-` in a statement of its own",
+                code="qiec-function",
+            )
+        return self._bind("apply", call, inferred.result, authored)
 
     def _applies(self, authored: surface.LetExprNode, bound: frozenset[str]) -> bool:
         """Whether an expression applies a function value outside a lambda.
@@ -3570,6 +3595,9 @@ class _NormalForm:
         bool
             True when the desugaring has something to bind.
         """
+        if isinstance(authored, surface.LetExprCall | surface.QiecConstructorValue):
+            if self._computation_call(authored, bound) is not None:
+                return True
         if isinstance(authored, surface.LetExprCall):
             if self._iterates(authored, bound):
                 return True
@@ -3642,6 +3670,17 @@ class _NormalForm:
         surface.LetExprNode
             The expression over the bound names.
         """
+        if isinstance(authored, surface.LetExprCall | surface.QiecConstructorValue):
+            call = self._computation_call(authored, frozenset())
+            if call is not None:
+                return self._bound_call(
+                    call.with_(
+                        arguments=tuple(
+                            self.expression(item) for item in call.arguments
+                        )
+                    ),
+                    authored,
+                )
         if isinstance(authored, surface.LetExprCall):
             if self._iterates(authored, frozenset()):
                 return self._iterate(authored)
@@ -4105,7 +4144,16 @@ class _NormalForm:
         )
 
     def _expand(self, authored: surface.LetExprCall) -> surface.LetExprNode:
-        """Expand ``map``, ``fold``, or ``logsumexp_over`` at its extent.
+        """Apply a function value over the leading axis of a tensor.
+
+        ``map(xs, f)`` is the tensor of ``f``'s results at the items of
+        ``xs``, and ``logsumexp_over(xs, f)`` their log-sum-exp. When
+        ``f`` is a function value, or a lambda whose body applies one or
+        calls a named computation, the applications are the traversal
+        ``traverse(xs, f)``, bound before the statement, which checks the
+        application once at any extent, literal, static, or one the data
+        fixes. The operation is pure, so the applications perform no
+        effect. ``fold`` and ``scan`` are loops (`_loop`).
 
         Parameters
         ----------
@@ -4115,13 +4163,14 @@ class _NormalForm:
         Returns
         -------
         surface.LetExprNode
-            A list of the applications for ``map``, their log-sum-exp for
-            ``logsumexp_over``, and the last accumulator for ``fold``.
+            A reference to the bound tensor of the applications for
+            ``map``, and their log-sum-exp for ``logsumexp_over``.
 
         Raises
         ------
         QiecDiagnosticError
-            If the arity is wrong or the leading extent is not a literal.
+            If the arity is wrong, the source is not a tensor with a
+            leading axis, or the applications perform effects.
         """
         elaborator = self.elaborator
         if authored.func in ("fold", "scan"):
@@ -4143,80 +4192,39 @@ class _NormalForm:
         )
         source_type = elaborator._value_type(source, self.context, authored.args[0])
         shape = tensor_shape(source_type)
-        if shape is None or not shape[1] or not isinstance(shape[1][0], IndexLiteral):
-            remedy = (
-                "; at an extent the data fixes, bind the applications with "
-                "`let ys <- traverse(xs, f)`, which checks the call once"
-                + (
-                    " and take `logsumexp(ys)`"
-                    if authored.func == "logsumexp_over"
-                    else ""
-                )
-                if shape is not None and shape[1]
-                else ""
-            )
+        if shape is None or not shape[1]:
             elaborator._fail(
                 authored,
-                f"{authored.func} applying a function value expands at a literal "
-                f"leading extent, but its source has type "
-                f"{render_static(source_type)}{remedy}",
+                f"{authored.func} applies its function over the leading axis of "
+                f"a tensor, but its source has type {render_static(source_type)}",
                 code="qiec-primitive",
             )
-        count = int(shape[1][0].value)
-        if not isinstance(source_syntax, surface.LetExprVar):
-            source_syntax = self._bind("source", source_syntax, source_type, authored)
-        function = authored.args[position]
-        items = tuple(
-            surface.LetExprIndex(
-                array=source_syntax,
-                indices=(
-                    surface.LetExprLiteral(
-                        value=index, integral=True, line=authored.line, col=authored.col
-                    ),
-                ),
-                line=authored.line,
-                col=authored.col,
+        statement = surface.QiecCallComputation(
+            callee="traverse",
+            arguments=(source_syntax, authored.args[position]),
+            line=authored.line,
+            col=authored.col,
+        )
+        lowered = elaborator._lower_traverse(
+            statement, self.scope, self.context, self.path, self.static_bindings
+        )
+        try:
+            inferred = infer_computation(lowered, elaborator.registry, self.context)
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            elaborator._fail_kernel(authored, error)
+        if inferred.effects.entries or inferred.effects.tail is not None:
+            row = render_row(inferred.effects, elaborator.registry.instance_names)
+            elaborator._fail(
+                authored,
+                f"{authored.func} applies a function that performs effects "
+                f"({row}); bind the applications with `let ys <- traverse(xs, f)`",
+                code="qiec-primitive",
             )
-            for index in range(count)
-        )
-        named = (
-            self._named_function(function.name, frozenset())
-            if isinstance(function, surface.LetExprVar)
-            and function.name not in elaborator._lambda_macros
-            else None
-        )
-        if authored.func == "fold":
-            accumulator = self.expression(authored.args[1])
-            for item in items:
-                if named is not None and isinstance(function, surface.LetExprVar):
-                    accumulator = self._named_application(
-                        function.name, named, (accumulator, item), function
-                    )
-                    continue
-                step = self._applied(self._applied(function, accumulator), item)
-                value = self.expression(step)
-                value_type = elaborator._value_type(
-                    elaborator._lower_value(
-                        value, self.scope, self.context, self.static_bindings, self.path
-                    ),
-                    self.context,
-                    authored,
-                )
-                accumulator = self._bind("fold", value, value_type, authored)
-            return accumulator
-        applied = tuple(
-            self._named_application(function.name, named, (item,), function)
-            if named is not None and isinstance(function, surface.LetExprVar)
-            else self.expression(self._applied(function, item))
-            for item in items
-        )
-        listed = surface.LetExprList(
-            items=applied, line=authored.line, col=authored.col
-        )
+        applied = self._bind(authored.func, statement, inferred.result, authored)
         if authored.func == "map":
-            return listed
+            return applied
         return surface.LetExprCall(
-            func="logsumexp", args=(listed,), line=authored.line, col=authored.col
+            func="logsumexp", args=(applied,), line=authored.line, col=authored.col
         )
 
     def _loop(self, authored: surface.LetExprCall) -> surface.LetExprVar:
@@ -4268,43 +4276,6 @@ class _NormalForm:
         except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
             elaborator._fail_kernel(authored, error)
         return self._bind(authored.func, statement, inferred.result, authored)
-
-    def _applied(
-        self, function: surface.LetExprNode, argument: surface.LetExprNode
-    ) -> surface.LetExprNode:
-        """The expression applying a function to one argument.
-
-        Parameters
-        ----------
-        function : surface.LetExprNode
-            A lambda, a name bound to one, or a function value.
-        argument : surface.LetExprNode
-            The argument.
-
-        Returns
-        -------
-        surface.LetExprNode
-            The lambda's body at the argument, or the application written
-            as a call.
-        """
-        if isinstance(function, surface.LetExprVar):
-            macro = self.elaborator._lambda_macros.get(function.name)
-            if macro is not None:
-                function = macro
-        if isinstance(function, surface.LetExprLambda):
-            return substitute_let_expr(function.body, {function.param: argument})
-        if isinstance(function, surface.LetExprVar):
-            return surface.LetExprCall(
-                func=function.name,
-                args=(argument,),
-                line=function.line,
-                col=function.col,
-            )
-        self.elaborator._fail(
-            function,
-            "the function of a collection operation is a lambda or a function value",
-            code="qiec-primitive",
-        )
 
 
 def _children(authored: surface.LetExprNode) -> tuple[surface.LetExprNode, ...]:

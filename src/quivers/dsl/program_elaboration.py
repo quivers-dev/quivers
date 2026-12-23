@@ -7493,7 +7493,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """
         path = ("programs", state.declaration.name, "calls", step.name)
         signature = self.computation_signatures.get(step.call.callee)
-        extents: dict[str, IndexTerm] = {}
+        extents = self._explicit_extents(step, signature, state)
         step = self._with_passed_inputs(step, scope, state, extents)
         for position, argument in enumerate(step.call.arguments):
             for name in _free_let_names(argument):
@@ -7771,6 +7771,55 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 parameter.name, type_, parameter.role, scope, state, step
             )
         return LetExprVar(name=parameter.name)
+
+    def _explicit_extents(
+        self: _Elaborator,
+        step: CallStep,
+        signature: ComputationSignature | None,
+        state: _ProgramState,
+    ) -> dict[str, IndexTerm]:
+        """The callee's index binders a call's static arguments fix.
+
+        A call that writes its static arguments instantiates the callee's
+        telescope at them, so a name passed to a parameter that a binder
+        shapes has the parameter's type at that argument.
+
+        Parameters
+        ----------
+        step : CallStep
+            The step.
+        signature : ComputationSignature or None
+            The callee's signature, when it is a computation.
+        state : _ProgramState
+            The program's accumulating state, whose static binders and
+            extents the arguments may name.
+
+        Returns
+        -------
+        dict[str, IndexTerm]
+            Each index binder of the callee's telescope mapped to its
+            argument; empty when the call writes no static arguments.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an argument is malformed for its binder.
+        """
+        if signature is None or len(step.call.static_arguments) != len(
+            signature.telescope
+        ):
+            return {}
+        scope = (*state.static_binders, *state.extents.values())
+        extents: dict[str, IndexTerm] = {}
+        for argument, binder in zip(
+            step.call.static_arguments, signature.telescope, strict=True
+        ):
+            if isinstance(binder, IndexBinder):
+                # An index binder's argument lowers to an index term.
+                extents[binder.name] = cast(
+                    IndexTerm, self._lower_static_argument(argument, binder, scope)
+                )
+        return extents
 
     def _passed_input_type(
         self: _Elaborator,
