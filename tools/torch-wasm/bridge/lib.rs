@@ -8,9 +8,11 @@ mod gat;
 mod grammar_boundary;
 mod hom;
 mod inst;
+mod lens;
 mod lexicon;
 mod parse;
 mod protocols;
+mod protolens_fleet;
 mod schema;
 mod term;
 mod theory_identity;
@@ -30,5 +32,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     inst::register(m)?;
     gat::register(m)?;
     m.add_class::<hom::PyTheoryMorphism>()?;
+    lens::register(m)?;
+    protolens_fleet::register(m)?;
     compose::register(m)
 }

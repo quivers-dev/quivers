@@ -51,6 +51,7 @@ def _workspace(repo: Path, root: Path) -> None:
             *("grammars/" + name for name in GRAMMARS),
             *("crates/" + name for name in CRATES),
             "crates/panproto-theory-dsl/src/compile_theory.rs",
+            "crates/panproto-lens-dsl/src/steps.rs",
             "crates/panproto-py/src",
         ]
     )
@@ -123,6 +124,31 @@ def _bindings(root: Path) -> None:
     # Exclude the Nickel, YAML and file loaders for foreign theory documents.
     gat = select("gat", (1, 7), (9, 17), (25, 155), (242, 947), (990, None))
     (dest / "gat.rs").write_text(gat + "\nuse crate::term::parse_term;\n")
+    # Package interfaces use the upstream protolens and fleet bindings.
+    # The stages carry field transforms in serialized chains. Import the
+    # upstream stage type without pulling in the Nickel document loader.
+    steps = root / "crates/panproto-lens-dsl/src/steps.rs"
+    stage = "".join(steps.read_text().splitlines(keepends=True)[26:35])
+    if "pub struct CompiledStage {" not in stage:
+        raise ValueError("Review the pinned Panproto lens stage definition")
+
+    def lenses(name, *spans):
+        return (
+            select(name, *spans)
+            .replace("panproto_core::lens_dsl::steps::", "crate::lens::")
+            .replace("panproto_core::lens::{self,", "panproto_lens::{self as lens,")
+            .replace("panproto_core::lens::", "panproto_lens::")
+            .replace("panproto_core::inst::", "panproto_inst::")
+            .replace("panproto_core::mig::", "panproto_mig::")
+        )
+
+    lens = lenses("lens", (1, 562), (567, 640), (708, 785), (901, 1073))
+    if "lens_dsl" in lens:
+        raise ValueError("Unexpected lens document dependency")
+    (dest / "lens.rs").write_text(
+        lens + "\nuse panproto_lens::ProtolensChain;\n" + stage
+    )
+    (dest / "protolens_fleet.rs").write_text(lenses("protolens_fleet", (1, None)))
     # Keep TheoryMorphism, leaving schema homomorphism and migration to native.
     hom = select("hom", (1, 8), (14, 18), (48, 245))
     (dest / "hom.rs").write_text(

@@ -24,3 +24,5 @@ panproto-grammars.workspace = true
 panproto-expr.workspace = true
 panproto-vcs.workspace = true
 panproto-project.workspace = true
+panproto-lens.workspace = true
+panproto-mig.workspace = true
