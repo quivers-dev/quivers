@@ -1265,7 +1265,9 @@ def render_instance(
 
 
 def render_row(
-    row: EffectRow, names: Mapping[EffectInstanceId, str] | None = None
+    row: EffectRow,
+    names: Mapping[EffectInstanceId, str] | None = None,
+    tails: Mapping[RowVariableId, str] | None = None,
 ) -> str:
     """Render an effect row in the surface spelling.
 
@@ -1276,6 +1278,9 @@ def render_row(
     names : Mapping[EffectInstanceId, str] | None
         The source name of each lexical instance; an instance with no
         name renders as the first eight characters of its digest.
+    tails : Mapping[RowVariableId, str] | None
+        The spelling of each row variable, when it differs from its name
+        (`render_rows`).
 
     Returns
     -------
@@ -1292,12 +1297,49 @@ def render_row(
     )
     if row.tail is None:
         return "!{" + entries + "}"
-    tail = row.tail.name
+    tail = (tails or {}).get(row.tail.identity, row.tail.name)
     if row.tail.lacks:
         tail += " \\ " + ", ".join(
             render_instance(item, names) for item in row.tail.lacks
         )
     return "!{" + (entries + " | " if entries else "") + tail + "}"
+
+
+def render_rows(
+    rows: tuple[EffectRow, ...],
+    names: Mapping[EffectInstanceId, str] | None = None,
+) -> tuple[str, ...]:
+    """Render several rows so that distinct row variables read apart.
+
+    Two row variables of one name, such as the ``rho`` of a definition and
+    a ``rho`` declared elsewhere, are distinct variables. Rendered side by
+    side, each such variable carries the first eight characters of its
+    identity's digest after its name, ``rho@1a2b3c4d``; a name only one
+    variable has is printed as it is.
+
+    Parameters
+    ----------
+    rows : tuple[EffectRow, ...]
+        The rows, rendered together.
+    names : Mapping[EffectInstanceId, str] | None
+        The source name of each lexical instance.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each row's rendering, in order.
+    """
+    by_name: dict[str, set[RowVariableId]] = {}
+    for row in rows:
+        if row.tail is not None:
+            by_name.setdefault(row.tail.name, set()).add(row.tail.identity)
+    tails = {
+        identity: f"{name}@{identity.digest[:8]}"
+        for name, identities in by_name.items()
+        if len(identities) > 1
+        for identity in identities
+    }
+    return tuple(render_row(row, names, tails) for row in rows)
 
 
 def _has_resumption_interval(handler: HandlerDef) -> bool:
@@ -1339,6 +1381,7 @@ __all__ = [
     "elaborated_row",
     "render_instance",
     "render_row",
+    "render_rows",
     "restore_tunneled",
     "tunneled_instance",
     "unify_effect_rows",

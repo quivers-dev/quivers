@@ -1334,6 +1334,11 @@ class _RowElaboration:
     ) -> tuple[tuple[RecursiveBinding, ...], CheckContext]:
         """Lower one ``where`` block to a group of recursive functions.
 
+        A local definition is specialized with the computation it is local
+        to, so a row variable in its signature is the enclosing
+        signature's variable of that name: ``!{| rho}`` in a local
+        definition's type names the enclosing definition's ``rho``.
+
         Parameters
         ----------
         locals_ : tuple[surface.QiecComputationDecl, ...]
@@ -1360,6 +1365,9 @@ class _RowElaboration:
         """
         signatures: list[tuple[surface.QiecComputationDecl, Local]] = []
         group = context
+        # The enclosing signature's rows were lowered under this path, and
+        # a row variable's identity is derived from its path and name.
+        enclosing_rows = self._arrow_row_path
         for local in locals_:
             if local.binders:
                 self._fail(
@@ -1374,7 +1382,7 @@ class _RowElaboration:
                     f"local definition {local.name!r} repeats a name already in scope",
                     code="qiec-function",
                 )
-            self._arrow_row_path = (*path, local.name, "effects")
+            self._arrow_row_path = enclosing_rows
             parameters = tuple(
                 self._lower_type(parameter.type_expr, scope)
                 for parameter in local.parameters
@@ -1382,7 +1390,7 @@ class _RowElaboration:
             function_type = FunctionType(
                 parameter=function_domain(parameters),
                 result=self._lower_type(local.result_type, scope),
-                effects=self._lower_row(local.effects, (*path, local.name, "effects")),
+                effects=self._lower_row(local.effects, enclosing_rows),
             )
             binder = Local(name=local.name, type=function_type)
             signatures.append((local, binder))
