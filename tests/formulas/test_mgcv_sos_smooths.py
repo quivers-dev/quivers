@@ -232,7 +232,8 @@ def test_second_order_kernel_is_the_dilogarithm_sum_of_wahba_series():
     # Wahba (1981), equation 2.12 with m = 2. The Legendre polynomials are
     # bounded by one, so the tail after N terms is at most 1 / (N + 1) ** 2,
     # attained at z = 1. The added 1e-12 covers the rounding of 2000 terms.
-    order = np.arange(1, 2001)[:, None]
+    # The squared denominator reaches 16,016,004,000,000 even on wasm32.
+    order = np.arange(1, 2001, dtype=np.int64)[:, None]
     series = np.sum(
         (2 * order + 1) / (order * (order + 1)) ** 2 * eval_legendre(order, z[None, :]),
         axis=0,
