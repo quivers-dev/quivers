@@ -120,6 +120,10 @@ jobs:
             tests/ode/test_solvers.py::test_grouped_rk4_worker_keeps_the_graph_alive_in_sections \
             tests/test_signal_kernels.py::test_tiled_rdft_preserves_sample_axis_and_adjoint \
             tests/benchmarks/parity/test_harness.py::test_large_worker_input_cycles_refresh_every_leaf \
+            tests/packages/test_workspace.py::test_parallel_checks_preserve_linked_package_pins_and_diagnostics \
+            tests/cli/test_provenance_cli.py::test_verify_source_reports_continuity \
+            tests/cli/test_provenance_cli.py::test_a_claim_from_files_only \
+            tests/cli/test_provenance_cli.py::test_an_unresolvable_file_source \
             tests/packages/test_derivation_lens.py::test_the_restricted_lens_relates_sources_to_chosen_targets \
             tests/cli/test_editor_release.py::test_vscode_archive_matches_release_sources \
             tests/cli/test_optional_renderers.py::test_plain_cli_does_not_require_rich \

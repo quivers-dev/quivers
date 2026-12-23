@@ -60,8 +60,8 @@ async function prepare({onProgress, print, printErr, archives = [], migrations =
   }
 }
 
-async function chains(bundle, request) {
-  const {recipes, threads, paths} = JSON.parse(request);
+async function assignments(bundle, request, operation) {
+  const {recipes, threads, paths, snapshot} = JSON.parse(request);
   const url = URL.createObjectURL(bundle.source);
   const workers = [];
   try {
@@ -71,13 +71,13 @@ async function chains(bundle, request) {
         workers.push(worker);
         const fail = message => reject({index, error: String(message)});
         worker.onerror = event => fail(event.message);
-        worker.onmessageerror = () => fail("Unreadable chain records");
+        worker.onmessageerror = () => fail("Unreadable worker records");
         worker.onmessage = ({data}) => {
           if (data.error) fail(data.error);
           else if (data.code) reject({index, records: data.records});
           else resolve(data.records);
         };
-        worker.postMessage({assets: bundle.assets, options: bundle.options, recipe, threads, paths});
+        worker.postMessage({assets: bundle.assets, options: bundle.options, recipe, threads, paths, operation, snapshot});
       })
     ));
     return JSON.stringify({results: records});
@@ -90,12 +90,19 @@ async function chains(bundle, request) {
   }
 }
 
+function parallelServices(bundle) {
+  return {
+    quiversChains: request => assignments(bundle, request, "chains"),
+    quiversLockChecks: request => assignments(bundle, request, "lock"),
+  };
+}
+
 export async function runIsolated(python, services = {}) {
   if (!bootstrap) throw Error("Call loadQuivers before running an isolated script");
   // Isolated scripts may themselves fit parallel chains. Launch the
   // assignments from the owner of the compiled module and offline assets.
   const bundle = bootstrap;
-  services = {...services, quiversChains: request => chains(bundle, request)};
+  services = {...services, ...parallelServices(bundle)};
   const {source, options, assets} = bundle;
   const url = URL.createObjectURL(source);
   let worker, timer;
@@ -153,7 +160,7 @@ export async function loadQuivers(options = {}) {
   const runtime = await prepare(options);
   await options.beforeImport?.(runtime);
   runtime.runPython("import quivers, torch\nfrom quivers.dsl import loads");
-  self.quiversChains = request => chains(bootstrap, request);
+  Object.assign(self, parallelServices(bootstrap));
   return runtime;
 }
 

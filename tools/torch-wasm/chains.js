@@ -15,6 +15,13 @@ self.onmessage = async ({data}) => {
       return;
     }
     const py = await startInterpreter(options);
+    if (data.operation === "lock") {
+      py.runPython("from quivers.packages._lock_workers import _check_snapshot");
+      const records = py.runPython("_check_snapshot")(data.snapshot, recipe);
+      self.postMessage({records});
+      return;
+    }
+    if (data.operation !== "chains") throw Error("Unknown worker operation");
     py.runPython(`
 import base64, json, sys
 from pathlib import Path
