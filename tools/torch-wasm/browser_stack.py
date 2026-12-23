@@ -26,9 +26,10 @@ def install():
     high, low, here = top(), bottom(), current()
     if not low < here <= high:
         raise RuntimeError("Inconsistent Emscripten stack bounds")
-    # At least six 8 KiB margins must remain for CPython's trash chain to
-    # drain after the nested destructors return.
-    floor = max(low, min(high - 65536, here - 49152))
+    # Importing torch.serialization alone crosses 48 KiB during compilation.
+    # Leave room for that import and nested calls, plus at least six 8 KiB
+    # margins for CPython to drain the trash chain when destructors return.
+    floor = max(low, min(high - 256 * 1024, here - 48 * 1024))
     if floor > low:
         thread = api.PyThreadState_Get
         thread.argtypes = ()
