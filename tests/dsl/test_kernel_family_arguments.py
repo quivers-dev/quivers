@@ -108,9 +108,10 @@ def test_qvr_check_reports_the_refusal_without_a_traceback(
     path = tmp_path / "transition.qvr"
     path.write_text(source)
     diagnostics = check_file(path)
-    compile_errors = [d for d in diagnostics if d.code == "compile"]
-    assert len(compile_errors) == 1
-    (error,) = compile_errors
+    # The core and the compiler refuse the argument alike; that one cause is
+    # reported once, under the core's code. The missing `loc` is another.
+    (error,) = [d for d in diagnostics if "`scale=q`" in d.message]
+    assert error.code == "qiec-index"
     assert error.severity == "error"
     assert "`scale=q`" in error.message
     assert (error.line, error.col) == (3, _argument_column(source, "scale=q"))
