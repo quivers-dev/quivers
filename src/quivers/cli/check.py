@@ -557,16 +557,25 @@ def check_file(
 
     if analysis.compile_error is not None:
         error = analysis.compile_error
-        diags.append(
-            CheckDiagnostic(
-                file=str(path),
-                line=getattr(error, "line", 0),
-                col=getattr(error, "col", 0),
-                severity="error",
-                code=compile_error_code(error),
-                message=str(error),
+        # The QIEC core and the statement pass check some causes alike, a
+        # judgment or a lexicon among them; one cause is reported once.
+        cause = str(error).removeprefix(f"line {error.line}, col {error.col}: ")
+        if not any(
+            diagnostic.severity == "error"
+            and (diagnostic.line, diagnostic.col) == (error.line, error.col)
+            and diagnostic.message == cause
+            for diagnostic in diags
+        ):
+            diags.append(
+                CheckDiagnostic(
+                    file=str(path),
+                    line=error.line,
+                    col=error.col,
+                    severity="error",
+                    code=compile_error_code(error),
+                    message=str(error),
+                )
             )
-        )
 
     law_diags: list[CheckDiagnostic] = []
     if analysis.qiec_module is not None:

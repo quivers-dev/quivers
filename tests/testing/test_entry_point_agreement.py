@@ -253,6 +253,21 @@ IMPORTED_INSTANCE_REFUSAL = (
 )
 
 
+STRAY_RULE = """import std.syntax.lambda as L
+open L
+
+judgment Typed(ctx : Context[Type] in, t : Term in, ty : Type out)
+    rule constant : |- Typed(ctx, Const(n, A), A)
+
+judgment Head(t : Term in, h : Term out)
+    rule stray : |- Typed(ctx, Const(n, A), A)
+"""
+
+STRAY_REFUSAL = (
+    "judgment 'Head', rule 'stray': a rule of 'Head' concludes 'Head', not 'Typed'"
+)
+
+
 ACROSS_PARAMETERS = """signature Carrier
     family T : Type
 
@@ -315,6 +330,22 @@ def test_every_entry_point_refuses_with_one_message(
     assert report.results == ()
     assert any(message in error for error in _check_errors(path))
     assert message in _load_refusal(path)
+
+
+def test_a_judgment_refused_by_the_core_and_the_statements_is_reported_once(
+    tmp_path: Path,
+) -> None:
+    path = _write(tmp_path, "subject.qvr", STRAY_RULE)
+    assert STRAY_REFUSAL in _load_refusal(path)
+    assert STRAY_REFUSAL in _tested(path).error
+    errors = [
+        diagnostic
+        for diagnostic in check_file(path, roots=(path.parent,))
+        if diagnostic.severity == "error"
+    ]
+    assert [(error.line, error.col, error.message) for error in errors] == [
+        (8, 4, STRAY_REFUSAL)
+    ]
 
 
 @pytest.mark.parametrize(
