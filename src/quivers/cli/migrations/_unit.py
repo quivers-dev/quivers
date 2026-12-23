@@ -35,17 +35,19 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.cli.migrations._common import MigrationError
 from quivers.dsl.loading import module_stem
-from quivers.dsl.modules import MappingLoader, interpret_source
+from quivers.dsl.modules import MappingLoader, ModuleGraph, load_source_graph
+from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
 from quivers.dsl.modules.errors import ModuleError
 from quivers.dsl.modules.interpret import FlatProgram, interpret
+from quivers.dsl.modules.resolve import Resolution
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
 from quivers.packages.workspace import (
     PackageError,
-    Resolution,
     Workspace,
     package_module_of,
 )
+from quivers.packages.workspace import Resolution as WorkspaceResolution
 
 
 class FileMigrationError(MigrationError):
@@ -134,6 +136,22 @@ class MigrationNote(dx.Model):
         return f"{self.path}:{self.line}:{self.column}: note: {self.message}"
 
 
+class Referent(dx.Model):
+    """The module-level declaration a name token resolves to.
+
+    Parameters
+    ----------
+    file : str
+        The file of the declaring module: its path, or for a module
+        given as text, the label the unit names it by.
+    name : str
+        The declared name.
+    """
+
+    file: str
+    name: str
+
+
 class MigrationUnit(ValueModel):
     """The files a hop migrates together, and their resolved meaning.
 
@@ -144,16 +162,22 @@ class MigrationUnit(ValueModel):
     memo : dict[str, tuple[TensorSite, ...]]
         The resolved sites of each file already asked for, by path; filled
         on demand.
-    builds : dict[Path, Resolution]
+    builds : dict[Path, WorkspaceResolution]
         The build of each workspace a file was resolved in, by root;
         filled on demand.
+    graphs : dict[str, ModuleGraph]
+        The loaded module graph rooted at each file already asked for, by
+        path; filled on demand.
     """
 
     files: tuple[UnitFile, ...]
     memo: dict[str, tuple[TensorSite, ...]] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
-    builds: dict[Path, Resolution] = dx.field(
+    builds: dict[Path, WorkspaceResolution] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    graphs: dict[str, ModuleGraph] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -189,6 +213,7 @@ class MigrationUnit(ValueModel):
             files=tuple(UnitFile(path=path, source=source) for path, source in files),
             memo={},
             builds={},
+            graphs={},
         )
 
     def source(self, path: str) -> bytes:
@@ -265,19 +290,60 @@ class MigrationUnit(ValueModel):
                 overlay[found[1]] = item.source.decode("utf-8")
         return overlay
 
-    def _loose_modules(self, directory: Path) -> dict[str, str]:
-        """The unit's loose files below a directory, by module path."""
+    def _loose_loader(self, directory: Path) -> MappingLoader:
+        """The unit's loose files below a directory, by module path.
+
+        Each module is labelled with its file's path in the unit, so that a
+        declaration read from it is placed in that file.
+        """
         modules: dict[str, str] = {}
+        labels: dict[str, str] = {}
         for item in self.files:
             candidate = Path(item.path)
             if candidate.suffix != ".qvr" or not candidate.is_relative_to(directory):
                 continue
-            relative = candidate.relative_to(directory).with_suffix("")
-            modules[".".join(relative.parts)] = item.source.decode("utf-8")
-        return modules
+            relative = ".".join(candidate.relative_to(directory).with_suffix("").parts)
+            modules[relative] = item.source.decode("utf-8")
+            labels[relative] = item.path
+        return MappingLoader(modules, label="<migration unit>", labels=labels)
 
-    def _flat_program(self, path: str) -> FlatProgram:
-        """Interpret the module graph rooted at one file of the unit."""
+    def graph(self, path: str) -> ModuleGraph:
+        """The loaded module graph rooted at one file of the unit.
+
+        A module of a package is loaded in its package's build, every
+        module of the unit read from the unit; a loose file resolves its
+        imports among the unit's files and then beside itself.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+
+        Returns
+        -------
+        ModuleGraph
+            The graph, its names resolved.
+
+        Raises
+        ------
+        MigrationError
+            If the graph does not load or a name does not resolve; the
+            message names the file and the compiler's diagnostic.
+        """
+        found = self.graphs.get(path)
+        if found is None:
+            try:
+                found = self._load_graph(path)
+            except (ModuleError, PackageError) as error:
+                raise MigrationError(
+                    f"{path}: the hop reads what the source's names refer to, and "
+                    f"the source does not resolve: {error}"
+                ) from error
+            self.graphs[path] = found
+        return found
+
+    def _load_graph(self, path: str) -> ModuleGraph:
+        """Load the module graph rooted at one file of the unit."""
         text = self.source(path).decode("utf-8")
         found = _package_module(path)
         if found is not None:
@@ -288,13 +354,97 @@ class MigrationUnit(ValueModel):
                 self.builds[workspace.root] = resolution
             overlay = self._overlay(workspace)
             overlay[module] = text
-            return interpret(workspace.load(module, resolution, overlay=overlay))
+            return workspace.load(module, resolution, overlay=overlay)
         here = Path(path).parent
-        return interpret_source(
+        return load_source_graph(
             text,
             label=path,
-            loader=MappingLoader(self._loose_modules(here), label="<migration unit>"),
+            loader=self._loose_loader(here),
             roots=(here,),
+        )
+
+    def _flat_program(self, path: str) -> FlatProgram:
+        """Interpret the module graph rooted at one file of the unit."""
+        return interpret(self.graph(path))
+
+    def referent(self, path: str, offset: int) -> Referent | None:
+        """The module-level declaration the name token at an offset names.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+        offset : int
+            A byte offset in the file's source, inside the token.
+
+        Returns
+        -------
+        Referent | None
+            The declaration, or ``None`` when the module system resolves no
+            module-level name at the offset: a local value, or a name of
+            the meta-phase library, which no module declares.
+
+        Raises
+        ------
+        MigrationError
+            If the file's graph does not resolve, or a module body
+            declared in the file does not.
+        """
+        graph = self.graph(path)
+        for resolution in self._file_resolutions(path, graph):
+            if resolution.symbol is None:
+                continue
+            if not resolution.start <= offset < resolution.end:
+                continue
+            checked = graph.checked.get(resolution.symbol.module)
+            if checked is None:
+                raise MigrationError(
+                    f"{path}: the name at byte {offset} refers to "
+                    f"{resolution.symbol.name!r} of a module the hop cannot "
+                    "place in a file"
+                )
+            source = checked.source
+            return Referent(
+                file=source.file if source.file is not None else source.label,
+                name=resolution.symbol.name,
+            )
+        return None
+
+    def _file_resolutions(
+        self, path: str, graph: ModuleGraph
+    ) -> tuple[Resolution, ...]:
+        """Every resolution of a file's names, its module bodies included."""
+        found = list(graph.checked[graph.root].resolutions)
+        names = graph.loaded[graph.root].names
+        if names.regions:
+            system = ModuleSystem(graph, {})
+            for region in names.regions:
+                try:
+                    checked = system.checked(RegionRef(file=graph.root, vid=region.vid))
+                except ModuleError as error:
+                    raise MigrationError(
+                        f"{path}: a module body does not resolve: {error}"
+                    ) from error
+                found.extend(checked.resolutions)
+        return tuple(found)
+
+    def holds(self, file: str) -> bool:
+        """Whether a file, as a referent names it, is a file of the unit.
+
+        Parameters
+        ----------
+        file : str
+            A path or a label.
+
+        Returns
+        -------
+        bool
+            Whether the unit names the same file.
+        """
+        target = Path(file).resolve(strict=False)
+        return any(
+            item.path == file or Path(item.path).resolve(strict=False) == target
+            for item in self.files
         )
 
 
@@ -320,7 +470,7 @@ class FileContext(dx.Model):
         attached.
     """
 
-    unit: MigrationUnit
+    unit: MigrationUnit = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     path: str
     notes: list[MigrationNote] = dx.field(
         default=[], opaque=True, extras=OPAQUE_BY_IDENTITY
@@ -405,6 +555,7 @@ UnitMigrator = Callable[[MigrationUnit], UnitMigration]
 __all__ = [
     "FileContext",
     "FileMigrationError",
+    "Referent",
     "MigrationNote",
     "MigrationUnit",
     "UnitFile",

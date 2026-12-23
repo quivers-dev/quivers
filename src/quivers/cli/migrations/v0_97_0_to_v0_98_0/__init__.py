@@ -2,9 +2,31 @@
 
 Every change of the release is a feature of this package, each module
 stating its probe or its rewrite and refusal.
+
+The hop migrates a unit at a time (`quivers.cli.migrations._unit`): the
+modules of a package workspace, the files below one directory, or one
+documentation block. Syntactic features rewrite each file's v0.97.0 parse;
+features that read what the source means then run on the rewritten unit,
+round by round, until none has an edit left, and nothing is written unless
+the whole unit migrates.
+
+A feature that changes how clients use a declaration finds the declaration
+by resolution, never by a name alone: a name the module system resolves to
+a module's declaration refers to it, so a file's own declaration shadows a
+library's, and a name no module declares in meta-phase code is the
+meta-phase library's. The unit that declares the changed interface (the
+library's own files, or a unit holding a copy of the declaration) is its
+implementation, changed by its owner, so such a feature does not run on
+it; it migrates the clients in every other unit, and every other feature
+runs on the declaring unit as on any other.
 """
 
-from quivers.cli.migrations._features import discover_features, migrate_with
+from quivers.cli.migrations._features import (
+    discover_features,
+    migrate_unit_with,
+    migrate_with,
+)
+from quivers.cli.migrations._unit import MigrationUnit, UnitMigration
 
 SOURCE_REVISION = "v0.97.0"
 TARGET_REVISION = "HEAD"
@@ -37,6 +59,33 @@ def migrate(source: bytes) -> bytes:
     return migrate_with(
         FEATURES,
         source,
+        source_revision=SOURCE_REVISION,
+        target_revision=TARGET_REVISION,
+    )
+
+
+def migrate_unit(unit: MigrationUnit) -> UnitMigration:
+    """Migrate a whole unit of v0.97.0 source.
+
+    Parameters
+    ----------
+    unit : MigrationUnit
+        The files migrated together.
+
+    Returns
+    -------
+    UnitMigration
+        Every file in the working grammar, and the notes of sites left for
+        review.
+
+    Raises
+    ------
+    FileMigrationError
+        If any file does not migrate; it names the file.
+    """
+    return migrate_unit_with(
+        FEATURES,
+        unit,
         source_revision=SOURCE_REVISION,
         target_revision=TARGET_REVISION,
     )
