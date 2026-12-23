@@ -63,6 +63,7 @@ from quivers.dsl.modules.identity import (
     HoleModule,
     ModuleIdentity,
     flat_name,
+    module_display,
 )
 from quivers.dsl.modules.interface import ModuleInterface
 from quivers.dsl.modules.quoted_names import (
@@ -82,7 +83,7 @@ from quivers.dsl.notation.scoping import (
     scope_module_notation,
 )
 from quivers.dsl.parser.core import walk_tree
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, split_module
 
 
 class SourceSpan(dx.Model):
@@ -452,8 +453,8 @@ class _Hygiene:
             and "declared_payloads" not in self.names.computations
         ):
             # Before concatenating files, require the selector to denote
-            # a declaration of this file. A public computation in a
-            # dependency can mention instances private to that module.
+            # a computation this file's text declares: a public computation
+            # of a dependency can mention instances private to that module.
             for arg in statement.arguments:
                 if (
                     isinstance(arg, LetExprCall)
@@ -462,15 +463,7 @@ class _Hygiene:
                     and isinstance(arg.args[0], LetExprVar)
                 ):
                     source = self.graph.checked.get(self.identity)
-                    if source is None or not any(
-                        arg.args[0].name
-                        == (
-                            d.name
-                            if self.identity == self.graph.root
-                            else flat_name(self.identity, d.name)
-                        )
-                        for d in source.names.declarations
-                    ):
+                    if source is None or not self._declared_here(arg.args[0].name):
                         raise module_error(
                             "name-unknown",
                             "declared_payloads requires a computation declared in this file",
@@ -492,6 +485,29 @@ class _Hygiene:
                 self.graph, self.identity, self.line_offset
             )
         return resolve_quoted_names(statement, self._resolver, names=self.names)
+
+    def _declared_here(self, name: str) -> bool:
+        """Whether a flat name is declared by this file's text.
+
+        A member of the file, of a module the file declares, or of an
+        application of a functor the file declares is written in the file,
+        since an application's members are its functor's body.
+
+        Parameters
+        ----------
+        name : str
+            A resolved flat-program name.
+
+        Returns
+        -------
+        bool
+            Whether the declaration's text is in this file.
+        """
+        module, _ = split_module(name)
+        if module is None:
+            return self.identity == self.graph.root
+        home = module_display(self.identity)
+        return module == home or module.startswith(f"{home}.")
 
     def _anchor_table(self, statement: QiecRelationDecl) -> QiecRelationDecl:
         """A table-backed relation of a dependency, read beside its own file.

@@ -1218,13 +1218,20 @@ class _MetaPhase:
             if (isinstance(decl, QiecEffectInstanceDecl) and decl.name in owners)
             or (isinstance(decl, QiecEffectDecl) and decl.name == interface)
         )
-        return universe.seq(
-            tuple(
-                universe.make("LabeledType", (name, syn_type_of_kernel(universe, ty)))
-                for name, ty in fields
-            ),
-            universe.family_type("SynLabeled"),
-        )
+        labeled: list[RuntimeConstructor] = []
+        for name, ty in fields:
+            try:
+                quoted = syn_type_of_kernel(universe, ty)
+            except ReflectionError as error:
+                raise self._fail(
+                    f"the payload of {name!r}, {render_static(ty)}, has no quoted "
+                    f"form a generated declaration can name: {error}",
+                    code="qiec-splice",
+                    line=line,
+                    col=col,
+                ) from error
+            labeled.append(universe.make("LabeledType", (name, quoted)))
+        return universe.seq(tuple(labeled), universe.family_type("SynLabeled"))
 
     def _splice_wrapper(self, item: SpliceDecl) -> QiecComputationDecl:
         """The computation a splice evaluates.

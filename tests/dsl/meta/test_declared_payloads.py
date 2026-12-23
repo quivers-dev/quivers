@@ -77,9 +77,8 @@ define probe(x : Real[Fin 2,Fin 3], y : Real[Fin 2,Fin 3]) : Real[Fin 2,Fin 3] !
 @pytest.mark.parametrize(
     "bad,message",
     [
-        (SOURCE.replace("!{slot}", "!{slot | rho lacks slot}"), "closed header"),
+        (SOURCE.replace("!{slot}", "!{slot | rho lacks slot}"), "closed effect row"),
         (SOURCE.replace("!{slot}", "!{slot,slot}"), "twice"),
-        (SOURCE.replace("touch()", "touch[A : Type]()"), "monomorphic"),
         (SOURCE.replace("Reader[Real]", "Reader[Real, Bool]"), "expects 1"),
         (
             SOURCE.replace("instance slot : Reader[Real]", "")
@@ -93,24 +92,79 @@ define probe(x : Real[Fin 2,Fin 3], y : Real[Fin 2,Fin 3]) : Real[Fin 2,Fin 3] !
         (SOURCE.replace("touch, Reader", "touch, Unknown"), "one type argument"),
         (READER + GENERATOR + SPLICE + HEADER, "preceding computation"),
         (
-            SOURCE.replace("Reader[Real]", "Reader[Hidden]").replace(
-                "instance slot",
-                "family Hidden : Type\n    constructor Secret : Hidden\n\ninstance slot",
+            SOURCE.replace(
+                "instance slot : Reader[Real]",
+                "effect Tick\n    tick : Unit -> Unit\n\ninstance clock : Tick\n"
+                "instance slot : Reader[Real -> Real !{clock}]",
             ),
-            "primitive payload",
-        ),
-        (
-            SOURCE.replace("Reader[Real]", "Reader[Real[Colour]]").replace(
-                "instance slot",
-                "family Colour : Type\n    constructor Red : Colour\n\ninstance slot",
-            ),
-            "literal extents",
+            "has no quoted form a generated declaration can name",
         ),
     ],
 )
 def test_refuse_unavailable_payload(bad, message):
     with pytest.raises(QiecDiagnosticError, match=message):
         compile_source(bad)
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["touch[A : Type]()", "touch[n : Nat](xs : Real[Fin n])"],
+    ids=["type-binder", "index-binder"],
+)
+def test_a_header_with_static_binders_has_the_closed_record(header):
+    # the row's instances are the module's, so no payload mentions the
+    # header's binders and the record is the same at each of their instances
+    module = compile_source(
+        SOURCE.replace("touch()", header)
+        + """
+define probe() : Real !{} =
+    let env <- identity({slot=1.5})
+    return env.slot
+"""
+    )
+    assert plain(run(module, "probe")) == 1.5
+
+
+@pytest.mark.parametrize(
+    "declarations,payload,probe",
+    [
+        (
+            "object Word : {the, cat}\n\n",
+            "Real[Word]",
+            "let s = env.slot\n    return s[Word.cat]",
+        ),
+        (
+            "family Colour : Type\n    constructor Red : Colour\n"
+            "    constructor Blue : Colour\n\n",
+            "Real[Colour]",
+            "let s = env.slot\n    return s[Blue]",
+        ),
+        (
+            "",
+            "{gain : Real, bias : Real[Fin 2]}",
+            "let s = env.slot\n    return s.gain + s.bias[1]",
+        ),
+        ("", "Real -> Real !{}", "let f = env.slot\n    return f(1.0)"),
+    ],
+    ids=["object-axis", "family-axis", "record", "function"],
+)
+def test_a_payload_the_splice_can_name_is_projected(declarations, payload, probe):
+    argument = {
+        "Real[Word]": "[1.0, 2.0]",
+        "Real[Colour]": "[1.0, 2.0]",
+        "{gain : Real, bias : Real[Fin 2]}": "{gain = 1.0, bias = [0.5, 1.0]}",
+        "Real -> Real !{}": "x -> x + 1.0",
+    }[payload]
+    module = compile_source(
+        declarations
+        + SOURCE.replace("Reader[Real]", f"Reader[{payload}]")
+        + f"""
+define probe() : Real !{{}} =
+    let env <- identity({{slot={argument}}})
+    {probe}
+"""
+    )
+    assert plain(run(module, "probe")) == 2.0
 
 
 def test_generated_fields_still_check():
@@ -287,7 +341,10 @@ def test_imported_owner_in_local_row_is_rejected():
         loads(source, modules={"provider": provider})
 
 
-def test_a_sealed_payload_does_not_reveal_a_primitive_representation():
+def test_a_sealed_payload_is_projected_as_its_abstract_type():
+    # the field has the sealed type the instance names, so code that
+    # treats it as its representation is refused and code that keeps it
+    # abstract is accepted
     source = (
         """signature Carrier
     family T : Type
@@ -303,5 +360,21 @@ module Sealed = Impl :> Carrier
         + GENERATOR
         + SPLICE
     )
-    with pytest.raises(QiecDiagnosticError, match="primitive payload"):
-        loads(source)
+    with pytest.raises(ModuleError, match="got {slot : Real}") as refused:
+        loads(
+            source
+            + """
+define leak() : Real !{} =
+    let env <- identity({slot=1.5})
+    return env.slot
+"""
+        )
+    assert "module-abstraction" in str(refused.value)
+    loads(
+        source
+        + """
+define keep(x : Sealed.T) : Sealed.T !{} =
+    let env <- identity({slot=x})
+    return env.slot
+"""
+    )

@@ -1589,8 +1589,12 @@ def declared_payloads(
     *,
     module_name: str,
     file_path: str,
-) -> tuple[tuple[str, TypeApplication], ...]:
+) -> tuple[tuple[str, TypeExpr], ...]:
     """Project the concrete arguments of a local, closed, unary effect row.
+
+    The row names instances of the module, so the record of their payloads
+    is the same at every instance of the header's static binders and module
+    parameters, which no payload can mention.
 
     Parameters
     ----------
@@ -1607,14 +1611,14 @@ def declared_payloads(
 
     Returns
     -------
-    tuple[tuple[str, TypeApplication], ...]
+    tuple[tuple[str, TypeExpr], ...]
         Local field labels and checked types, in authored row order.
 
     Raises
     ------
     QiecDiagnosticError
-        If the header is invalid, has an open row, names another
-        interface, or would require rebinding a nonlocal or abstract name.
+        If the header is invalid, has an open row, or names an instance
+        that is not a local instance of the selected interface.
     """
     _refuse_module_statements(prefix, file_path)
     source = QvrQiecSource(
@@ -1625,10 +1629,14 @@ def declared_payloads(
     )
     elab = _Elaborator(source)
     elab.declare_data_layer()
-    if subject.binders or subject.module_parameters or subject.effects.tail is not None:
+    # The row's instances are the module's, so no payload mentions a binder
+    # or a module parameter of the header: the record is the same at every
+    # instance of them. An open row has no fixed set of fields.
+    if subject.effects.tail is not None:
         elab._fail(
             subject,
-            "declared_payloads requires a monomorphic closed header",
+            "declared_payloads requires a closed effect row: an open row has "
+            "no fixed set of fields",
             code="qiec-splice",
         )
     elab._declare_computation_signatures(only=frozenset({subject.name}))
@@ -1651,7 +1659,7 @@ def declared_payloads(
         for decl in prefix.statements
         if isinstance(decl, surface.QiecEffectInstanceDecl)
     }
-    fields: list[tuple[str, TypeApplication]] = []
+    fields: list[tuple[str, TypeExpr]] = []
     scope, _ = split_module(subject.name)
     for item in subject.effects.entries:
         owner, label = split_module(item.instance)
@@ -1667,17 +1675,8 @@ def declared_payloads(
                 code="qiec-splice",
             )
         payload = applied.arguments[0]
-        if not isinstance(payload, TypeApplication):
-            elab._fail(item, "expected a concrete payload", code="qiec-splice")
-        element, shape = tensor_shape(payload) or (payload, ())
-        if element not in (UNIT, BOOL, INT, REAL, STRING) or not all(
-            type(index) is IndexLiteral for index in shape
-        ):
-            elab._fail(
-                item,
-                "expected a primitive payload or a tensor with literal extents",
-                code="qiec-splice",
-            )
+        if not isinstance(payload, TypeExpr.__value__):
+            elab._fail(item, "expected a type payload", code="qiec-splice")
         fields.append((label, payload))
     return tuple(fields)
 
@@ -7870,7 +7869,11 @@ class _Elaborator(
         try:
             check_kernel_arity(spec, len(operands))
         except KernelTypeError as error:
-            self._fail(authored, error.message, code=error.code)
+            self._fail(
+                authored,
+                error.message if error.phrase is None else error.phrase,
+                code=error.code,
+            )
         # Every other operand is lowered first: a function operand is then
         # elaborated at the type its declaration derives from their types.
         lowered: dict[int, Value] = {}
@@ -7900,7 +7903,11 @@ class _Elaborator(
                         )
                     )
                 except KernelTypeError as error:
-                    self._fail(authored, error.message, code=error.code)
+                    self._fail(
+                        authored,
+                        error.message if error.phrase is None else error.phrase,
+                        code=error.code,
+                    )
             function = self._lower_value(
                 operands[index],
                 scope,
@@ -7923,7 +7930,11 @@ class _Elaborator(
             options = checked_options(applied, types, given)
             result = kernel_result_type(applied, types, options)
         except KernelTypeError as error:
-            self._fail(authored, error.message, code=error.code)
+            self._fail(
+                authored,
+                error.message if error.phrase is None else error.phrase,
+                code=error.code,
+            )
         return TensorKernel(
             kernel=applied,
             arguments=arguments,
@@ -8293,7 +8304,11 @@ class _Elaborator(
             options = checked_options("concat_axis", types, {"axis": -1})
             result = kernel_result_type("concat_axis", types, options)
         except KernelTypeError as error:
-            self._fail(authored, error.message, code=error.code)
+            self._fail(
+                authored,
+                error.message if error.phrase is None else error.phrase,
+                code=error.code,
+            )
         return TensorKernel(
             kernel="concat_axis",
             arguments=arguments,

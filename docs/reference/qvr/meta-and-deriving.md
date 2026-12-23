@@ -185,12 +185,20 @@ Here `identity` takes and returns a record of type `{slot : Real}`. Change
 
 Use `declared_payloads` directly in the argument list of a splice. The
 computation and its instances must be declared in the same file before
-the splice. The interface may be imported. Each instance in the closed
-row of the monomorphic computation must apply that interface to a single
-type. The projection accepts `Unit`, `Bool`, `Int`, `Real` and `String`
-and tensors of primitive elements with literal `Fin` extents. A named
-axis or an abstract payload would require preserving a reference to a
-declaration beyond the projection.
+the splice, either at the top of the file or in a module or functor body
+the file declares. The interface may be imported. The computation's row
+must be closed, and each instance in it must apply that interface to a
+single type. The row names instances of the module, so no payload
+mentions a static binder or a module parameter of the header: a generic
+header has the same record at every instantiation, and a splice in a
+functor body projects that body's computation once per application.
+
+A payload may be any type a generated declaration can name: a primitive,
+a tensor over positional or named axes, a family, a record, or a
+function. A payload declared through a sealed module keeps its abstract
+type, so the record field has type `Sealed.T` and code that treats the
+field as the representation is refused. A payload with no quoted form,
+such as a function type that performs effects, is refused at the splice.
 
 The generator receives one `LabeledType` per instance in the order
 written in the header. Thus two instances of `Reader[Real]` yield two
