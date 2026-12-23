@@ -19,6 +19,7 @@ from quivers.dsl.modules.elaborate import (
     BINDER_ITEM,
     PROBE_SITE,
     SITE_SEPARATOR,
+    slot_class,
     abstract_openings,
     written_item,
     written_module,
@@ -261,3 +262,8 @@ def test_the_elaborator_names_a_sealed_module_item_by_its_parenthesized_sealing(
     assert abstract_openings(f"a value of {item} is used") == frozenset(
         {"(main.Impl:>main.Outer)#main.Sealed"}
     )
+
+
+def test_an_open_slot_class_is_described_by_its_first_slot() -> None:
+    family = flat_name(ParameterModule(functor=F, name="D"), "Item")
+    assert written_item(slot_class(family, "span", 1)) == "the type of slot 1 of D.span"

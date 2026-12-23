@@ -171,7 +171,6 @@ from quivers.qiec.names import (
 from quivers.qiec.foreign import KernelSemiring
 from quivers.qiec.types import render_static
 from quivers.qiec.abstract_families import representative_name
-from quivers.qiec.abstract_families import ABSTRACT_CONSTRUCTOR as ABSTRACT_CONSTRUCTOR
 from quivers.structural.patterns import PatternSyntax
 from quivers.dsl.deduction_interface import (
     DEDUCTION_INTERFACE,
@@ -520,6 +519,35 @@ def written_module(display: str) -> str:
     return right
 
 
+SLOT_POSITION = "."
+"""What separates an atom from a slot's position in an open slot class's name."""
+
+
+def slot_class(family: str, symbol: str, position: int) -> str:
+    """The name of the abstract type of an open class of deduction slots.
+
+    A class is a set of slots of a deduction signature that its rules
+    connect by shared variables, whose sort only an extension fixes
+    (`quivers.dsl.deduction_reification.slot_classes`). It is named by its
+    first slot, in the order the signature declares its atoms.
+
+    Parameters
+    ----------
+    family : str
+        The item family of the deduction parameter, ``F#D:Item``.
+    symbol : str
+        The atom of the class's first slot.
+    position : int
+        That slot's position among the atom's, from 1.
+
+    Returns
+    -------
+    str
+        ``F#D:Item#symbol.position``.
+    """
+    return f"{family}#{symbol}{SLOT_POSITION}{position}"
+
+
 def written_item(name: str) -> str:
     """How source spells a generated name of an abstract item.
 
@@ -527,8 +555,10 @@ def written_item(name: str) -> str:
     ``W.item``; those of a sealed module ``(M:>S)#site:item`` are spelled
     through the module's spelling (see `written_module`), ``P.item`` for
     ``module P = M :> S``; a static type binder ``T`` of a computation
-    template, named ``template#T:type``, is spelled ``T``. Any other name
-    is returned unchanged.
+    template, named ``template#T:type``, is spelled ``T``; and the abstract
+    type of an open class of a deduction parameter's slots, which source
+    cannot spell, is described by the class's first slot (`slot_class`),
+    ``the type of slot 1 of D.span``. Any other name is returned unchanged.
 
     Parameters
     ----------
@@ -548,6 +578,10 @@ def written_item(name: str) -> str:
         return name
     if item == BINDER_ITEM:
         return written_module(display)
+    _, mark, slot = item.partition("#")
+    symbol, _, position = slot.rpartition(SLOT_POSITION)
+    if mark and symbol and position.isdigit():
+        return f"the type of slot {position} of {written_module(display)}.{symbol}"
     return f"{written_module(display)}.{item}"
 
 
@@ -3703,8 +3737,9 @@ class ModuleSystem:
         extension's constructors, so a case over it covers that one with a
         wildcard: generic code never assumes the core is all there is. A
         slot of an open class (`slot_classes`) has an abstract type of its
-        own, one per class, so generic code can pass such a slot on but
-        not assume it is a position or an item. An open atom
+        own, one per class, named by the class's first slot
+        (`slot_class`), so generic code can pass such a slot on but not
+        assume it is a position or an item. An open atom
         (`DeductionSymbol.open`) has the arity and slot sorts its uses
         require (`deduction_requirements`), and one no use names is left to
         the wildcard with the extension's constructors.
@@ -3743,13 +3778,20 @@ class ModuleSystem:
                 return (
                     QiecTypeName(name=TEXT_FIELD) if key == TEXT_FIELD else types[key]
                 )
-            return QiecTypeName(name=classes.setdefault(sort, f"{family}#{sort}"))
+            symbol, position = first[sort]
+            return QiecTypeName(
+                name=classes.setdefault(sort, slot_class(family, symbol, position))
+            )
 
         shapes = [
             (symbol.name, required[symbol.name].sorts if symbol.open else symbol.sorts)
             for symbol in signature.deduction or ()
             if not symbol.open or symbol.name in required
         ]
+        first: dict[str, tuple[str, int]] = {}
+        for name, sorts in shapes:
+            for position, sort in enumerate(sorts, start=1):
+                first.setdefault(sort, (name, position))
         constructors = [
             QiecFamilyConstructor(
                 name=flat_name(module, name),
