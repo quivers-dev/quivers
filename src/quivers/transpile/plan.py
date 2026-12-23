@@ -1784,6 +1784,9 @@ class _ProgramWalk:
         yield IRCall(
             name=binder.name,
             callee=call.name,
+            computation=IRQiecId(
+                namespace=call.callee.namespace, digest=call.callee.digest
+            ),
             static_arguments=tuple(
                 _lower_static(argument) for argument in call.static_arguments
             ),
