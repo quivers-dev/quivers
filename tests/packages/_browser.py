@@ -6,7 +6,7 @@ from pathlib import Path
 from dulwich import porcelain
 from dulwich.objects import Commit, Tree
 from dulwich.repo import Repo
-from qvr_browser_git import copy_refs, local_path, resolve, run
+from qvr_browser_git import commit_index, copy_refs, local_path, resolve, run
 
 
 def fixture_git(directory, arguments, stdin=None):
@@ -48,7 +48,7 @@ def fixture_git(directory, arguments, stdin=None):
                 [],
                 ["--allow-empty"],
             ):
-                porcelain.commit(repo, message=message)
+                commit_index(repo, message)
             case ["tag", "--list"]:
                 return "\n".join(
                     sorted(tag.decode() for tag in porcelain.tag_list(repo))

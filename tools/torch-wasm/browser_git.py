@@ -44,6 +44,19 @@ def ancestor(repo, base, head):
     )
 
 
+def commit_index(repo, message):
+    """Check for hooks before committing since the worker cannot spawn a shell."""
+    # Dulwich normally discovers a missing hook by trying to execute it.
+    # CPython on Emscripten rejects any spawn before checking the filename.
+    for name in ("pre-commit", "commit-msg", "post-commit"):
+        hook = repo.hooks.get(name)
+        if hook is not None and Path(hook.filepath).exists():
+            raise OSError(f"Cannot execute the repository's {name} hook offline")
+    for name in ("pre-commit", "commit-msg", "post-commit"):
+        repo.hooks.pop(name, None)
+    return porcelain.commit(repo, message=message)
+
+
 def run(arguments, cwd):
     """Dispatch the package API's specific requests. Reject unsupported operations."""
     with chdir(cwd or "."):
@@ -124,7 +137,7 @@ def run(arguments, cwd):
                         raise ValueError(
                             "Expected just the new index entry to be staged"
                         )
-                    porcelain.commit(repo, message=message)
+                    commit_index(repo, message)
                 case _:
                     raise ValueError(f"Unsupported package Git operation: {arguments}")
     return b""

@@ -74,7 +74,11 @@ async function chains(bundle, request) {
 
 export async function runIsolated(python, services = {}) {
   if (!bootstrap) throw Error("Call loadQuivers before running an isolated script");
-  const {source, options, assets} = bootstrap;
+  // Isolated scripts may themselves fit parallel chains. Launch the
+  // assignments from the owner of the compiled module and offline assets.
+  const bundle = bootstrap;
+  services = {...services, quiversChains: request => chains(bundle, request)};
+  const {source, options, assets} = bundle;
   const url = URL.createObjectURL(source);
   let worker, timer;
   try {
