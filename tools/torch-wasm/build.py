@@ -190,6 +190,7 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
 
         info = f"quivers-{version}.dist-info"
         add(info + "/METADATA", metadata.encode())
+        add("qvr_browser_stack.py", (HERE / "browser_stack.py").read_bytes())
         add("qvr_browser_git.py", (HERE / "browser_git.py").read_bytes())
         add(info + "/LICENSE", (ROOT / "LICENSE").read_bytes())
         # Follow the wheel's package selection, including transpiler runtimes.

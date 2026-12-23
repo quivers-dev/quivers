@@ -15,6 +15,7 @@ self.onmessage = async ({data}) => {
       return;
     }
     const py = await initialize(options);
+    py.runPython("import qvr_browser_stack");
     py.runPython(`
 import base64, json, sys
 from pathlib import Path
@@ -53,6 +54,7 @@ async function runPython(options, {setup, source, outputs}, services) {
       self.postMessage({service, request}, [channel.port2]);
     });
   }
+  py.runPython("import qvr_browser_stack");
   py.runPython(setup);
   try {
     py.runPython(`

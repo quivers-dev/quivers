@@ -237,3 +237,27 @@ def test_offline_syntax_probe_compiles_without_executing(monkeypatch):
     )
     invalid = run_tool(argv, input=b"return 42", capture_output=True)
     assert invalid.returncode and b"SyntaxError" in invalid.stderr
+
+
+@pytest.mark.parametrize("size", [65536, 5242880])
+def test_stack_guard_only_narrows_real_worker_bounds(monkeypatch, size):
+    import ctypes
+    from types import SimpleNamespace
+
+    directory = Path(__file__).resolve().parents[1] / "tools/torch-wasm"
+    calls = []
+    low = 8192
+    high = low + size
+    api = SimpleNamespace(
+        emscripten_stack_get_base=lambda: high,
+        emscripten_stack_get_current=lambda: high - 512,
+        emscripten_stack_get_end=lambda: low,
+        PyThreadState_Get=lambda: 23,
+        PyUnstable_ThreadState_SetStackProtection=lambda *args: calls.append(args) or 0,
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(ctypes, "PyDLL", lambda _: api)
+        patch.setattr(sys, "platform", "emscripten")
+        bounds = runpy.run_path(str(directory / "browser_stack.py"))["BOUNDS"]
+    assert bounds == (size, 65536)
+    assert calls == ([(23, high - 65536, 65536)] if size > 65536 else [])

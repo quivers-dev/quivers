@@ -34,6 +34,7 @@ async function prepare({onProgress, print, printErr, archives = [], migrations =
       ],
     };
     const runtime = await initialize({...options, onProgress, print, printErr});
+    runtime.runPython("import qvr_browser_stack");
     for (const [url, blob] of assets) assets.set(url, await blob);
     bootstrap = {source, options, assets};
     return runtime;
@@ -119,6 +120,7 @@ export async function createInterpreter({onProgress, print, printErr, beforeImpo
   };
   try {
     const runtime = await initialize({...options, onProgress, print, printErr});
+    runtime.runPython("import qvr_browser_stack");
     await beforeImport?.(runtime);
     return runtime;
   } finally {
