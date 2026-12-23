@@ -153,3 +153,17 @@ def test_no_edit_touches_a_product_written_inside_an_entry(
     rewritten = rewrite_released(released, (FEATURE,)).decode()
     joined = ", ".join(entries)
     assert joined in rewritten.replace(",  ", ", ")
+
+
+def test_an_arity_keeps_its_arguments_when_their_products_flatten() -> None:
+    source = b"""family T : Type
+    constructor Two : (Int * Bool) * Real -> T
+    constructor Three : ((Int * Bool) * Real) * Bool * (String) -> T
+    constructor One : ((Int * Bool) * Real) -> T
+"""
+    assert rewrite_released(source) == (
+        b"family T : Type\n"
+        b"    constructor Two : (Int * Bool), Real -> T\n"
+        b"    constructor Three : (Int * Bool * Real), Bool, (String) -> T\n"
+        b"    constructor One : (Int * Bool * Real) -> T\n"
+    )
