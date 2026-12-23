@@ -1096,6 +1096,30 @@ def _concatenate(_domain: NumberDomain, left: str, right: str) -> str:
     return left + right
 
 
+def _quote(_domain: NumberDomain, text: str) -> str:
+    """A string written as a literal: between double quotes, escaped.
+
+    A backslash and a double quote are each written after a backslash,
+    and every other character as itself, so two strings quote alike
+    exactly when they are equal, and a quoted string ends at the first
+    unescaped double quote. A rendering that writes strings this way
+    among other text is thus injective.
+
+    Parameters
+    ----------
+    _domain : NumberDomain
+        The run's numbers, unused.
+    text : str
+        The string.
+
+    Returns
+    -------
+    str
+        The literal.
+    """
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 STRING_HASH_OFFSET = 0x811C9DC5
 """The FNV-1a offset basis of `string_hash`."""
 
@@ -1938,6 +1962,7 @@ _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
     _signature("concat", (STRING, STRING), STRING, "string", _concatenate),
     _signature("string_hash", (STRING,), INT, "string", _string_hash),
     _signature("string_compare", (STRING, STRING), INT, "string", _string_compare),
+    _signature("quote_string", (STRING,), STRING, "string", _quote),
     _signature("int_to_real", (INT,), REAL, "conversion", _to_real, total=True),
     _signature("int_to_string", (INT,), STRING, "conversion", _to_string),
     _signature("real_to_int", (REAL,), INT, "conversion", _truncate_to_integer),

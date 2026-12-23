@@ -21,6 +21,7 @@ from quivers.qiec.rules import (
     _proof_arguments,
     _variables,
     evaluate_index,
+    schematic_variables,
 )
 from quivers.qiec.types import IndexVariable
 
@@ -375,6 +376,13 @@ def reindex_rule_presentation(
                 conclusion=conclusion,
             )
         )
+        unbound = schematic_variables(rules[-1])
+        if unbound:
+            raise RuleError(
+                f"the conclusion of {rules[-1].name!r} uses {list(unbound)}, which "
+                "no premise binds; a reindexed proof recovers every conclusion "
+                "image from its premises"
+            )
 
     presentation = RulePresentation(
         id=identity,

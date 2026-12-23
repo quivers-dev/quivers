@@ -212,6 +212,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Also diagnose the features this transpile target lacks.",
     )
+    check.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Lower every program afresh rather than read a kept lowering.",
+    )
 
     repl = sub.add_parser(
         "repl",
@@ -648,7 +653,10 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument(
         "--no-cache",
         action="store_true",
-        help="Run every test, even one whose pass is cached for its content.",
+        help=(
+            "Run every test, even one whose pass is cached for its content, "
+            "and lower every program afresh."
+        ),
     )
     test.add_argument(
         "--match",

@@ -52,6 +52,41 @@ position."""
 type SortKind = Literal["object", "index", "data"]
 """The kinds of sort a `Signature` can declare."""
 
+type DataValueType = Literal["Int", "String", "Real"]
+"""The value types a data sort may state, by their program type names."""
+
+DATA_VALUE_TYPES: tuple[DataValueType, ...] = ("Int", "String", "Real")
+"""Every `DataValueType`, in the order diagnostics list them."""
+
+_LITERAL_TYPES: Mapping[str, DataValueType] = MappingProxyType(
+    {"integer": "Int", "string": "String", "float": "Real"}
+)
+"""The value type each kind of vocabulary literal determines."""
+
+
+def vocabulary_conflict(
+    stated: DataValueType, vocab: tuple[SortVocabEntry, ...]
+) -> SortVocabEntry | None:
+    """The first vocabulary entry that is no value of a stated type.
+
+    Parameters
+    ----------
+    stated : DataValueType
+        The value type a data sort states.
+    vocab : tuple of SortVocabEntry
+        Its vocabulary, with every entry of a ``Real`` sort stored as a
+        float.
+
+    Returns
+    -------
+    SortVocabEntry or None
+        The first entry of another value type, or ``None`` when every
+        entry is a value of ``stated``.
+    """
+    return next(
+        (entry for entry in vocab if _LITERAL_TYPES[entry.kind] != stated), None
+    )
+
 
 # ---------------------------------------------------------------------------
 # Sort, constructor, binder, edge specs (all schema-bearing)
@@ -79,11 +114,11 @@ class SortVocabEntry(dx.Model):
 
 class Sort(dx.Model):
     """A sort declaration: name, kind, optional dim, optional
-    closed vocabulary.
+    closed vocabulary, optional stated value type.
 
-    A data sort may carry a ``vocab`` tuple of
-    `SortVocabEntry` records. Object / index sorts must
-    have an empty vocab (the framework checks at runtime).
+    A data sort may carry a ``vocab`` tuple of `SortVocabEntry` records,
+    which closes the values its arguments take, and a ``stated_type``,
+    the type of those values. Object and index sorts carry neither.
 
     Parameters
     ----------
@@ -95,12 +130,39 @@ class Sort(dx.Model):
         The embedding dimension, if declared.
     vocab : tuple of SortVocabEntry
         The closed vocabulary of a data sort.
+    stated_type : DataValueType or None
+        The value type a data sort states, if it states one.
     """
 
     name: str
     kind: SortKind
     dim: int | None = None
     vocab: tuple[SortVocabEntry, ...] = ()
+    stated_type: DataValueType | None = None
+
+    @dx.model_validator()
+    def _validate_values(self) -> None:
+        """Reject a value type or vocabulary the sort cannot carry.
+
+        Raises
+        ------
+        ValueError
+            If an object or index sort states a value type or declares a
+            vocabulary, or a vocabulary entry is no value of the stated
+            type.
+        """
+        if self.kind != "data" and (self.vocab or self.stated_type is not None):
+            raise ValueError(
+                f"sort {self.name!r} of kind {self.kind!r} has no value type "
+                "or vocabulary; only a data sort does"
+            )
+        if self.stated_type is not None:
+            conflict = vocabulary_conflict(self.stated_type, self.vocab)
+            if conflict is not None:
+                raise ValueError(
+                    f"sort {self.name!r} holds {self.stated_type} values; its "
+                    f"vocabulary entry {conflict.value!r} is no {self.stated_type}"
+                )
 
     @property
     def vocab_values(self) -> tuple[DataLeaf, ...]:
@@ -112,6 +174,62 @@ class Sort(dx.Model):
             The values.
         """
         return tuple(e.value for e in self.vocab)
+
+    @property
+    def value_type(self) -> DataValueType | None:
+        """The type of the values the sort's arguments hold.
+
+        Returns
+        -------
+        DataValueType or None
+            ``Int`` for an index sort; for a data sort the type it states,
+            or else the type its vocabulary's literals determine, ``String``
+            when it declares none; ``None`` for an object sort and for a
+            data sort whose unstated vocabulary mixes literal types, whose
+            values have no program type to inspect them by.
+        """
+        if self.kind == "index":
+            return "Int"
+        if self.kind == "object":
+            return None
+        if self.stated_type is not None:
+            return self.stated_type
+        determined: set[DataValueType] = {
+            _LITERAL_TYPES[entry.kind] for entry in self.vocab
+        }
+        if not determined:
+            return "String"
+        if len(determined) > 1:
+            return None
+        return determined.pop()
+
+    def admits(self, value: DataLeaf) -> bool:
+        """Whether a value lies in the sort's vocabulary.
+
+        Parameters
+        ----------
+        value : DataLeaf
+            A value of the sort's value type.
+
+        Returns
+        -------
+        bool
+            True when the sort declares no vocabulary, or the value equals
+            an entry of the same Python type, an integer at a ``Real`` sort
+            read as its float; a Boolean never equals an integer entry.
+        """
+        if not self.vocab:
+            return True
+        if (
+            self.value_type == "Real"
+            and isinstance(value, int)
+            and not isinstance(value, bool)
+        ):
+            value = float(value)
+        return any(
+            type(entry.value) is type(value) and entry.value == value
+            for entry in self.vocab
+        )
 
 
 class BoundVariable(dx.Model):
@@ -1291,6 +1409,9 @@ __all__ = [
     "DataLeaf",
     "TermArg",
     "SortKind",
+    "DataValueType",
+    "DATA_VALUE_TYPES",
+    "vocabulary_conflict",
     "SortVocabEntry",
     "Sort",
     "Constructor",

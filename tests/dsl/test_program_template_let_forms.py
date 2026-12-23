@@ -17,6 +17,7 @@ from __future__ import annotations
 import pytest
 import torch
 
+from quivers.cli.check import check_file
 from quivers.dsl import loads, parse
 from quivers.dsl.ast_nodes import (
     CallStep,
@@ -32,7 +33,7 @@ from quivers.dsl.ast_nodes import (
     ProgramDecl,
     ProgramStep,
 )
-from quivers.dsl.compiler import Compiler
+from quivers.dsl.compiler import Compiler, CompileError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.let_expr_traversal import map_let_expr, substitute_let_expr
 
@@ -332,3 +333,36 @@ export caller
     y = torch.tensor([1.0, 1.5, 0.9, 1.2])
     joint = program.log_joint(torch.zeros(1, 1), {"a$effect": effect, "y": y})
     assert float(joint.sum()) == pytest.approx(_part_oracle(effect, y, TAU), rel=1e-5)
+
+
+PLATED_PROGRAM_DRAW = """object Once : FinSet 1
+object Draws : FinSet 3
+
+program one() : Once -> Once
+    let u <- sample Uniform(low=0.0, high=1.0)
+    return u
+
+program many() : Draws -> Draws
+    let us : Draws <- program one()
+    return us
+
+export many
+"""
+
+
+def test_a_plate_on_a_program_draw_is_refused_at_the_step(tmp_path) -> None:
+    # the plate would repeat the program, which a draw runs once; it was
+    # accepted and `us` was one draw
+    line = (
+        PLATED_PROGRAM_DRAW.splitlines().index("    let us : Draws <- program one()")
+        + 1
+    )
+    with pytest.raises(CompileError, match="runs 'one' once") as error:
+        loads(PLATED_PROGRAM_DRAW)
+    assert (error.value.line, error.value.col) == (line, 4)
+    assert "traverse(for i : Fin n. i, i -> one(...))" in str(error.value)
+    path = tmp_path / "plated.qvr"
+    path.write_text(PLATED_PROGRAM_DRAW, encoding="utf-8")
+    (diagnostic,) = check_file(path)
+    assert (diagnostic.severity, diagnostic.line, diagnostic.col) == ("error", line, 4)
+    assert "runs 'one' once" in diagnostic.message

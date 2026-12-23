@@ -645,9 +645,9 @@ def test_proof_keys_group_equal_meanings_within_one_identical_chart_item() -> No
         event.detail["computation"]
         for event in actual.result.trace
         if event.event == "call.entered"
-        and event.detail["computation"] in {"Mix.proofs", "Mix.evidence.key_outcomes"}
+        and event.detail["computation"] in {"Mix.$proofs", "Mix.evidence.key_outcomes"}
     )
-    assert calls == ("Mix.proofs", "Mix.evidence.key_outcomes")
+    assert calls == ("Mix.$proofs", "Mix.evidence.key_outcomes")
     (proofs, grouped) = [
         event.detail
         for event in actual.result.trace

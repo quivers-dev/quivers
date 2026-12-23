@@ -601,9 +601,8 @@ class _Resolver:
 
     def leaf(self, leaf: SyntaxLeaf, info: SyntaxInfo, sort: str) -> CoreLeaf:
         declared = info.signature.sorts[sort]
-        vocabulary = tuple(entry.value for entry in declared.vocab)
         value: str | int = leaf.text if leaf.is_text else leaf.number
-        if vocabulary and value not in vocabulary:
+        if not declared.admits(value):
             raise fail(
                 f"{value!r} is not in the vocabulary of sort {sort}",
                 file=self.file,

@@ -30,7 +30,7 @@ from quivers.testing.runner import TestReport, discover, run_paths
 
 
 def _print_tests(report: TestReport) -> None:
-    """Print one line per test and a summary.
+    """Print one line per signature law and per test, and a summary.
 
     Parameters
     ----------
@@ -41,6 +41,22 @@ def _print_tests(report: TestReport) -> None:
         if module.error:
             sys.stdout.write(f"ERROR {module.path}: {module.error}\n")
             continue
+        for law in module.laws:
+            how = (
+                "checked at every assignment"
+                if law.status == "checked"
+                else f"tested at {law.cases} "
+                f"{'exhaustive' if law.exhaustive else 'drawn'} cases, seed {law.seed}"
+                + (
+                    f", {len(law.instantiations)} instantiations"
+                    if law.instantiations
+                    else ""
+                )
+            )
+            sys.stdout.write(
+                f"law   {module.path} {law.instance} : {law.signature} "
+                f"{law.law!r} {how}\n"
+            )
         for result in module.results:
             mark = {"passed": "ok", "failed": "FAIL", "error": "ERROR"}[result.status]
             cached = " (cached)" if result.cached else ""

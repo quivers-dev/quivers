@@ -54,9 +54,9 @@ from quivers.qiec.types import BOOL, INT, REAL, IndexLiteral
 from quivers._values import HeldValue
 
 if TYPE_CHECKING:
-    import scipy.special as _scipy_special
+    from quivers import special as _special
 else:
-    _scipy_special = lazy_module("scipy.special")
+    _special = lazy_module("quivers.special")
 
 _SUPPORTS: Mapping[str, constraints.Constraint] = {
     "real": constraints.real,
@@ -739,9 +739,11 @@ class DeclaredTorchDistribution(Distribution):
             The log mass over the batch.
         """
 
-        t, w = _scipy_special.roots_legendre(INTERVAL_NODES)
-        u = torch.as_tensor(0.5 * (t + 1.0), dtype=lower.dtype, device=lower.device)
-        weights = torch.as_tensor(0.5 * w, dtype=lower.dtype, device=lower.device)
+        t, w = _special.gauss_legendre(
+            INTERVAL_NODES, dtype=torch.float64, device=lower.device
+        )
+        u = (0.5 * (t + 1.0)).to(dtype=lower.dtype)
+        weights = (0.5 * w).to(dtype=lower.dtype)
         shape = (INTERVAL_NODES, *([1] * lower.ndim))
         u = u.reshape(shape)
         weights = weights.reshape(shape)

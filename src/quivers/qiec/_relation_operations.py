@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -40,6 +41,33 @@ _UNARY_OPERATIONS = (
     "auto_intersect",
     "support",
 )
+
+
+_DISTINCT_ALPHABETS = (
+    "Two alphabets are one only when they are one declaration; the abstract "
+    "alphabets of two functor parameters are distinct even when both "
+    "signatures include the signature that declares them, so pass both "
+    "relations in one parameter whose signature declares the shared alphabet"
+)
+"""What a refusal of distinct shared tapes tells its author."""
+
+
+def _tape_name(tape: Hashable) -> str:
+    """Name a tape in a diagnostic.
+
+    Parameters
+    ----------
+    tape : Hashable
+        A tape of a relation interface.
+
+    Returns
+    -------
+    str
+        The alphabet's name for a tape of strings, else the tape printed.
+    """
+    if isinstance(tape, StringSet):
+        return repr(tape.alphabet.name)
+    return repr(tape)
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,7 +246,10 @@ def _binary_layout[Tape](
             )
         if left.tapes[1] != right.tapes[0]:
             raise ValueError(
-                "composition operands require the same nominal shared tape"
+                "composition operands require the same nominal shared tape: the "
+                f"left operand's output is over {_tape_name(left.tapes[1])} and the "
+                f"right operand's input over {_tape_name(right.tapes[0])}. "
+                f"{_DISTINCT_ALPHABETS}"
             )
         if left.algebra is not right.algebra or left.algebra not in (MARKOV, LOG_PROB):
             raise ValueError(
@@ -253,7 +284,12 @@ def _binary_layout[Tape](
             raise ValueError("join requires one valid tape position per operand")
         l_tape, r_tape = shared_tapes
     if left.tapes[l_tape] != right.tapes[r_tape]:
-        raise TypeError("binary products require the same nominal shared tape")
+        raise TypeError(
+            "binary products require the same nominal shared tape: tape "
+            f"{l_tape} of the left operand is over {_tape_name(left.tapes[l_tape])} "
+            f"and tape {r_tape} of the right operand over "
+            f"{_tape_name(right.tapes[r_tape])}. {_DISTINCT_ALPHABETS}"
+        )
     if not left.algebra.establishes(*SEMIRING_LAWS, TIMES_COMMUTATIVE):
         raise TypeError("binary products require an established commutative semiring")
     layout = _JoinLayout.build(

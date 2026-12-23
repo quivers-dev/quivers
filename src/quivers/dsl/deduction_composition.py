@@ -49,15 +49,17 @@ generic reader of any extension observes, and the domain of the inclusion
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 
 from quivers.dsl.ast_nodes import (
+    OpenedName,
     DeductionCore,
     DeductionDecl,
     DeductionExtension,
     DeductionItemConstructor,
     DeductionSignatureDecl,
+    DeductionStructure,
     ExportDecl,
     ExprIdent,
     LexiconCategoryFixed,
@@ -70,17 +72,23 @@ from quivers.dsl.ast_nodes import (
     ObjectEffectApply,
     ObjectExpr,
     ObjectFeatures,
+    ObjectInstantiation,
+    ObjectOffset,
+    ObjectScope,
     ObjectProduct,
     ObjectSlash,
     ObjectSpine,
     OptionEntry,
     OptionFlag,
     OptionName,
+    QiecBinder,
     QiecComputationDecl,
     QiecEffectRow,
+    QiecIndexBinder,
     QiecIndexDecl,
     QiecReturnComputation,
     QiecTypeName,
+    QiecUserIndexSort,
     QiecValueParameter,
     RuleInstantiation,
     SchemaConstraint,
@@ -88,6 +96,7 @@ from quivers.dsl.ast_nodes import (
     Statement,
     SymbolOrigin,
     TypeName,
+    ViewDecl,
 )
 from quivers.dsl.compiler._deduction_positions import (
     is_pattern_variable,
@@ -95,7 +104,24 @@ from quivers.dsl.compiler._deduction_positions import (
     position_slots,
     rule_position_variables,
 )
+from quivers.dsl.deduction_data import (
+    DataFamilies,
+    DataTypeError,
+    data_constructors,
+    data_families,
+    describe_data,
+)
 from quivers.dsl.deduction_reification import ReificationError, reify_cores
+from quivers.dsl.deduction_structure import (
+    StructureError,
+    read_structural_view,
+    merge_structures,
+    structural_theories,
+    structural_views,
+)
+from quivers.dsl.deduction_interface import vocabulary_refusal
+from quivers.dsl.emit import _emit_object_expr
+from quivers.dsl.theories import TheoryValue
 from quivers.dsl.deduction_schemata import (
     SchemaError,
     assignments,
@@ -104,10 +130,11 @@ from quivers.dsl.deduction_schemata import (
     index_values,
     instantiate,
     constraint_location,
+    is_schema,
     schema_parameters,
     shared_weight_key,
 )
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, split_module
 
 
 class CompositionError(ValueError):
@@ -150,8 +177,18 @@ class _Composition:
         lexicons: Mapping[str, LexiconDecl],
         deductions: frozenset[str],
         sorts: Mapping[str, QiecIndexDecl],
+        views: Mapping[str, ViewDecl],
+        domains: Callable[[ViewDecl], TheoryValue],
+        families: DataFamilies,
     ) -> None:
         self.owner = owner
+        self.views = views
+        self.families = families
+        self.domains = domains
+        self.structural: list[tuple[ViewDecl, DeductionExtension]] = []
+        # the bare labels an open reads as constructors, of every signature
+        # and view taken, each read in the module of its origin
+        self.opened: list[OpenedName] = []
         self.description = description
         self.signatures = signatures
         self.lexicons = lexicons
@@ -172,8 +209,28 @@ class _Composition:
 
     # -- atoms and rules --------------------------------------------------
 
+    def check_vocabulary(self, symbol: str, declared: _Declared) -> None:
+        """Refuse a vocabulary symbol named as a reserved generated member.
+
+        Parameters
+        ----------
+        symbol : str
+            An atom, binder or item constructor.
+        declared : _Declared
+            Where it is declared.
+
+        Raises
+        ------
+        CompositionError
+            If `vocabulary_refusal` refuses the name.
+        """
+        reason = vocabulary_refusal(f"{declared.description} declares", symbol)
+        if reason is not None:
+            raise CompositionError(reason, declared.line, declared.col)
+
     def add_atom(self, atom: str, declared: _Declared) -> None:
         """Add an atom, refusing a second declaration of its name."""
+        self.check_vocabulary(atom, declared)
         self.check_constructor_name(atom, declared)
         existing = self.atoms.get(atom) or self.binders.get(atom)
         if existing is None:
@@ -194,6 +251,7 @@ class _Composition:
 
     def add_binder(self, binder: str, declared: _Declared) -> None:
         """Add a binder constructor, refusing a second declaration."""
+        self.check_vocabulary(binder, declared)
         self.check_constructor_name(binder, declared)
         existing = self.binders.get(binder) or self.atoms.get(binder)
         if existing is not None and existing.origin != declared.origin:
@@ -228,6 +286,7 @@ class _Composition:
     ) -> None:
         """Include a constructor from this deduction or an extended signature."""
         name = constructor.name
+        self.check_vocabulary(name, declared)
         self.check_constructor_name(name, declared)
         other = self.atoms.get(name) or self.binders.get(name)
         if other is not None:
@@ -268,6 +327,19 @@ class _Composition:
             one another in a cycle.
         """
         name = extension.name
+        view = self.views.get(name)
+        if view is not None:
+            if path:
+                raise CompositionError(
+                    f"deduction signature {path[-1]}: `extends {name}` names a "
+                    "view, and a deduction signature extends deduction signatures "
+                    "only; name the view on the `extends` line of the deduction "
+                    "that takes its laws",
+                    extension.line,
+                    extension.col,
+                )
+            self.extend_view(view, extension)
+            return
         if name in path:
             cycle = " -> ".join((*path[path.index(name) :], name))
             raise CompositionError(
@@ -321,12 +393,96 @@ class _Composition:
             )
         for rule in signature.rules:
             self.add_rule(rule, _Declared(name, description, rule.line, rule.col))
+        self.opened.extend(signature.opened)
         self.instantiations.extend((item, name) for item in signature.instantiations)
         self.closures[name] = frozenset({name}).union(
             *(self.closures[inner.name] for inner in signature.extends)
         )
         self.included.append(name)
         self._check_heads(signature, name)
+
+    def extend_view(self, view: ViewDecl, extension: DeductionExtension) -> None:
+        """Take the equations of a view's domain as structural laws.
+
+        Parameters
+        ----------
+        view : ViewDecl
+            A view whose codomain is a deduction signature.
+        extension : DeductionExtension
+            The ``extends`` entry naming it.
+
+        Raises
+        ------
+        CompositionError
+            If the entry restricts or weighs the view, which has no rules.
+        """
+        if extension.constraints or extension.weights != "unweighted":
+            raise CompositionError(
+                f"{self.description}: `extends {view.name}` names a view, whose "
+                "equations become structural laws; a law has no rule schema to "
+                "restrict and no weight",
+                extension.line,
+                extension.col,
+            )
+        if all(item.name != view.name for item, _ in self.structural):
+            self.structural.append((view, extension))
+            self.opened.extend(view.opened)
+
+    def structure(self) -> tuple[DeductionStructure, ...]:
+        """The structural laws of every view the composition extends.
+
+        Returns
+        -------
+        tuple of DeductionStructure
+            One per view, in the order the views are first extended.
+
+        Raises
+        ------
+        CompositionError
+            If a view's codomain is not extended, the view is refused
+            (`quivers.dsl.deduction_structure.read_structural_view`), or a rule
+            and a selected law share a name.
+        """
+        structures: list[DeductionStructure] = []
+        symbols = (*self.atoms, *self.binders, *self.item_constructors)
+        for view, extension in self.structural:
+            if view.codomain not in self.closures:
+                raise CompositionError(
+                    f"{self.description}: `extends {view.name}` takes laws on the "
+                    f"items of {view.codomain!r}, which it does not extend; add "
+                    f"`extends {view.codomain}`",
+                    extension.line,
+                    extension.col,
+                )
+            try:
+                structures.append(
+                    read_structural_view(
+                        view,
+                        self.domains(view),
+                        self.atoms_of(view.codomain),
+                        symbols,
+                    )
+                )
+            except StructureError as error:
+                raise CompositionError(error.message, error.line, error.col) from error
+        try:
+            merge_structures(structures)
+        except StructureError as error:
+            raise CompositionError(error.message, error.line, error.col) from error
+        for structure, (_, extension) in zip(structures, self.structural, strict=True):
+            for law in structure.laws:
+                if law.local in self.rules:
+                    rule = self.rules[law.local][1]
+                    raise CompositionError(
+                        f"{self.description}: rule {law.local!r}, declared by "
+                        f"{rule.description} (line {rule.line}), and the structural "
+                        f"law {law.name!r} of view {structure.view!r} share a name; "
+                        "an interpretation's `rule` clauses name both the rules "
+                        "and the structural laws, so rename the rule",
+                        extension.line,
+                        extension.col,
+                    )
+        return tuple(structures)
 
     def visible(self, origin: str) -> frozenset[str]:
         """The atoms and binders in scope where a rule of one part is written.
@@ -364,13 +520,47 @@ class _Composition:
         )
 
     def _check_heads(self, signature: DeductionSignatureDecl, name: str) -> None:
-        """Refuse a signature rule applying a symbol the signature lacks."""
-        atoms = self.atoms_of(name)
+        """Refuse a signature rule applying a symbol the signature lacks.
+
+        A rule may apply the atoms, binders and item constructors of the
+        signature and of those it extends, and the constructors of the data
+        their item constructors' slots hold; a deduction that extends the
+        signature types each data pattern by its slot.
+
+        Parameters
+        ----------
+        signature : DeductionSignatureDecl
+            The signature.
+        name : str
+            Its name.
+
+        Raises
+        ------
+        CompositionError
+            If a rule applies any other symbol, or a slot's data type is not
+            first-order data.
+        """
+        closure = self.closures.get(name, frozenset({name}))
+        try:
+            data = data_constructors(
+                self.families,
+                tuple(
+                    constructor
+                    for constructor, declared in self.item_constructors.values()
+                    if declared.origin in closure
+                ),
+                split_module(name)[0],
+            )
+        except DataTypeError as error:
+            raise CompositionError(str(error), error.line, error.col) from error
+        atoms = self.atoms_of(name) | data
+        # a bare label an open reads as one of the data constructors
+        opened = {item.name for item in signature.opened if item.reference in data}
         for rule in signature.rules:
             parameters = {binder.name for binder in schema_parameters(rule)}
             for pattern in (*rule.premises, rule.conclusion):
                 for head, line, col in _heads(pattern):
-                    if head in atoms or head in parameters:
+                    if head in atoms or head in opened or head in parameters:
                         continue
                     raise CompositionError(
                         f"deduction signature {name}: rule {rule.name!r} applies "
@@ -475,7 +665,7 @@ class _Composition:
         schemata = {
             name: (rule, declared)
             for name, (rule, declared) in self.rules.items()
-            if rule.parameters
+            if is_schema(rule)
         }
         produced: dict[str, list[SequentRule]] = {}
         for instantiation, _ in (*self.instantiations, *own):
@@ -509,7 +699,7 @@ class _Composition:
         rules: list[tuple[SequentRule, str]] = []
         names: dict[str, str] = {}
         for name, (rule, declared) in self.rules.items():
-            instances = produced.get(name, []) if rule.parameters else [rule]
+            instances = produced.get(name, []) if is_schema(rule) else [rule]
             seen: dict[str, SequentRule] = {}
             for instance in instances:
                 if instance.name in names:
@@ -520,7 +710,7 @@ class _Composition:
                         instance.line,
                         instance.col,
                     )
-                if rule.parameters:
+                if is_schema(rule):
                     shape = canonical_rule(instance, self.visible(declared.origin))
                     twin = seen.get(shape)
                     if twin is not None:
@@ -718,6 +908,39 @@ def _hygienic(
     return rule.with_(
         premises=tuple(_renamed(premise, renaming) for premise in rule.premises),
         conclusion=_renamed(rule.conclusion, renaming),
+        parameters=tuple(
+            _renamed_binder(binder, renaming) for binder in rule.parameters
+        ),
+    )
+
+
+def _renamed_binder(binder: QiecBinder, renaming: Mapping[str, str]) -> QiecBinder:
+    """A scoped variable's binder under a renaming of the rule's variables.
+
+    Parameters
+    ----------
+    binder : QiecBinder
+        A binder of an instantiated rule's telescope, which declares a
+        scoped variable (`scoped_binders`).
+    renaming : Mapping[str, str]
+        The new name of each renamed variable.
+
+    Returns
+    -------
+    QiecBinder
+        The binder with its variable and its scope's bound renamed.
+    """
+    if not (
+        isinstance(binder, QiecIndexBinder)
+        and isinstance(binder.sort, QiecUserIndexSort)
+        and binder.sort.scope is not None
+    ):
+        return binder
+    return binder.with_(
+        name=renaming.get(binder.name, binder.name),
+        sort=binder.sort.with_(
+            scope=renaming.get(binder.sort.scope, binder.sort.scope)
+        ),
     )
 
 
@@ -744,6 +967,10 @@ def _parts(pattern: ObjectExpr) -> tuple[ObjectExpr, ...]:
         return (pattern.head,)
     if isinstance(pattern, ObjectFeatures):
         return pattern.features
+    if isinstance(pattern, ObjectScope):
+        return (pattern.body,)
+    if isinstance(pattern, ObjectInstantiation):
+        return pattern.values
     return ()
 
 
@@ -765,6 +992,8 @@ def _identifiers(pattern: ObjectExpr) -> Iterable[str]:
         value = pending.pop()
         if isinstance(value, TypeName):
             yield value.name
+        if isinstance(value, ObjectOffset):
+            yield value.variable
         pending.extend(_parts(value))
 
 
@@ -785,6 +1014,8 @@ def _renamed(pattern: ObjectExpr, renaming: Mapping[str, str]) -> ObjectExpr:
     """
     if isinstance(pattern, TypeName):
         return pattern.with_(name=renaming.get(pattern.name, pattern.name))
+    if isinstance(pattern, ObjectOffset):
+        return pattern.with_(variable=renaming.get(pattern.variable, pattern.variable))
     parts = tuple(_renamed(part, renaming) for part in _parts(pattern))
     if isinstance(pattern, ObjectEffectApply):
         return pattern.with_(args=parts)
@@ -796,6 +1027,15 @@ def _renamed(pattern: ObjectExpr, renaming: Mapping[str, str]) -> ObjectExpr:
         return pattern.with_(head=parts[0])
     if isinstance(pattern, ObjectFeatures):
         return pattern.with_(features=parts)
+    if isinstance(pattern, ObjectScope):
+        return pattern.with_(
+            names=tuple(renaming.get(name, name) for name in pattern.names),
+            body=parts[0],
+        )
+    if isinstance(pattern, ObjectInstantiation):
+        return pattern.with_(
+            variable=renaming.get(pattern.variable, pattern.variable), values=parts
+        )
     return pattern
 
 
@@ -842,7 +1082,7 @@ def _needs_composition(statement: Statement) -> bool:
             or statement.lexicons
             or statement.instantiations
             or any(
-                rule.parameters or rule.guard is not None for rule in statement.rules
+                is_schema(rule) or rule.guard is not None for rule in statement.rules
             )
         )
     return False
@@ -873,7 +1113,7 @@ def compose_deductions(module: Module) -> Module:
         or its instantiation is ill-formed.
     """
     if not any(_needs_composition(statement) for statement in module.statements):
-        return module
+        return _described(module)
     signatures = {
         statement.name: statement
         for statement in module.statements
@@ -894,12 +1134,22 @@ def compose_deductions(module: Module) -> Module:
         for statement in module.statements
         if isinstance(statement, QiecIndexDecl)
     }
+    views = structural_views(module)
+    domains = structural_theories(module)
+    try:
+        families = data_families(module.statements)
+    except DataTypeError as error:
+        raise CompositionError(str(error), error.line, error.col) from error
     for signature in signatures.values():
-        _check_signature(signature, signatures, lexicons, deductions, sorts)
-    removed = frozenset((*signatures, *lexicons))
+        _check_signature(
+            signature, signatures, lexicons, deductions, sorts, views, domains, families
+        )
+    removed = frozenset((*signatures, *lexicons, *views))
     statements: list[Statement] = []
     for statement in module.statements:
         if isinstance(statement, DeductionSignatureDecl | LexiconDecl):
+            continue
+        if isinstance(statement, ViewDecl) and statement.name in views:
             continue
         if (
             isinstance(statement, ExportDecl)
@@ -908,14 +1158,60 @@ def compose_deductions(module: Module) -> Module:
         ):
             continue
         if isinstance(statement, DeductionDecl) and _needs_composition(statement):
-            statement = _compose(statement, signatures, lexicons, deductions, sorts)
+            statement = _compose(
+                statement,
+                signatures,
+                lexicons,
+                deductions,
+                sorts,
+                views,
+                domains,
+                families,
+            )
             statement, guards = _lower_inline_guards(statement)
             statements.extend(guards)
         statements.append(statement)
     try:
-        return reify_cores(module.with_(statements=tuple(statements)))
+        return reify_cores(_described(module.with_(statements=tuple(statements))))
     except ReificationError as error:
         raise CompositionError(str(error), error.line, error.col) from error
+
+
+def _described(module: Module) -> Module:
+    """Record on each deduction the data types its item slots hold.
+
+    Parameters
+    ----------
+    module : Module
+        A flat module whose deductions are composed.
+
+    Returns
+    -------
+    Module
+        The module with `describe_data` applied to every deduction not
+        yet described; the module itself when that changes nothing, so
+        composing a composed module returns it.
+
+    Raises
+    ------
+    CompositionError
+        If a data slot's type is not first-order data.
+    """
+    statements = module.statements
+    try:
+        described = tuple(
+            describe_data(statements, statement)
+            if isinstance(statement, DeductionDecl)
+            and not statement.data
+            and not statement.data_slots
+            else statement
+            for statement in statements
+        )
+    except DataTypeError as error:
+        raise CompositionError(str(error), error.line, error.col) from error
+    if described == statements:
+        return module
+    return module.with_(statements=described)
 
 
 def _lower_inline_guards(
@@ -986,6 +1282,9 @@ def _check_signature(
     lexicons: Mapping[str, LexiconDecl],
     deductions: frozenset[str],
     sorts: Mapping[str, QiecIndexDecl],
+    views: Mapping[str, ViewDecl],
+    domains: Callable[[ViewDecl], TheoryValue],
+    families: DataFamilies,
 ) -> None:
     """Compose a signature on its own, so its errors surface even unused."""
     composition = _Composition(
@@ -995,12 +1294,16 @@ def _check_signature(
         lexicons,
         deductions,
         sorts,
+        views,
+        domains,
+        families,
     )
     composition.extend(
         DeductionExtension(name=signature.name, line=signature.line, col=signature.col),
         (),
     )
     composition.instantiated(())
+    composition.structure()
 
 
 def _compose(
@@ -1009,6 +1312,9 @@ def _compose(
     lexicons: Mapping[str, LexiconDecl],
     deductions: frozenset[str],
     sorts: Mapping[str, QiecIndexDecl],
+    views: Mapping[str, ViewDecl],
+    domains: Callable[[ViewDecl], TheoryValue],
+    families: DataFamilies,
 ) -> DeductionDecl:
     """Compose one deduction (see `compose_deductions`)."""
     composition = _Composition(
@@ -1018,6 +1324,9 @@ def _compose(
         lexicons,
         deductions,
         sorts,
+        views,
+        domains,
+        families,
     )
     for extension in deduction.extends:
         composition.extend(extension, ())
@@ -1109,7 +1418,68 @@ def _compose(
         origins=origins,
         rule_origins=rule_origins,
         cores=cores,
+        structure=composition.structure(),
+        opened=tuple(dict.fromkeys((*deduction.opened, *composition.opened))),
     )
 
 
-__all__ = ["CompositionError", "compose_deductions"]
+def structural_summary(module: Module, name: str) -> tuple[str, ...]:
+    """Explain the structural laws a declaration states or is taken modulo.
+
+    Parameters
+    ----------
+    module : Module
+        A flat module.
+    name : str
+        A deduction, a deduction signature, or a view into one.
+
+    Returns
+    -------
+    tuple of str
+        One line per law, ``exchange of 'NLP': lhs = rhs``, after a line
+        saying what the laws apply to; the refusal, when composing the
+        module refuses a structural view; and nothing when the name has no
+        structural laws.
+    """
+    views = structural_views(module)
+    if not views:
+        return ()
+    try:
+        composed = compose_deductions(module)
+    except CompositionError as error:
+        return (f"structural laws refused: {error}",)
+    lines: list[str] = []
+    for statement in composed.statements:
+        if not isinstance(statement, DeductionDecl) or not statement.structure:
+            continue
+        if name != statement.name and all(
+            structure.view != name for structure in statement.structure
+        ):
+            continue
+        if lines:
+            lines.append("")
+        lines.append(
+            f"deduction {statement.name!r} is taken modulo the laws of "
+            + ", ".join(
+                f"{structure.view!r} ({structure.theory} -> {structure.codomain})"
+                for structure in statement.structure
+            )
+        )
+        laws = {
+            law.name: law for structure in statement.structure for law in structure.laws
+        }
+        lines.extend(
+            f"{law.local} of {law.origin!r}: {_emit_object_expr(law.lhs)} = "
+            f"{_emit_object_expr(law.rhs)}"
+            for law in laws.values()
+        )
+    if not lines and name in views:
+        view = views[name]
+        lines.append(
+            f"view {name!r} states structural laws on the items of "
+            f"{view.codomain!r}; no deduction extends it"
+        )
+    return tuple(lines)
+
+
+__all__ = ["CompositionError", "compose_deductions", "structural_summary"]

@@ -909,6 +909,25 @@ def _weighted_support(sampleable: object) -> Iterable[tuple[object, torch.Tensor
         yield value, distribution.log_prob(value, keep_batch=True)
 
 
+def _impossible(prior: torch.Tensor) -> bool:
+    """Whether a support value has probability zero at every position.
+
+    Parameters
+    ----------
+    prior : torch.Tensor
+        The value's log probability, one per position of a plated draw.
+
+    Returns
+    -------
+    bool
+        Whether it has an entry and every entry is negative infinity: the
+        value's shots weigh nothing in a log-sum-exp, so they need not run.
+        A draw plated over an empty group has no position, so its value
+        weighs one and is resumed.
+    """
+    return prior.numel() > 0 and bool(torch.isneginf(prior).all())
+
+
 def _enumerate_log_expectation(sampleable: object, resume: Resumption) -> torch.Tensor:
     """Sum the weighted scalar answers of the positive support values.
 
@@ -936,7 +955,7 @@ def _enumerate_log_expectation(sampleable: object, resume: Resumption) -> torch.
             raise InvalidHandlerError(
                 "log expectation requires an unbatched finite draw"
             )
-        if bool(torch.isneginf(prior)):
+        if _impossible(prior):
             continue
         weight = add_weights(prior, resume(value))
         if weight.ndim != 0:
@@ -972,6 +991,14 @@ def enumerate_handler(
     nothing: it answers the weighted shots themselves, one per support
     value in support order, which is the row of a marginalized chain's
     transition weights that the forward algorithm reduces.
+
+    A support value whose prior probability is zero at every position is
+    not resumed by ``logsumexp`` and ``table``: its weighted shot is
+    negative infinity whatever the shot weighs, so ``logsumexp`` leaves it
+    out of the sum and ``table`` keeps its prior as its entry. Its
+    continuation never runs, so a body defined only on the support cannot
+    fail the run there. ``sum`` and ``mean`` average log weights, to which
+    such a value contributes negative infinity, so they resume every value.
 
     For ``log_expectation``, the continuation answers a scalar log
     score. Each nested request and its handler return the same
@@ -1056,22 +1083,37 @@ def enumerate_handler(
         ------
         InvalidHandlerError
             If the request does not carry a site and a sampleable, the
-            family has no finite support, a shot answers with something
-            other than a value paired with its weight, or the shots'
-            weights do not fill the weight type's positions.
+            family has no finite support, no support value has positive
+            probability, a shot answers with something other than a value
+            paired with its weight, or the shots' weights do not fill the
+            weight type's positions.
         """
         _site, sampleable = _site_and_sampleable(request, definition.name)
         if reduction == "log_expectation":
             return _enumerate_log_expectation(sampleable, resume)
         weights: list[torch.Tensor] = []
+        # A value of zero prior keeps its prior, every entry negative
+        # infinity, in its place: the reduction then reads the same shots
+        # in the same order as when the value is resumed, so the marginal
+        # and its gradient are those of the resumed enumeration exactly.
+        resumed: list[torch.Tensor] = []
+        skips = reduction in ("logsumexp", "table")
         for value, prior in _weighted_support(sampleable):
+            if skips and _impossible(prior):
+                weights.append(prior)
+                continue
             answer = resume(value)
             if not isinstance(answer, tuple) or len(answer) != 2:
                 raise InvalidHandlerError(
                     "enumeration expects each shot to answer with a value and "
                     "its accumulated weight"
                 )
-            weights.append(add_weights(prior, answer[1]))
+            resumed.append(add_weights(prior, answer[1]))
+            weights.append(resumed[-1])
+        if not resumed:
+            raise InvalidHandlerError(
+                "enumeration found no support value of positive probability"
+            )
         if reduction == "table":
             if any(weight.numel() != 1 for weight in weights):
                 raise InvalidHandlerError(
@@ -1079,8 +1121,8 @@ def enumerate_handler(
                     "only for a single latent whose shots answer one weight"
                 )
             return torch.stack([weight.reshape(()) for weight in weights])
-        widest = max((tuple(weight.shape) for weight in weights), key=len)
-        if any(tuple(weight.shape) not in ((), widest) for weight in weights):
+        widest = max((tuple(weight.shape) for weight in resumed), key=len)
+        if any(tuple(weight.shape) not in ((), widest) for weight in resumed):
             raise InvalidHandlerError(
                 "enumeration answers per-position weights only when every "
                 "shot's weights share one shape"

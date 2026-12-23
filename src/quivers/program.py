@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch.nn as nn
@@ -32,12 +32,16 @@ from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
+from quivers.structural.signature import Signature, Term
 from quivers.structural.runtime import (
     host_arguments,
     host_result,
     structural_runtime_configuration,
 )
 from quivers.targets.artifact import Export, WasmArtifact
+
+if TYPE_CHECKING:
+    from quivers.stochastic.agenda import DeductionSystem
 
 
 class Program(nn.Module):
@@ -64,7 +68,14 @@ class Program(nn.Module):
     >>> f = morphism(X, Y)
     >>> prog = Program(f)
     >>> out = prog()  # shape (3, 4)
+
+    Attributes
+    ----------
+    deductions : dict[str, DeductionSystem]
+        A compiled program's deductions by name, each run as a chart.
     """
+
+    deductions: dict[str, DeductionSystem]
 
     def __init__(
         self,
@@ -83,6 +94,9 @@ class Program(nn.Module):
         #: The checked projection of the compiled module, or ``None``
         #: for a Program built directly around a morphism.
         self.qiec: QiecModule | None = None
+        #: The module's syntax signatures by name, attached by the DSL
+        #: compiler; empty for a Program built directly around a morphism.
+        self.syntaxes: dict[str, Signature] = {}
         if isinstance(morphism, Morphism):
             _require_finite(morphism)
         self._morphism = morphism
@@ -275,7 +289,7 @@ class Program(nn.Module):
     def run(
         self,
         name: str,
-        *arguments: HostValue,
+        *arguments: HostValue | Term,
         data: Mapping[str, HostValue] | None = None,
         sites: Mapping[str, HostValue] | None = None,
         static_arguments: Sequence[str] = (),
@@ -297,8 +311,9 @@ class Program(nn.Module):
         ----------
         name : str
             The entry's source name.
-        *arguments : HostValue
-            Host values for its value parameters, in order.
+        *arguments : HostValue or Term
+            Host values for its value parameters, in order; a structural
+            term stands for a value of its sort's family.
         data : Mapping[str, HostValue] | None
             A program's parameters by name.
         sites : Mapping[str, HostValue] | None

@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
-    from quivers.dsl.ast_nodes._shared import AxisSpec, CompositionLevel
+    from quivers.dsl.ast_nodes._shared import AxisSpec, CompositionLevel, OpenedName
     from quivers.dsl.ast_nodes.declarations import (
         BundleDecl,
         CategoryDecl,
@@ -387,6 +387,10 @@ if TYPE_CHECKING:
         ObjectSlash,
         ObjectSpine,
         ObjectFeatures,
+        ObjectInstantiation,
+        ObjectOffset,
+        ObjectScope,
+        ObjectText,
     )
     from quivers.dsl.ast_nodes.lexical import (
         AtomFeature,
@@ -403,14 +407,28 @@ if TYPE_CHECKING:
     )
     from quivers.dsl.ast_nodes.plans import AgendaPlan
     from quivers.dsl.ast_nodes.deduction_parts import (
+        INT_FIELD,
+        TEXT_FIELD,
+        LABEL_SEPARATOR,
+        DataSlot,
         DeductionCore,
+        DeductionDataConstructor,
+        DeductionDataSlot,
+        DeductionDataType,
         DeductionExtension,
+        constructor_spellings,
         DeductionItemConstructor,
+        DeductionStructure,
+        IntSlot,
+        ItemSlot,
         LexiconReference,
         RuleInstantiation,
         SchemaCondition,
         SchemaConstraint,
         SchemaMembership,
+        StructuralLawDecl,
+        StructuralOperationDecl,
+        SubItemSlot,
         SymbolOrigin,
     )
     from quivers.dsl.ast_nodes.deduction_modules import (
@@ -521,6 +539,7 @@ __all__ = [
     "SpliceDecl",
     "StaticAssertDecl",
     "AxisSpec",
+    "OpenedName",
     "ArgumentDecl",
     "BoundVariableDecl",
     "EquationDecl",
@@ -852,14 +871,30 @@ __all__ += [
 ]
 __all__ += [
     "DeductionCore",
+    "DeductionStructure",
     "DeductionExtension",
+    "DeductionDataConstructor",
+    "DeductionDataSlot",
+    "DeductionDataType",
+    "constructor_spellings",
     "DeductionItemConstructor",
+    "INT_FIELD",
+    "TEXT_FIELD",
+    "LABEL_SEPARATOR",
+    "DataSlot",
+    "IntSlot",
+    "ItemSlot",
+    "SubItemSlot",
     "DeductionSignatureDecl",
     "LexiconDecl",
     "LexiconReference",
     "ObjectSequence",
     "ObjectSpine",
     "ObjectFeatures",
+    "ObjectInstantiation",
+    "ObjectOffset",
+    "ObjectScope",
+    "ObjectText",
     "AtomFeature",
     "AtomImage",
     "AtomFeatures",
@@ -876,6 +911,8 @@ __all__ += [
     "SchemaCondition",
     "SchemaConstraint",
     "SchemaMembership",
+    "StructuralLawDecl",
+    "StructuralOperationDecl",
     "SymbolOrigin",
 ]
 

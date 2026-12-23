@@ -36,6 +36,9 @@ Flags:
   this mode serves as an early release gate for one target. It does not
   render the target program, so `qvr transpile --to TARGET FILE` remains the
   check of the whole lowering and rendering path.
+- `--no-cache`: lower every program afresh. By default a program's checked lowering is read from
+  the project cache when the program, every module it imports, and the tables it reads are
+  unchanged ([Execution and tooling](../reference/qvr/execution-and-tooling.md)).
 
 Diagnostic codes:
 
@@ -327,8 +330,9 @@ Flags:
 - `--json`: print the machine-readable report of
   [`TestReport.to_data`][quivers.testing.runner.TestReport.to_data] on stdout.
 - `--match TEXT`: run only the tests whose title contains `TEXT`.
-- `--no-cache`: run every test; by default a test whose content, code, and options are unchanged
-  since it passed is reported from the cache.
+- `--no-cache`: run every test and lower every program afresh; by default a test whose content,
+  code, and options are unchanged since it passed is reported from the cache, and a program's
+  checked lowering is read from the project cache.
 - `--mutate`: run each module's tests against every mutant of its rules, lexical entries, and
   constants ([`mutate_module`][quivers.testing.mutation.mutate_module]), and report the mutants
   that survive; the exit status is 1 when any does.

@@ -829,11 +829,72 @@ def _same_object(left: ObjectExpr, right: ObjectExpr) -> bool:
     Returns
     -------
     bool
-        ``True`` when both name the same declared object or literal.
+        ``True`` when both name the same declared object or literal,
+        wherever in the source each is written.
     """
     if isinstance(left, TypeName) and isinstance(right, TypeName):
         return left.name == right.name
-    return left == right
+    return _unlocated(left) == _unlocated(right)
+
+
+type _Field = (
+    dx.Model
+    | tuple[_Field, ...]
+    | list[_Field]
+    | Mapping[str, _Field]
+    | str
+    | int
+    | float
+    | bool
+    | None
+)
+"""A syntax node, or a value one of its fields holds."""
+
+type _Unlocated = (
+    tuple[str, tuple[tuple[str, _Unlocated], ...]]
+    | tuple[_Unlocated, ...]
+    | dict[str, _Unlocated]
+    | str
+    | int
+    | float
+    | bool
+    | None
+)
+"""A syntax node's content with its source positions left out."""
+
+
+def _unlocated(node: ObjectExpr | _Field) -> _Unlocated:
+    """A syntax node's content without the source positions it records.
+
+    Parameters
+    ----------
+    node : ObjectExpr | _Field
+        A node, or a value one of its fields holds.
+
+    Returns
+    -------
+    _Unlocated
+        Its class name and each field but ``line`` and ``col``, the
+        nested nodes and sequences in it read the same way.
+    """
+    if isinstance(node, dx.Model):
+        return (
+            type(node).__name__,
+            tuple(
+                (field, _unlocated(getattr(node, field)))
+                for field in type(node).__field_specs__
+                if field not in _POSITION_FIELDS
+            ),
+        )
+    if isinstance(node, tuple | list):
+        return tuple(_unlocated(item) for item in node)
+    if isinstance(node, Mapping):
+        return {str(key): _unlocated(value) for key, value in node.items()}
+    return node
+
+
+_POSITION_FIELDS = frozenset({"line", "col"})
+"""The fields of a syntax node that record where it is written."""
 
 
 def _describe(step: ProgramStep) -> str:

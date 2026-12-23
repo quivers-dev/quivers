@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import didactic.api as dx
 import pytest
 
 from quivers.dsl import loads as load_source
@@ -434,5 +433,5 @@ def test_reindex_refuses_unbound_conclusion_image(fixture) -> None:
             for clause in mapping.clauses
         )
     )
-    with pytest.raises(dx.ValidationError, match=r"b_image.*which no premise binds"):
+    with pytest.raises(RuleError, match=r"b_image.*which no premise binds"):
         reindex_rule_presentation(source, erased, {family: (0,)}, name="lowering")

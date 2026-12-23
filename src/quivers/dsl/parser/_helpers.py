@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from quivers.dsl.ast_nodes import (
+    OpenedName,
     DrawArg,
     DrawArgDist,
     DrawArgIndex,
@@ -44,6 +45,29 @@ def _required_field(t: _Tree, parent_vid: str, field_name: str) -> str:
 def _field_text(t: _Tree, parent_vid: str, field_name: str) -> str:
     """Return the text of a required-by-grammar field."""
     return t.text(_required_field(t, parent_vid, field_name))
+
+
+def opened_names(t: _Tree, vid: str, origin: str) -> tuple[OpenedName, ...]:
+    """The bare labels of a declaration that an ``open`` reads as constructors.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parsed file, read through its name view.
+    vid : str
+        The declaration's vertex.
+    origin : str
+        The declaration's flat name.
+
+    Returns
+    -------
+    tuple[OpenedName, ...]
+        Each such label with its constructor (`_Tree.opened_in`).
+    """
+    return tuple(
+        OpenedName(name=name, reference=reference, origin=origin)
+        for name, reference in t.opened_in(vid)
+    )
 
 
 def _walk_draw_arg(t: _Tree, vid: str) -> DrawArg:
@@ -120,4 +144,10 @@ def _walk_draw_arg(t: _Tree, vid: str) -> DrawArg:
     raise ParseError(f"unexpected draw arg kind: {k}")
 
 
-__all__ = ["_field_text", "_required_field", "_required_text", "_walk_draw_arg"]
+__all__ = [
+    "_field_text",
+    "_required_field",
+    "_required_text",
+    "_walk_draw_arg",
+    "opened_names",
+]

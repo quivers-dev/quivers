@@ -441,12 +441,7 @@ class _Generator:
 
     def data_is_text(self, production: Production, sort: str) -> bool:
         info = self.table.syntax(production.syntax)
-        declared = info.signature.sorts[sort]
-        if declared.kind == "index":
-            return False
-        return not declared.vocab or all(
-            entry.kind == "string" for entry in declared.vocab
-        )
+        return info.signature.sorts[sort].value_type == "String"
 
     # -- one sort --------------------------------------------------------
 
@@ -509,10 +504,7 @@ class _Generator:
                 bound = constructor.bound_at(position)
                 declared = info.signature.sorts[argument_sort]
                 if declared.kind != "object":
-                    if declared.kind == "index" or (
-                        declared.vocab
-                        and not all(e.kind == "string" for e in declared.vocab)
-                    ):
+                    if declared.value_type != "String":
                         parts.append(f"string({field})")
                     else:
                         parts.append(f"{_QUOTE} + {field} + {_QUOTE}")

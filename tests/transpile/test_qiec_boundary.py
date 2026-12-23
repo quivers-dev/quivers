@@ -219,14 +219,14 @@ def test_standalone_count_retains_the_search_entry_and_its_helpers() -> None:
     restored = IRQiecCheckedModule.model_validate_json(ir.model_dump_json()).module
     names_by_id = {item.id: item.name for item in restored.computations}
     owner = next(item for item in restored.computations if item.name == "Count.run")
-    assert {"Count.goal", "Count.derive"} <= {
+    assert {"Count.$goal", "Count.$derive"} <= {
         names_by_id[identity] for identity in called_computations(owner.body)
     }
     assert run_deduction(restored, "Count", tokens=["birds", "fly"]).weight == 2
 
     projection = project_for_target(checked, discharge_module(checked), "pyro")
     names = {item.name for item in projection.computations}
-    assert {"Count.run", "Count.goal", "Count.derive"} <= names
+    assert {"Count.run", "Count.$goal", "Count.$derive"} <= names
     assert "qiec:capability:search:Count.run" in {
         item.kind for item in analyze_qiec_capabilities(projection, "pyro")
     }

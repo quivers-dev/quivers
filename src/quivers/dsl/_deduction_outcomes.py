@@ -241,7 +241,7 @@ def _declare_key(
 ) -> OutcomeKey:
     """Declare one weighted row type and reducer for a named projection."""
     module = elaborator.source.module_name
-    stem = system.name(node.name)
+    stem = system.declared(node.name)
     name = member_name(stem, "Outcomes")
     family_id = FamilyId.derive(module, "family", name)
     empty_id = ConstructorId.derive(family_id, "empty")
@@ -326,7 +326,7 @@ class _KeyProjection:
         self.elaborator = elaborator
         self.key = key
         self.module = elaborator.source.module_name
-        self.stem = system.name(selector)
+        self.stem = system.declared(selector)
         self.path = ("deductions", system.decl.name, "outcomes", selector)
         self.selector = elaborator.computation_signatures[selector]
         queries = (
@@ -497,15 +497,37 @@ class _KeyProjection:
         )
 
 
+def has_span_proofs(system: _System) -> bool:
+    """Whether a deduction's proofs are lexical spans, with indexed proof types.
+
+    Parameters
+    ----------
+    system : _System
+        The deduction, with its checked rule presentation.
+
+    Returns
+    -------
+    bool
+        ``True`` for a deduction with a lexicon whose one judgment is the
+        span; its interpretations fold the indexed span proofs. The
+        interpretations of any other deduction fold its certificates.
+    """
+    presented = system.presentation_cell[0]
+    return (
+        presented is not None
+        and bool(system.entries)
+        and tuple(judgment.name for judgment in presented.presentation.judgments)
+        == (_SPAN,)
+    )
+
+
 def declare_lexical_proofs(
     elaborator: _Elaborator, system: _System, node: object
 ) -> RulePresentation:
     """Expose indexed constructors without making a claim about chart finiteness."""
     presented = system.presentation_cell[0]
     assert presented is not None
-    if not system.entries or tuple(
-        judgment.name for judgment in presented.presentation.judgments
-    ) != (_SPAN,):
+    if not has_span_proofs(system):
         elaborator._fail(
             node, "proof types require a lexical span deduction", code=OUTCOME_CODE
         )
@@ -782,7 +804,7 @@ def register_linear_goal(
         REAL,
         (IndexLiteral(value=len(semantics.lexicon) + len(rule_indices), sort=NAT),),
     )
-    effect_name = system.name("LinearGoal")
+    effect_name = system.interface("LinearGoal")
     effect_id = EffectId.derive(module, "effect", effect_name)
     extent = IndexVariable(name="n", sort=NAT)
     operation = OperationDef(
@@ -801,8 +823,8 @@ def register_linear_goal(
         system.decl,
         EffectRef(id=effect_id, name=effect_name),
         operation,
-        system.name("linear_goal_query"),
-        system.name("query_linear_goal"),
+        system.interface("linear_goal_query"),
+        system.interface("query_linear_goal"),
         semantics,
     )
     return LinearGoalQuery(instance, handler, weights, rule_indices)

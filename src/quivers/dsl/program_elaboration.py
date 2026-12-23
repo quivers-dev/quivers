@@ -260,6 +260,7 @@ from quivers.dsl.composite_lets import (
 )
 from quivers.dsl.family_schemas import PARAMETER_ALIASES
 from quivers.dsl.let_expr_traversal import (
+    free_gathers,
     free_let_callees,
     free_let_names,
     let_expr_children,
@@ -344,6 +345,7 @@ from quivers.dsl.step_resolution import (
     prior_draw_refusal,
     resolve_step_dist,
 )
+from quivers.dsl.deduction_interface import deduction_member_name
 from quivers.qiec.names import member_name, module_qualified, split_module
 
 if TYPE_CHECKING:
@@ -1027,6 +1029,30 @@ def _names_support(record: DistributionFamily, axis: PlateAxis) -> bool:
     """
     del axis
     return record.name in _CLASS_INDEX_FAMILIES
+
+
+def _fixed_event(record: DistributionFamily) -> bool:
+    """Whether a family's declaration fixes the extents of its event.
+
+    A declared family whose value type is ``Real[Fin 2]`` draws a variate
+    of that shape whatever its arguments, so an axis annotation on its
+    step names the plate the variate repeats over; a family whose event
+    extents its parameters set (``Dirichlet``, a declared family over a
+    binder) has its event named by the annotation.
+
+    Parameters
+    ----------
+    record : DistributionFamily
+        The family.
+
+    Returns
+    -------
+    bool
+        Whether the family has an event and every event extent is a
+        literal.
+    """
+    shape = record.effective_shape_signature.event_shape
+    return bool(shape) and all(isinstance(extent, IndexLiteral) for extent in shape)
 
 
 def _enumerable(record: DistributionFamily) -> bool:
@@ -1752,7 +1778,12 @@ def _scan_step_inputs(
     # The step's own open extents (a table it reads as host data) are
     # tied to extents of the scanning program, from the binding the
     # scanning program passes or from a fresh input of its own.
-    extents: dict[str, IndexTerm] = dict(tied)
+    # A literal a table the step reads gives one of its binders fixes the
+    # binder, as the passed tables do.
+    extents: dict[str, IndexTerm] = {
+        **elaborator._binder_extents.get(step_name, {}),
+        **tied,
+    }
     passed: list[Local] = []
     positional: list[bool] = []
     declared = {name for name, _ in state.parameters}
@@ -1812,6 +1843,35 @@ def _scan_step_inputs(
             )
         passed.append(existing)
         positional.append(False)
+    # A passed value whose extent differs from the one the step reads it
+    # at is refused here, naming the index the step reads it by.
+    reads = elaborator._alphabet_reads.get(step_name, {})
+    binders = {binder.name for binder in signature.telescope}
+    tying = StaticSubstitution(indices=tuple(extents.items()))
+    for parameter, local in zip(step_entry.parameters[2:], passed, strict=True):
+        wanted = tensor_shape(substitute_type(parameter.type, tying))
+        given = tensor_shape(local.type)
+        if wanted is None or given is None or len(wanted[1]) != len(given[1]):
+            continue
+        for position, (expected, actual) in enumerate(
+            zip(wanted[1], given[1], strict=True)
+        ):
+            if expected == actual or _index_variables_in((expected,)) & binders:
+                continue
+            read = reads.get((parameter.name, position))
+            reason = (
+                f"reads it by {read[0]!r}, an index of {read[1]!r}, whose extent "
+                f"is {render_static(expected)}"
+                if read is not None
+                else f"reads it at extent {render_static(expected)}"
+            )
+            elaborator._fail(
+                node,
+                f"the scan passes {local.name!r} with extent "
+                f"{render_static(actual)} at axis {position}, but the cell "
+                f"{scan.step!r} {reason}",
+                code="qiec-program",
+            )
     unresolved = [
         binder.name for binder in signature.telescope if binder.name not in extents
     ]
@@ -2648,9 +2708,13 @@ def _elaborate_gaussian_chain(
         for name, expression in quantities
     )
     row_name = chain_row_program(state.declaration.name, node.name)
+    # The row keeps the cell's static binders, which the tables the
+    # scanning program passes fix, as they fix a finite chain's.
     row_decl = ProgramDecl(
         name=row_name,
         params=(cell.entry, state_name),
+        type_params=cell_decl.type_params,
+        binders=cell_decl.binders,
         domain=ObjectProduct(components=(cell.entry_object, cell.state_object)),
         codomain=cell.state_object,
         draws=tuple(draws),
@@ -4895,6 +4959,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     barrier.refuse(name)
         if constraint is not None:
             state.parameter_constraints[name] = constraint
+        # An input first read after a use fixed an open extent of its type
+        # is bound at the fixed extent, as the inputs bound before are
+        # retyped when it is fixed.
+        type_ = substitute_type(type_, self._extent_substitution(state))
         root = scope
         while root.outer is not None:
             root = root.outer
@@ -6518,7 +6586,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             extra = (*extra, self._production_table(parse, scope, state, node))
             members = (f"weighted_{members[0]}", *members[1:])
         target = parse.proof_interpretation or name
-        signature = self.computation_signatures[member_name(target, *members)]
+        callee = (
+            deduction_member_name(name, members[0])
+            if parse.proof_interpretation is None and parse.packed_boolean is None
+            else member_name(target, *members)
+        )
+        signature = self.computation_signatures[callee]
         params = self.instances.get(PARAMS_INSTANCE)
         if params is not None and any(
             entry.instance == params.entry.instance
@@ -7445,7 +7518,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     )
                 self._declare_parameter(name, type_, "data", scope, state, step)
         try:
-            call = self._lower_call(step.call, (), scope.context(), path, None)
+            # The call reads the program's static binders and extents, as
+            # its lets do.
+            call = self._lower_call(
+                step.call,
+                (*state.static_binders, *state.extents.values()),
+                scope.context(),
+                path,
+                None,
+            )
         except QiecDiagnosticError:
             if not (
                 signature is not None
@@ -8047,9 +8128,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             split = tensor_shape(type_)
             if split is not None and name not in state.tables:
                 state.batch_shapes[name] = tuple(split[1])
+        for base, indices in free_gathers(scanned):
+            mismatch = self._read_by_alphabets(base, indices, scope, state)
+            if mismatch is not None:
+                self._fail(node, mismatch, code="qiec-program")
         return self._lower_value(
             expr,
-            (),
+            (*state.static_binders, *state.extents.values()),
             scope.context(),
             None,
             ("programs", state.declaration.name, "lets"),
@@ -9185,6 +9270,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         collect_handler = handlers[COLLECT_HANDLER]
         group: PlateAxis | None = None
         factors: tuple[PlateAxis, ...] = ()
+        support: PlateAxis | None = None
         if step.over is not None:
             group = self._axis(step.over, step)
             factors = (group,)
@@ -9202,15 +9288,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         elif step.index is not None:
             # An annotated axis that is not the family's support
             # replicates the latent: one marginal per element, which is
-            # a grouping by the axis with every row its own group.
+            # a grouping by the axis with every row its own group. An
+            # axis that names the support names the latent's object.
             record = self._marginal_family(step)
             axis = self._object_axis(step.index, step)
-            if (
-                record is not None
-                and record.event_rank == 0
-                and _enumerable(record)
-                and not _names_support(record, axis)
-            ):
+            if record is not None and _names_support(record, axis):
+                support = axis
+            elif record is not None and record.event_rank == 0 and _enumerable(record):
                 group = axis
                 factors = (axis,)
         inner = _Scope(outer=scope, group=group, factors=factors)
@@ -9256,7 +9340,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             ),
         )
         if state.pending_alphabet_cell[0] is not None:
-            state.alphabets[latent_name] = state.pending_alphabet_cell[0]
+            classes = state.pending_alphabet_cell[0]
+            state.alphabets[latent_name] = (
+                classes
+                if support is None
+                else PlateAxis(name=support.name, size=classes.size)
+            )
         record = self.distribution_families[distribution.name]
         if not _enumerable(record):
             # Nothing finite to sum over: the latent is drawn once per
@@ -9895,6 +9984,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         )
         parameters = tuple(local for local in captured if local is not None)
+        if state.extent_solution:
+            # Steps of the block elaborated before a read fixed an extent
+            # read it open; the captured names are retyped, and the body
+            # and its result take the fixed extent with them.
+            substitution = self._extent_substitution(state)
+            body = substitute_computation(body, substitution)
+            result_type = substitute_type(result_type, substitution)
         name = marginal_helper_name(state.declaration.name, step.var)
         if name in self.computation_signatures:
             self._fail(
@@ -10461,6 +10557,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._law_static(argument, step) for argument in step.static_args
         )
         context = scope.context()
+        # The call reads the program's static binders and extents, as its
+        # lets do.
+        telescope = (*state.static_binders, *state.extents.values())
         dimensions = tuple(axis.size for axis in plate.batch)
         lifted = tuple(
             self._lifted_argument(argument, parameter, dimensions, context, path)
@@ -10475,7 +10574,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     line=step.line,
                     col=step.col,
                 ),
-                (),
+                telescope,
                 context,
                 path,
                 None,
@@ -10511,7 +10610,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     line=step.line,
                     col=step.col,
                 ),
-                (),
+                telescope,
                 body_context,
                 path,
                 None,
@@ -10968,12 +11067,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         batch: list[PlateAxis] = []
         if index is not None:
             axis = self._object_axis(index, step)
-            if record.event_rank > 0:
+            if record.event_rank > 0 and not _fixed_event(record):
                 # A matrix family draws one square variate whose side is
                 # the annotated axis; a vector family one vector over it.
                 return PlateShape(
                     batch=(), event=tuple(axis for _ in range(record.event_rank))
                 )
+            # A scalar family, or one whose event shape its declaration
+            # fixes, draws one variate per element of the annotated axis.
             batch.append(axis)
         if width is not None:
             batch.append(width)
@@ -12623,6 +12724,136 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     current.locals[name] = Local(name=local.name, type=fixed)
             current = current.outer
 
+    def _read_by_alphabets(
+        self: _Elaborator,
+        base: str,
+        indices: tuple[str | None, ...],
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> str | None:
+        """Size each axis of a tensor that a class-valued name reads.
+
+        A name whose values range over an object (a finite domain
+        parameter, a class-valued draw, a marginalized latent) indexes a
+        tensor by that object, so the axis it reads has the object's
+        extent. An open extent of the axis, or of the object, is fixed to
+        the other. Two literal extents must be equal. An axis and an
+        object of which neither is open, nor both literal, involve a
+        static binder, which the binding that instantiates it relates.
+
+        Parameters
+        ----------
+        base : str
+            The name read.
+        indices : tuple[str | None, ...]
+            The name of each index, outermost first, or ``None`` for an
+            index that is not a name in scope.
+        scope : _Scope
+            The scope, whose bindings take the fixed extents.
+        state : _ProgramState
+            The program's accumulating state, holding each class-valued
+            name's object.
+
+        Returns
+        -------
+        str | None
+            The refusal of the first axis read by an index of an object
+            whose extent differs from the object's, for the caller to
+            locate at its node; ``None`` when every axis agrees.
+        """
+        local = scope.lookup(base)
+        shape = tensor_shape(local.type) if local is not None else None
+        if shape is None:
+            return None
+        for position, (axis, index) in enumerate(zip(shape[1], indices)):
+            if index is None or scope.lookup(index) is None:
+                continue
+            alphabet = state.alphabets.get(index)
+            if alphabet is None:
+                continue
+            self._alphabet_reads.setdefault(state.declaration.name, {})[
+                (base, position)
+            ] = (index, alphabet.name)
+            extent = self._resolved_extent(axis, state)
+            size = self._resolved_extent(alphabet.size, state)
+            if self._is_open_extent(extent, state) or self._is_open_extent(size, state):
+                agrees = self._unify_extents([(extent, size)], scope, state)
+            elif isinstance(extent, IndexLiteral) and isinstance(size, IndexLiteral):
+                agrees = extent.value == size.value
+            elif (literal := self._binder_extent(extent, size, state)) is not None:
+                binder, value = literal
+                known = self._binder_extents.setdefault(
+                    state.declaration.name, {}
+                ).setdefault(binder, value)
+                agrees = known.value == value.value
+            else:
+                continue
+            if not agrees:
+                return (
+                    f"{base!r} is read at axis {position} by {index!r}, an index "
+                    f"of {alphabet.name!r}, whose extent is {render_static(size)}, "
+                    f"but that axis of {base!r} has extent {render_static(extent)}"
+                )
+        return None
+
+    @staticmethod
+    def _binder_extent(
+        extent: IndexTerm, size: IndexTerm, state: _ProgramState
+    ) -> tuple[str, IndexLiteral] | None:
+        """The literal extent a read gives a static binder of the program.
+
+        Parameters
+        ----------
+        extent : IndexTerm
+            The extent of the axis read.
+        size : IndexTerm
+            The extent of the index's object.
+        state : _ProgramState
+            The program's accumulating state, which binds its static
+            binders.
+
+        Returns
+        -------
+        tuple[str, IndexLiteral] | None
+            The binder and the literal when one side is a static binder of
+            the program and the other a literal; ``None`` otherwise.
+        """
+        binders = {binder.name for binder in state.static_binders} | (
+            state.extents.keys() - state.open_extents
+        )
+        for variable, literal in ((size, extent), (extent, size)):
+            if (
+                isinstance(variable, IndexVariable)
+                and variable.identity is None
+                and variable.name in binders
+                and isinstance(literal, IndexLiteral)
+            ):
+                return variable.name, literal
+        return None
+
+    @staticmethod
+    def _is_open_extent(term: IndexTerm, state: _ProgramState) -> bool:
+        """Whether an extent is open, to be fixed by a use.
+
+        Parameters
+        ----------
+        term : IndexTerm
+            The extent, with fixed open extents already replaced.
+        state : _ProgramState
+            The program's accumulating state, which names its open
+            extents.
+
+        Returns
+        -------
+        bool
+            Whether the extent is an open extent of the program.
+        """
+        return (
+            isinstance(term, IndexVariable)
+            and term.identity is None
+            and term.name in state.open_extents
+        )
+
     def _indexed_argument(
         self: _Elaborator,
         base: str,
@@ -12689,6 +12920,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             source = self._declare_parameter(
                 base, tensor_type(element, (alphabet.size,)), "data", scope, state, node
             )
+        mismatch = self._read_by_alphabets(base, tuple(indices), scope, state)
+        if mismatch is not None:
+            self._fail(node, mismatch, code="qiec-program")
+        source = scope.lookup(base)
+        assert source is not None
         value: Value = Var(local=source)
         context = scope.context()
         for index_value in index_values:

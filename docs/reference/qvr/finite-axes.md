@@ -48,6 +48,15 @@ by the type:
 | `{a : A, b : B}` | records, fields in label order, the first label varying slowest |
 | `<a : A, b : B>` | the labels in order, each with its payload's elements |
 
+`int(v)` of an element `v` of a finite type is its position in this order, the position at which
+`xs[v]` reads a tensor `xs` over the type: `int(Sigma.b)` is 2 for `object Sigma : {a, i, b}`, and
+`int((Sigma.i, true))` is 3. A binder over the type has its position, including a binder over an
+abstract `alphabet` of a signature, so `sum over c : B.Component. select(int(c) == k, xs[c], 0.0)`
+reads `xs : Real[B.Component]` at position `k` in a functor over `B`. A value of an abstract alphabet
+that is not a binder over it has no known position and is refused, and so is a run-time value of a
+family or variant, as below. `int` keeps its conversions of `Real` and `Bool`, and is the identity
+on `Int`.
+
 For a [local finite arrow](probabilistic-programs.md#local-finite-arrow-composition),
 domain and codomain come from the binding or an explicit annotation. An unordered
 pair of named tensor axes does not determine those roles.

@@ -156,6 +156,7 @@ from quivers.dsl.parser.options import _walk_option_block
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_request_target
 from quivers.dsl.parser.notation import walk_quotation_pattern
+from quivers.dsl.parser.semirings import walk_deduction_semiring
 
 
 _QIEC_STATEMENT_KINDS = frozenset(
@@ -1159,7 +1160,13 @@ def _walk_index_sort(t: _Tree, vid: str) -> QiecIndexSort:
 
 def _walk_user_index_sort(t: _Tree, vid: str) -> QiecUserIndexSort:
     line, col = t.line_col(vid)
-    return QiecUserIndexSort(name=_field_text(t, vid, "name"), line=line, col=col)
+    scope = t.field(vid, "scope")
+    return QiecUserIndexSort(
+        name=_field_text(t, vid, "name"),
+        scope=None if scope is None else t.text(scope),
+        line=line,
+        col=col,
+    )
 
 
 def _walk_index_map_clause(t: _Tree, vid: str) -> QiecIndexMapClause:
@@ -1706,6 +1713,7 @@ def walk_module_binders(t: _Tree, vid: str) -> tuple[QiecModuleBinder, ...]:
                 name=_field_text(t, child, "name"),
                 signature=_field_text(t, signature, "base") if core is None else "",
                 core=t.text(core) if core is not None else "",
+                semiring=walk_deduction_semiring(t, t.field(signature, "semiring")),
                 constraints=tuple(
                     QiecModuleSharing(
                         name=_field_text(t, item, "name"),

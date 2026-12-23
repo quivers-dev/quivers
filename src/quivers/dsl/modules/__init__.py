@@ -238,4 +238,14 @@ __all__ = [
     "render_slots",
 ]
 
+if TYPE_CHECKING:
+    from quivers.dsl.modules.interface import (
+        WithheldName,
+    )
+
+__all__ += [
+    "WithheldName",
+]
+
+
 __getattr__, __dir__ = lazy_package(__name__)

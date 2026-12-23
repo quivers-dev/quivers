@@ -7,6 +7,7 @@ orthonormal polynomials and require the identity matrix to ``1e-12``.
 
 from __future__ import annotations
 
+import inspect
 import math
 
 import mpmath as mp
@@ -16,6 +17,7 @@ import scipy.special as sc
 import torch
 from scipy.integrate import quad
 
+from quivers.continuous import declared_checks, declared_laws
 from quivers.special import gauss_hermite, gauss_jacobi, gauss_laguerre, gauss_legendre
 
 _ORTHOGONALITY = 1e-12
@@ -146,3 +148,52 @@ def test_rules_are_differentiable_in_their_exponents() -> None:
     assert torch.autograd.gradcheck(
         lambda a, b: gauss_jacobi(5, a, b)[0], (alpha, beta)
     )
+
+
+def _legendre_reference(order: int, start: float) -> tuple[float, float]:
+    """A Gauss-Legendre node and its weight, rounded from 40 digits.
+
+    Newton's method on the three-term recurrence for ``P_order``, started at
+    ``start``, runs at 40 digits; the weight is ``2 / ((1 - x^2) P'(x)^2)``.
+    """
+    with mp.workdps(40):
+        root, slope = mp.mpf(start), mp.mpf(1)
+        for step in range(7):
+            previous, current = mp.mpf(1), root
+            for degree in range(2, order + 1):
+                previous, current = (
+                    current,
+                    ((2 * degree - 1) * root * current - (degree - 1) * previous)
+                    / degree,
+                )
+            slope = order * (root * current - previous) / (root * root - 1)
+            if step < 6:
+                root -= current / slope
+        return float(root), float(2 / ((1 - root**2) * slope**2))
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        declared_laws.INTERVAL_NODES,
+        declared_checks.TAIL_NODES,
+        inspect.signature(declared_checks.check_declared_family)
+        .parameters["nodes"]
+        .default,
+    ],
+)
+def test_the_declared_family_rules_are_exact_in_binary64(order: int) -> None:
+    # the declared-law interval mass and the declaration checks integrate
+    # with these rules; each node and weight is the correctly rounded value
+    # to within one unit in the last place of a 40-digit reference, and the
+    # nodes are SciPy's. SciPy's own weights differ from the reference by up
+    # to 1e-13 at these orders, the reason the weights are pinned to the
+    # reference rather than to SciPy.
+    nodes, weights = gauss_legendre(order, dtype=torch.float64)
+    reference_nodes, _ = sc.roots_legendre(order)
+    np.testing.assert_allclose(nodes.numpy(), reference_nodes, rtol=0, atol=3e-16)
+    for k in (0, 1, order // 4, order // 2 - 1, order - 1):
+        root, weight = _legendre_reference(order, nodes[k].item())
+        assert abs(nodes[k].item() - root) <= 1e-16
+        assert abs(weights[k].item() - weight) <= 1e-16
+    assert abs(weights.sum().item() - 2.0) <= 1e-14

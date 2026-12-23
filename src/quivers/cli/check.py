@@ -43,11 +43,13 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import HeldValue
 from quivers.cli._targets import interpret_target, parse_target
 from quivers.dsl import (
     CompileError,
@@ -57,13 +59,14 @@ from quivers.dsl import (
     non_qiec_projection,
 )
 from quivers.dsl._hole_elaboration import surface_holes
-from quivers.dsl.ast_nodes import Module
+from quivers.dsl.ast_nodes import Module, ProgramDecl
 from quivers.dsl.ast_nodes.holes import QiecTypeHole
 from quivers.dsl.compiler._validate import validate_family_arg_shapes
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.deduction_conservativity import extension_notes
 from quivers.dsl.modules import FlatProgram, ModuleError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.effects.checked_program import CheckedProgram
 from quivers.dsl.qiec_tooling import (
     analyze_module,
     compile_error_code,
@@ -203,7 +206,10 @@ def hole_notes(
 
 
 def _generic_hole_notes(
-    flat: FlatProgram, path: Path | str, reported: list[CheckDiagnostic]
+    flat: FlatProgram,
+    checking: QiecModule | None,
+    path: Path | str,
+    reported: list[CheckDiagnostic],
 ) -> list[CheckDiagnostic]:
     """Report the holes of generic code that no application instantiates.
 
@@ -215,6 +221,9 @@ def _generic_hole_notes(
     ----------
     flat : FlatProgram
         The interpreted module graph.
+    checking : QiecModule | None
+        The checked checking program (`check_module_language`), which
+        `check_file` checks once; ``None`` when there is none.
     path : Path | str
         The checked file.
     reported : list[CheckDiagnostic]
@@ -224,49 +233,9 @@ def _generic_hole_notes(
     -------
     list[CheckDiagnostic]
         One ``qiec-hole`` note per hole of the checking program not already
-        reported, or one error when the checking program does not check.
+        reported.
     """
-    if flat.checking is None:
-        return []
-    try:
-        checking = check_module_language(
-            flat, module_name=qiec_module_name(path), file_path=str(path)
-        )
-    except ModuleError as error:
-        location = error.diagnostic.location
-        return [
-            CheckDiagnostic(
-                file=location.file,
-                line=location.line,
-                col=location.column,
-                severity="error",
-                code=error.code,
-                message=error.diagnostic.message,
-            )
-        ]
-    except QiecDiagnosticError as error:
-        return [
-            CheckDiagnostic(
-                file=str(path),
-                line=error.line or 0,
-                col=error.column or 0,
-                severity="error",
-                code=error.code,
-                message=error.message,
-            )
-        ]
-    except CompileError as error:
-        return [
-            CheckDiagnostic(
-                file=str(path),
-                line=error.line,
-                col=error.col,
-                severity="error",
-                code="compile",
-                message=str(error),
-            )
-        ]
-    if checking is None:
+    if checking is None or flat.checking is None:
         return []
     seen = {(note.line, note.col) for note in reported if note.code == "qiec-hole"}
     return [
@@ -274,6 +243,60 @@ def _generic_hole_notes(
         for note in hole_notes(checking, flat.checking, str(path))
         if note.message.startswith("goal ") and (note.line, note.col) not in seen
     ]
+
+
+def checked_program_notes(
+    module: Module, env: Mapping[str, HeldValue], file: str
+) -> list[CheckDiagnostic]:
+    """A note for each program of a module that runs as its checked computation.
+
+    Such a program loads and runs on the reference machine, but has no
+    compiled steps to fit, so the note gives the reason the compiler kept:
+    the call it could not lower, located where it is written.
+
+    Parameters
+    ----------
+    module : Module
+        The parsed source, which declares the programs.
+    env : Mapping[str, HeldValue]
+        The compiled environment, by name.
+    file : str
+        The checked file, named in each note.
+
+    Returns
+    -------
+    list[CheckDiagnostic]
+        One ``checked-program`` note per such program, in declaration
+        order.
+    """
+    notes: list[CheckDiagnostic] = []
+    for statement in module.statements:
+        if not isinstance(statement, ProgramDecl):
+            continue
+        program = env.get(statement.name)
+        if not isinstance(program, CheckedProgram):
+            continue
+        refusal = program.refusal
+        line, col, reason = statement.line, statement.col, str(refusal)
+        if isinstance(refusal, CompileError):
+            reason = refusal.message
+            if refusal.line > 0:
+                line, col = refusal.line, refusal.col
+        notes.append(
+            CheckDiagnostic(
+                file=file,
+                line=line,
+                col=col,
+                severity="note",
+                code="checked-program",
+                message=(
+                    f"program {statement.name!r} runs as its checked computation "
+                    f"on the reference machine and has no compiled steps to fit: "
+                    f"{reason}"
+                ),
+            )
+        )
+    return notes
 
 
 def _law_diagnostics(flat: FlatProgram, checked: QiecModule) -> list[CheckDiagnostic]:
@@ -425,7 +448,7 @@ def check_file(
             )
         ]
     try:
-        check_module_language(
+        checking = check_module_language(
             flat, module_name=qiec_module_name(path), file_path=str(path)
         )
     except ModuleError as e:
@@ -492,12 +515,30 @@ def check_file(
     has_family_shape_error = any(
         d.code == "family-arg-shape" and d.severity == "error" for d in family_diags
     )
-    analysis = analyze_module(
-        module,
-        module_name=qiec_module_name(path),
-        file_path=str(path),
-        compile_categorical=not has_family_shape_error,
-    )
+    try:
+        analysis = analyze_module(
+            module,
+            module_name=qiec_module_name(path),
+            file_path=str(path),
+            compile_categorical=not has_family_shape_error,
+        )
+    except CompileError as error:
+        # A module with no QIEC surface has no tooling analysis to keep a
+        # refusal the compiler raises while it is built; it is located.
+        diags.append(
+            _located(
+                flat,
+                CheckDiagnostic(
+                    file=str(path),
+                    line=error.line,
+                    col=error.col,
+                    severity="error",
+                    code=compile_error_code(error),
+                    message=str(error),
+                ),
+            )
+        )
+        return diags
     diags[:0] = [
         CheckDiagnostic(
             file=str(path),
@@ -554,7 +595,7 @@ def check_file(
         diags.extend(hole_notes(analysis.qiec_module, module, str(path)))
         # A law's refusal is located at the match in its module's own file.
         law_diags = _law_diagnostics(flat, analysis.qiec_module)
-    diags.extend(_generic_hole_notes(flat, path, diags))
+    diags.extend(_generic_hole_notes(flat, checking, path, diags))
     if analysis.compile_error is None:
         diags.extend(
             CheckDiagnostic(
@@ -572,6 +613,7 @@ def check_file(
             )
             for verdict in extension_notes(module, checked_env=analysis.env)
         )
+        diags.extend(checked_program_notes(module, analysis.env, str(path)))
 
     if target is not None and analysis.qiec_module is not None:
         diags.extend(

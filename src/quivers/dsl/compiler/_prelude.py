@@ -25,6 +25,7 @@ from quivers.continuous.spaces import (
 )
 from quivers.continuous import families
 from quivers.continuous.morphisms import AnySpace
+from quivers.qiec.names import shown_names
 from quivers.transpile.family_meta import FAMILY_META
 from quivers.transpile.lower import _LowerCtx, _make_sentinel
 from quivers.core.algebras import (
@@ -549,7 +550,8 @@ class CompileError(Exception):
     Parameters
     ----------
     message : str
-        Error description.
+        Error description; a hidden member it mentions is reworded
+        (`quivers.qiec.names.shown_names`).
     line : int
         Source line number (0 if unknown).
     col : int
@@ -557,6 +559,7 @@ class CompileError(Exception):
     """
 
     def __init__(self, message: str, line: int = 0, col: int = 0) -> None:
+        message = shown_names(message)
         self.message = message
         self.line = line
         self.col = col

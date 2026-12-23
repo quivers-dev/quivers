@@ -1,0 +1,158 @@
+==================
+Authored static scope declaration and installation
+==================
+
+## Keep one declared Reader request for its surrounding handler.
+scoped_operation local [instance=reader, elaborator=fixed, body_effects=[reader, other]]
+
+define layer(inner : Real, captured : Real) : Real !{other} =
+    handle reader with local[captured](inner) in
+        let a <- perform reader.read_value()
+        let b <- perform other.read_value()
+        return 3.0 * a + 5.0 * b + captured
+
+---
+
+(source_file
+  (line_comment)
+  (scoped_operation_decl
+    (identifier)
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (option_list
+          (identifier)
+          (identifier)))))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal
+        (qiec_row_entry
+          (identifier))))
+    (qiec_handle_computation
+      (identifier)
+      (qiec_handler_application
+        (identifier)
+        (qiec_static_argument
+          (qiec_type_name
+            (identifier)))
+        (let_var
+          (identifier)))
+      (qiec_bind_computation
+        (qiec_local_binding
+          (identifier))
+        (qiec_perform_computation
+          (qiec_effect_request
+            (identifier)))
+        (qiec_bind_computation
+          (qiec_local_binding
+            (identifier))
+          (qiec_perform_computation
+            (qiec_effect_request
+              (identifier)))
+          (qiec_return_computation
+            (let_binop
+              (let_binop
+                (let_binop
+                  (let_literal
+                    (float))
+                  (let_var
+                    (identifier)))
+                (let_binop
+                  (let_literal
+                    (float))
+                  (let_var
+                    (identifier))))
+              (let_var
+                (identifier)))))))))
+
+==================
+Authored static scope keyword remains contextual
+==================
+
+effect Reader
+    scoped_operation : Unit -> Real
+
+instance scoped_operation : Reader
+
+define scoped_operation(captured : Real) : Real !{scoped_operation} =
+    let kept <- perform scoped_operation.scoped_operation()
+    return kept + captured
+
+effect_law existing [instance=scoped_operation, operations=[scoped_operation], left=scoped_operation, right=scoped_operation, handlers=[fixed]]
+
+---
+
+(source_file
+  (effect_decl
+    (identifier)
+    (qiec_operation_decl
+      (identifier)
+      (qiec_type_name
+        (identifier))
+      (qiec_type_name
+        (identifier))))
+  (effect_instance_decl
+    (identifier)
+    (qiec_effect_ref
+      (identifier)))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal
+        (qiec_row_entry
+          (identifier))))
+    (qiec_bind_computation
+      (qiec_local_binding
+        (identifier))
+      (qiec_perform_computation
+        (qiec_effect_request
+          (identifier)))
+      (qiec_return_computation
+        (let_binop
+          (let_var
+            (identifier))
+          (let_var
+            (identifier))))))
+  (effect_law_decl
+    (identifier)
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (option_list
+          (identifier)))
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (option_list
+          (identifier))))))

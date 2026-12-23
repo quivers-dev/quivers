@@ -1333,7 +1333,14 @@ def _expression(
 
         element = sampled_element(value.result_type)
         split = tensor_shape(element) if element is not None else None
-        rank = families[value.name].event_rank
+        family = families.get(value.name)
+        if family is None:
+            # A family the module declares is built by its member
+            # computations, which a let expression cannot run.
+            raise UnsupportedConstruct(
+                f"qvr-{target}", [f"qiec:declared-family:{value.name}:{program}"]
+            )
+        rank = family.event_rank
         dimensions = () if split is None or not rank else split[1][-rank:]
 
         def extent(size: IndexTerm) -> int:

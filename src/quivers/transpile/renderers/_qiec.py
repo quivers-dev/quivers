@@ -12,7 +12,7 @@ import json
 import pathlib
 import re
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import NamedTuple
 
 import panproto
@@ -282,22 +282,51 @@ def needed_computations(ir: IRProgram) -> tuple[IRQiecNamedComputation, ...]:
     runtime = _runtime_computations(module)
     if not module.programs:
         return runtime
-    by_name = {item.name: item for item in runtime}
     by_id = {item.id.text: item for item in runtime}
-    pending = [by_name[name] for name in _called_names(ir.body) if name in by_name]
+    pending = [_carried(by_id, callee) for callee in _called_ids(ir.body)]
     needed: dict[str, IRQiecNamedComputation] = {}
     while pending:
         item = pending.pop()
         if item.id.text in needed:
             continue
         needed[item.id.text] = item
-        pending.extend(
-            by_id[callee] for callee in _callee_ids(item.body) if callee in by_id
-        )
+        pending.extend(_carried(by_id, callee) for callee in _callee_ids(item.body))
     return tuple(item for item in runtime if item.id.text in needed)
 
 
-def _called_names(body: tuple[IRNode, ...]) -> list[str]:
+def _carried(
+    by_id: Mapping[str, IRQiecNamedComputation], callee: str
+) -> IRQiecNamedComputation:
+    """The carried computation a call names, by stable identity.
+
+    Parameters
+    ----------
+    by_id : Mapping[str, IRQiecNamedComputation]
+        The computations a host runtime carries, by identity.
+    callee : str
+        The callee's identity, as `IRQiecId.text`.
+
+    Returns
+    -------
+    IRQiecNamedComputation
+        The computation.
+
+    Raises
+    ------
+    ValueError
+        If no carried computation has the identity: a call that names a
+        program, or a computation the module lacks, has no definition in
+        the output.
+    """
+    computation = by_id.get(callee)
+    if computation is None:
+        raise ValueError(
+            f"a call names {callee}, which is no computation the target carries"
+        )
+    return computation
+
+
+def _called_ids(body: tuple[IRNode, ...]) -> list[str]:
     """The callees of every call in a plan body, marginalize scopes included.
 
     Parameters
@@ -308,15 +337,15 @@ def _called_names(body: tuple[IRNode, ...]) -> list[str]:
     Returns
     -------
     list[str]
-        Callee names in plan order.
+        Callee identities, as `IRQiecId.text`, in plan order.
     """
-    names: list[str] = []
+    identities: list[str] = []
     for node in body:
         if isinstance(node, IRCall):
-            names.append(node.callee)
+            identities.append(node.computation.text)
         elif isinstance(node, IRMarginalize):
-            names.extend(_called_names(node.scope))
-    return names
+            identities.extend(_called_ids(node.scope))
+    return identities
 
 
 def _callee_ids(node: IRQiecComputation) -> list[str]:
@@ -650,7 +679,7 @@ def python_call_source(
         ``<name> = qiec_<callee>(<arguments>, qiec_static_arguments=...,
         qiec_operations=<operations>)``.
     """
-    callee = next(item for item in module.computations if item.name == node.callee)
+    callee = _computation_by_id(module, node.computation.text)
     arguments = "".join(f"{name}, " for name in argument_names)
     statics = _ir_data(node.static_arguments)
     return (
@@ -808,7 +837,7 @@ def julia_call_source(
         ``<name> = qiec_<callee>(<arguments>; qiec_static_arguments=...,
         qiec_operations=<operations>)``.
     """
-    callee = next(item for item in module.computations if item.name == node.callee)
+    callee = _computation_by_id(module, node.computation.text)
     arguments = ", ".join(argument_names)
     statics = _julia_data(_ir_data(node.static_arguments))
     return (
@@ -949,7 +978,7 @@ def scheme_call_source(
         ``(define <name> (qiec_<callee> <arguments> <statics> '() '()
         <operations>))``.
     """
-    callee = next(item for item in module.computations if item.name == node.callee)
+    callee = _computation_by_id(module, node.computation.text)
     arguments = "".join(f"{name} " for name in argument_names)
     statics = _scheme_data(_ir_data(node.static_arguments))
     return (
@@ -1039,7 +1068,7 @@ def javascript_call_source(
         ``var <name> = qiec_<callee>(<arguments>, <statics>, {}, {},
         <operations>);``.
     """
-    callee = next(item for item in module.computations if item.name == node.callee)
+    callee = _computation_by_id(module, node.computation.text)
     arguments = "".join(f"{name}, " for name in argument_names)
     statics = json.dumps(_ir_data(node.static_arguments), ensure_ascii=False)
     return (
@@ -1280,6 +1309,24 @@ def _return_clause_name(handler: IRQiecHandlerDef) -> str:
         The return clause function's host-language name.
     """
     return "qiec_return_" + _safe_name(handler.name)
+
+
+def computation_function_names(module: IRQiecModule) -> dict[str, str]:
+    """The generated function of every computation, by stable identity.
+
+    Parameters
+    ----------
+    module
+        The module whose computations are rendered.
+
+    Returns
+    -------
+    dict of str to str
+        The function name each computation is defined under, keyed by
+        its identity as :attr:`IRQiecId.text`, so a call finds its
+        callee's definition whatever spelling its name takes.
+    """
+    return {item.id.text: _function_name(item) for item in module.computations}
 
 
 def _computation_by_id(module: IRQiecModule, callee: str) -> IRQiecNamedComputation:

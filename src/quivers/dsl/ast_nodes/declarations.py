@@ -35,6 +35,7 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import (
     CompositionLevel,
+    OpenedName,
     Statement,
     OptionCall,
     OptionEntry,
@@ -47,8 +48,11 @@ from quivers.dsl.ast_nodes._shared import (
     OptionValue,
 )
 from quivers.dsl.ast_nodes.deduction_parts import (
+    DeductionStructure,
     DeductionCore,
     DeductionExtension,
+    DeductionDataSlot,
+    DeductionDataType,
     DeductionItemConstructor,
     LexiconReference,
     RuleInstantiation,
@@ -586,13 +590,22 @@ class DeductionDecl(Statement):
     names; composition (`quivers.dsl.deduction_composition`) replaces
     them by the rules, atoms, and entries they stand for and records
     each atom's declaration in ``origins``, each rule's in
-    ``rule_origins``, and the signatures extended in ``cores``.
+    ``rule_origins``, the signatures extended in ``cores``, and the
+    structural laws of each view extended in ``structure``.
+
+    ``data`` describes the first-order data types the item constructors'
+    slots hold, closed under field types, and ``data_slots`` lists every
+    item slot, declared or implicit, that holds one; composition
+    (`quivers.dsl.deduction_data.describe_data`) resolves both and spells
+    each data constructor of a rule by its label.
 
     ``category_sets``, ``semantics``, ``templates``, ``lexical_rules``,
     ``features``, and ``refines`` are the body's ``categories``,
     ``semantics``, ``template``, ``lexical rule``, featured ``atoms``, and
     ``refines`` lines; lexicon expansion (`quivers.dsl.lexical`) turns a
-    deduction that uses them into one that does not.
+    deduction that uses them into one that does not. ``opened`` holds the
+    bare labels an ``open`` reads as imported constructors, of the
+    deduction and, once composed, of every signature and view it takes.
     """
 
     name: str
@@ -601,6 +614,8 @@ class DeductionDecl(Statement):
     options: tuple[OptionEntry, ...] = ()
     atoms: tuple[str, ...] = ()
     item_constructors: tuple[DeductionItemConstructor, ...] = ()
+    data: tuple[DeductionDataType, ...] = ()
+    data_slots: tuple[DeductionDataSlot, ...] = ()
     binders: tuple[str, ...] = ()
     rules: tuple[SequentRule, ...] = ()
     lexicon: tuple[LexiconEntry, ...] = ()
@@ -616,6 +631,7 @@ class DeductionDecl(Statement):
     origins: tuple[SymbolOrigin, ...] = ()
     rule_origins: tuple[SymbolOrigin, ...] = ()
     cores: tuple[DeductionCore, ...] = ()
+    structure: tuple[DeductionStructure, ...] = ()
     semiring: DeductionSemiring | None = None
     category_sets: tuple[CategorySetDecl, ...] = ()
     semantics: SemanticsDecl | None = None
@@ -623,6 +639,7 @@ class DeductionDecl(Statement):
     lexical_rules: tuple[LexicalRuleDecl, ...] = ()
     features: tuple[AtomFeatures, ...] = ()
     refines: str = ""
+    opened: tuple[OpenedName, ...] = ()
     kind: Literal["deduction_decl"] = "deduction_decl"
 
 

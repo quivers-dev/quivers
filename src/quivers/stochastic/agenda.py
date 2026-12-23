@@ -43,11 +43,17 @@ import didactic.api as dx
 import torch
 
 from quivers._positions import anywhere, depends_on_position
-from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.core.laws import PLUS_IDEMPOTENT, PLUS_SELECTIVE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
-from quivers.qiec.rules import RulePresentation
+from quivers.qiec.rules import RulePresentation, UndefinedInstance
+from quivers.qiec.structural_laws import (
+    PatternHole,
+    StructuralQuotient,
+    Term,
+    TermPattern,
+)
 from quivers.stochastic.tries import Trie, TrieCounter, descend, insert, intersect
 from quivers.stochastic.productions import ProductionGroup, ProductionWeights
 from quivers.stochastic.semiring import ChartSemiring, LOG_PROB
@@ -102,6 +108,54 @@ def make_wildcard(name: str) -> Wildcard:
     return Wildcard(name=name)
 
 
+class Computed(ValueModel):
+    """A pattern position whose value is computed from bound wildcards.
+
+    In a conclusion the position holds ``compute(bindings)``. In a premise
+    with a ``solve``, matching a value binds the wildcards ``solve`` reads
+    off it, and a value it rejects fails the match: the inverse of
+    ``compute`` where that inverse is unique, as abstraction is for a
+    higher-order pattern in the sense of
+    [Miller (1991)](https://doi.org/10.1093/logcom/1.4.497). In a premise
+    without one, every wildcard it reads must already be bound, and the
+    value must equal what it computes.
+
+    Parameters
+    ----------
+    key : str
+        A name no wildcard has, which stands for the position in a
+        structural quotient's patterns.
+    names : tuple of str
+        The wildcards ``compute`` reads.
+    compute : Callable
+        ``bindings -> value``.
+    binds : tuple of str
+        The wildcards ``solve`` binds.
+    solve : Callable or None
+        ``(value, bindings) -> bindings``, or ``None`` when the value does
+        not determine the wildcards.
+    reads : tuple of str
+        The wildcards ``solve`` reads besides the value, which another
+        position binds: an abstraction at variables whose indices earlier
+        premises fix. A premise matched on its own cannot solve such a
+        position, so a rule defers it to its `Completion`.
+    """
+
+    key: str
+    names: tuple[str, ...]
+    compute: Callable[[dict[str, HeldValue]], HeldValue] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    binds: tuple[str, ...] = ()
+    solve: (
+        Callable[[HeldValue, dict[str, HeldValue]], dict[str, HeldValue] | None] | None
+    ) = dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
+    reads: tuple[str, ...] = ()
+
+    def __repr__(self) -> str:
+        return f"_{self.key}"
+
+
 Pattern = tuple[Any, ...] | Wildcard
 """A pattern is an item-shaped tuple with optional `Wildcard` positions,
 or a `Wildcard` matching the whole item. A tuple pattern matches an item
@@ -114,6 +168,31 @@ wildcards with the same name bind to equal values."""
 Bindings = dict[str, Any]
 """A bindings environment maps wildcard variable names to the
 values they captured during pattern-matching."""
+
+
+class Completion(ValueModel):
+    """What a rule's complete bindings owe the positions its premises defer.
+
+    The agenda matches each premise on its own and joins the matches, so a
+    premise position computed or solved from variables another premise
+    binds holds a wildcard of its own instead; once the join binds every
+    premise variable, ``complete`` solves each deferred abstraction for its
+    body and checks each deferred instantiation against the value its
+    wildcard holds.
+
+    Parameters
+    ----------
+    binds : tuple of str
+        The wildcards ``complete`` binds.
+    complete : Callable
+        ``bindings -> bindings``, the bindings extended by what the
+        deferred positions solve for, or ``None`` when one fails.
+    """
+
+    binds: tuple[str, ...] = ()
+    complete: Callable[[Bindings], Bindings | None] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
 
 class InferenceRule(QiecModel):
@@ -143,6 +222,9 @@ class InferenceRule(QiecModel):
         the chart's canonical form. A rule whose conclusion introduces a
         binder over matched terms renames bound variables to their
         levels, so alpha-equivalent conclusions are one item.
+    completion : Completion, optional
+        The deferred positions of the premises, settled once the join
+        binds every premise variable and before the side condition.
     """
 
     name: str
@@ -162,6 +244,9 @@ class InferenceRule(QiecModel):
     canonical: Callable[[Item], Item] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    completion: Completion | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
     @dx.model_validator()
     def _check_conclusion_bound(self) -> None:
@@ -170,11 +255,13 @@ class InferenceRule(QiecModel):
         Raises
         ------
         ValueError
-            If the conclusion has a wildcard that no premise binds, so the
-            rule could never build its conclusion. A rule without premises
+            If the conclusion has a wildcard that neither a premise nor the
+            completion binds, so the rule could never build its conclusion. A rule without premises
             must therefore have a ground conclusion.
         """
         bound = set().union(*map(_wildcard_names, self.premises))
+        if self.completion is not None:
+            bound |= set(self.completion.binds)
         free = sorted(_wildcard_names(self.conclusion) - bound)
         if free:
             raise ValueError(
@@ -202,6 +289,8 @@ def _wildcard_names(pattern: HeldValue) -> set[str]:
     """
     if isinstance(pattern, Wildcard):
         return {pattern.name}
+    if isinstance(pattern, Computed):
+        return {*pattern.names, *pattern.binds}
     if isinstance(pattern, tuple):
         return set().union(*map(_wildcard_names, pattern))
     return set()
@@ -240,6 +329,8 @@ def instantiate(pattern: Pattern, bindings: Bindings) -> Item:
     for p in pattern:
         if isinstance(p, Wildcard):
             out.append(bindings[p.name])
+        elif isinstance(p, Computed):
+            out.append(p.compute(bindings))
         elif isinstance(p, tuple):
             out.append(instantiate(p, bindings))
         else:
@@ -294,6 +385,11 @@ def match(
                 out[p.name] = v
             elif out[p.name] != v:
                 return None
+        elif isinstance(p, Computed):
+            computed = _match_computed(p, v, out)
+            if computed is None:
+                return None
+            out = computed
         elif isinstance(p, tuple) and isinstance(v, tuple):
             sub = match(p, v, out)
             if sub is None:
@@ -304,18 +400,103 @@ def match(
     return out
 
 
+def _match_computed(
+    pattern: Computed, value: HeldValue, bindings: Bindings
+) -> Bindings | None:
+    """Match a value against a computed position.
+
+    Parameters
+    ----------
+    pattern : Computed
+        The position.
+    value : HeldValue
+        The value.
+    bindings : Bindings
+        The bindings so far.
+
+    Returns
+    -------
+    Bindings or None
+        The bindings extended by what ``solve`` reads off the value, or
+        unchanged when the value equals what the bound wildcards compute;
+        ``None`` when the value does not match.
+
+    Raises
+    ------
+    ValueError
+        If the position reads an unbound wildcard, which compiling a
+        premise excludes by deferring it to the rule's completion.
+    """
+    if pattern.solve is not None:
+        if any(name not in bindings for name in pattern.reads):
+            raise ValueError(
+                f"the abstraction {pattern.key!r} reads a wildcard no earlier "
+                "position binds, which a rule defers to its completion"
+            )
+        solved = pattern.solve(value, bindings)
+        if solved is None:
+            return None
+        out = dict(bindings)
+        for name, found in solved.items():
+            if name in out and out[name] != found:
+                return None
+            out[name] = found
+        return out
+    if any(name not in bindings for name in pattern.names):
+        raise ValueError(
+            f"the computed position {pattern.key!r} reads a wildcard no "
+            "earlier position binds"
+        )
+    try:
+        computed = pattern.compute(bindings)
+    except UndefinedInstance:
+        return None
+    return bindings if computed == value else None
+
+
 # ---------------------------------------------------------------------------
 # Charts
 # ---------------------------------------------------------------------------
 
 
-def _ground(pattern: Pattern, bindings: Bindings) -> bool:
+def _canonical_item(quotient: StructuralQuotient, item: Item) -> Item:
+    """The canonical member of an item's class under structural laws.
+
+    Parameters
+    ----------
+    quotient : StructuralQuotient
+        The laws' quotient.
+    item : Item
+        An item.
+
+    Returns
+    -------
+    Item
+        The class's canonical member, which is an item again because the
+        laws relate item terms.
+
+    Raises
+    ------
+    ValueError
+        When the canonical member is not an application, which no law
+        between item terms produces.
+    """
+    canonical = quotient.canonical(item)
+    if not isinstance(canonical, tuple):
+        raise ValueError(
+            f"the class of {item!r} has the non-item {canonical!r} as its "
+            "canonical member"
+        )
+    return canonical
+
+
+def _ground(pattern: Pattern | Term, bindings: Bindings) -> bool:
     """Whether a pattern has no wildcard left once bindings are substituted.
 
     Parameters
     ----------
-    pattern : Pattern
-        The pattern.
+    pattern : Pattern or Term
+        The pattern, or a term, which has no wildcard.
     bindings : Bindings
         Values of some wildcards.
 
@@ -326,6 +507,8 @@ def _ground(pattern: Pattern, bindings: Bindings) -> bool:
     """
     if isinstance(pattern, Wildcard):
         return pattern.name in bindings
+    if isinstance(pattern, Computed):
+        return all(name in bindings for name in pattern.names)
     if isinstance(pattern, tuple):
         return all(_ground(element, bindings) for element in pattern)
     return True
@@ -1751,6 +1934,7 @@ def run_agenda(
     rule_callback: RuleCallback | None = None,
     *,
     measure_tape: bool = False,
+    quotient: StructuralQuotient | None = None,
 ) -> AgendaResult:
     """Run the agenda-driven deduction engine to fixed point.
 
@@ -1823,6 +2007,13 @@ def run_agenda(
     measure_tape : bool, optional
         Whether to count the elements the run saves for the backward
         pass, by a hook on the autograd graph that costs time.
+    quotient : StructuralQuotient, optional
+        The structural laws the items are taken modulo. The chart holds
+        one canonical member per class; a premise matches an item once
+        per distinct match against its class
+        (`StructuralQuotient.members`), and each match is its own rule
+        application, so two occurrences of equal subterms contribute
+        twice while a law applied and undone contributes nothing.
 
     Returns
     -------
@@ -1841,13 +2032,15 @@ def run_agenda(
     if chart is None:
         chart = HashChart()
     rules = tuple(rules)
-    applications: dict[tuple[int, tuple[Item, ...]], _Application] = {}
+    applications: dict[_ApplicationKey, _Application] = {}
 
     chart_before = chart.work_counts() if isinstance(chart, ReportsWork) else None
     queue_before = agenda.work_counts() if isinstance(agenda, ReportsWork) else None
     occurrences: list[Item] = []
     weights_seen: list[torch.Tensor] = []
     for item, w in axioms:
+        if quotient is not None:
+            item = _canonical_item(quotient, item)
         occurrences.append(item)
         weights_seen.append(w)
         agenda.push(item, w)
@@ -1858,7 +2051,7 @@ def run_agenda(
     )
 
     work = _AgendaWork()
-    joins = _RuleJoins(rules, work)
+    joins = _RuleJoins(rules, work, quotient)
     for present, _ in list(chart.items()):
         joins.add(present, joins.matches(present))
     saved: list[int] = []
@@ -1907,7 +2100,7 @@ def run_agenda(
         iterations=iterations,
         applications=[
             (index, a.rule.name, a.antecedents, a.conclusion)
-            for (index, _), a in applications.items()
+            for (index, _, _), a in applications.items()
         ],
         axiom_occurrences=occurrences,
         like=like,
@@ -1925,6 +2118,49 @@ def run_agenda(
     )
 
 
+type _ApplicationKey = tuple[int, tuple[Item, ...], tuple[HeldValue, ...]]
+"""A rule application: the rule, its antecedents, and, under structural
+laws, the ordinal of each premise's match against its antecedent's class."""
+
+
+def match_variable(position: int) -> str:
+    """The binding that records which match of its item fills a premise.
+
+    Parameters
+    ----------
+    position : int
+        The premise.
+
+    Returns
+    -------
+    str
+        A name no pattern variable has.
+    """
+    return f"#match{position}"
+
+
+def _hole_pattern(pattern: Pattern) -> TermPattern:
+    """A chart pattern with its wildcards as a quotient's variables.
+
+    Parameters
+    ----------
+    pattern : Pattern
+        A chart pattern.
+
+    Returns
+    -------
+    TermPattern
+        The same pattern with each `Wildcard` a `PatternHole`.
+    """
+    if isinstance(pattern, Wildcard):
+        return PatternHole(name=pattern.name)
+    if isinstance(pattern, Computed):
+        return PatternHole(name=pattern.key)
+    if isinstance(pattern, tuple):
+        return tuple(_hole_pattern(item) for item in pattern)
+    return pattern
+
+
 def _pattern_variables(pattern: Pattern) -> list[str]:
     """The wildcard names of a pattern, in order of first occurrence.
 
@@ -1940,6 +2176,8 @@ def _pattern_variables(pattern: Pattern) -> list[str]:
     """
     if isinstance(pattern, Wildcard):
         return [pattern.name]
+    if isinstance(pattern, Computed):
+        return list(pattern.binds)
     found: list[str] = []
     if isinstance(pattern, tuple):
         for element in pattern:
@@ -1953,13 +2191,13 @@ type Form = tuple[HeldValue, int]
 """The head and length of a tuple item or pattern."""
 
 
-def _form(value: Pattern) -> Form | None:
+def _form(value: Pattern | Term) -> Form | None:
     """The form a pattern requires of its items, or the form of an item.
 
     Parameters
     ----------
-    value : Pattern
-        A pattern or an item.
+    value : Pattern or Term
+        A pattern, an item, or a member of an item's structural class.
 
     Returns
     -------
@@ -1985,17 +2223,35 @@ class _RuleJoins:
     first, kept up to date as items arrive, and the other premises are
     joined by Generic Join.
 
+    Under structural laws an item fills a premise once per match against
+    its class, and the match's ordinal among them is bound to the
+    premise's `match_variable`, so that the tries keep distinct matches
+    with equal bindings apart.
+
     Parameters
     ----------
     rules : tuple of InferenceRule
         The rules.
     work : _AgendaWork
         The run's counts.
+    quotient : StructuralQuotient or None
+        The structural laws, if any.
     """
 
-    def __init__(self, rules: tuple[InferenceRule, ...], work: _AgendaWork) -> None:
+    def __init__(
+        self,
+        rules: tuple[InferenceRule, ...],
+        work: _AgendaWork,
+        quotient: StructuralQuotient | None = None,
+    ) -> None:
         self.rules = rules
         self.work = work
+        self.quotient = quotient
+        self._holes = {
+            (rule_index, position): _hole_pattern(pattern)
+            for rule_index, rule in enumerate(rules)
+            for position, pattern in enumerate(rule.premises)
+        }
         self._by_form: dict[Form, list[tuple[int, int]]] = {}
         self._any: list[tuple[int, int]] = []
         for rule_index, rule in enumerate(rules):
@@ -2024,13 +2280,38 @@ class _RuleJoins:
         list of tuple of int, int and Bindings
             The rule, the premise and the bindings of each match.
         """
-        form = _form(item)
-        candidates = [*self._by_form.get(form, ()), *self._any] if form else self._any
+        quotient = self.quotient
+        forms = (
+            {_form(member) for member in quotient.tops(item)}
+            if quotient is not None
+            else {_form(item)}
+        )
+        candidates = dict.fromkeys(
+            (
+                *(
+                    candidate
+                    for form in forms
+                    if form is not None
+                    for candidate in self._by_form.get(form, ())
+                ),
+                *self._any,
+            )
+        )
         found: list[tuple[int, int, Bindings]] = []
         for rule_index, position in candidates:
             self.work.matches += 1
-            bindings = match(self.rules[rule_index].premises[position], item)
-            if bindings is not None:
+            pattern = self.rules[rule_index].premises[position]
+            if quotient is None:
+                bindings = match(pattern, item)
+                if bindings is not None:
+                    found.append((rule_index, position, bindings))
+                continue
+            members = quotient.member_terms(self._holes[rule_index, position], item)
+            for ordinal, member in enumerate(members):
+                assert isinstance(member, tuple)
+                bindings = match(pattern, member)
+                assert bindings is not None
+                bindings[match_variable(position)] = ordinal
                 found.append((rule_index, position, bindings))
         return found
 
@@ -2097,13 +2378,34 @@ class _RuleJoins:
         key = (rule_index, trigger)
         if key not in self._orders:
             rule = self.rules[rule_index]
-            order = _pattern_variables(rule.premises[trigger])
-            for pattern in rule.premises:
-                for name in _pattern_variables(pattern):
+            order = self._variables(rule_index, trigger)
+            for position in range(len(rule.premises)):
+                for name in self._variables(rule_index, position):
                     if name not in order:
                         order.append(name)
             self._orders[key] = tuple(order)
         return self._orders[key]
+
+    def _variables(self, rule_index: int, position: int) -> list[str]:
+        """The variables a premise's matches bind, in order.
+
+        Parameters
+        ----------
+        rule_index : int
+            The rule.
+        position : int
+            The premise.
+
+        Returns
+        -------
+        list of str
+            The pattern's variables, then, under structural laws, the
+            premise's `match_variable`.
+        """
+        names = _pattern_variables(self.rules[rule_index].premises[position])
+        if self.quotient is not None:
+            names.append(match_variable(position))
+        return names
 
     def _trie(
         self, rule_index: int, trigger: int, position: int
@@ -2128,7 +2430,7 @@ class _RuleJoins:
         found = self._tries.get(key)
         if found is None:
             order = self._order(rule_index, trigger)
-            names = set(_pattern_variables(self.rules[rule_index].premises[position]))
+            names = set(self._variables(rule_index, position))
             variables = tuple(name for name in order if name in names)
             root: Trie[HeldValue, Item] = {}
             for item, bindings in self._relations.get((rule_index, position), ()):
@@ -2191,7 +2493,7 @@ def _drain(
     rules: tuple[InferenceRule, ...],
     semiring: ChartSemiring,
     like: torch.Tensor,
-    applications: dict[tuple[int, tuple[Item, ...]], _Application],
+    applications: dict[_ApplicationKey, _Application],
     work: _AgendaWork,
     max_iterations: int,
     joins: _RuleJoins,
@@ -2237,6 +2539,7 @@ def _drain(
                 agenda=agenda,
                 applications=applications,
                 work=work,
+                quotient=joins.quotient,
             )
     while not agenda.empty():
         if work.pops >= max_iterations:
@@ -2271,6 +2574,7 @@ def _drain(
                     agenda=agenda,
                     applications=applications,
                     work=work,
+                    quotient=joins.quotient,
                 )
 
 
@@ -2458,8 +2762,9 @@ def _fire(
     chart: Chart,
     semiring: ChartSemiring,
     agenda: Agenda,
-    applications: dict[tuple[int, tuple[Item, ...]], _Application],
+    applications: dict[_ApplicationKey, _Application],
     work: _AgendaWork,
+    quotient: StructuralQuotient | None = None,
 ) -> None:
     """Push one rule application's increment onto the agenda.
 
@@ -2494,8 +2799,30 @@ def _fire(
         The rule applications seen so far, extended with this one.
     work : _AgendaWork
         The run's counts.
+    quotient : StructuralQuotient or None
+        The structural laws: each antecedent is looked up by its canonical
+        member, the conclusion is stored as one, and the matches the
+        bindings record tell this application from another with the same
+        antecedents.
     """
+    bindings = dict(bindings)
+    matched = tuple(
+        bindings.pop(match_variable(position))
+        for position in range(len(rule.premises))
+        if quotient is not None
+    )
+    if rule.completion is not None:
+        completed = rule.completion.complete(bindings)
+        if completed is None:
+            return
+        bindings = completed
     if rule.side_condition is not None and not rule.side_condition(bindings):
+        return
+    try:
+        conclusion_item = instantiate(rule.conclusion, bindings)
+    except UndefinedInstance:
+        # An instantiation of the conclusion names a parameter other than
+        # as a variable of its sort, so the rule has no instance here.
         return
     antecedents: list[Item] = []
     factors: list[torch.Tensor] = []
@@ -2507,6 +2834,8 @@ def _fire(
             factors.append(update.delta)
             continue
         premise_item = instantiate(premise_pattern, bindings)
+        if quotient is not None:
+            premise_item = _canonical_item(quotient, premise_item)
         antecedents.append(premise_item)
         if i < fixed_idx and premise_item == update.item:
             w = update.old
@@ -2516,10 +2845,11 @@ def _fire(
             complete = False
             continue
         factors.append(w)
-    conclusion_item = instantiate(rule.conclusion, bindings)
     if rule.canonical is not None:
         conclusion_item = rule.canonical(conclusion_item)
-    key = (rule_index, tuple(antecedents))
+    if quotient is not None:
+        conclusion_item = _canonical_item(quotient, conclusion_item)
+    key = (rule_index, tuple(antecedents), matched)
     if key not in applications:
         applications[key] = _Application(
             rule=rule,
@@ -2596,6 +2926,13 @@ class DeductionSystem(QiecModel):
         own; every result and every application a rule-attached loss
         reads goes through it. ``None`` when the run's items are the
         deduction's.
+    quotient : StructuralQuotient | None
+        The structural laws the run's items are taken modulo, from the
+        views the deduction extends; ``None`` when it extends none.
+    run_refusal : str or None
+        Why the system has no chart, for a deduction whose rules conclude
+        items no chart can hold; ``run`` raises with it. ``None`` when the
+        system runs.
     """
 
     rules: tuple[InferenceRule, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -2617,6 +2954,7 @@ class DeductionSystem(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     production_refusal: str | None = None
+    run_refusal: str | None = None
     goal_extent: Callable[[Item], tuple[int, int] | None] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -2637,6 +2975,9 @@ class DeductionSystem(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     reveal: ChartReveal | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    quotient: StructuralQuotient | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -2748,9 +3089,14 @@ class DeductionSystem(QiecModel):
         Raises
         ------
         ValueError
-            If probabilities are given to a system that is not
-            normalized per left-hand side, or do not fit its groups.
+            If the system cannot run a chart (`run_refusal`), or if
+            probabilities are given to a system that is not normalized per
+            left-hand side, or do not fit its groups.
         """
+        if self.run_refusal is not None:
+            raise ValueError(
+                f"deduction {self.name!r} cannot run a chart: {self.run_refusal}"
+            )
         productions = self.productions
         # A normalized grammar computes its production table once per run,
         # so every axiom and firing reads one consistent table.
@@ -2870,6 +3216,7 @@ class DeductionSystem(QiecModel):
             max_iterations=self.max_iterations,
             chart=chart_inst,
             rule_callback=(_rule_callback if registry is not None else None),
+            quotient=self.quotient,
         )
         # The run's items leave the engine here, read as the deduction's.
         if reveal is not None:
@@ -3153,9 +3500,11 @@ __all__ = [
     "ReportsWork",
     "Item",
     "Wildcard",
+    "Computed",
     "make_wildcard",
     "Pattern",
     "Bindings",
+    "Completion",
     "InferenceRule",
     "instantiate",
     "match",

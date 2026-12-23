@@ -74,6 +74,7 @@ from quivers.dsl.parser._helpers import (
     _required_field,
     _required_text,
     _walk_draw_arg,
+    opened_names,
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_expr, _walk_let_arith, _walk_type
@@ -588,8 +589,9 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
         t, vid, entry=_walk_lexicon_entry, pragma=_walk_lexicon_pragma
     )
     lexical = walk_lexical_body(t, vid, pragma=_walk_lexicon_pragma)
+    name = t.text(name_vid)
     return DeductionDecl(
-        name=t.text(name_vid),
+        name=name,
         domain=_walk_type(t, dom_vid),
         codomain=_walk_type(t, cod_vid),
         options=options,
@@ -614,6 +616,7 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
         lexical_rules=lexical.lexical_rules,
         features=lexical.features,
         refines=lexical.refines,
+        opened=opened_names(t, vid, name),
     )
 
 

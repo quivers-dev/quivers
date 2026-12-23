@@ -268,20 +268,19 @@ export deduction AB : Term -> Term [start=S, depth=6]
         "runs" : Bwd(S, NP) = runs
 
 export define same(item : AB.Item) : Bool !{} =
-    let ok <- AB.eq(item, item)
-    return ok
+    return item == item
 """
     program = loads(
         "import grammars.ab as G\n\n"
         "define check(item : G.AB.Item) : Bool !{} =\n"
         "    let first <- G.same(item)\n"
-        "    let second <- G.AB.eq(item, item)\n"
+        "    let second = item == item\n"
         "    return first && second\n",
         modules={"grammars.ab": grammar},
     )
     names = {point.name for point in entry_points(program.qiec)}
     assert {
-        "grammars.ab:AB.eq",
+        "grammars.ab:AB.$eq",
         "grammars.ab:AB.run",
         "grammars.ab:same",
         "check",
@@ -423,6 +422,41 @@ def test_a_name_an_import_excludes_is_refused_by_qualified_path() -> None:
     )
     assert error.code == "name-not-imported"
     assert "not imported by `import arith.basic`" in str(error)
+
+
+CALCULI = """import std.semiring
+
+object Domain : FinSet 1
+
+export define listed() : Int !{} =
+    return 1
+
+export deduction NL[W = std.semiring.Boolean] : Domain -> Domain
+    atoms a
+    constructor hyp : Item -> Item
+    rule start : |- hyp(a)
+"""
+
+
+@pytest.mark.parametrize("form", ["import", "export import"])
+def test_a_selection_list_restricts_a_deduction_reached_through_the_alias(
+    form: str,
+) -> None:
+    """A selection list names what the import reaches, through the alias as
+    well as unqualified, so a deduction left off it is refused at its
+    qualified use, member access included."""
+    error = _refusal(
+        f"{form} logic.calculi as C (listed)\n\n"
+        "define member(x : C.NL.Item) : C.NL.Item !{} =\n"
+        "    return C.NL.hyp(x)\n",
+        {"logic.calculi": CALCULI},
+    )
+    assert error.code == "name-not-imported"
+    assert (
+        "'NL' of module logic.calculi is not imported by `import logic.calculi`"
+    ) in str(error)
+    location = error.diagnostic.location
+    assert (location.line, location.column) == (3, 20)
 
 
 def test_an_import_cycle_is_refused_with_its_path() -> None:

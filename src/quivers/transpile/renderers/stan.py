@@ -164,6 +164,7 @@ from quivers.transpile.renderers._base import (
 from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile.renderers._qiec import (
     _checked_static_computations,
+    computation_function_names,
     render_computations_static,
     has_runtime_computations,
     qiec_families_used,
@@ -418,6 +419,9 @@ class StanRenderer(RendererBase):
         # entry so repeated render calls on the same renderer produce
         # identical schemas.
         self._declared_shapes_state: dict[str, tuple[Constraint, Plate]] = {}
+        # The generated function of each computation a call can name,
+        # keyed by stable identity; `render()` fills it from the module.
+        self._call_functions: dict[str, str] = {}
         # name -> K for chain variables whose downstream consumer
         # binds the value to a slot whose constraint has
         # `event_dim >= 1` (e.g. Categorical's `probs`). The
@@ -496,6 +500,10 @@ class StanRenderer(RendererBase):
         self._name_ranks = name_rank_map(ir)
         self._let_events = self._compute_let_events(ir)
         self._model_deterministics: dict[str, IRDeterministic] = {}
+        # A plan without a checked module has no computations to call.
+        self._call_functions = (
+            {} if ir.module is None else computation_function_names(ir.module)
+        )
         # Continuous marginal scopes use the same declaration blocks as the
         # outer program. Discrete scopes instead inline lets per enumerated atom.
         layout_nodes = list(ir.body)
@@ -512,7 +520,10 @@ class StanRenderer(RendererBase):
             if isinstance(node, IRCall):
                 deterministic = IRDeterministic(
                     name=node.name,
-                    expr=LetExprCall(func=f"qiec_{node.callee}", args=node.arguments),
+                    expr=LetExprCall(
+                        func=self._call_functions[node.computation.text],
+                        args=node.arguments,
+                    ),
                     constraint=node.constraint,
                     plate=node.plate,
                 )
@@ -3841,7 +3852,8 @@ class StanRenderer(RendererBase):
                 IRDeterministic(
                     name=node.name,
                     expr=LetExprCall(
-                        func=f"qiec_{node.callee}", args=tuple(node.arguments)
+                        func=self._call_functions[node.computation.text],
+                        args=tuple(node.arguments),
                     ),
                     constraint=node.constraint,
                     plate=node.plate,

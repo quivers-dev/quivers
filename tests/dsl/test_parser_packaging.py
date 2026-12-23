@@ -169,3 +169,90 @@ def test_bundle_binds_both_parser_generations_to_the_target(
         (source / "src/parser.c").write_text("changed")
         with pytest.raises(ValueError, match="grammar_sha256"):
             grammar_build._validate_native_manifest(source, library, manifest)
+
+
+_GRAMMAR = Path(__file__).resolve().parents[2] / "grammars" / "qvr"
+
+
+def _library_for(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    machine: str,
+    system: str = "darwin",
+    archflags: str = "",
+) -> Path:
+    """The cached library path a process with the given identity uses.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Sets the process identity.
+    tmp_path : Path
+        The cache directory.
+    machine : str
+        What `platform.machine` answers.
+    system : str
+        What `sys.platform` is.
+    archflags : str
+        The ``ARCHFLAGS`` environment variable.
+
+    Returns
+    -------
+    Path
+        The library path.
+    """
+    monkeypatch.setattr(grammar_build.platform, "machine", lambda: machine)
+    monkeypatch.setattr(grammar_build.sys, "platform", system)
+    monkeypatch.setenv("ARCHFLAGS", archflags)
+    return grammar_build._shared_lib_path(_GRAMMAR, tmp_path)
+
+
+def test_the_library_cache_is_keyed_on_the_machine_architecture(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    arm = _library_for(monkeypatch, tmp_path, machine="arm64")
+    intel = _library_for(monkeypatch, tmp_path, machine="x86_64")
+    assert arm != intel
+    assert arm == _library_for(monkeypatch, tmp_path, machine="arm64")
+    assert arm.parent == intel.parent == tmp_path
+
+
+def test_the_library_cache_is_keyed_on_platform_and_flags(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    base = _library_for(monkeypatch, tmp_path, machine="x86_64")
+    linux = _library_for(monkeypatch, tmp_path, machine="x86_64", system="linux")
+    flagged = _library_for(
+        monkeypatch, tmp_path, machine="x86_64", archflags="-arch arm64"
+    )
+    assert len({base, linux, flagged}) == 3
+
+
+def test_a_library_is_published_whole_into_the_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    cache = tmp_path / "quivers"
+    written: list[Path] = []
+
+    def compile_to(_grammar: Path, output: Path) -> None:
+        # the compiler writes beside the cache, never at the published name
+        assert output.parent.parent == cache
+        assert not grammar_build._shared_lib_path(_GRAMMAR, cache).exists()
+        output.write_bytes(b"native")
+        written.append(output)
+
+    monkeypatch.setattr(grammar_build, "_compile_shared_lib_to", compile_to)
+    library = grammar_build._build_shared_lib(_GRAMMAR)
+    assert library == grammar_build._shared_lib_path(_GRAMMAR, cache)
+    assert library.read_bytes() == b"native"
+    assert written and written[0] != library
+    assert sorted(path.name for path in cache.iterdir()) == [library.name]
+    # a second process with the same identity finds it without compiling
+    monkeypatch.setattr(
+        grammar_build,
+        "_compile_shared_lib_to",
+        lambda _grammar, _output: pytest.fail("a cached library was rebuilt"),
+    )
+    assert grammar_build._build_shared_lib(_GRAMMAR) == library

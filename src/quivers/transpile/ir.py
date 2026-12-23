@@ -1201,13 +1201,16 @@ class IRCall(IRNode):
     identities the node carries so the renderer can attach them. An
     identity is structured rather than a name, so no target spelling of
     names rewrites it: the table the target builds holds the identity the
-    requests carry. The
+    requests carry. For the same reason a renderer finds the callee by
+    ``computation``, its stable identity, while ``callee`` is its name as
+    a diagnostic reports it. The
     ``constraint`` records the checked result's scalar carrier independently
     of its plate axes.
     """
 
     name: str
     callee: str
+    computation: IRQiecId
     static_arguments: tuple[IRQiecStatic, ...]
     arguments: tuple[IRExpr, ...]
     random_instance: IRQiecId

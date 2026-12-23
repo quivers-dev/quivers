@@ -35,9 +35,18 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers.dsl.literate.tangle import LITERATE_SUFFIX
 from quivers.dsl.notation.rendering import shown_value
+from quivers.literate.examples import literate_source
+from quivers.qiec.names import shown_names
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.dsl import Compiler, CompileError, ParseError, check_signature_laws
+from quivers.dsl import (
+    Compiler,
+    CompileError,
+    LawReport,
+    ParseError,
+    check_signature_laws,
+)
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes._shared import OptionName, OptionNumber, OptionString
 from quivers.dsl.ast_nodes.let_expressions import (
@@ -48,8 +57,12 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.ast_nodes.qiec import (
     QiecComputationDecl,
+    QiecConstructorValue,
     QiecEffectRow,
+    QiecIndexApplication,
+    QiecIndexName,
     QiecReturnComputation,
+    QiecTypeApplication,
     QiecTypeName,
     QiecValueParameter,
 )
@@ -84,7 +97,13 @@ from quivers.testing.generators import (
     ListedGenerator,
     generator_for,
 )
-from quivers.testing.terms import RunSettings, TermError, TermEvaluator, values_equal
+from quivers.testing.terms import (
+    RunSettings,
+    TermError,
+    TermEvaluator,
+    _structure_mismatch,
+    values_equal,
+)
 from quivers.testing.values import TestValue, canonical, render
 
 type Numbers = Literal["exact", "float64", "float32"]
@@ -385,12 +404,16 @@ class ModuleReport(dx.Model):
     error
         Why the module could not be tested (a parse or compile error);
         empty otherwise.
+    laws
+        The laws of the signatures the module's modules match, each
+        checked or tested before the tests ran.
     """
 
     path: str
     digest: str = ""
     results: tuple[TestResult, ...] = ()
     error: str = ""
+    laws: tuple[LawReport, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -409,7 +432,7 @@ class ModuleReport(dx.Model):
         Returns
         -------
         dict
-            Its path, digest, verdict, error, and results.
+            Its path, digest, verdict, error, results, and laws.
         """
         data: dict[str, str | bool | list] = {
             "path": self.path,
@@ -417,6 +440,8 @@ class ModuleReport(dx.Model):
             "ok": self.ok,
             "results": [item.to_data() for item in self.results],
         }
+        if self.laws:
+            data["laws"] = [item.model_dump() for item in self.laws]
         if self.error:
             data["error"] = self.error
         return data
@@ -665,6 +690,17 @@ class _Body:
         if isinstance(subject, LetExprBinOp) and subject.op in _COMPARISONS:
             left, right = self.evaluator.operands(subject, scope)
             if subject.op in ("==", "!="):
+                mismatch = _structure_mismatch(left, right)
+                if mismatch is not None:
+                    # A tensor, even of one entry, is compared with a
+                    # tensor: `[0.5]`, not `0.5`.
+                    raise TermError(
+                        f"`{subject.op}` compares {mismatch}; compare a tensor "
+                        "with a tensor written `[a, ...]`, or read an entry, "
+                        "`xs[0]`",
+                        step.line,
+                        step.col,
+                    )
                 if step.tolerance is not None:
                     tolerance = self.evaluator.evaluate(step.tolerance, scope)
                     if not isinstance(tolerance, Fraction | float | int) or isinstance(
@@ -987,7 +1023,7 @@ def run_test(
     try:
         settings = settings_of(test)
     except TestDeclarationError as error:
-        return TestResult(status="error", message=str(error), **base)
+        return TestResult(status="error", message=shown_names(str(error)), **base)
     key = (digest, module.digest, settings.model_dump_json())
     if cache is not None and cache.passed(*key):
         return TestResult(
@@ -1056,7 +1092,7 @@ def _evaluate(
             return TestResult(
                 status="error",
                 numbers=settings.numbers,
-                message=str(error),
+                message=shown_names(str(error)),
                 cases=1,
                 **placeholder,
             )
@@ -1088,7 +1124,10 @@ def _evaluate(
         assignments, count, exhaustive = _assignments(generators, names, settings)
     except (TermError, GenerationError) as error:
         return TestResult(
-            status="error", numbers=settings.numbers, message=str(error), **placeholder
+            status="error",
+            numbers=settings.numbers,
+            message=shown_names(str(error)),
+            **placeholder,
         )
     checked = 0
     last: tuple[ExpectationResult, ...] = ()
@@ -1118,7 +1157,7 @@ def _evaluate(
             return TestResult(
                 status="error",
                 numbers=settings.numbers,
-                message=str(error),
+                message=shown_names(str(error)),
                 cases=checked,
                 exhaustive=exhaustive,
                 counterexample={
@@ -1141,7 +1180,10 @@ type SourceLoader = Callable[[Path], tuple[bytes, tuple[TestDecl, ...]]]
 """Read one module file: its QVR source, and any tests its format carries
 beyond the source (the checked examples of a literate module)."""
 
-_LOADERS: dict[str, SourceLoader] = {}
+_LOADERS: dict[str, SourceLoader] = {LITERATE_SUFFIX: literate_source}
+"""Each registered file suffix's loader; a literate ``.qvr.md`` module is
+tested as the module it tangles to, with the examples its ``qvr example``
+fences declare."""
 
 
 def register_source_loader(suffix: str, loader: SourceLoader) -> None:
@@ -1363,8 +1405,9 @@ def _resolved_example(test: TestDecl, resolve: NameResolver) -> TestDecl:
     ```` ```qvr example ```` fence, is outside the code the module system
     resolves, so its names are resolved here, in the scope of the module it
     tests: an imported or opened name reaches its flat name through the
-    import, as it would in the module's code. A name the example binds with
-    ``let`` stays the example's own.
+    import, as it would in the module's code, whether it is called, applied
+    to static arguments in brackets, or among those arguments as a type or
+    an index. A name the example binds with ``let`` stays the example's own.
 
     Parameters
     ----------
@@ -1392,6 +1435,14 @@ def _resolved_example(test: TestDecl, resolve: NameResolver) -> TestDecl:
         if isinstance(node, LetExprCall):
             resolved = resolve(node.func, node.line, node.col)
             node = node if resolved is None else node.with_(func=resolved)
+        if isinstance(node, QiecTypeName | QiecIndexName):
+            resolved = resolve(node.name, node.line, node.col)
+            node = node if resolved is None else node.with_(name=resolved)
+        if isinstance(
+            node, QiecConstructorValue | QiecTypeApplication | QiecIndexApplication
+        ):
+            resolved = resolve(node.constructor, node.line, node.col)
+            node = node if resolved is None else node.with_(constructor=resolved)
         changes: dict[str, dx.Model | tuple[dx.Model, ...]] = {}
         for name in type(node).__field_specs__:
             value = getattr(node, name)
@@ -1473,7 +1524,7 @@ def run_module(
     try:
         flat = load_program(path, roots=roots)
     except (OSError, ParseError, ModuleError, ValueError) as error:
-        return ModuleReport(path=str(path), error=str(error))
+        return ModuleReport(path=str(path), error=shown_names(str(error)))
     try:
         parsed = expand_meta(
             flat.module, module_name=path.stem, file_path=str(path)
@@ -1487,17 +1538,36 @@ def run_module(
         checked = check_module(parsed, str(path))
         # a module that loads checks the laws of the signatures its modules
         # match, so a module whose instances break them has no tests to run
-        check_signature_laws(flat, checked.checked)
+        laws = check_signature_laws(flat, checked.checked)
     except Exception as error:  # noqa: BLE001 - every compile failure is reported
         return ModuleReport(path=str(path), error=_reported(error, flat))
     return ModuleReport(
         path=str(path),
         digest=checked.digest,
         results=tuple(run_test(checked, test, cache) for test in tests),
+        laws=laws,
     )
 
 
 def _reported(error: Exception, flat: FlatProgram) -> str:
+    """A failure to load a module, located, with hidden members reworded.
+
+    Parameters
+    ----------
+    error : Exception
+        The failure.
+    flat : FlatProgram
+        The program whose load failed.
+
+    Returns
+    -------
+    str
+        `_located`'s report, through `quivers.qiec.names.shown_names`.
+    """
+    return shown_names(_located(error, flat))
+
+
+def _located(error: Exception, flat: FlatProgram) -> str:
     """A failure to load a module, at the file and line it concerns.
 
     The flat program holds every module of the graph, so a diagnostic's

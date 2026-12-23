@@ -7,12 +7,16 @@ A test term is a let expression evaluated on the host:
 * ``+``, ``-`` and ``*`` keep integers integral, and ``/`` is exact
   division, so ``1/4`` is the rational one quarter;
 * comparisons, ``&&``, ``||`` and ``not`` are the host's;
+* ``xs[i]`` and ``xs[i, j]`` read an entry of a tuple or tensor;
 * a name is a ``let`` binding or a property's variable, and otherwise a
   constructor without fields;
 * a call ``f(...)`` runs ``f`` on the reference machine when ``f`` is a
   computation or program of the module, and builds a data value when ``f``
   is a constructor. Arguments are positional or named; a named argument
-  whose name is a static binder of the computation instantiates it.
+  whose name is a static binder of the computation instantiates it;
+* ``f[S, ...](...)`` instantiates ``f``'s static binders in order: a
+  computation's or program's telescope, or a constructor's family's
+  parameters, which state the type of the value it builds.
 
 Each argument is checked against the type it is passed at, which is how a
 nullary constructor of a parameterized family, or an integer passed as a
@@ -31,6 +35,7 @@ from typing import TypeIs, get_args
 import didactic.api as dx
 
 
+from quivers.dsl.ast_nodes.qiec import QiecConstructorValue
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
     LetExprBool,
@@ -47,20 +52,40 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.dsl._row_elaboration import function_domain, match_static
+from quivers.dsl.emit import static_argument_to_source
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.entries import HostValue, entry_points, invoke_entry, run_drawing
 from quivers.qiec.effects import EffectRow
-from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor
+from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor, RuntimeRecord
 from quivers.core.exact import decimal_fraction
 from quivers.qiec.execution import (
     ExecutionFailure,
+    parse_static_argument,
     parse_static_arguments,
 )
 from quivers.qiec.identifiers import ComputationId, FamilyId, SourceOrigin
 from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.names import (
+    MEMBER_SEPARATOR,
+    ValueReading,
+    member_name,
+    split_module,
+    value_reading,
+)
 from quivers.qiec.numbers import NumberDomain, machine_value, number_kind
-from quivers.qiec.substitution import instantiate_telescope, substitute_type
+from quivers.dsl.patterns.unification import (
+    Solution,
+    apply,
+    metavariables,
+    unify,
+    unsolved,
+)
+from quivers.qiec.substitution import (
+    instantiate_telescope,
+    substitute_static,
+    substitute_type,
+)
 from quivers.qiec.terms import (
     Call,
     Computation,
@@ -88,6 +113,7 @@ from quivers.testing.values import (
     TestValue,
     UnreadableValue,
     _machine_held,
+    field_value,
     read_value,
 )
 
@@ -193,8 +219,76 @@ def _number(value: TestValue, term: LetExprBinOp) -> Number:
         If the operand is not a number.
     """
     if isinstance(value, bool) or not isinstance(value, Fraction | float | int):
-        raise TermError(f"`{term.op}` applies to numbers", term.line, term.col)
+        raise TermError(
+            f"`{term.op}` applies to numbers, not {_describe_value(value)}",
+            term.line,
+            term.col,
+        )
     return value
+
+
+def _describe_value(value: TestValue) -> str:
+    """What kind of value a test value is, for a diagnostic.
+
+    Parameters
+    ----------
+    value : TestValue
+        The value.
+
+    Returns
+    -------
+    str
+        ``a number``, ``a truth value``, ``a string``, ``a data value``,
+        ``a record``, or ``a tuple or tensor of n entries``, which a test
+        reads alike.
+    """
+    if isinstance(value, bool):
+        return "a truth value"
+    if isinstance(value, Fraction | float | int):
+        return "a number"
+    if isinstance(value, str):
+        return "a string"
+    if isinstance(value, tuple):
+        return (
+            f"a tuple or tensor of {len(value)} entr{'y' if len(value) == 1 else 'ies'}"
+        )
+    if isinstance(value, RuntimeConstructor):
+        return "a data value"
+    if isinstance(value, RuntimeRecord):
+        return "a record"
+    return f"a {type(value).__name__}"
+
+
+def _structure_mismatch(left: TestValue, right: TestValue) -> str | None:
+    """Where two compared values differ in kind, a number against a tensor.
+
+    Parameters
+    ----------
+    left : TestValue
+        One value.
+    right : TestValue
+        The other.
+
+    Returns
+    -------
+    str | None
+        ``"<left kind> with <right kind>"`` at the first entry where one
+        side is a number and the other a tuple or tensor, entries of tuples
+        of one length compared in order; ``None`` when there is none.
+    """
+    if isinstance(left, tuple) and isinstance(right, tuple):
+        if len(left) != len(right):
+            return None
+        for a, b in zip(left, right, strict=True):
+            found = _structure_mismatch(a, b)
+            if found is not None:
+                return found
+        return None
+    if isinstance(left, tuple) != isinstance(right, tuple) and (
+        _is_number(left) or _is_number(right)
+    ):
+        return f"{_describe_value(left)} with {_describe_value(right)}"
+    return None
 
 
 def type_argument(argument: StaticArgument) -> TypeExpr | None:
@@ -303,12 +397,21 @@ class TermEvaluator:
         self.programs: frozenset[str] = frozenset(
             point.name for point in entry_points(module) if point.kind == "program"
         )
-        self.constructors: dict[str, ConstructorDecl] = {
-            constructor.name: constructor for constructor in module.constructors
-        }
         self.families: dict[FamilyId, FamilyDecl] = {
             family.id: family for family in module.families
         }
+        # A constructor by its name and through its family, `Formula.Atom`
+        # or `lib:Formula.Atom`, as program code names it.
+        self.constructors: dict[str, ConstructorDecl] = {
+            constructor.name: constructor for constructor in module.constructors
+        }
+        for constructor in module.constructors:
+            family = self.families.get(constructor.family)
+            local = split_module(constructor.name)[1]
+            # a generated constructor is already named below its parent
+            if family is not None and MEMBER_SEPARATOR not in local:
+                spelled = member_name(family.name, local)
+                self.constructors.setdefault(spelled, constructor)
 
     # ------------------------------------------------------------------
     # terms
@@ -380,8 +483,12 @@ class TermEvaluator:
             return -operand
         if isinstance(term, LetExprBinOp):
             return self._binary(term, scope)
+        if isinstance(term, LetExprIndex):
+            return self._entry(term, scope)
         if isinstance(term, LetExprCall):
             return self._call(term, scope, expected)
+        if isinstance(term, QiecConstructorValue):
+            return self._applied(term, scope, expected)
         raise TermError(
             f"a {type(term).__name__.removeprefix('LetExpr').lower()} expression is "
             "not a test term; "
@@ -389,6 +496,130 @@ class TermEvaluator:
             getattr(term, "line", 0),
             getattr(term, "col", 0),
         )
+
+    def _applied(
+        self,
+        term: QiecConstructorValue,
+        scope: Mapping[str, TestValue],
+        expected: TypeExpr | None,
+    ) -> TestValue:
+        """Apply a name to static arguments in brackets, then to its values.
+
+        ``f[S, ...](args)`` is the call ``f(args)`` with ``f``'s static
+        binders instantiated in order: a computation's or program's
+        telescope, or a constructor's family's parameters, which state the
+        type of the value the constructor builds.
+
+        Parameters
+        ----------
+        term : QiecConstructorValue
+            The application.
+        scope : Mapping[str, TestValue]
+            The bindings.
+        expected : TypeExpr | None
+            The type the value is passed at.
+
+        Returns
+        -------
+        TestValue
+            The run's result or the data value.
+
+        Raises
+        ------
+        TermError
+            If the name is neither an entry point nor a constructor, the
+            number of static arguments is not its number of binders, a
+            static argument does not parse at its binder, or a constructor's
+            stated type is not the type it is passed at.
+        """
+        name = term.constructor
+        texts = tuple(static_argument_to_source(a) for a in term.static_arguments)
+        constructor = self.constructors.get(name)
+        computation = self.computations.get(name)
+        if constructor is not None:
+            family = self.families[constructor.family]
+            binders = (*family.parameters, *constructor.telescope)
+        elif computation is not None:
+            binders = computation.telescope
+        else:
+            raise TermError(
+                f"{name!r} is not a computation, program, or constructor of the module",
+                term.line,
+                term.col,
+            )
+        if len(texts) != len(binders):
+            raise TermError(
+                f"{name!r} takes {len(binders)} static argument(s), got {len(texts)}",
+                term.line,
+                term.col,
+            )
+        if constructor is None:
+            call = LetExprCall(
+                func=name, args=term.fields, line=term.line, col=term.col
+            )
+            assignments = tuple(
+                f"{binder.name}={text}"
+                for binder, text in zip(binders, texts, strict=True)
+            )
+            return self._call(call, scope, expected, assignments)
+        try:
+            arguments = tuple(
+                parse_static_argument(self.module, binder, text)
+                for binder, text in zip(binders, texts, strict=True)
+            )
+        except ExecutionFailure as failure:
+            raise TermError(
+                failure.diagnostic.message, term.line, term.col
+            ) from failure
+        return self._construct(
+            name, term.fields, (), expected, scope, term, statics=arguments
+        )
+
+    def _entry(self, term: LetExprIndex, scope: Mapping[str, TestValue]) -> TestValue:
+        """An entry of a tuple or tensor, ``xs[i]`` or ``xs[i, j]``.
+
+        Parameters
+        ----------
+        term : LetExprIndex
+            The indexing.
+        scope : Mapping[str, TestValue]
+            The bindings.
+
+        Returns
+        -------
+        TestValue
+            The entry, one index per axis read in order.
+
+        Raises
+        ------
+        TermError
+            If a value indexed is not a tuple or tensor, an index is not an
+            integer, or an index is outside the entries.
+        """
+        value = self.evaluate(term.array, scope)
+        for index_term in term.indices:
+            index = self.evaluate(index_term, scope)
+            if not isinstance(value, tuple):
+                raise TermError(
+                    f"indexing reads an entry of a tuple or tensor, not of "
+                    f"{_describe_value(value)}",
+                    term.line,
+                    term.col,
+                )
+            if isinstance(index, bool) or not isinstance(index, int):
+                raise TermError(
+                    f"an index is an integer, not {_describe_value(index)}",
+                    term.line,
+                    term.col,
+                )
+            if not 0 <= index < len(value):
+                raise TermError(
+                    f"index {index} is outside {_describe_value(value)}",
+                    term.line,
+                    term.col,
+                )
+            value = value[index]
+        return value
 
     def _component_types(
         self, expected: TypeExpr | None, count: int
@@ -451,6 +682,9 @@ class TermEvaluator:
             return right
         left, right = self.operands(term, scope)
         if term.op in ("==", "!="):
+            mismatch = _structure_mismatch(left, right)
+            if mismatch is not None:
+                raise TermError(f"`{term.op}` compares {mismatch}", term.line, term.col)
             equal = values_equal(left, right)
             return equal if term.op == "==" else not equal
         first = _number(left, term)
@@ -500,11 +734,32 @@ class TermEvaluator:
     # calls
     # ------------------------------------------------------------------
 
+    def _reading(self, name: str) -> ValueReading | None:
+        """What a module-level name a test term writes as a value denotes.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        ValueReading | None
+            ``"constructor"`` or ``"computation"`` as `value_reading` reads
+            the module's declarations of the name; ``None`` for neither.
+        """
+        return value_reading(
+            local=False,
+            constructor=name in self.constructors,
+            computation=name in self.computations,
+        )
+
     def _call(
         self,
         term: LetExprCall,
         scope: Mapping[str, TestValue],
         expected: TypeExpr | None,
+        statics: Sequence[str] = (),
     ) -> TestValue:
         """Run an entry point or build a data value.
 
@@ -516,6 +771,8 @@ class TermEvaluator:
             The bindings.
         expected : TypeExpr | None
             The type the value is passed at.
+        statics : Sequence[str]
+            Static arguments given in brackets, as ``NAME=TERM`` text.
 
         Returns
         -------
@@ -529,11 +786,12 @@ class TermEvaluator:
             run fails.
         """
         names = term.arg_names or ("",) * len(term.args)
-        if term.func in self.computations and term.func not in self.programs:
-            return self._run(self.computations[term.func], term, names, scope)
         if term.func in self.programs:
-            return self._run_program(term, names, scope)
-        if term.func in self.constructors:
+            return self._run_program(term, names, scope, statics)
+        reading = self._reading(term.func)
+        if reading == "computation":
+            return self._run(self.computations[term.func], term, names, scope, statics)
+        if reading == "constructor":
             return self._construct(term.func, term.args, names, expected, scope, term)
         raise TermError(
             f"{term.func!r} is not a computation, program, or constructor of the module",
@@ -547,6 +805,7 @@ class TermEvaluator:
         term: LetExprCall,
         names: Sequence[str],
         scope: Mapping[str, TestValue],
+        statics: Sequence[str] = (),
     ) -> TestValue:
         """Run one computation on the reference machine.
 
@@ -560,6 +819,8 @@ class TermEvaluator:
             The argument names, ``""`` for a positional argument.
         scope : Mapping[str, TestValue]
             The bindings.
+        statics : Sequence[str]
+            Static arguments given in brackets, as ``NAME=TERM`` text.
 
         Returns
         -------
@@ -572,7 +833,7 @@ class TermEvaluator:
             If an argument is missing, repeated, or unknown, or the run
             fails.
         """
-        held = self._run_held(computation, term, names, scope)
+        held = self._run_held(computation, term, names, scope, statics)
         try:
             return read_value(_machine_held(held.value))
         except UnreadableValue as error:
@@ -588,6 +849,7 @@ class TermEvaluator:
         term: LetExprCall,
         names: Sequence[str],
         scope: Mapping[str, TestValue],
+        bracketed: Sequence[str] = (),
     ) -> HeldResult:
         """Run one computation and keep its result as the machine holds it.
 
@@ -601,6 +863,8 @@ class TermEvaluator:
             The argument names, ``""`` for a positional argument.
         scope : Mapping[str, TestValue]
             The bindings.
+        bracketed : Sequence[str]
+            Static arguments given in brackets, as ``NAME=TERM`` text.
 
         Returns
         -------
@@ -615,7 +879,7 @@ class TermEvaluator:
         """
         statics = {binder.name for binder in computation.telescope}
         parameters = [local.name for local in computation.parameters]
-        static_text: list[str] = []
+        static_text: list[str] = list(bracketed)
         given: dict[str, LetExprNode] = {}
         position = 0
         for name, argument in zip(names, term.args, strict=True):
@@ -739,13 +1003,14 @@ class TermEvaluator:
         """
         if (
             isinstance(term, LetExprCall)
-            and term.func in self.computations
             and term.func not in self.programs
+            and self._reading(term.func) == "computation"
         ):
             return self._returned_function(term, expected, scope)
-        if isinstance(term, LetExprVar) and term.name in self.computations:
+        reading = self._reading(term.name) if isinstance(term, LetExprVar) else None
+        if isinstance(term, LetExprVar) and reading == "computation":
             parameters, body = self._computation_function(term, expected)
-        elif isinstance(term, LetExprVar) and term.name in self.constructors:
+        elif isinstance(term, LetExprVar) and reading == "constructor":
             parameters, body = self._constructor_function(term, expected)
         else:
             raise TermError(
@@ -994,6 +1259,7 @@ class TermEvaluator:
         term: LetExprCall,
         names: Sequence[str],
         scope: Mapping[str, TestValue],
+        statics: Sequence[str] = (),
     ) -> TestValue:
         """Run one program on the reference machine, with the test's seed.
 
@@ -1006,6 +1272,8 @@ class TermEvaluator:
             The argument names.
         scope : Mapping[str, TestValue]
             The bindings.
+        statics : Sequence[str]
+            Static arguments given in brackets, as ``NAME=TERM`` text.
 
         Returns
         -------
@@ -1039,6 +1307,7 @@ class TermEvaluator:
                 term.func,
                 tuple(positional),
                 data=data,
+                static_arguments=tuple(statics),
                 fuel=self.settings.fuel,
                 seed=self.settings.seed,
             )
@@ -1120,8 +1389,14 @@ class TermEvaluator:
         expected: TypeExpr | None,
         scope: Mapping[str, TestValue],
         term: LetExprNode,
+        statics: Sequence[StaticArgument] | None = None,
     ) -> RuntimeConstructor:
         """Build a data value, checked against the type it is passed at.
+
+        The constructor's static binders, its family's parameters and then
+        its own telescope, are solved as the checker solves them: by
+        unifying the type the constructor builds with the type it is passed
+        at, and from the static arguments given in brackets.
 
         Parameters
         ----------
@@ -1132,12 +1407,16 @@ class TermEvaluator:
         names : Sequence[str]
             The field names given, ``""`` for a positional field.
         expected : TypeExpr | None
-            The type the value is passed at; needed for a constructor of a
-            family with parameters, whose fields' types depend on them.
+            The type the value is passed at; needed for a constructor whose
+            static binders no bracketed argument gives, since its fields'
+            types depend on them.
         scope : Mapping[str, TestValue]
             The bindings.
         term : LetExprNode
             The term, for diagnostics.
+        statics : Sequence[StaticArgument] | None
+            The static arguments given in brackets, one per binder, or
+            ``None`` when none are given.
 
         Returns
         -------
@@ -1147,24 +1426,69 @@ class TermEvaluator:
         Raises
         ------
         TermError
-            If the constructor's family has parameters and no type is
-            known, the arguments do not match its fields, or the constructor
-            has static binders of its own.
+            If the constructor does not build the type it is passed at, a
+            bracketed argument conflicts with that type, a static binder is
+            left unsolved, or the arguments do not match its fields.
         """
         line, col = getattr(term, "line", 0), getattr(term, "col", 0)
         constructor = self.constructors[name]
         family = self.families[constructor.family]
-        if constructor.telescope:
+        binders = (*family.parameters, *constructor.telescope)
+        metas = metavariables(binders, f"{constructor.name}@{line}:{col}.")
+        meta_substitution = instantiate_telescope(binders, metas)
+        built = TypeApplication(
+            constructor=family.type_constructor,
+            arguments=(
+                *metas[: len(family.parameters)],
+                *(
+                    substitute_static(index, meta_substitution)
+                    for index in constructor.result_indices
+                ),
+            ),
+        )
+        solution: Solution = {}
+        if isinstance(expected, TypeApplication):
+            if not unify(built, expected, solution):
+                raise TermError(
+                    f"constructor {name!r} does not build "
+                    f"{render_static(expected)}, the type it is passed at",
+                    line,
+                    col,
+                )
+        elif expected is not None and expected not in (BOOL, INT, STRING, UNIT):
             raise TermError(
-                f"constructor {name!r} has static binders of its own, which a test "
-                "term cannot instantiate; build the value in a computation and run it",
+                f"a value of {family.name!r} is passed where "
+                f"{render_static(expected)} is expected",
                 line,
                 col,
             )
-        result_type = self.family_type(family, expected, line, col)
-        substitution = instantiate_telescope(
-            family.type_constructor.telescope, result_type.arguments
-        )
+        for binder, meta, value in zip(binders, metas, statics or (), strict=False):
+            (meta_name,) = unsolved(meta)
+            inferred = solution.get(meta_name)
+            if (
+                inferred is not None
+                and expected is not None
+                and apply(inferred, solution) != value
+            ):
+                raise TermError(
+                    f"static argument {binder.name!r} of constructor {name!r} is "
+                    f"given as {render_static(value)}, but the type it is passed "
+                    f"at, {render_static(expected)}, makes it "
+                    f"{render_static(apply(inferred, solution))}",
+                    line,
+                    col,
+                )
+            solution[meta_name] = value
+        solved = tuple(apply(meta, solution) for meta in metas)
+        if any(unsolved(argument) for argument in solved):
+            raise TermError(
+                f"a value of {family.name!r} needs the type it is passed at, since "
+                f"{name!r} has static binders; pass it as an argument, bind it with "
+                f"a property variable of that type, or give {name}[...] explicitly",
+                line,
+                col,
+            )
+        substitution = instantiate_telescope(binders, solved)
         fields = [field.name for field in constructor.fields]
         given: dict[str, LetExprNode] = {}
         for index, (field_name, argument) in enumerate(
@@ -1193,9 +1517,18 @@ class TermEvaluator:
             values.append(self.machine_field(value, field_type, given[field.name]))
         return RuntimeConstructor(
             constructor=constructor.id,
-            static_arguments=(),
+            static_arguments=solved,
             fields=tuple(values),
-            result_type=result_type,
+            result_type=TypeApplication(
+                constructor=family.type_constructor,
+                arguments=(
+                    *solved[: len(family.parameters)],
+                    *(
+                        substitute_static(index, substitution)
+                        for index in constructor.result_indices
+                    ),
+                ),
+            ),
         )
 
     def machine_field(
@@ -1370,8 +1703,19 @@ def values_equal(left: TestValue, right: TestValue) -> bool:
     -------
     bool
         Numbers by exact value, tuples componentwise, data values by
-        constructor and fields, anything else by ``==``.
+        constructor and fields, records by labels and fields, anything else
+        by ``==``.
     """
+    if isinstance(left, RuntimeRecord) or isinstance(right, RuntimeRecord):
+        return (
+            isinstance(left, RuntimeRecord)
+            and isinstance(right, RuntimeRecord)
+            and left.labels == right.labels
+            and all(
+                values_equal(field_value(a), field_value(b))
+                for a, b in zip(left.values, right.values, strict=True)
+            )
+        )
     if isinstance(left, RuntimeConstructor) and isinstance(right, RuntimeConstructor):
         if left.constructor != right.constructor or len(left.fields) != len(
             right.fields
@@ -1390,4 +1734,9 @@ def values_equal(left: TestValue, right: TestValue) -> bool:
     return left == right
 
 
-__all__ = ["RunSettings", "TermError", "TermEvaluator", "values_equal"]
+__all__ = [
+    "RunSettings",
+    "TermError",
+    "TermEvaluator",
+    "values_equal",
+]

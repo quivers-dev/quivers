@@ -1068,8 +1068,8 @@ MUTATIONS: tuple[Mutation, ...] = (
         target=f"{SERIALIZATION}:_encode",
         rewrites=(
             Rewrite(
-                old='return {"$tuple": [_encode(item) for item in value]}',
-                new='return {"$tuple": [_encode(item) for item in sorted(value, key=str)]}',
+                old='return {"$tuple": [child(item) for item in value]}',
+                new='return {"$tuple": [child(item) for item in sorted(value, key=str)]}',
             ),
         ),
         rejected_by=("contracts/codec/identities",),

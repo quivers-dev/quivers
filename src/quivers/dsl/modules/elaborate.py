@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Literal, TypeAlias
 
 import didactic.api as dx
@@ -43,9 +43,13 @@ from quivers.dsl.ast_nodes import (
     QiecIndexBinder,
     QiecTypeBinder,
     QiecTypeKind,
+    QiecFunctionType,
+    QiecProductType,
     QiecFamilyConstructor,
     DeductionDecl,
     DeductionExtension,
+    DataSlot,
+    DeductionItemConstructor,
     DeductionSignatureDecl,
     Module,
     QiecUserIndexSort,
@@ -79,10 +83,12 @@ from quivers.dsl.ast_nodes import (
     QiecIndexName,
     QiecStaticArgument,
     QiecTypeApplication,
+    TEXT_FIELD,
     QiecTypeExpr,
     QiecTypeName,
     QiecIndexDecl,
     Statement,
+    SyntaxDecl,
     CallStep,
     MarginalizeStep,
     MorphismParam,
@@ -98,13 +104,20 @@ from quivers.dsl.ast_nodes import (
     QiecValueParameter,
     SampleStep,
     ScoreStep,
+    SemiringDecl,
 )
 from quivers.dsl.compiler._options import get_program_effects
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
-from quivers.dsl.deduction_reification import open_atoms, slot_classes, slot_sorts
+from quivers.dsl.deduction_reification import (
+    is_fixed_sort,
+    open_atoms,
+    slot_classes,
+    slot_sorts,
+    sort_data_key,
+)
 from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.modules.errors import ModuleError, SourceLocation, module_error
 from quivers.dsl.modules.generativity import PROGRAM_INSTANCES, allocation
@@ -125,7 +138,11 @@ from quivers.dsl.modules.identity import (
     flat_name,
     module_display,
 )
-from quivers.dsl.modules.interface import InterfaceEntry, ModuleInterface
+from quivers.dsl.modules.interface import (
+    InterfaceEntry,
+    ModuleInterface,
+    WithheldName,
+)
 from quivers.dsl.modules.linking import linked_identity, unfilled
 from quivers.dsl.modules.resolve import (
     CheckedModule,
@@ -145,7 +162,28 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.parser.qiec import _walk_type
 from quivers.dsl.parser.scopes import FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, split_member
+from quivers.qiec.foreign import KernelSemiring
+from quivers.qiec.types import render_static
+from quivers.dsl.deduction_interface import (
+    DEDUCTION_INTERFACE,
+    WEIGHT_SORT,
+    InterfaceMember,
+    MemberFunctionType,
+    MemberProductType,
+    MemberType,
+    MemberTypeVariable,
+    NamedMemberType,
+    admits_witnesses,
+    interface_members,
+)
+from quivers.dsl.semirings.instances import (
+    ALGEBRAS,
+    CARRIERS,
+    LOG_SEMIRING,
+    SemiringError,
+    kernel_of,
+)
 
 __all__: list[str] = []
 
@@ -328,6 +366,7 @@ ItemForm: TypeAlias = Literal[
     "module",
     "member",
     "items",
+    "provided",
 ]
 """How a signature states one item (see `SignatureItem`)."""
 
@@ -362,8 +401,9 @@ class SignatureItem(dx.Model):
         type, a declaration given in full, a computation given by its
         type, a deduction, a program, or a morphism given by its header, a
         nested module given by its signature, a member (a constructor) of
-        a manifest family or of a deduction's items, or the item family of
-        ``Deduction extends S``.
+        a manifest family or of a deduction's items, the item family of
+        ``Deduction extends S``, or a member every deduction provides
+        (`quivers.dsl.deduction_interface`).
     statement : str
         The declaring statement, a node of ``origin``'s tree.
     origin : ModuleIdentity | None
@@ -454,6 +494,47 @@ class SharingSpec(dx.Model):
     column: int = 0
 
 
+class BoundWeights(dx.Model):
+    """The semiring ``Deduction[W = I] extends S`` fixes.
+
+    Attributes
+    ----------
+    instance : str
+        The instance as the bound writes it.
+    algebra : str
+        The shipped algebra realizing it (`quivers.dsl.semirings.ALGEBRAS`).
+    carrier_name : str
+        The kernel type holding its elements
+        (`quivers.dsl.semirings.CARRIERS`).
+    """
+
+    instance: str
+    algebra: str
+    carrier_name: str
+
+    @property
+    def kernel(self) -> KernelSemiring:
+        """The semiring a deduction the bound admits runs in.
+
+        Returns
+        -------
+        KernelSemiring
+            The algebra on the carrier.
+        """
+        return KernelSemiring.of(ALGEBRAS[self.algebra], CARRIERS[self.carrier_name])
+
+    @property
+    def carrier(self) -> QiecTypeExpr:
+        """The type of the weights.
+
+        Returns
+        -------
+        QiecTypeExpr
+            The kernel type holding the semiring's elements.
+        """
+        return QiecTypeName(name=self.carrier_name)
+
+
 class SignatureValue(dx.Model):
     """A signature, possibly refined by sharing constraints.
 
@@ -474,6 +555,14 @@ class SignatureValue(dx.Model):
         constructors: a matching module is a deduction extending ``S``,
         whose item family ``Item`` has them and possibly more; ``None``
         for a declared signature.
+    weights : BoundWeights | None
+        For ``Deduction[W = I] extends S``, the semiring every deduction
+        it admits runs in; ``None`` for ``Deduction extends S``, whose
+        weights are abstract, and for a declared signature.
+    withheld : tuple[WithheldName, ...]
+        The members a deduction may provide that the signature does not,
+        each with the reason (the finite witnesses of a bound whose
+        semiring is not Boolean).
     """
 
     identity: ModuleIdentity
@@ -481,6 +570,8 @@ class SignatureValue(dx.Model):
     constraints: tuple[SharingSpec, ...] = ()
     laws: tuple[SignatureLaw, ...] = ()
     deduction: tuple[DeductionSymbol, ...] | None = None
+    weights: BoundWeights | None = None
+    withheld: tuple[WithheldName, ...] = ()
 
     @property
     def display(self) -> str:
@@ -491,6 +582,14 @@ class SignatureValue(dx.Model):
         str
             Its declaring module and name, with its constraints.
         """
+        if self.deduction is not None:
+            bracket = "" if self.weights is None else f"[W = {self.weights.instance}]"
+            core = (
+                self.identity.name
+                if isinstance(self.identity, NestedModule)
+                else module_display(self.identity)
+            )
+            return f"Deduction{bracket} extends {core}"
         base = module_display(self.identity)
         return base + "".join(f" with family {item.name}" for item in self.constraints)
 
@@ -1015,7 +1114,9 @@ def signature_interface(
         for item in signature.items
     }
     return ModuleInterface(
-        identity=identity, entries=tuple(entries[name] for name in sorted(entries))
+        identity=identity,
+        entries=tuple(entries[name] for name in sorted(entries)),
+        withheld=signature.withheld,
     )
 
 
@@ -1044,7 +1145,9 @@ class ModuleSystem:
         self._signatures: dict[ModuleIdentity, SignatureValue] = {}
         self._signature_stack: list[ModuleIdentity] = []
         self._nested_signatures: dict[NestedModule, SignatureValue] = {}
-        self._deduction_signatures: dict[ModuleIdentity, SignatureValue] = {}
+        self._deduction_signatures: dict[
+            tuple[ModuleIdentity, str], SignatureValue
+        ] = {}
         self._composed_cache: dict[ModuleIdentity, DeductionDecl] = {}
         self._evaluating: list[ModuleIdentity] = []
         self._seals: dict[ModuleIdentity, Seal] = {}
@@ -1241,7 +1344,8 @@ class ModuleSystem:
         Raises
         ------
         ModuleError
-            If a name of the region does not resolve.
+            If a name of the region does not resolve, or a functor's
+            parameter is bounded by a deduction signature.
         """
         found = self._scopes.get(region)
         if found is not None:
@@ -1278,6 +1382,19 @@ class ModuleSystem:
         generic = self.generic(region)
         parameters: dict[str, tuple[ModuleIdentity, ModuleInterface]] = {}
         for parameter in info.parameters:
+            if (
+                info.kind == "module"
+                and self.tree(region).field(parameter.signature, "core") is not None
+            ):
+                raise module_error(
+                    "module-abstraction",
+                    f"functor {info.name}: parameter {parameter.name!r} is bounded "
+                    "by a deduction signature, but a functor takes modules and a "
+                    "deduction is not one, so no application could satisfy it; "
+                    "bound a computation's module parameter instead, as in "
+                    f"`define f(module {parameter.name} : Deduction extends S)`",
+                    self.vertex_location(region, parameter.vid),
+                )
             identity = ParameterModule(functor=generic, name=parameter.name)
             signature = self._parameter_base(region, parameter.signature, parent_scope)
             parameters[parameter.name] = (
@@ -1407,8 +1524,23 @@ class ModuleSystem:
                     f"{occurrence.text!r} is not a deduction signature",
                     location,
                 )
+
+            def instance_symbol(vid: str) -> Symbol | None:
+                start = int(tree.consts(vid).get("start-byte", "0"))
+                written = next(
+                    (
+                        item
+                        for item in self.names(region).occurrences
+                        if item.start == start
+                    ),
+                    None,
+                )
+                found = None if written is None else resolve_occurrence(parent, written)
+                return None if found is None else found.symbol
+
             return self.deduction_signature_value(
-                NestedModule(parent=symbol.module, name=symbol.name)
+                NestedModule(parent=symbol.module, name=symbol.name),
+                self._bound_weights(region, signature_vid, instance_symbol),
             )
         if "signature" not in symbol.kinds or resolution.path:
             raise module_error(
@@ -1837,17 +1969,18 @@ class ModuleSystem:
                     f"its members are named ({path[0]!r})",
                     location,
                 )
-            entry = value.interface.get(path[0])
-            if entry is None:
+            name, entry = value.interface.item_named(path)
+            if not isinstance(entry, InterfaceEntry):
                 raise module_error(
                     "name-unknown",
-                    f"module {module_display(value.identity)} exports no {path[0]!r}",
+                    f"module {module_display(value.identity)} exports no {name!r}"
+                    + ("" if entry is None else f": {entry.reason}"),
                     location,
                 )
             symbol = Symbol(
                 module=entry.origin, name=entry.origin_name, kinds=entry.kinds
             )
-            path = path[1:]
+            path = path[len(name.split(".")) :]
         return symbol, path
 
     # -- functors -----------------------------------------------------------
@@ -2369,10 +2502,23 @@ class ModuleSystem:
         tree = self.tree(context.region)
         core = tree.field(vid, "core")
         if core is not None:
+
+            def instance_symbol(token: str) -> Symbol | None:
+                resolution = self.resolution(context.region, token)
+                if resolution is None or resolution.symbol is None:
+                    return None
+                symbol, path = self.dereference(
+                    self._instantiate(resolution.symbol, context),
+                    resolution.path,
+                    self.vertex_location(context.region, token),
+                )
+                return None if path else symbol
+
             return self.deduction_signature_value(
                 self._declaration_named(
                     context, core, "deduction_signature", "deduction signature"
-                )
+                ),
+                self._bound_weights(context.region, vid, instance_symbol),
             )
         base = tree.field(vid, "base")
         location = self.vertex_location(context.region, vid)
@@ -2500,6 +2646,31 @@ class ModuleSystem:
             )
         return NestedModule(parent=symbol.module, name=symbol.name)
 
+    def _names_view(self, context: Context, vid: str) -> bool:
+        """Whether a name token names a view.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance the token is written in.
+        vid : str
+            The token.
+
+        Returns
+        -------
+        bool
+            Whether it resolves to a ``view`` declaration.
+        """
+        resolution = self.resolution(context.region, vid)
+        if resolution is None or resolution.symbol is None:
+            return False
+        symbol, path = self.dereference(
+            self._instantiate(resolution.symbol, context),
+            resolution.path,
+            self.vertex_location(context.region, vid),
+        )
+        return not path and "view" in symbol.kinds
+
     def deduction_closure(
         self, identity: NestedModule, path: tuple[NestedModule, ...] = ()
     ) -> tuple[NestedModule, ...]:
@@ -2542,7 +2713,9 @@ class ModuleSystem:
                 continue
             for extension in tree.fields(child, "signatures"):
                 name = tree.field(extension, "name")
-                if name is None:
+                if name is None or self._names_view(context, name):
+                    # A view extends the deduction by structure, not by a
+                    # signature's rules.
                     continue
                 core = self._declaration_named(
                     context, name, "deduction_signature", "deduction signature"
@@ -2629,6 +2802,13 @@ class ModuleSystem:
             walked = self._walked(identity, "deduction")
             assert isinstance(walked, DeductionDecl)
             deduction = walked.with_(deriving=())
+        # A view the deduction or a signature it includes extends, with the
+        # theories its domain is built from, composes its structure.
+        structure: dict[NestedModule, Statement] = {}
+        for part in (*self.deduction_closure(identity), identity):
+            for view in self._extended_views(part):
+                self._theory_parts(view, structure)
+        parts.extend(structure.values())
         sorts: dict[str, Statement] = {}
         rules = [
             rule
@@ -2646,9 +2826,15 @@ class ModuleSystem:
                         declaration = self.declaration(symbol, "checking")
                         if declaration is not None:
                             sorts[binder.sort.name] = declaration
+        data = self._slot_data(
+            item
+            for part in (*parts, deduction)
+            if isinstance(part, DeductionSignatureDecl | DeductionDecl)
+            for item in part.item_constructors
+        )
         try:
             module = compose_deductions(
-                Module(statements=(*sorts.values(), *parts, deduction))
+                Module(statements=(*sorts.values(), *data, *parts, deduction))
             )
         except CompositionError as error:
             raise module_error(
@@ -2662,7 +2848,146 @@ class ModuleSystem:
         self._composed_cache[identity] = composed
         return composed
 
-    def deduction_signature_value(self, identity: NestedModule) -> SignatureValue:
+    def _extended_views(self, identity: NestedModule) -> tuple[Symbol, ...]:
+        """The views a deduction or a deduction signature extends.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            The deduction or the signature.
+
+        Returns
+        -------
+        tuple[Symbol, ...]
+            Each view its ``extends`` entries name, in order.
+        """
+        found = self._declared_as(identity, _DEDUCTION_STATEMENTS)
+        if found is None:
+            return ()
+        context, vid = found
+        tree = self.tree(context.region)
+        views: list[Symbol] = []
+        for child in tree.positional(vid):
+            if tree.kind(child) != "deduction_extends":
+                continue
+            for extension in tree.fields(child, "signatures"):
+                name = tree.field(extension, "name")
+                if name is None or not self._names_view(context, name):
+                    continue
+                resolution = self.resolution(context.region, name)
+                assert resolution is not None and resolution.symbol is not None
+                views.append(self._instantiate(resolution.symbol, context))
+        return tuple(views)
+
+    def _theory_parts(
+        self, symbol: Symbol, found: dict[NestedModule, Statement]
+    ) -> None:
+        """Add a theory or view, and the theories and views it names, first.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            A theory or a view.
+        found : dict[NestedModule, Statement]
+            The walked declarations gathered so far, each after those it
+            names; extended in place.
+        """
+        identity = NestedModule(parent=symbol.module, name=symbol.name)
+        if identity in found:
+            return
+        declared = self._declared_as(identity, frozenset({"theory_decl", "view_decl"}))
+        if declared is None:
+            return
+        context, vid = declared
+        consts = self.tree(context.region).consts(vid)
+        start, end = int(consts["start-byte"]), int(consts["end-byte"])
+        for resolution in self.checked(context.region).resolutions:
+            named = resolution.symbol
+            if (
+                start <= resolution.start < end
+                and named is not None
+                and {"theory", "view"} & set(named.kinds)
+                and NestedModule(parent=named.module, name=named.name) != identity
+            ):
+                self._theory_parts(self._instantiate(named, context), found)
+        statement = self.declaration(symbol, "checking")
+        if statement is not None:
+            found[identity] = statement
+
+    def _slot_data(
+        self, constructors: Iterable[DeductionItemConstructor]
+    ) -> tuple[QiecFamilyDecl | SyntaxDecl, ...]:
+        """The declarations of the data that item constructors' slots hold.
+
+        A slot's type is a declared family or an object sort of a term
+        syntax, and the families its constructors' fields reach are data of
+        the slot too, so composing the constructors needs each of them as
+        the flat program declares it.
+
+        Parameters
+        ----------
+        constructors : Iterable[DeductionItemConstructor]
+            The item constructors, with flat names.
+
+        Returns
+        -------
+        tuple[QiecFamilyDecl | SyntaxDecl, ...]
+            The families and syntaxes their data slots reach, each once.
+        """
+        pending = [
+            name
+            for constructor in constructors
+            for slot in constructor.slots
+            if isinstance(slot, DataSlot)
+            for name in _qiec_type_names(slot.type)
+        ]
+        found: dict[str, QiecFamilyDecl | SyntaxDecl] = {}
+        seen: set[str] = set()
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            declaration = self._data_declaration(name)
+            if declaration is None or declaration.name in found:
+                continue
+            found[declaration.name] = declaration
+            if isinstance(declaration, QiecFamilyDecl):
+                pending.extend(_qiec_type_names(declaration))
+        return tuple(found.values())
+
+    def _data_declaration(self, name: str) -> QiecFamilyDecl | SyntaxDecl | None:
+        """The declaration of a type a data slot may name.
+
+        Parameters
+        ----------
+        name : str
+            A flat type name: a family, or a sort ``Sig.S`` of a syntax.
+
+        Returns
+        -------
+        QiecFamilyDecl | SyntaxDecl | None
+            The family, or the syntax declaring the sort; ``None`` for a
+            name that is neither, such as a type parameter, which the slot
+            check then refuses with the reason.
+        """
+        symbol = self._named.get(name)
+        if symbol is not None:
+            declaration = self.declaration(symbol, "checking")
+            if isinstance(declaration, QiecFamilyDecl | SyntaxDecl):
+                return declaration
+        parent = split_member(name)
+        if parent is None:
+            return None
+        symbol = self._named.get(parent[0])
+        if symbol is None:
+            return None
+        declaration = self.declaration(symbol, "checking")
+        return declaration if isinstance(declaration, SyntaxDecl) else None
+
+    def deduction_signature_value(
+        self, identity: NestedModule, weights: BoundWeights | None = None
+    ) -> SignatureValue:
         """The signature ``Deduction extends S`` of a deduction signature ``S``.
 
         Its items are the item family ``Item`` and its constructors, one
@@ -2675,10 +3000,24 @@ class ModuleSystem:
         each extension's to fix, and generic code over the signature
         requires of it what its own uses fix (`deduction_requirements`).
 
+        Its other items are the members every deduction provides
+        (`quivers.dsl.deduction_interface`): the weight sort ``W`` and its
+        semiring operations, abstract unless the bound fixes the semiring
+        (``Deduction[W = I] extends S``); the weighted fact list and the
+        queries over it; and, when the fixed semiring's algebra is Boolean,
+        the finite witnesses, which are otherwise withheld with the reason.
+        An atom of ``S`` is a value and a provided family a type, so an atom
+        named as a family (``W``) leaves the family and every member below
+        it stated; an atom named as a reserved provided value is refused
+        where ``S`` declares it
+        (`quivers.dsl.deduction_interface.vocabulary_refusal`).
+
         Parameters
         ----------
         identity : NestedModule
             The deduction signature.
+        weights : BoundWeights | None
+            The semiring the bound fixes, or ``None`` for abstract weights.
 
         Returns
         -------
@@ -2691,7 +3030,8 @@ class ModuleSystem:
             If ``S`` extends an unknown signature or extends itself, or its
             parts do not compose.
         """
-        found = self._deduction_signatures.get(identity)
+        key = (identity, "" if weights is None else weights.instance)
+        found = self._deduction_signatures.get(key)
         if found is not None:
             return found
         declared = self._declared_as(identity, frozenset({"deduction_signature_decl"}))
@@ -2702,6 +3042,8 @@ class ModuleSystem:
         sorts = slot_classes(composed)
         free = open_atoms(composed)
         location = self.vertex_location(context.region, vid)
+        witnesses = weights is not None and admits_witnesses(weights.kernel)
+        provided = interface_members(witnesses=witnesses)
         value = SignatureValue(
             identity=identity,
             items=(
@@ -2724,6 +3066,17 @@ class ModuleSystem:
                     )
                     for symbol in sorts
                 ),
+                *(
+                    SignatureItem(
+                        name=member.name,
+                        kind=member.kind,
+                        form="provided",
+                        statement=vid,
+                        line=location.line,
+                        column=location.column,
+                    )
+                    for member in provided
+                ),
             ),
             deduction=tuple(
                 DeductionSymbol(name=symbol, open=True)
@@ -2731,9 +3084,180 @@ class ModuleSystem:
                 else DeductionSymbol(name=symbol, sorts=slots)
                 for symbol, slots in sorts.items()
             ),
+            weights=weights,
+            withheld=() if witnesses else _withheld_witnesses(identity.name, weights),
         )
-        self._deduction_signatures[identity] = value
+        self._deduction_signatures[key] = value
         return value
+
+    def _bound_weights(
+        self,
+        region: RegionRef,
+        signature_vid: str,
+        instance_symbol: Callable[[str], Symbol | None],
+    ) -> BoundWeights | None:
+        """The semiring a deduction bound's bracket fixes, if it has one.
+
+        Parameters
+        ----------
+        region : RegionRef
+            The region the bound is written in.
+        signature_vid : str
+            The ``signature_expr`` node of ``Deduction[W = I] extends S``.
+        instance_symbol : Callable[[str], Symbol | None]
+            What the instance token resolves to, in the scope the bound is
+            read in.
+
+        Returns
+        -------
+        BoundWeights | None
+            The instance and its algebra on its carrier, or ``None`` when
+            the bound has no bracket.
+
+        Raises
+        ------
+        ModuleError
+            If the bracket ranges over a theory or names no semiring
+            instance.
+        """
+        tree = self.tree(region)
+        parameter = tree.field(signature_vid, "semiring")
+        if parameter is None:
+            return None
+        location = self.vertex_location(region, parameter)
+        # The label is, as in a deduction's header, a label that names
+        # nothing: the weights are the provided sort W whatever it reads.
+        instance = tree.field(parameter, "instance")
+        if instance is None:
+            theory = tree.field(parameter, "theory")
+            written = "" if theory is None else _raw(tree, theory)
+            raise module_error(
+                "signature-item",
+                f"a deduction bound fixes the semiring of the deductions it admits "
+                f"by an instance, [{WEIGHT_SORT} = I], or leaves their weights "
+                f"abstract, with the operations of std.semiring.Semiring, when it "
+                f"has no bracket; [{WEIGHT_SORT} : {written}] would admit every "
+                f"instance of {written} with its own operations, which a bound "
+                "does not provide",
+                location,
+            )
+        symbol = instance_symbol(instance)
+        if symbol is None:
+            raise module_error(
+                "name-unknown",
+                f"no semiring instance {_raw(tree, instance)!r} is in scope",
+                location,
+            )
+        kernel = self._semiring_named(symbol, location)
+        return BoundWeights(
+            instance=_raw(tree, instance),
+            algebra=next(
+                name for name, member in ALGEBRAS.items() if member == kernel.member
+            ),
+            carrier_name=render_static(kernel.carrier),
+        )
+
+    def _semiring_named(
+        self, symbol: Symbol, location: SourceLocation
+    ) -> KernelSemiring:
+        """The algebra and carrier of the semiring instance a name declares.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            The name.
+        location : SourceLocation
+            Where it is written, for diagnostics.
+
+        Returns
+        -------
+        KernelSemiring
+            The instance's algebra on its carrier.
+
+        Raises
+        ------
+        ModuleError
+            If the name declares no semiring instance, or the instance's
+            algebra or carrier is not a shipped one.
+        """
+        declared = self._declared_as(
+            NestedModule(parent=symbol.module, name=symbol.name),
+            frozenset({"semiring_decl"}),
+        )
+        if declared is None:
+            raise module_error(
+                "signature-item",
+                f"{symbol.name!r} is not a semiring instance",
+                location,
+            )
+        context, vid = declared
+        tree = self.tree(context.region)
+        texts = {
+            name: "" if node is None else _raw(tree, node)
+            for name in ("theory", "algebra", "carrier")
+            for node in [tree.field(vid, name)]
+        }
+        try:
+            return kernel_of(
+                SemiringDecl(
+                    name=symbol.name,
+                    theory=texts["theory"],
+                    algebra=texts["algebra"],
+                    carrier=texts["carrier"],
+                )
+            )
+        except SemiringError as error:
+            raise module_error("signature-item", error.message, location) from error
+
+    def deduction_kernel(self, identity: NestedModule) -> KernelSemiring | None:
+        """The semiring a declared deduction runs in.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            The deduction.
+
+        Returns
+        -------
+        KernelSemiring | None
+            Its instance's algebra on its carrier; the log semiring for a
+            header without a parameter; ``None`` for a deduction generic
+            over a semiring theory, which runs in no instance.
+
+        Raises
+        ------
+        ModuleError
+            If the header's instance names no semiring instance.
+        """
+        declared = self._declared_as(identity, frozenset({"deduction_decl"}))
+        if declared is None:
+            raise TypeError(f"{module_display(identity)} is no deduction")
+        context, vid = declared
+        tree = self.tree(context.region)
+        parameter = tree.field(vid, "semiring")
+        if parameter is None:
+            return LOG_SEMIRING
+        instance = tree.field(parameter, "instance")
+        if instance is None:
+            return None
+        location = self.vertex_location(context.region, instance)
+        resolution = self.resolution(context.region, instance)
+        if resolution is None or resolution.symbol is None:
+            raise module_error(
+                "name-unknown",
+                f"no semiring instance {_raw(tree, instance)!r} is in scope",
+                location,
+            )
+        symbol, path = self.dereference(
+            self._instantiate(resolution.symbol, context), resolution.path, location
+        )
+        if path:
+            raise module_error(
+                "signature-item",
+                f"{_raw(tree, instance)!r} is not a semiring instance",
+                location,
+            )
+        return self._semiring_named(symbol, location)
 
     def deduction_value(self, identity: NestedModule) -> ModuleValue | None:
         """A deduction seen as the module of its items, if the identity is one.
@@ -2770,7 +3294,7 @@ class ModuleSystem:
 
     def _deduction_skolem(
         self, signature: SignatureValue, module: ModuleIdentity
-    ) -> tuple[QiecFamilyDecl, ...]:
+    ) -> tuple[Statement, ...]:
         """The checking program's item family of a ``Deduction extends S`` parameter.
 
         It has the core's constructors and one more no code can name, the
@@ -2803,12 +3327,20 @@ class ModuleSystem:
         family = flat_name(module, "Item")
         item = QiecTypeName(name=family)
         classes: dict[str, str] = {}
+        core = signature.identity
+        assert isinstance(core, NestedModule)
+        types = {data.key: data.type for data in self._composed(core).data}
 
-        def slot_type(sort: str) -> QiecTypeName:
+        def slot_type(sort: str) -> QiecTypeExpr:
             if sort == "int":
                 return QiecTypeName(name="Int")
             if sort == "item":
                 return item
+            key = sort_data_key(sort)
+            if key is not None:
+                return (
+                    QiecTypeName(name=TEXT_FIELD) if key == TEXT_FIELD else types[key]
+                )
             return QiecTypeName(name=classes.setdefault(sort, f"{family}#{sort}"))
 
         shapes = [
@@ -2827,6 +3359,80 @@ class ModuleSystem:
         constructors.append(
             QiecFamilyConstructor(name=family + ABSTRACT_CONSTRUCTOR, result=item)
         )
+        provided = _provided(signature)
+        families = {member.name for member in provided if member.kind == "family"}
+
+        def interface_type(type_: MemberType) -> QiecTypeExpr:
+            match type_:
+                case NamedMemberType(name="Item"):
+                    return item
+                case NamedMemberType(name=name) if (
+                    name == WEIGHT_SORT and signature.weights is not None
+                ):
+                    return signature.weights.carrier
+                case NamedMemberType(name=name) if name in families:
+                    return QiecTypeName(name=flat_name(module, name))
+                case NamedMemberType(name=name) | MemberTypeVariable(name=name):
+                    return QiecTypeName(name=name)
+                case MemberProductType(components=components):
+                    return QiecProductType(
+                        components=tuple(map(interface_type, components))
+                    )
+                case MemberFunctionType(parameter=parameter, result=result):
+                    return QiecFunctionType(
+                        parameter=interface_type(parameter),
+                        result=interface_type(result),
+                    )
+            raise TypeError(f"unknown member type {type_!r}")
+
+        members: list[Statement] = []
+        for member in provided:
+            name = flat_name(module, member.name)
+            if member.kind == "computation":
+                members.append(
+                    _skolem(
+                        QiecComputationSpec(
+                            name=name,
+                            binders=tuple(
+                                QiecTypeBinder(name=binder, binder_kind=QiecTypeKind())
+                                for binder in member.binders
+                            ),
+                            parameters=tuple(
+                                QiecValueParameter(
+                                    name=f"argument{position}",
+                                    type_expr=interface_type(type_),
+                                )
+                                for position, type_ in enumerate(member.parameters)
+                            ),
+                            result_type=interface_type(member.result),
+                            effects=QiecEffectRow(),
+                        )
+                    )
+                )
+            elif member.kind == "family" and member.abstract:
+                if member.name != WEIGHT_SORT or signature.weights is None:
+                    members.append(
+                        _skolem(QiecFamilySpec(name=name, result_kind=QiecTypeKind()))
+                    )
+            elif member.kind == "family":
+                members.append(
+                    QiecFamilyDecl(
+                        name=name,
+                        result_kind=QiecTypeKind(),
+                        constructors=tuple(
+                            QiecFamilyConstructor(
+                                name=flat_name(module, constructor.name),
+                                arguments=tuple(
+                                    map(interface_type, constructor.parameters)
+                                ),
+                                result=interface_type(member.result),
+                            )
+                            for constructor in provided
+                            if constructor.kind == "constructor"
+                            and constructor.result == member.result
+                        ),
+                    )
+                )
         abstract = tuple(
             _skolem(QiecFamilySpec(name=name, result_kind=QiecTypeKind()))
             for name in classes.values()
@@ -2843,6 +3449,7 @@ class ModuleSystem:
                 for statement in abstract
                 if isinstance(statement, QiecFamilyDecl)
             ),
+            *members,
         )
 
     def _match_deduction(
@@ -2883,6 +3490,18 @@ class ModuleSystem:
                     f"known only by {given.display}",
                     location,
                 )
+            if signature.weights is not None and (
+                given.weights is None
+                or given.weights.kernel != signature.weights.kernel
+            ):
+                raise module_error(
+                    "signature-mismatch",
+                    f"{prefix}: {signature.display} takes a deduction that runs in "
+                    f"{signature.weights.instance}, and "
+                    f"{module_display(value.identity)} is known only by "
+                    f"{given.display}",
+                    location,
+                )
             return realization
         if value.form != "deduction":
             raise module_error(
@@ -2900,6 +3519,24 @@ class ModuleSystem:
                 f"signature {core.name}",
                 location,
             )
+        kernel = self.deduction_kernel(deduction)
+        if kernel is None:
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: deduction {deduction.name} is generic over a semiring "
+                "theory and runs in no instance, so it has no weights or queries "
+                f"for code over {signature.display} to call",
+                location,
+            )
+        if signature.weights is not None and kernel != signature.weights.kernel:
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: {signature.display} takes a deduction that runs in "
+                f"{signature.weights.instance}, the algebra "
+                f"{_semiring_display(signature.weights.kernel)}, and deduction "
+                f"{deduction.name} runs in the algebra {_semiring_display(kernel)}",
+                location,
+            )
         sorts = slot_sorts(self._composed(deduction))
         fixed: dict[str, str] = {}
         for symbol in signature.deduction or ():
@@ -2908,7 +3545,7 @@ class ModuleSystem:
             actual = sorts.get(symbol.name, ())
             agrees = len(actual) == len(symbol.sorts)
             for given, required in zip(actual, symbol.sorts, strict=False):
-                if required in ("int", "item"):
+                if is_fixed_sort(required):
                     agrees = agrees and given == required
                 else:
                     agrees = agrees and fixed.setdefault(required, given) == given
@@ -3046,7 +3683,7 @@ class ModuleSystem:
             ):
                 agrees = (
                     given == sort
-                    if sort in ("int", "item")
+                    if is_fixed_sort(sort)
                     else fixed.setdefault(sort, given) == given
                 )
                 if agrees:
@@ -4198,10 +4835,51 @@ class ModuleSystem:
             return self._abstract(
                 module, self.hole_signature(module), symbol.name, mode
             )
-        if self._declared_as(module, frozenset({"deduction_decl"})) is not None:
+        declared = self._declared_as(module, frozenset({"deduction_decl"}))
+        if declared is not None:
             assert isinstance(module, NestedModule)
+            if symbol.name == WEIGHT_SORT and symbol.name not in slot_sorts(
+                self._composed(module)
+            ):
+                # The weight sort the deduction provides, unless an atom of
+                # the deduction takes its name.
+                kernel = self.deduction_kernel(module)
+                if kernel is None:
+                    raise TypeError(
+                        f"deduction {module.name} runs in no instance; a bound "
+                        "admits only a deduction that runs in one"
+                    )
+                return TypeRealization(
+                    type_expr=QiecTypeName(name=render_static(kernel.carrier))
+                )
+            provided = next(
+                (
+                    member
+                    for member in DEDUCTION_INTERFACE
+                    if member.name == symbol.name
+                ),
+                None,
+            )
+            composed = self._composed(module)
+            if (
+                provided is not None
+                and provided.queries_facts
+                and symbol.name not in slot_sorts(composed)
+                and (composed.lexicon or composed.lexicon_from_file is not None)
+            ):
+                raise module_error(
+                    "signature-mismatch",
+                    f"deduction {module.name} has a lexicon, so it reads its facts "
+                    f"with a sentence and its query {symbol.name} takes the tokens "
+                    "first; a deduction bound states the queries of a deduction "
+                    f"that reads its facts alone, so generic code cannot call "
+                    f"{symbol.name} on {module.name}",
+                    self.vertex_location(declared[0].region, declared[1]),
+                )
             return NamedRealization(
-                name=self.flat(module.parent, member_name(module.name, symbol.name))
+                name=self.flat(
+                    module.parent, member_name(module.name, *symbol.name.split("."))
+                )
             )
         context = self.context(module)
         vid = self.declaring_statement(context.region, symbol.name)
@@ -4277,6 +4955,13 @@ class ModuleSystem:
             if definition is None:
                 raise TypeError(f"alias item {name!r} has no definition")
             return self.realize_type_in(definition, context, mode)
+        if (
+            item is not None
+            and item.form == "provided"
+            and signature.weights is not None
+            and name == WEIGHT_SORT
+        ):
+            return TypeRealization(type_expr=signature.weights.carrier)
         if module not in self.skolems:
             self.skolems.append(module)
         return NamedRealization(name=flat_name(module, name))
@@ -4366,6 +5051,7 @@ class ModuleSystem:
         if found is not None:
             return found
         uses: list[NameUse] = []
+        opened: list[NameUse] = []
         tree = self.tree(context.region)
         for resolution in self.checked(context.region).resolutions:
             if resolution.role == "import":
@@ -4376,9 +5062,11 @@ class ModuleSystem:
                 continue
             use = self._name_use(resolution, context, mode, tree)
             if use is not None:
-                uses.append(use)
+                (opened if resolution.opened else uses).append(use)
         view = NameView(
-            uses=tuple(uses), line_offset=self.offsets.get(context.region.file, 0)
+            uses=tuple(uses),
+            line_offset=self.offsets.get(context.region.file, 0),
+            opened=tuple(opened),
         )
         if span is None:
             self._views[key] = view
@@ -4603,6 +5291,7 @@ class ModuleSystem:
         uses: tuple[NameUse, ...] = (),
         *,
         collect: bool = False,
+        span: tuple[int, int] | None = None,
     ) -> tuple[Statement, ...]:
         """Walk some statements of a region instance into flat statements.
 
@@ -4622,6 +5311,10 @@ class ModuleSystem:
             contributes; every other walk (the checking program's, and the
             walks that read one declaration's type) collects nothing, so
             each test is run once.
+        span : tuple[int, int] | None
+            Read only the names inside this byte span, the statements
+            walked, so walking one declaration never reads, and so never
+            evaluates, a module the rest of the region names.
 
         Returns
         -------
@@ -4629,7 +5322,7 @@ class ModuleSystem:
             The walked statements, aliases expanded.
         """
         tree = self.tree(context.region)
-        view = self.view(context, mode)
+        view = self.view(context, mode, span=span)
         if uses:
             view = view.with_(uses=(*view.uses, *uses))
         tree.set_view(view)
@@ -4762,7 +5455,13 @@ class ModuleSystem:
             for position, item in enumerate(statements)
             if _unwrap(self.tree(context.region), item) == vid
         )
-        walked = self.walk_region(context, mode, ((index, statements[index]),))
+        consts = self.tree(context.region).consts(statements[index])
+        walked = self.walk_region(
+            context,
+            mode,
+            ((index, statements[index]),),
+            span=(int(consts["start-byte"]), int(consts["end-byte"])),
+        )
         return walked[0] if walked else None
 
     # -- programs -------------------------------------------------------------
@@ -6405,6 +7104,72 @@ def _decoding_problem(alphabet: AlphabetSpec | TypeEnumSet) -> str | None:
     )
 
 
+def _provided(signature: SignatureValue) -> tuple[InterfaceMember, ...]:
+    """The members every deduction provides that a deduction bound states.
+
+    Parameters
+    ----------
+    signature : SignatureValue
+        ``Deduction extends S`` or ``Deduction[W = I] extends S``.
+
+    Returns
+    -------
+    tuple[InterfaceMember, ...]
+        Its provided items, in the interface's declaration order.
+    """
+    stated = {item.name for item in signature.items if item.form == "provided"}
+    return tuple(member for member in DEDUCTION_INTERFACE if member.name in stated)
+
+
+def _semiring_display(kernel: KernelSemiring) -> str:
+    """A semiring as a diagnostic names it: its algebra on its carrier."""
+    algebra = next(name for name, member in ALGEBRAS.items() if member == kernel.member)
+    return f"{algebra} on {render_static(kernel.carrier)}"
+
+
+def _withheld_witnesses(
+    core: str, weights: BoundWeights | None
+) -> tuple[WithheldName, ...]:
+    """The finite-witness members a bound without a Boolean semiring withholds.
+
+    Parameters
+    ----------
+    core : str
+        The bound's deduction signature.
+    weights : BoundWeights | None
+        The semiring the bound fixes, or ``None`` for abstract weights.
+
+    Returns
+    -------
+    tuple[WithheldName, ...]
+        Each witness family, with why the bound does not provide it and the
+        bound that does.
+    """
+    families = sorted(
+        member.name
+        for member in DEDUCTION_INTERFACE
+        if member.part == "witness" and member.kind == "family"
+    )
+    given = (
+        f"Deduction extends {core} leaves the weights abstract"
+        if weights is None
+        else f"Deduction[{WEIGHT_SORT} = {weights.instance}] extends {core} fixes "
+        f"the algebra {_semiring_display(weights.kernel)}"
+    )
+    queries = [
+        member.name
+        for member in DEDUCTION_INTERFACE
+        if member.part == "witness" and member.kind == "computation"
+    ]
+    reason = (
+        f"the finite witnesses ({', '.join(families)} and the queries "
+        f"{' and '.join(queries)}) are members of a deduction "
+        f"whose semiring's algebra is Boolean, and {given}; bound the parameter "
+        f"by Deduction[{WEIGHT_SORT} = std.semiring.Boolean] extends {core}"
+    )
+    return tuple(WithheldName(name=name, reason=reason) for name in families)
+
+
 def _skolems(statement: Statement) -> tuple[Statement, ...]:
     """The checking program's declarations of one abstract item.
 
@@ -6807,3 +7572,28 @@ def _surface_environment(statement: Statement | TestDecl) -> dict[str, QiecTypeE
                 found.setdefault(binder.name, node.value.type_expr)
         stack.extend(ast_children(node))
     return found
+
+
+def _qiec_type_names(node: dx.Model) -> frozenset[str]:
+    """The type names a type expression or a declaration mentions.
+
+    Parameters
+    ----------
+    node : dx.Model
+        A type expression or a family declaration.
+
+    Returns
+    -------
+    frozenset[str]
+        Each named type and each applied type constructor.
+    """
+    found: set[str] = set()
+    stack: list[dx.Model] = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, QiecTypeName):
+            found.add(current.name)
+        elif isinstance(current, QiecTypeApplication):
+            found.add(current.constructor)
+        stack.extend(ast_children(current))
+    return frozenset(found)

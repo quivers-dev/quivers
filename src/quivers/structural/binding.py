@@ -4,10 +4,14 @@ Following Fiore, Plotkin, and Turi, the terms of a signature with binding
 are the initial algebra of a signature endofunctor on presheaves over
 contexts, and substitution is its monoid structure
 [@fiore1999abstract]. The terms of a `Signature` are well-scoped de Bruijn
-terms in the style of Autosubst 2 [@stark2019autosubst]: a variable is
-``BoundVar(i)``, the ``i``-th enclosing bound variable counted from the
+terms over one context of sorted variables: a variable is ``BoundVar(i)``,
+the ``i``-th enclosing bound variable of any sort counted from the
 innermost, and an argument that binds ``k`` variables is a term in a
-context extended by ``k``. Bound names are kept by the signature for
+context extended by ``k``. Indices of every sort thus share one space.
+Autosubst 2 instead indexes a multi-sorted term by one scope per sort of
+variables and instantiates it with a vector of parallel substitutions, one
+component for each sort that occurs in a variable position
+[@stark2019autosubst]. Bound names are kept by the signature for
 printing only, so alpha-equivalent terms are structurally equal and
 alpha-equality, hashing, and ordering are structural.
 

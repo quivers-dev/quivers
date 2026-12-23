@@ -179,7 +179,7 @@ literals, labels, and keyword-argument names are content.
 ### Deductions in the core
 
 A deduction is a structure declaration and a set of computations. The
-computations (`G.run`, `G.derive`, the chart operations, and one computation per
+computations (`G.run`, the hidden `G.$derive`, the chart operations, and one computation per
 rule instance) are how the reference machine searches the deduction; the
 structure declaration records the deduction as written: its domain and
 codomain, its options, its atoms, and its rules, each with the weighting the
@@ -365,8 +365,9 @@ place and the shots of an unrestricted clause never share one.
 
 The machine enforces resumption grades when it runs a handler clause. A grade `0` clause cannot
 resume, an affine clause resumes at most once, and a linear clause resumes exactly once. An
-unrestricted clause may resume several times only when the captured context is declared
-duplicable. Each unrestricted shot appends its ordinal to the request address. Linear and affine
+unrestricted clause may resume several times only when the captured context is duplicable. A
+scalar or a tensor is, since the machine never mutates one; a tuple, a constructor value, a record
+or a variant is when its parts are, and so is a law a program constructs from a family, whose parts are its parameters; any other value, a finite law a host supplies among them, is only when a provider marked it duplicable. Each unrestricted shot appends its ordinal to the request address. Linear and affine
 resumptions retain the surrounding shot path.
 
 A direct effect in a linear clause also records the site of the request that entered the clause.

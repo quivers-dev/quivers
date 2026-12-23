@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib
 import inspect
 from collections.abc import Callable
+from typing import Literal
 
 import didactic.api as dx
 import torch
@@ -44,13 +45,17 @@ from quivers.structural.encoder import (
 from quivers.structural.decoder import Decoder
 from quivers.structural.losses import LossEntry, LossRegistry
 from quivers.structural.signature import (
+    DATA_VALUE_TYPES,
     BoundVariable,
     Constructor,
+    DataLeaf,
+    DataValueType,
     EdgeKind,
     Signature,
     Sort,
     SortVocabEntry,
     VertexKind,
+    vocabulary_conflict,
 )
 from quivers.dsl._object_languages import (
     check_object_languages,
@@ -114,10 +119,118 @@ def _decode_vocab_option(
     return tuple(lits)
 
 
+def _option_at(
+    options: tuple[OptionEntry, ...], key: str, line: int, col: int
+) -> tuple[int, int]:
+    """The location of an option entry, or of its declaration without one.
+
+    Parameters
+    ----------
+    options : tuple of OptionEntry
+        A declaration's options.
+    key : str
+        The option's key.
+    line, col : int
+        The declaration's location.
+
+    Returns
+    -------
+    tuple of int
+        The entry's line and column when it is written, else ``(line, col)``.
+    """
+    entry = find_option(options, key)
+    if entry is None:
+        return line, col
+    return entry.line, entry.col
+
+
+def _decode_type_option(
+    sig_name: str,
+    sort_name: str,
+    kind: str,
+    options: tuple[OptionEntry, ...],
+    line: int,
+    col: int,
+) -> DataValueType | None:
+    """Read the ``type=T`` option of a sort declaration.
+
+    Parameters
+    ----------
+    sig_name : str
+        The syntax's name.
+    sort_name : str
+        The sort's name.
+    kind : str
+        The sort's kind.
+    options : tuple of OptionEntry
+        The sort's options.
+    line, col : int
+        The sort's location.
+
+    Returns
+    -------
+    DataValueType or None
+        The stated value type, or ``None`` when the option is absent.
+
+    Raises
+    ------
+    CompileError
+        If the option is not a type name, names a type a data sort cannot
+        hold, or is written on an object or index sort.
+    """
+    stated = get_option_name(options, "type", line=line, col=col)
+    if stated is None:
+        return None
+    at = _option_at(options, "type", line, col)
+    if kind != "data":
+        raise CompileError(
+            f"syntax {sig_name!r}: sort {sort_name!r}: the type option states "
+            f"the values of a `data` sort; a sort of kind {kind!r} has none to "
+            "state",
+            *at,
+        )
+    for admitted in DATA_VALUE_TYPES:
+        if stated == admitted:
+            return admitted
+    raise CompileError(
+        f"syntax {sig_name!r}: sort {sort_name!r}: a data sort holds "
+        f"{', '.join(DATA_VALUE_TYPES)} values, not {stated}",
+        *at,
+    )
+
+
+def _vocab_entry(
+    kind: Literal["string", "integer", "float"],
+    value: DataLeaf,
+    stated: DataValueType | None,
+) -> SortVocabEntry:
+    """One vocabulary entry, an integer of a ``Real`` sort as its float.
+
+    Parameters
+    ----------
+    kind : str
+        The literal's kind.
+    value : DataLeaf
+        The decoded literal.
+    stated : DataValueType or None
+        The sort's stated value type.
+
+    Returns
+    -------
+    SortVocabEntry
+        The entry.
+    """
+    if stated == "Real" and kind == "integer" and isinstance(value, int):
+        return SortVocabEntry(kind="float", value=float(value))
+    return SortVocabEntry(kind=kind, value=value)
+
+
 # Closed option-key sets for the structural surface. Each set lives
 # next to the code that consumes it; `check_option_keys`
 # rejects anything outside the set with a did-you-mean diagnostic.
 #
+# * Sorts read the embedding ``dim``, the closed ``vocab`` and the
+#   stated value ``type`` of a data sort.
 # * Encoders read only ``factory``; a factory-backed encoder's option
 #   block is deliberately open-ended (every other entry is a factory
 #   keyword argument validated against the factory's own Python
@@ -126,6 +239,7 @@ def _decode_vocab_option(
 # * Decoders read the search ``depth`` and the optional complete support limit.
 # * Losses read the ``weight`` scalar, the ``on`` attachment call,
 #   and the bare ``global`` attachment flag.
+_SORT_OPTION_KEYS: frozenset[str] = frozenset({"dim", "vocab", "type"})
 _ENCODER_OPTION_KEYS: frozenset[str] = frozenset({"factory"})
 _DECODER_OPTION_KEYS: frozenset[str] = frozenset({"depth", "max_candidates"})
 _LOSS_OPTION_KEYS: frozenset[str] = frozenset({"weight", "on", "global"})
@@ -345,12 +459,22 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 s.line,
                 s.col,
             )
+        check_option_keys(
+            s.options,
+            _SORT_OPTION_KEYS,
+            owner=f"syntax {decl.name!r}: sort {s.name!r}",
+            line=s.line,
+            col=s.col,
+        )
         s_dim = get_option_int(
             s.options,
             "dim",
             line=s.line,
             col=s.col,
             default=None,
+        )
+        s_type = _decode_type_option(
+            decl.name, s.name, s.kind, s.options, s.line, s.col
         )
         s_vocab_lits = _decode_vocab_option(
             decl.name,
@@ -378,12 +502,21 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                     s.col,
                 )
             seen_vals.add(value)
-            vocab_entries.append(SortVocabEntry(kind=lit.kind, value=value))
+            vocab_entries.append(_vocab_entry(lit.kind, value, s_type))
+        if s_type is not None:
+            conflict = vocabulary_conflict(s_type, tuple(vocab_entries))
+            if conflict is not None:
+                raise CompileError(
+                    f"syntax {decl.name!r}: sort {s.name!r} states type={s_type}, "
+                    f"but its vocabulary entry {conflict.value!r} is no {s_type}",
+                    *_option_at(s.options, "vocab", s.line, s.col),
+                )
         sorts[s.name] = Sort(
             name=s.name,
             kind=s.kind,
             dim=s_dim,
             vocab=tuple(vocab_entries),
+            stated_type=s_type,
         )
 
     # Vertex / edge kinds (graph-shaped signatures).

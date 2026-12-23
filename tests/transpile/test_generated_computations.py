@@ -54,7 +54,7 @@ def test_only_the_generated_run_member_is_the_search_entry() -> None:
     renamed = module.with_(
         computations=tuple(
             item.with_(name="Ambiguous.derive.run")
-            if item.name == "Ambiguous.derive"
+            if item.name == "Ambiguous.$derive"
             else item
             for item in module.computations
         )

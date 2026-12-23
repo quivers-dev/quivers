@@ -295,7 +295,9 @@ def test_wire_recheck_rejects_a_changed_nominal_item_bridge(core):
         handlers.append(handler)
     changed = load_core(dumps(core.with_(handlers=tuple(handlers))))
     assert isinstance(changed, QiecModule)
-    with pytest.raises(KernelError, match="invalid finite witness item family"):
+    with pytest.raises(
+        KernelError, match="the deduction's item labels must be its whole family"
+    ):
         validate_module(changed)
 
 
@@ -493,8 +495,8 @@ define chart(tokens : String[Fin 2]) : D.WeightedItems !{} =
 @pytest.mark.parametrize(
     ("source", "expected"),
     (
-        (PLAIN, "57ee5afa6a69332733fd0bc83765fb6fa70658998d4bd6d50775489c888aa6f9"),
-        (CHART, "ec039600c00d17b0eccd9495f5d3e3108355bd161b55a82f71f806a41c8412d4"),
+        (PLAIN, "c52bfd9d3fba17ee1bb2789a4f6821f8bd953a23bd60828ba82ec08a2000d7b8"),
+        (CHART, "01be21a94bcabc52ead2fdd4db29d75ac4fb0c4808091dd921661c3b66e5bd75"),
     ),
 )
 def test_unreferenced_witness_surface_leaves_the_checked_core_unchanged(
@@ -503,7 +505,8 @@ def test_unreferenced_witness_surface_leaves_the_checked_core_unchanged(
     """A deduction whose witness surface no one names elaborates as before.
 
     The fingerprints are those of the same sources elaborated by a kernel
-    without finite witnesses. Mutation caught: generating the surface for
+    without finite witnesses, with the deduction's helpers under their
+    hidden names. Mutation caught: generating the surface for
     every eligible Boolean deduction.
     """
     module = _load(source)
@@ -545,35 +548,27 @@ define query() : D.WitnessResult !{} =
     assert _label(with_query, _run(with_query, "query")) == "D.WitnessResult.Proved"
 
 
-def test_a_user_constructor_does_not_request_a_fact_list():
-    """Using an existing deduction constructor preserves its original type."""
-    module = _load(
-        PLAIN.replace("atoms need,", "atoms weighted_nil, need,")
-        + """
-define ordinary() : D.Item !{} =
-    return D.weighted_nil
-"""
-    )
-    assert not any(family.name == "D.WeightedItems" for family in module.families)
-    assert _label(module, _run(module, "ordinary")) == "D.weighted_nil"
-
-
-def test_a_fact_list_whose_generated_name_is_taken_is_refused():
-    """The fact list cannot replace an atom the deduction already declares."""
-    source = (
-        PLAIN.replace("atoms need,", "atoms weighted_nil, need,")
-        + """
-define seed(facts : D.WeightedItems) : D.WeightedItems !{} =
-    return D.weighted_cons(D.need(D.a), true, facts)
-"""
-    )
+@pytest.mark.parametrize(
+    "use",
+    [
+        "define ordinary() : D.Item !{} =\n    return D.weighted_nil\n",
+        "define seed(facts : D.WeightedItems) : D.WeightedItems !{} =\n"
+        "    return D.weighted_cons(D.need(D.a), true, facts)\n",
+        "",
+    ],
+)
+def test_an_atom_named_as_the_fact_list_is_refused_where_declared(use: str):
+    """An atom ``weighted_nil`` would leave a program reaching only one of the
+    atom and the fact list's constructor, so it is refused where the
+    deduction declares it, whether or not a rule or a program uses it."""
+    source = PLAIN.replace("atoms need,", "atoms weighted_nil, need,") + use
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(source)
     assert raised.value.code == "qiec-program"
-    assert (raised.value.line, raised.value.column) == (14, 20)
     assert raised.value.message == (
-        "deduction 'D' cannot provide its weighted fact list: its generated "
-        "declaration 'D.weighted_nil' would replace a declaration of the same name"
+        "deduction 'D' declares 'weighted_nil', which is the name of the "
+        "empty weighted fact list `weighted_nil` a deduction "
+        "provides; both are values below the deduction, so rename the symbol"
     )
 
 
@@ -641,10 +636,6 @@ def test_generated_names_cannot_coincide_with_source_names():
         (
             ("rule seed : |- need(a)", "rule seed : |- need(f(2))"),
             "embed the numeral or binder level '2'",
-        ),
-        (
-            ("atoms need,", "atoms weighted_nil, need,"),
-            "'D.weighted_nil' would replace a declaration",
         ),
     ),
 )

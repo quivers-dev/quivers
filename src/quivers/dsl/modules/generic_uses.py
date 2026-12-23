@@ -144,8 +144,10 @@ from quivers.dsl.ast_nodes import (
     QiecWeightedTotal,
     QiecWildcardPattern,
 )
+from quivers.dsl.deduction_reification import is_fixed_sort, sort_data_key
 from quivers.dsl.modules.errors import SourceLocation, module_error
 from quivers.dsl.modules.identity import ParameterModule, flat_name
+from quivers.qiec.names import source_spelling
 
 type Locate = Callable[[int, int], SourceLocation]
 """Map a flat-program line and column to the source location they come from."""
@@ -222,7 +224,8 @@ def _render_sort(sort: str, parameter: str) -> str:
         return "Int"
     if sort == "item":
         return f"{parameter}.Item"
-    return sort
+    key = sort_data_key(sort)
+    return sort if key is None else source_spelling(key)
 
 
 def render_slots(sorts: tuple[str, ...]) -> str:
@@ -231,7 +234,7 @@ def render_slots(sorts: tuple[str, ...]) -> str:
     Parameters
     ----------
     sorts : tuple[str, ...]
-        ``"int"``, ``"item"``, or a class name per slot.
+        ``"int"``, ``"item"``, a data sort or a class name per slot.
 
     Returns
     -------
@@ -337,6 +340,9 @@ class _Classes:
 
 def _article(sort: str) -> str:
     """A sort with its article, as a conflict names it."""
+    key = sort_data_key(sort)
+    if key is not None:
+        return f"a value of {source_spelling(key)}"
     return "an Int" if sort == "int" else "an item"
 
 
@@ -1508,7 +1514,7 @@ class _Scan:
         if core is None:
             return slot
         sort = core[position]
-        if sort in ("int", "item"):
+        if is_fixed_sort(sort):
             # The signature fixes it; a use against it is the checker's to
             # report, at the use.
             self.classes.fixed[slot] = (sort, None)

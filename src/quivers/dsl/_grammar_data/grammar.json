@@ -3389,7 +3389,19 @@
                       },
                       {
                         "type": "SYMBOL",
+                        "name": "object_scope"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "object_offset"
+                      },
+                      {
+                        "type": "SYMBOL",
                         "name": "integer"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "string"
                       }
                     ]
                   }
@@ -3419,7 +3431,19 @@
                             },
                             {
                               "type": "SYMBOL",
+                              "name": "object_scope"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "object_offset"
+                            },
+                            {
+                              "type": "SYMBOL",
                               "name": "integer"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "string"
                             }
                           ]
                         }
@@ -3495,7 +3519,19 @@
                         },
                         {
                           "type": "SYMBOL",
+                          "name": "object_scope"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "object_offset"
+                        },
+                        {
+                          "type": "SYMBOL",
                           "name": "integer"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "string"
                         }
                       ]
                     }
@@ -3560,7 +3596,19 @@
                   },
                   {
                     "type": "SYMBOL",
+                    "name": "object_scope"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "object_offset"
+                  },
+                  {
+                    "type": "SYMBOL",
                     "name": "integer"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "string"
                   }
                 ]
               }
@@ -3594,7 +3642,19 @@
                         },
                         {
                           "type": "SYMBOL",
+                          "name": "object_scope"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "object_offset"
+                        },
+                        {
+                          "type": "SYMBOL",
                           "name": "integer"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "string"
                         }
                       ]
                     }
@@ -12260,12 +12320,46 @@
       ]
     },
     "qiec_user_index_sort": {
-      "type": "FIELD",
-      "name": "name",
-      "content": {
-        "type": "SYMBOL",
-        "name": "identifier"
-      }
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "["
+                },
+                {
+                  "type": "FIELD",
+                  "name": "scope",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "identifier"
+                  }
+                },
+                {
+                  "type": "STRING",
+                  "value": "]"
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
     },
     "_qiec_type_expr": {
       "type": "CHOICE",
@@ -19874,8 +19968,17 @@
                     "type": "FIELD",
                     "name": "weights",
                     "content": {
-                      "type": "SYMBOL",
-                      "name": "qiec_record_type"
+                      "type": "CHOICE",
+                      "members": [
+                        {
+                          "type": "SYMBOL",
+                          "name": "qiec_record_type"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "qiec_type_name"
+                        }
+                      ]
                     }
                   },
                   {
@@ -20387,6 +20490,22 @@
             {
               "type": "STRING",
               "value": "Deduction"
+            },
+            {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "FIELD",
+                  "name": "semiring",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "deduction_semiring"
+                  }
+                },
+                {
+                  "type": "BLANK"
+                }
+              ]
             },
             {
               "type": "STRING",
@@ -22187,6 +22306,14 @@
         {
           "type": "STRING",
           "value": "Item"
+        },
+        {
+          "type": "FIELD",
+          "name": "type",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_qiec_value_type"
+          }
         }
       ]
     },
@@ -29111,6 +29238,35 @@
         ]
       }
     },
+    "object_offset": {
+      "type": "PREC_LEFT",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "base",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_object_expr"
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "+"
+          },
+          {
+            "type": "FIELD",
+            "name": "offset",
+            "content": {
+              "type": "SYMBOL",
+              "name": "integer"
+            }
+          }
+        ]
+      }
+    },
     "object_coproduct": {
       "type": "PREC_LEFT",
       "value": 1,
@@ -29270,6 +29426,34 @@
                 "name": "integer"
               }
             ]
+          }
+        }
+      ]
+    },
+    "object_scope": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "REPEAT1",
+          "content": {
+            "type": "FIELD",
+            "name": "names",
+            "content": {
+              "type": "SYMBOL",
+              "name": "identifier"
+            }
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "."
+        },
+        {
+          "type": "FIELD",
+          "name": "body",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_object_expr"
           }
         }
       ]

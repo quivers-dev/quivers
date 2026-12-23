@@ -101,6 +101,7 @@ from quivers.qiec.identifiers import (
 from quivers.qiec.kinds import EffectBinder, IndexBinder, TypeBinder, UserIndexSort
 from quivers.qiec.module import NamedComputation, NamedEffectInstance, QiecModule
 from quivers.qiec.programs import ProgramEntry, ProgramParameter, ProgramSite
+from quivers.qiec.rules import Rule
 from quivers.qiec.serialization import _ENUMS, _IDS, _NODES, _class_tag
 from quivers.qiec.structures import (
     StructureDecl,
@@ -666,10 +667,20 @@ def _fields(value: dx.Model) -> Iterator[tuple[str, QiecDatum]]:
             continue
         if (
             isinstance(value, UserIndexSort)
-            and name == "nat_fields"
-            and not value.nat_fields
+            and name
+            in (
+                "nat_fields",
+                "text_fields",
+                "binding_fields",
+                "variable_constructors",
+                "reference_fields",
+            )
+            and not getattr(value, name)
         ):
             # Preserve the canonical encoding of homogeneous index sorts.
+            continue
+        if isinstance(value, Rule) and name == "scopes" and not value.scopes:
+            # Preserve the canonical encoding of rules without scopes.
             continue
         field = cast(QiecDatum, getattr(value, name))
         if isinstance(value, DistributionFamily) and name == "targets":

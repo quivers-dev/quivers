@@ -145,12 +145,12 @@ from quivers.dsl._deduction_outcomes import (
     declare_outcome_key_computations,
 )
 from quivers.dsl.structural_elaboration import _StructuralElaboration
+from quivers.structural.families import SignatureFamilies
 from quivers.dsl.patterns.elaboration import _PatternElaboration
 from quivers.dsl.patterns.unification import _StaticInference, unsolved
 from quivers.dsl._axis_elaboration import _AxisElaboration
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl._hole_elaboration import _HoleElaboration, qualify_holes
-from quivers.qiec.holes import has_holes
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
@@ -309,19 +309,17 @@ from quivers.qiec import (
     TypeVariable,
     UserIndexSort,
     Var,
-    dumps,
     infer_computation,
     infer_value,
     index_sort,
     instantiate_effect,
     instantiate_operation,
     instantiate_telescope,
-    loads,
     product_type,
     substitute_type,
     validate_module,
 )
-from quivers.qiec.names import member_name, split_module
+from quivers.qiec.names import member_name, split_module, value_reading
 
 
 QVR_SOURCE_VERSION = "qvr-source/v0.22"
@@ -628,6 +626,60 @@ def written_names(module: surface.Module) -> frozenset[str]:
     return frozenset(found)
 
 
+def written_type_names(module: surface.Module) -> frozenset[str]:
+    """The names a module writes where a type is read.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The module.
+
+    Returns
+    -------
+    frozenset of str
+        The name of every type name and the head of every type
+        application of the syntax tree. A generated family written only
+        here is read as a type even when a value below the same declaration
+        has its name, as an atom of a deduction may.
+    """
+    found: set[str] = set()
+    # each visited node is kept alive, so a later node cannot reuse its id
+    seen: dict[int, dx.Model] = {}
+    pending: list[_SyntaxField] = [module]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, tuple | list | frozenset):
+            pending.extend(value)
+            continue
+        if isinstance(value, dict):
+            pending.extend(value.values())
+            continue
+        if not isinstance(value, dx.Model) or id(value) in seen:
+            continue
+        seen[id(value)] = value
+        if isinstance(value, surface.QiecTypeName):
+            found.add(value.name)
+        elif isinstance(value, surface.QiecTypeApplication):
+            found.add(value.constructor)
+        pending.extend(getattr(value, name) for name in type(value).__field_specs__)
+    return frozenset(found)
+
+
+type _SyntaxField = (
+    dx.Model
+    | tuple[_SyntaxField, ...]
+    | list[_SyntaxField]
+    | frozenset[_SyntaxField]
+    | dict[str, _SyntaxField]
+    | str
+    | int
+    | float
+    | bool
+    | None
+)
+"""A value a syntax tree's field may hold."""
+
+
 def _substitute_let(
     expr: surface.LetExprNode, substitution: Mapping[str, surface.LetExprNode]
 ) -> surface.LetExprNode:
@@ -661,6 +713,8 @@ _ATOMIC_LET_EXPRESSIONS = (
 )
 
 _WEIGHTED_TOTAL_LIMIT = 32
+_SEQUENCE_GROUP = 32
+"""The most calls an expanded traversal binds in one chain (`_sequenced_calls`)."""
 _SIZE_OPERATIONS: Mapping[str, Callable[..., IndexTerm]] = {
     "nat_add": add_indices,
     "nat_mul": multiply_indices,
@@ -746,6 +800,7 @@ def _contextual_rule_call(
 def _call_operand(
     value: surface.QiecValue,
     computations: Container[str],
+    constructors: Callable[[str], bool],
     distributions: Container[str],
     macros: Container[str] = (),
     *,
@@ -753,12 +808,18 @@ def _call_operand(
 ) -> surface.LetExprCall | None:
     """Resolve a direct operand while preserving the value namespace.
 
+    The operand's head is read as a value (`value_reading`): a local
+    binder, then a constructor, then a computation.
+
     Parameters
     ----------
     value
         An argument in computation-call position.
     computations, distributions, macros
-        The checked computation, constructor and lexical macro names in scope.
+        The checked computation, distribution family and lexical macro
+        names in scope.
+    constructors
+        Whether a name denotes a constructor.
     context
         The checked value bindings when a typing context is available.
 
@@ -771,12 +832,12 @@ def _call_operand(
     if not isinstance(value, surface.LetExprCall) or value.arg_names:
         return None
     name = value.func
-    if (
-        name in computations
-        and (context is None or context.local_type(name) is None)
-        and name not in distributions
-        and name not in macros
-    ):
+    reading = value_reading(
+        local=context is not None and context.local_type(name) is not None,
+        constructor=constructors(name),
+        computation=name in computations,
+    )
+    if reading == "computation" and name not in distributions and name not in macros:
         return value
     return None
 
@@ -988,7 +1049,11 @@ class QvrQiecLowerer:
         return checked.module
 
     def validate(self, target: QiecModule, /) -> None:
-        """Recheck a module and confirm it survives serialization.
+        """Recheck a module.
+
+        That the module survives serialization is a property of what leaves
+        the process: every writer of a module serializes it with
+        `quivers.qiec.serialization.exported`, which confirms it.
 
         Parameters
         ----------
@@ -998,20 +1063,9 @@ class QvrQiecLowerer:
         Raises
         ------
         KernelError
-            If the module fails its recheck, or if a dump and load round
-            trip does not return an equal module. The second is checked
-            because identities downstream are content addressed: a module
-            that changed under serialization would hash differently on
-            the other side of the boundary.
+            If the module fails its recheck.
         """
         validate_module(target)
-        if has_holes(target):
-            # A module with typed holes checks but has no stable form; every
-            # export path refuses it, so there is no round trip to confirm.
-            return
-        decoded = loads(dumps(target))
-        if decoded != target:
-            raise KernelError("QIEC module changed during canonical serialization")
 
 
 def _last_axis_reduction(
@@ -2630,6 +2684,7 @@ class _Elaborator(
         # the generated members to declare: the ones the syntax names and
         # the ones asked for from outside it
         self.demanded_members = written_names(source.syntax) | frozenset(source.members)
+        self.demanded_types = written_type_names(source.syntax)
         # Which module's code is being lowered: the module-level tables
         # below hide the root module's declarations from imported code.
         self.import_scope = ImportScope(source.imported, source.syntax.statements)
@@ -2653,6 +2708,9 @@ class _Elaborator(
         self.constructor_bindings: dict[
             ConstructorId, tuple[tuple[ConstructorId, ...], ...]
         ] = {}
+        # For each syntax constructor with a field a vocabulary closes, the
+        # families that refuse a literal outside it where it is applied.
+        self.vocabulary_checks: dict[ConstructorId, SignatureFamilies] = {}
         self._synonym_table: dict[str, surface.QiecPatternSynonymDecl] | None = None
         self.effects: ScopedNames[EffectDef] = ScopedNames(self.import_scope)
         self.instances: dict[str, NamedEffectInstance] = {}
@@ -2700,6 +2758,15 @@ class _Elaborator(
         # its apply step binds to one of that program's bindings at that
         # binding's type.
         self._pinned_types: dict[str, TypeExpr] = {}
+        # The axes each program reads by a class-valued name, by program
+        # name: the name read and the axis, with the index and its object,
+        # so a caller passing that name at another extent can say why.
+        self._alphabet_reads: dict[str, dict[tuple[str, int], tuple[str, str]]] = {}
+        # The literal extents each program's reads give its static binders,
+        # by program name: a table pinned at a literal extent read by an
+        # index of a binder gives the binder that extent, which the caller
+        # of a scan cell ties its static argument to.
+        self._binder_extents: dict[str, dict[str, IndexLiteral]] = {}
         # The rows of marginalized chains' cells being elaborated, by
         # program name: the latent each row binds to its block's weighted
         # shots, and the parameter holding one position's entry.
@@ -4375,7 +4442,8 @@ class _Elaborator(
         Raises
         ------
         QiecDiagnosticError
-            If the sort is unknown.
+            If the sort is unknown, or bounds the free variables of a term
+            outside a deduction rule.
         """
         if isinstance(sort, surface.QiecNatSort):
             return self.index_sorts.get("Nat", NAT)
@@ -4384,6 +4452,13 @@ class _Elaborator(
         if isinstance(sort, surface.QiecContextSort):
             return ContextSort(signature=sort.signature)
         if isinstance(sort, surface.QiecUserIndexSort):
+            if sort.scope is not None:
+                self._fail(
+                    sort,
+                    f"the sort {sort.name}[{sort.scope}] bounds the free variables "
+                    "of a term, which only a binder of a deduction rule does",
+                    code="qiec-index",
+                )
             resolved = self.index_sorts.get(sort.name)
             if resolved is None:
                 self._fail(sort, f"unknown index sort {sort.name!r}", code="qiec-index")
@@ -9962,6 +10037,7 @@ class _Elaborator(
                 application = _call_operand(
                     argument,
                     self.computation_signatures,
+                    self._names_constructor,
                     self.distribution_families,
                     self._lambda_macros,
                     context=context,
@@ -10062,6 +10138,22 @@ class _Elaborator(
             return self._lower_contextual_rule(
                 authored, scope, context, path, static_bindings
             )
+        if (
+            signature is not None
+            and value_reading(
+                local=False,
+                constructor=self._names_constructor(authored.callee),
+                computation=True,
+            )
+            == "constructor"
+        ):
+            self._fail(
+                authored,
+                f"{authored.callee!r} names a constructor, which a value reads "
+                "before a computation of that name; a constructor builds a value, "
+                f"as in `let x = {authored.callee}(...)`",
+                code="qiec-route",
+            )
         if signature is None:
             self._fail(
                 authored,
@@ -10116,6 +10208,7 @@ class _Elaborator(
             _call_operand(
                 value,
                 self.computation_signatures,
+                self._names_constructor,
                 self.distribution_families,
                 self._lambda_macros,
                 context=context,
@@ -10315,14 +10408,14 @@ class _Elaborator(
         ):
             if (
                 self._function_value(function_arg.name, context) is None
-                and function_arg.name not in self.computation_signatures
+                and self._value_computation(function_arg.name, context) is None
             ):
                 self._fail(
                     function_arg,
                     f"{function_arg.name!r} is neither a lambda nor a function",
                     code="qiec-primitive",
                 )
-            signature = self.computation_signatures.get(function_arg.name)
+            signature = self._value_computation(function_arg.name, context)
             if (
                 signature is not None
                 and self._function_value(function_arg.name, context) is None
@@ -10453,6 +10546,7 @@ class _Elaborator(
             call = _call_operand(
                 body_expr,
                 self.computation_signatures,
+                self._names_constructor,
                 self.distribution_families,
                 self._lambda_macros,
                 context=body_context,
@@ -10600,6 +10694,100 @@ class _Elaborator(
             result = Bind(binder=local, first=computation, then=result)
         return result
 
+    def _sequenced_calls(
+        self,
+        calls: tuple[tuple[Local, Computation], ...],
+        finish: Callable[[tuple[Value, ...], tuple[Local, ...]], Value],
+        context: CheckContext,
+    ) -> Computation:
+        """Run calls in order and return a value built from their results.
+
+        Up to `_SEQUENCE_GROUP` calls are one chain of binds. More are
+        split into at most that many consecutive groups, each sequenced
+        the same way and returning its results as a tuple, and the groups
+        are one chain of binds. The calls run in the same order either
+        way, and each keeps its own structural path, but the term's depth
+        grows with the logarithm of the number of calls rather than with
+        the number: every pass over a checked term (checking,
+        serialization, hashing, evaluation) recurses through it, so a
+        chain one bind per call would put the size of a literal extent
+        into the depth of that recursion.
+
+        Parameters
+        ----------
+        calls : tuple[tuple[Local, Computation], ...]
+            Each call with the local its result is bound to, in order.
+        finish : Callable[[tuple[Value, ...], tuple[Local, ...]], Value]
+            Builds the returned value from one value per call, in order,
+            given the locals in scope at the return (beyond ``context``).
+        context : CheckContext
+            Value bindings in scope, which no fresh group local repeats.
+
+        Returns
+        -------
+        Computation
+            The sequenced calls, returning ``finish``'s value.
+        """
+        if len(calls) <= _SEQUENCE_GROUP:
+            bound = tuple(local for local, _call in calls)
+            body: Computation = Return(
+                value=finish(tuple(Var(local=local) for local in bound), bound)
+            )
+            for local, call in reversed(calls):
+                body = Bind(binder=local, first=call, then=body)
+            return body
+        size = -(-len(calls) // _SEQUENCE_GROUP)
+        groups: list[tuple[Local, Computation, tuple[TypeExpr, ...]]] = []
+        for start in range(0, len(calls), size):
+            chunk = calls[start : start + size]
+            types = tuple(local.type for local, _call in chunk)
+            group_type = product_type(*types)
+
+            def grouped(
+                items: tuple[Value, ...],
+                _bound: tuple[Local, ...],
+                group_type: TypeExpr = group_type,
+            ) -> Value:
+                """A group's results as one tuple.
+
+                Parameters
+                ----------
+                items : tuple[Value, ...]
+                    The group's results, in order.
+                _bound : tuple[Local, ...]
+                    The locals they read, which a tuple needs no scope for.
+                group_type : TypeExpr
+                    The tuple's type.
+
+                Returns
+                -------
+                Value
+                    The tuple.
+                """
+                return TupleValue(items=items, result_type=group_type)
+
+            groups.append(
+                (
+                    self._shared_local("traverse_group", group_type, context),
+                    self._sequenced_calls(chunk, grouped, context),
+                    types,
+                )
+            )
+        bound = tuple(local for local, _group, _types in groups)
+        body = Return(
+            value=finish(
+                tuple(
+                    Projection(value=Var(local=local), position=position, result_type=t)
+                    for local, _group, types in groups
+                    for position, t in enumerate(types)
+                ),
+                bound,
+            )
+        )
+        for local, group, _types in reversed(groups):
+            body = Bind(binder=local, first=group, then=body)
+        return body
+
     def _lower_traverse(
         self,
         authored: surface.QiecCallComputation,
@@ -10614,7 +10802,8 @@ class _Elaborator(
         pure ``map``.  Its finite leading extent is expanded into ordinary
         QIEC calls and binds, so effect rows, site provenance, interpreters,
         and every transpiler continue to consume the existing checked core.
-        A source other than a variable or literal is bound once ahead of
+        The binds are grouped (`_sequenced_calls`), so the term's depth
+        grows with the logarithm of the extent. A source other than a variable or literal is bound once ahead of
         the calls, and each call reads its item from that binding. In a
         handler clause ``traverse(xs, x -> resume(x))`` resumes the
         clause's continuation once per item.
@@ -10686,7 +10875,7 @@ class _Elaborator(
             function = self._lambda_macros.get(function_arg.name)
             if function is None and (
                 self._function_value(function_arg.name, context) is not None
-                or function_arg.name in self.computation_signatures
+                or self._value_computation(function_arg.name, context) is not None
             ):
                 item = self._fresh_anf_name("item", context)
                 function = surface.LetExprLambda(
@@ -10823,28 +11012,34 @@ class _Elaborator(
             if inner is None
             else tensor_type(inner[0], (extent, *inner[1]))
         )
-        body: Computation = Return(
-            value=TensorValue(
-                items=tuple(Var(local=local) for local, _call in calls),
-                result_type=tensor_result,
-            )
-        )
         split = tensor_shape(tensor_result)
-        if split is not None and not is_canonical(tuple(split[1])):
-            items = context
-            for local, _call in calls:
-                items = items.extend(local)
-            body = Return(
-                value=self._canonical(
-                    cast(Return, body).value,
-                    tensor_result,
-                    items,
-                    authored,
-                    (*path, "canonical"),
-                )
+
+        def collected(items: tuple[Value, ...], bound: tuple[Local, ...]) -> Value:
+            """The tensor of the traversal's results.
+
+            Parameters
+            ----------
+            items : tuple[Value, ...]
+                The results, in source order.
+            bound : tuple[Local, ...]
+                The locals the results read, in binding order.
+
+            Returns
+            -------
+            Value
+                The tensor, its axes in canonical order.
+            """
+            value: Value = TensorValue(items=items, result_type=tensor_result)
+            if split is None or is_canonical(tuple(split[1])):
+                return value
+            scope_ = context
+            for local in bound:
+                scope_ = scope_.extend(local)
+            return self._canonical(
+                value, tensor_result, scope_, authored, (*path, "canonical")
             )
-        for local, call in reversed(calls):
-            body = Bind(binder=local, first=call, then=body)
+
+        body = self._sequenced_calls(tuple(calls), collected, context)
         if shared is not None:
             body = Bind(binder=shared, first=Return(value=source), then=body)
         return body
@@ -11178,6 +11373,40 @@ class _Elaborator(
                 "signature does not declare",
                 code="qiec-program",
             )
+        return self._declared_computation(
+            signature, parameters, body, self._origin(node, path, "computation")
+        )
+
+    def _declared_computation(
+        self,
+        signature: ComputationSignature,
+        parameters: tuple[Local, ...],
+        body: Computation,
+        origin: SourceOrigin,
+    ) -> NamedComputation:
+        """Wrap a generated body as a computation of its registered signature.
+
+        The body is not inferred here. The kernel recheck of the lowered
+        module (`validate_module`) infers every body from the term alone
+        and refuses one whose type does not conform to its signature, so
+        a body the compiler generates is checked once, by the kernel.
+
+        Parameters
+        ----------
+        signature : ComputationSignature
+            The signature, already registered.
+        parameters : tuple[Local, ...]
+            The parameter locals, in the signature's order.
+        body : Computation
+            The body.
+        origin : SourceOrigin
+            Where the computation comes from in the source.
+
+        Returns
+        -------
+        NamedComputation
+            The computation.
+        """
         return NamedComputation(
             id=signature.id,
             name=signature.name,
@@ -11185,7 +11414,7 @@ class _Elaborator(
             parameters=parameters,
             body=body,
             type=ComputationType(effects=signature.effects, result=signature.result),
-            origin=self._origin(node, path, "computation"),
+            origin=origin,
             predicates=signature.predicates,
         )
 

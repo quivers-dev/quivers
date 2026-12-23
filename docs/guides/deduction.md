@@ -141,7 +141,14 @@ interpreted into one ordinary deduction before anything runs, so `Grammar` has e
 of the deduction written out by hand. Generic code typed against `module D : Deduction extends S`
 works on every extension of a signature, and each extension's reification is checked natural
 along the inclusion of the core
-([Composable deductions](../reference/qvr/composable-deductions.md)).
+([Composable deductions](../reference/qvr/composable-deductions.md)). Such code can also query
+the deduction it is given: the bound states the weighted fact list, `D.goals` and `D.closure`,
+and the deduction's weights as an abstract sort `D.W` with the semiring's `D.W.zero`, `D.W.one`,
+`D.W.plus` and `D.W.times`, so one definition computes in each deduction's own semiring. The
+bound `Deduction[W = std.semiring.Boolean] extends S` fixes the weights to truth values and adds
+`D.Certificate.search` and `D.Certificate.check`, so one proof search, stated once, runs on every
+Boolean calculus extending `S`
+([what every deduction provides](../reference/qvr/composable-deductions.md#what-every-deduction-provides)).
 
 A library's rules and entries are unweighted; the deduction that extends a signature or takes a
 lexicon module chooses how to weigh them, per entry of its `extends` and `lexicon` lines:
@@ -160,6 +167,105 @@ instance` one per category. An entry with no mode, like `English` and `Verbs` ab
 nothing. The weights belong to the extending deduction, so two grammars extending one signature
 learn apart, and a signature or lexicon module that weighs its own rules or entries cannot also
 be weighed by a mode.
+
+### Structures modulo equations
+
+The calculi of the [Lambek](https://en.wikipedia.org/wiki/Lambek_calculus) family differ in
+which structures they identify: the non-associative calculus NL identifies none, NLP adds
+exchange, L adds associativity, and LP has both. Rather than writing each identification as
+a rule, which would make it a weighted derivation step and close a cycle, a deduction can take its
+items modulo the equations of a [theory](../reference/qvr/theories.md). A view sends the
+theory's structure operation to an item template, and extending the view names the laws once:
+
+```text
+view plain_lp : LP -> Sequents
+    Structure => Item
+    fork(x, y) => fork(plain, x, y)
+
+deduction Proofs[W = std.semiring.LogProb] : Word -> Word [start=goal]
+    extends Sequents, plain_lp
+```
+
+The search, the weights and the finite certificates then read the same declaration. The chart
+keeps one entry per class of structures, a swap and its inverse add nothing, and two occurrences
+of one category in a structure still count as two. A certificate lists each law a rule
+application uses, and the checker replays it. Laws must be permutative, which admits exchange and
+associativity and refuses unit laws, and an interpretation of the proofs must respect every law
+or is refused with the law it does not respect
+([Structural laws](../reference/qvr/composable-deductions.md#structural-laws)).
+
+### Calculi over a logic's formulas
+
+A sequent calculus states its rules over the formulas of the logic it is about, and an item slot
+can hold them: a declared family, the object sort of a term syntax, or a string
+([Data in item slots](../reference/qvr/composable-deductions.md#data-in-item-slots)). A package
+that exports its formulas lets another state the calculus once, writing the constructors through
+the import:
+
+```text
+import logic as P
+
+deduction Natural[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms need, done
+    constructor hyp : P.Propositional.Formula -> Item
+    rule split : need(P.Conj(A, B)) |- need(A)
+    rule join : need(P.Conj(A, B)), done(A), done(B) |- done(P.Conj(A, B))
+    rule assume : need(A), hyp(A) |- done(A)
+```
+
+`Natural.Certificate.search` proves a sequent from facts, `Natural.closure(facts)` lists what
+the facts derive, and an `interpret` declaration folds a certificate into a proof term, one
+clause per rule, with a clause per structural law when the deduction has laws
+([Interpreting certificates](../reference/qvr/composable-deductions.md#interpreting-certificates)).
+
+A first-order calculus introduces an eigenvariable by moving to a world with one more variable,
+and generalizes it on the way back. The premise `has(N + 1, P, M[Logic.Term.var(N)])` matches the
+formula proved at world `N + 1` and binds `M` to it with every free occurrence of `var(N)` made
+the parameter, so `All(x. M[x])` in the conclusion generalizes exactly that variable. The form
+means that `M` has no free occurrence of `var(N)`, the eigenvariable condition of the
+generalization rule ([Gentzen 1935](https://doi.org/10.1007/BF01201353)): from `q(var 0, var 0)`
+it derives `∀x.q(x, x)` and never `∀x.q(x, var 0)`, though both instantiate to the formula. A
+calculus that means substitution there writes the variable through a rule variable a premise
+binds, `M[T]`, which is computed and compared
+([Terms with bound variables](../reference/qvr/composable-deductions.md#terms-with-bound-variables)).
+
+The bound variables of every sort of a syntax share one de Bruijn index space: an index counts the
+binders between the variable and its binder whatever their sorts, innermost first
+([Contexts and terms](../semantics/structural.md#12-contexts-and-terms)). In a syntax whose
+derivations bind hypotheses and whose formulas bind terms, the body `P` of
+`Implication(A, h. P)` sees the hypothesis `h` as `Derivation.var(0)` and a term variable bound
+just outside as `Term.var(1)`, not `Term.var(0)`; in `Unpack(E, x h. P)`, `x` is `Term.var(1)`
+and `h` is `Derivation.var(0)`. A rule written with named binders, `x h. P[x, h]`, never spells
+these indices. A rule that writes an index, such as `Logic.Term.var(N)` above, counts the
+variables of every sort in scope, so a world entered under a hypothesis binder counts that
+hypothesis too.
+
+### Names below a deduction
+
+A deduction's atoms, binders and item constructors share the names below it with the members it
+generates. A program reads a name there by its position. A type position, or a path below a
+family such as `D.Certificate.search`, reads the families `Item`, `W`, `WeightedItems`,
+`Certificate`, `CertificatePath`, `WitnessResult`, `SpanProof`, `Term`, `Chart`, `Outcomes`,
+`Proofs` and `BooleanOutcomes`. A handler position reads `search`, `collect` and `settle`. A value
+position reads a local binder first, then a constructor, then a computation, so `D.need` is the
+atom's constructor. The values a program names, `closure`, `goals`, `run`, `show`, the
+constructors of the fact list (`weighted_nil`, `weighted_cons`) and of the chart (`chart_nil`,
+`chart_cons`), and the row constructors (`outcome_end`, `outcome_entry`, `proof_end`,
+`proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry`), are reserved: an atom of one of
+these names is refused where it is declared. An atom named as a family, such as `W`, stands beside
+it, the atom where a value is read and the family in a type. Every other computation the
+deduction generates, such as its derivation, its goal test and the equality `==` calls, has a
+hidden name that no source can write, so an atom `goal`, `derive` or `eq` is only the atom.
+
+A rule, a view's template and the image of an equation read a label in the module that writes
+them, in this order: a variable of the view's operation, a symbol of the deduction's vocabulary
+(a signature's atoms included, wherever it is declared), a constructor the module declares, a
+constructor that one `open` brings into scope, and, in a rule, a pattern variable. With
+`import logic as P` and `open P (Conj)`, the rule `need(Conj(A, B)) |- need(A)` names the
+constructor `Conj` of `logic`, as `P.Conj` and `P.Formula.Conj` do. A bare label that two opens
+bring in as different constructors is ambiguous and refused with both named; a qualified spelling
+resolves it
+([Names below a deduction](../reference/qvr/composable-deductions.md#names-below-a-deduction)).
 
 ## Charts as first-class differentiable values
 
@@ -613,7 +719,7 @@ deduction Agreement[S = std.semiring.LogProb] : Token -> Token [start=S]
         "y" : D = lex
 
 define mass(i : Int, k : Int, left : Agreement.Item, j : Int) : LogWeight !{} =
-    let matches <- Agreement.eq(left, (Agreement.A() : Agreement.Item))
+    let matches = left == (Agreement.A() : Agreement.Item)
     if matches then
         return weight(log(0.2))
     else
@@ -1546,7 +1652,7 @@ define pack_tokens(first : String, last : String) : String[Fin 2] !{} =
 
 define to_claim(form : Reading.Item) : Prover.Item !{} =
     let accepted = (Reading.approved() : Reading.Item)
-    let matches : Bool <- Reading.eq(form, accepted)
+    let matches = form == accepted
     if matches then
         return (Prover.Accepted() : Prover.Item)
     else

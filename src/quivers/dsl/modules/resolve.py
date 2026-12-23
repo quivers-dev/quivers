@@ -34,7 +34,7 @@ from quivers.dsl.modules.errors import (
     near_misses,
 )
 from quivers.dsl.modules.identity import ModuleIdentity, module_display
-from quivers.dsl.modules.interface import InterfaceEntry, ModuleInterface
+from quivers.dsl.modules.interface import InterfaceEntry, ModuleInterface, WithheldName
 from quivers.dsl.meta.library import meta_library
 from quivers.dsl.modules.loader import ModuleSource
 from quivers.dsl.parser.names import value_members
@@ -97,6 +97,12 @@ class Resolution(dx.Model):
         For a token in a module or value position that names a whole
         module (an import, an alias, a module parameter), that module;
         ``symbol`` is then ``None``.
+    opened : bool
+        Whether the token is a bare label of a pattern or a template that
+        an ``open`` reads as the imported constructor ``symbol``. Such a
+        label reads as written, and the compiler reads it as the
+        constructor unless the deduction's vocabulary has the name
+        (`pattern_label`).
     """
 
     start: int
@@ -110,6 +116,7 @@ class Resolution(dx.Model):
     name_end: int = 0
     line: int = 0
     column: int = 0
+    opened: bool = False
 
 
 class ResolvedImport(dx.Model):
@@ -525,6 +532,8 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
     )
     symbol: Symbol | None = None
     consumed = 0
+    # The segments the name read occupies: one, or a member path.
+    named = 1
     current: ModuleScope | None = scope
     while current is not None and symbol is None:
         if current.has_own(head) and _admits(current.own_symbol(head), names_instance):
@@ -546,14 +555,21 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
                     f"{occurrence.text!r} names a module, not a declaration",
                     current.location(occurrence.line, occurrence.column),
                 )
-            name = segments[length]
+            interface = current.interfaces[visible.module]
+            name, stated = interface.item_named(tuple(segments[length:]))
             entry = visible.get(name)
             if entry is None:
                 name_line, name_column = (
                     occurrence.line,
                     occurrence.column + (spans[length][0] - occurrence.start),
                 )
-                interface = current.interfaces[visible.module]
+                if isinstance(stated, WithheldName):
+                    raise module_error(
+                        "name-unknown",
+                        f"module {module_display(visible.module)} exports no "
+                        f"{name!r}: {stated.reason}",
+                        current.location(name_line, name_column),
+                    )
                 if interface.get(name) is not None:
                     raise module_error(
                         "name-not-imported",
@@ -569,7 +585,8 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
                     name_column,
                 )
             symbol = _symbol(entry)
-            consumed = length + 1
+            named = len(name.split("."))
+            consumed = length + named
             break
         found = current.unqualified_symbol(head, occurrence.line, occurrence.column)
         symbol = found if found is not None and _admits(found, names_instance) else None
@@ -584,7 +601,7 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
         path, members = remainder, 0
     else:
         path, members = _split_remainder(occurrence, symbol, remainder)
-    name_start, name_end = spans[consumed - 1]
+    name_start, name_end = spans[consumed - named][0], spans[consumed - 1][1]
     return base.with_(
         symbol=symbol,
         path=path,
@@ -863,6 +880,10 @@ def _checked(scope: ModuleScope, names: FileNames) -> CheckedModule:
                     else "reference"
                 )
                 resolutions.append(resolution.with_(role=role))
+        elif occurrence.role == "label":
+            resolution = pattern_label(scope, occurrence)
+            if resolution is not None:
+                resolutions.append(resolution)
     resolutions.extend(_list_resolutions(scope))
     resolutions.sort(key=lambda item: item.start)
     _check_exports(scope)
@@ -874,6 +895,96 @@ def _checked(scope: ModuleScope, names: FileNames) -> CheckedModule:
         imports=scope.imports,
         interface=interface,
         module_identity=None if scope.parent is None else scope.identity,
+    )
+
+
+PATTERN_LABELS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("object_effect_apply", "effect"),
+        ("object_atom", "<child>"),
+        ("object_term_application", "head"),
+        ("object_term_application", "arguments"),
+    }
+)
+"""The label positions that may name a data constructor.
+
+A rule's applied heads and atoms, and the heads and arguments of a view's
+templates and a theory's equations, which a view sends to the laws of a
+deduction.
+"""
+
+
+def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
+    """Read a label of a deduction's or a view's own language.
+
+    A pattern's labels (`PATTERN_LABELS`) are the deduction's vocabulary,
+    its implicit variables and the data constructors its slots hold. A
+    label is read where it is written, in the module that writes it:
+
+    1. a local name, or a label whose first segment the module declares
+       (``Plain``, ``Mode.Plain``), is left to the compiler, which reads it
+       in that module (`quivers.dsl.ast_nodes.deduction_parts.constructor_spellings`);
+    2. a dotted label through an import (``C.Plain``, ``C.Mode.Plain``) or
+       through a name an import brings into scope (``Mode.Plain`` under
+       ``open C (Mode)``) names that declaration, as it does anywhere;
+    3. a bare label that an ``open`` or a selection list resolves to one
+       imported constructor (``Plain`` under ``open C (Plain)``) reads as
+       written and is recorded as opened, so the compiler reads it as that
+       constructor, as it reads one the module declares, unless the
+       deduction's vocabulary, possibly declared in another module, has
+       the name. Two imports bringing different constructors of the name
+       into scope are refused as ambiguous, as anywhere.
+
+    Parameters
+    ----------
+    scope : _Scope
+        The scope the label is read in.
+    occurrence : Occurrence
+        A label.
+
+    Returns
+    -------
+    Resolution | None
+        The declaration a dotted label names through an import, or the
+        constructor an opened bare label reads as; ``None`` for a label the
+        compiler reads in its module alone.
+
+    Raises
+    ------
+    ModuleError
+        If an open brings two declarations of a bare label's name into
+        scope.
+    """
+    if (
+        occurrence.local
+        or (occurrence.parent_kind, occurrence.field) not in PATTERN_LABELS
+    ):
+        return None
+    head, *rest = occurrence.text.split(".")
+    segments = (head, *rest)
+    current: ModuleScope | None = scope
+    while current is not None:
+        if current.has_own(head):
+            return None
+        if rest and current.module_prefix(segments) is not None:
+            return _resolve_reference(scope, occurrence.with_(position="value"))
+        current = current.parent
+    symbol = scope.unqualified_symbol(head, occurrence.line, occurrence.column)
+    if symbol is None:
+        return None
+    if rest:
+        return _resolve_reference(scope, occurrence.with_(position="value"))
+    if "constructor" not in symbol.kinds:
+        return None
+    return Resolution(
+        start=occurrence.start,
+        end=occurrence.end,
+        symbol=symbol,
+        name_start=occurrence.start,
+        name_end=occurrence.end,
+        line=occurrence.line,
+        column=occurrence.column,
+        opened=True,
     )
 
 

@@ -132,8 +132,13 @@ kernel's own subtyping of calls decides the match, and a failed match is reporte
 item it concerns (`signature-mismatch`). A signature that states a deduction by its header is
 matched by the header alone, and a signature's `equations` block adds a *law obligation*: once the
 run-time program is compiled, the matching module is checked as a finite model of each law at
-every assignment of its carriers' values, and a law whose carriers are not all closed finite
-types is refused as one the check cannot establish ([theories §models](theories.md#models)).
+every assignment of its carriers' values when they are all closed finite types
+([theories §models](theories.md#models)). Any other law is tested at the module: typed there, its
+free `Nat` binders instantiated at small sizes, and both sides evaluated in exact numbers at
+generated values of its variables, as an implementation of an abstract data type is tested
+against the axioms of its specification ([Gannon, McMullin and Hamlet 1981](https://doi.org/10.1145/357139.357140)).
+A tested law can refute the match and cannot establish it, and its report says which it was
+([signatures and functors §laws](../reference/qvr/signatures-and-functors.md#laws)).
 
 The two programs differ only in the skolems, the postulates, the witnesses, and the single
 instance of each functor body that the checking program holds at its own parameters. The

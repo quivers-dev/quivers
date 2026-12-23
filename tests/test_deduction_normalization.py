@@ -18,6 +18,7 @@ import math
 import random
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 import pytest
 import torch
@@ -871,17 +872,6 @@ REFUSED = [
         "Boolean semiring reads no production weights",
     ),
     (
-        "a lexicon category that is not ground",
-        """deduction D : Term -> Term [start=S, normalize=lhs]
-    atoms S, span, dog
-    rule up : span(I, K, S), span(K, J, S) |- span(I, J, S) #[learnable]
-    lexicon
-        "dog" : NP = dog
-""",
-        5,
-        "mentions 'NP', not a declared atom",
-    ),
-    (
         "a duplicated entry",
         """deduction D : Term -> Term [start=S, normalize=lhs]
     atoms S, NP, span, dog
@@ -925,3 +915,53 @@ def test_a_deduction_whose_grouping_is_not_fixed_is_refused_on_both_paths(
     assert checked.value.code == "qiec-program"
     assert message in checked.value.message
     assert checked.value.line == line + 3
+
+
+def test_a_lexicon_category_naming_no_atom_is_refused_where_the_deduction_is_declared() -> (
+    None
+):
+    # A name that is no atom is refused by the lexicon's own check before the
+    # grouping analysis reads the entry, with the same text on both paths.
+    source = _HEAD + (
+        """deduction D : Term -> Term [start=S, normalize=lhs]
+    atoms S, span, dog
+    rule up : span(I, K, S), span(K, J, S) |- span(I, J, S) #[learnable]
+    lexicon
+        "dog" : NP = dog
+"""
+    )
+    message = "the lexicon of 'D' writes 'NP', which is no atom of the deduction"
+    with pytest.raises(CompileError) as agenda:
+        _agenda_compile(source)
+    assert message in str(agenda.value)
+    assert agenda.value.line == 4
+    with pytest.raises(QiecDiagnosticError) as checked:
+        lower_qvr_to_qiec(interpret_source(source).module, file_path="normalized.qvr")
+    assert checked.value.code == "qiec-deduction"
+    assert message in checked.value.message
+    assert checked.value.line == 4
+
+
+def test_a_lexicon_file_category_that_is_not_ground_is_refused_on_both_paths(
+    tmp_path: Path,
+) -> None:
+    # A lexicon read from a file is not written in the deduction, so the
+    # grouping analysis is the first to read its categories.
+    lexicon = tmp_path / "lexicon.tsv"
+    lexicon.write_text("dog\tNP\tdog\n")
+    source = _HEAD + (
+        "deduction D : Term -> Term [start=S, normalize=lhs]\n"
+        "    atoms S, span, dog\n"
+        "    rule up : span(I, K, S), span(K, J, S) |- span(I, J, S) #[learnable]\n"
+        f'    lexicon from "{lexicon}"\n'
+    )
+    message = "mentions 'NP', not a declared atom"
+    with pytest.raises(CompileError) as agenda:
+        _agenda_compile(source)
+    assert message in str(agenda.value)
+    assert agenda.value.line == 4
+    with pytest.raises(QiecDiagnosticError) as checked:
+        lower_qvr_to_qiec(interpret_source(source).module, file_path="normalized.qvr")
+    assert checked.value.code == "qiec-program"
+    assert message in checked.value.message
+    assert checked.value.line == 4

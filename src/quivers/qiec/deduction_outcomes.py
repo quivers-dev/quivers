@@ -63,6 +63,7 @@ from quivers.qiec.types import (
     STRING,
     UNIT,
     IndexConstructor,
+    IndexInstantiation,
     IndexLiteral,
     IndexVariable,
     TypeApplication,
@@ -229,6 +230,9 @@ def validate_outcome_adapter(
         if isinstance(term, IndexConstructor):
             label, arity = term.name, len(term.arguments)
             terms.extend(term.arguments)
+        elif isinstance(term, IndexInstantiation):
+            terms.extend((term.body, *term.values))
+            continue
         elif isinstance(term, IndexLiteral) and isinstance(term.value, str):
             label, arity = term.value, 0
         else:

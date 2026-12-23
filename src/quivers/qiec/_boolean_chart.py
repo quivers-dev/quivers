@@ -26,7 +26,7 @@ from quivers.qiec.evaluator import (
 )
 from quivers.qiec.foreign import DeductionBooleanChart
 from quivers.qiec.identifiers import FamilyId, OperationId
-from quivers.qiec.kinds import NAT, IndexBinder
+from quivers.qiec.kinds import NAT, IndexBinder, TextSort
 from quivers.qiec.names import MEMBER_SEPARATOR, member_name
 from quivers.qiec.numbers import NumberDomain, decide, host_index
 from quivers.qiec.rules import (
@@ -41,6 +41,7 @@ from quivers.qiec.types import (
     INT,
     STRING,
     IndexConstructor,
+    IndexInstantiation,
     IndexLiteral,
     IndexVariable,
     TypeApplication,
@@ -292,7 +293,13 @@ def validate_boolean_chart(
                     f"indexed Boolean chart changes the slots of {term.name!r}"
                 )
             terms.extend(term.arguments)
-        elif isinstance(term, IndexLiteral) and isinstance(term.value, str):
+        elif isinstance(term, IndexInstantiation):
+            terms.extend((term.body, *term.values))
+        elif (
+            isinstance(term, IndexLiteral)
+            and isinstance(term.value, str)
+            and not isinstance(term.sort, TextSort)
+        ):
             if fields(term.value):
                 raise KernelError(
                     "indexed Boolean chart reads an applied item as an atom"

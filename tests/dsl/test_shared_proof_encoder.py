@@ -100,7 +100,7 @@ def test_one_presentation_drives_meaning_and_derivation_encoding() -> None:
             for event in result.result.trace
             if event.event == "call.entered"
         )
-        assert calls["Mix.proofs"] == 1
+        assert calls["Mix.$proofs"] == 1
         assert calls["meaning"] == calls["embed_proof"] == 6
         assert calls["approve"] == 2
         assert calls["leaf_meaning"] == calls["encode_word"] == 4

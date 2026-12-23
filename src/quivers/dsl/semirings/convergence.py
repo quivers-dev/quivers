@@ -113,6 +113,29 @@ def _pattern(expr: ObjectExpr, atoms: frozenset[str], fresh: list[int]) -> Patte
     )
 
 
+def structural_heads(decl: DeductionDecl) -> frozenset[str]:
+    """The heads of the operations a structural law of a deduction relates.
+
+    Parameters
+    ----------
+    decl : DeductionDecl
+        The deduction, as composed.
+
+    Returns
+    -------
+    frozenset of str
+        The head of each operation's image under a view whose theory
+        states at least one law; empty for a deduction taken modulo no
+        law.
+    """
+    return frozenset(
+        operation.template.effect
+        for structure in decl.structure
+        if structure.laws
+        for operation in structure.operations
+    )
+
+
 def rule_patterns(decl: DeductionDecl) -> tuple[RulePattern, ...]:
     """A deduction's rules as patterns, read from the declaration.
 
@@ -475,10 +498,53 @@ def _cycle(
     return None
 
 
+def _abstracted(
+    pattern: Pattern, structural: frozenset[str], fresh: list[int]
+) -> Pattern:
+    """A pattern with each application of a structural operation made a variable.
+
+    A structural law rewrites only inside a term built from the
+    operations it relates, so two terms equal modulo the laws agree
+    outside their maximal subterms headed by those operations. Reading
+    each such subterm as a fresh variable thus keeps every pair of
+    patterns with a common instance modulo the laws unifiable.
+
+    Parameters
+    ----------
+    pattern : Pattern
+        The pattern.
+    structural : frozenset of str
+        The heads of the operations a structural law relates.
+    fresh : list of int
+        A counter for the variables, extended in place.
+
+    Returns
+    -------
+    Pattern
+        The pattern read up to the laws.
+    """
+    if isinstance(pattern, tuple) and pattern:
+        if pattern[0] in structural:
+            fresh[0] += 1
+            return Wildcard(name=f"~{fresh[0]}")
+        return tuple(_abstracted(item, structural, fresh) for item in pattern)
+    return pattern
+
+
 def cycle_reason(
-    rules: Sequence[RulePattern], slots: PositionSlots, lexical: bool
+    rules: Sequence[RulePattern],
+    slots: PositionSlots,
+    lexical: bool,
+    structural: frozenset[str] = frozenset(),
 ) -> str | None:
     """Why a deduction's rules may derive an item from itself, if they may.
+
+    Under structural laws one step follows another when the first's
+    conclusion and the second's premise have a common instance modulo
+    the laws, which the comparison reads by abstracting the subterms the
+    laws rewrite. The measures are unchanged: a structural law is
+    permutative, so it keeps the operations and variable occurrences
+    that the size of an item counts.
 
     Parameters
     ----------
@@ -488,6 +554,9 @@ def cycle_reason(
         Which slots of each symbol hold positions.
     lexical : bool
         Whether the items are read off a sentence.
+    structural : frozenset of str
+        The heads of the operations a structural law of the deduction
+        relates; empty for a deduction taken modulo no law.
 
     Returns
     -------
@@ -496,10 +565,18 @@ def cycle_reason(
         item can be derived from itself.
     """
     steps = [(rule, premise) for rule in rules for premise in rule.premises]
+    fresh = [0]
+    read = [
+        (
+            _abstracted(rule.conclusion, structural, fresh),
+            _abstracted(premise, structural, fresh),
+        )
+        for rule, premise in steps
+    ]
     edges: dict[int, list[int]] = {}
-    for source, (rule, _premise) in enumerate(steps):
-        for target, (_other, premise) in enumerate(steps):
-            if unifiable(rule.conclusion, premise):
+    for source, (conclusion, _premise) in enumerate(read):
+        for target, (_conclusion, premise) in enumerate(read):
+            if unifiable(conclusion, premise):
                 edges.setdefault(source, []).append(target)
     signs = [_step_signs(rule, premise, slots, lexical) for rule, premise in steps]
     found = _cycle(range(len(steps)), edges, signs, 0)
@@ -540,7 +617,7 @@ def require_convergence(
         return
     rules = rule_patterns(decl)
     lexical = has_lexicon(decl) and all(rule.premises for rule in rules)
-    reason = cycle_reason(rules, slots, lexical)
+    reason = cycle_reason(rules, slots, lexical, structural_heads(decl))
     if reason is None:
         return
     raise SemiringError(
@@ -560,5 +637,6 @@ __all__ = [
     "cycle_reason",
     "require_convergence",
     "rule_patterns",
+    "structural_heads",
     "unifiable",
 ]

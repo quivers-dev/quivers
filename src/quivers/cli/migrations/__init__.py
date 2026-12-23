@@ -71,6 +71,7 @@ from quivers.cli.migrations import v0_77_0_to_v0_78_0 as _hop_77_78
 from quivers.cli.migrations import v0_83_0_to_v0_84_0 as _hop_83_84
 from quivers.cli.migrations import v0_85_0_to_v0_86_0 as _hop_85_86
 from quivers.cli.migrations import v0_89_0_to_v0_90_0 as _hop_89_90
+from quivers.cli.migrations import v0_96_0_to_v0_97_0 as _hop_96_97
 from quivers.cli.migrations._common import MigrationError
 from quivers._grammar_manifest import SCHEMA_COMMITS, revisions_are_identical
 from quivers.cli.migrations._vcs import (
@@ -142,7 +143,8 @@ CHAIN: tuple[str, ...] = (
     "v0.93.0",
     "v0.94.0",
     "v0.95.0",
-    "v0.96.0",
+    _hop_96_97.SOURCE_REVISION,
+    _hop_96_97.TARGET_REVISION,
     "HEAD",
 )
 """The QVR grammar releases a migration can start or end at, oldest
@@ -323,8 +325,9 @@ MIGRATORS: dict[tuple[str, str], _Migrator] = {
     ("v0.95.0", "v0.96.0"): _identity.migrator(
         "v0.95.0", "v0.96.0", resolve_commit=commit_id
     ),
-    ("v0.96.0", "HEAD"): _identity.migrator(
-        "v0.96.0", "HEAD", resolve_commit=commit_id
+    (_hop_96_97.SOURCE_REVISION, _hop_96_97.TARGET_REVISION): _hop_96_97.migrate,
+    (_hop_96_97.TARGET_REVISION, "HEAD"): _identity.migrator(
+        _hop_96_97.TARGET_REVISION, "HEAD", resolve_commit=commit_id
     ),
 }
 """The one-hop migrator registered for each adjacent pair of `CHAIN`,
@@ -412,7 +415,10 @@ COVERAGE: dict[tuple[str, str], frozenset[str]] = {
     ("v0.93.0", "v0.94.0"): _identity.SOURCE_RULE_COVERAGE,
     ("v0.94.0", "v0.95.0"): _identity.SOURCE_RULE_COVERAGE,
     ("v0.95.0", "v0.96.0"): _identity.SOURCE_RULE_COVERAGE,
-    ("v0.96.0", "HEAD"): _identity.SOURCE_RULE_COVERAGE,
+    (_hop_96_97.SOURCE_REVISION, _hop_96_97.TARGET_REVISION): (
+        _hop_96_97.SOURCE_RULE_COVERAGE
+    ),
+    (_hop_96_97.TARGET_REVISION, "HEAD"): _identity.SOURCE_RULE_COVERAGE,
 }
 """The source-side grammar rules each hop's converters cover, keyed by
 adjacent pair of `CHAIN`. `vcs_coverage_report` checks these against
@@ -459,7 +465,7 @@ _SEMANTIC_PAIRS = frozenset({("v0.62.0", "v0.64.2")})
 
 _OPEN_PAIRS = frozenset(
     (hop.SOURCE_REVISION, hop.TARGET_REVISION)
-    for hop in (_hop_77_78, _hop_83_84, _hop_85_86, _hop_89_90)
+    for hop in (_hop_77_78, _hop_83_84, _hop_85_86, _hop_89_90, _hop_96_97)
     if hop.TARGET_REVISION == "HEAD"
 )
 """The release hop's edge while it targets the working grammar, which may

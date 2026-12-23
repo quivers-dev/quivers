@@ -127,4 +127,14 @@ __all__ = [
     "unifiable",
 ]
 
+if TYPE_CHECKING:
+    from quivers.dsl.semirings.convergence import (
+        structural_heads,
+    )
+
+__all__ += [
+    "structural_heads",
+]
+
+
 __getattr__, __dir__ = lazy_package(__name__)

@@ -123,7 +123,7 @@ from quivers.qiec.names import (
     member_name,
     source_spelling,
 )
-from quivers.qiec.serialization import dumps, loads
+from quivers.qiec.serialization import exported, loads
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -2704,7 +2704,7 @@ def checked_library() -> QiecModule:
         store.put(
             LIBRARY_NAMESPACE,
             key,
-            dumps(checked).encode("utf-8"),
+            exported(checked).encode("utf-8"),
             label="checked meta-phase library",
         )
     elif checked is None:

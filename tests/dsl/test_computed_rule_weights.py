@@ -54,7 +54,7 @@ deduction Mix : Token -> Token [start=S]
         "y" : D = lex
 
 define mass(i : Int, k : Int, left : Mix.Item, j : Int) : LogWeight !{} =
-    let is_a <- Mix.eq(left, (Mix.A() : Mix.Item))
+    let is_a = left == (Mix.A() : Mix.Item)
     if k == 1 then
         if is_a then
             return weight(log(0.2))
@@ -78,7 +78,7 @@ deduction Agree : Term -> Term [start=Goal]
     rule combine : P(X), Q(X) |- Goal #[weight=mass]
 
 define mass(x : Agree.Item) : LogWeight !{} =
-    let is_a <- Agree.eq(x, (Agree.A() : Agree.Item))
+    let is_a = x == (Agree.A() : Agree.Item)
     if is_a then
         return weight(log(0.5))
     else
@@ -150,7 +150,7 @@ def test_chart_rule_weight_is_constant_within_each_grounded_join() -> None:
     expected = (0.5 * p1 * qa + 0.5 * p2 * qa + 0.25 * pb * qb).log()
     assert any(
         event.event == "call.entered"
-        and event.detail["computation"].startswith("Agree.chart_")
+        and event.detail["computation"].startswith("Agree.$chart_")
         for event in result.result.trace
     )
     torch.testing.assert_close(result.weight, expected)

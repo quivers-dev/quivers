@@ -308,14 +308,33 @@ def test_a_doc_example_refuses_a_name_its_module_does_not_import(
 def test_a_value_a_test_cannot_read_is_an_error_of_the_test(tmp_path: Path) -> None:
     result = _single(
         tmp_path,
+        "define successor() : Int -> Int !{} =\n"
+        "    return y -> y + 1\n\n"
+        'test "a function" =\n'
+        "    expect successor() == successor()\n",
+    )
+    assert result.status == "error"
+    assert "'successor' returns a value a test cannot read" in result.message
+
+
+@pytest.mark.parametrize(
+    ("right", "status"),
+    [("{x = 0, y = 0}", "passed"), ("{x = 0, y = 1}", "failed")],
+)
+def test_a_record_result_compares_field_by_field(
+    tmp_path: Path, right: str, status: str
+) -> None:
+    result = _single(
+        tmp_path,
         "record Point {x : Int, y : Int}\n\n"
         "define origin() : Point !{} =\n"
         "    return {x = 0, y = 0}\n\n"
+        "define other() : Point !{} =\n"
+        f"    return {right}\n\n"
         'test "a record" =\n'
-        "    expect origin() == origin()\n",
+        "    expect origin() == other()\n",
     )
-    assert result.status == "error"
-    assert "'origin' returns a value a test cannot read" in result.message
+    assert result.status == status, result.message
 
 
 RULES = """export define threshold() : Int !{} =
@@ -421,3 +440,117 @@ def test_a_test_passes_a_generic_computation_only_a_fitting_deduction(
     report = run_module(path)
     assert report.error is not None
     assert "English" in report.error
+
+
+def test_static_arguments_in_brackets_instantiate_a_term(tmp_path: Path) -> None:
+    # `f[S](...)` in a test term is the bracketed spelling of `f(A=S, ...)`,
+    # for an imported or local computation and for a constructor, whose
+    # bracketed statics state the type a comparison's left side needs
+    result = _single(
+        tmp_path,
+        'test "bracketed statics" =\n'
+        "    expect S.size[Int](More(1, More(2, Empty))) == 2\n"
+        "    expect backwards[Int](More(1, More(2, Empty))) == More(2, More(1, Empty))\n"
+        "    expect keep[Maybe[Int]](present, More(Nothing, More(Just(4), Empty))) == More(Just(4), Empty)\n"
+        "    expect identity[Int * Bool]((1, true)) == (1, true)\n"
+        "    expect Just[Int](5) == transform(A=Int, B=Int, f=identity, m=Just(5))\n"
+        "    expect first[Maybe[Int]](More(Just[Int](3), Empty)) == Just(Just(3))\n",
+    )
+    assert result.status == "passed", result.message
+
+
+@pytest.mark.parametrize(
+    ("term", "message"),
+    [
+        ("identity[Int, Bool](1) == 1", "identity' takes 1 static argument(s), got 2"),
+        (
+            "transform(A=Int, B=Int, f=identity, m=Just[Bool](true)) == Nothing",
+            "is given as Bool, but the type it is passed at",
+        ),
+        ("Just[Int, Int](5) == Just(5)", "Just' takes 1 static argument(s), got 2"),
+        ("below[Int](1, 2)", "below' takes 0 static argument(s), got 1"),
+    ],
+)
+def test_bracketed_static_arguments_are_checked(
+    tmp_path: Path, term: str, message: str
+) -> None:
+    result = _single(tmp_path, f'test "bracketed statics" =\n    expect {term}\n')
+    assert result.status == "error"
+    assert message in result.message
+
+
+def test_a_doc_example_resolves_names_in_bracketed_static_arguments(
+    tmp_path: Path,
+) -> None:
+    # an example is resolved outside the module system, in the scope of
+    # the module it documents, so a qualified type or constructor among
+    # bracketed static arguments reaches its flat name as a call's does
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "seqs.qvr").write_text(LIBRARY)
+    path = tmp_path / "client.qvr"
+    path.write_text(
+        "import lib.seqs as S\n"
+        "\n"
+        "#! The elements that are present.\n"
+        '#! example "bracketed statics through an import":\n'
+        "#!     expect only_present[Int](S.More(S.Nothing, S.More(S.Just[Int](4), S.Empty))) == S.More(S.Just(4), S.Empty)\n"
+        "#!     expect S.backwards[S.Maybe[Int]](S.More(S.Nothing, S.Empty)) == S.More(S.Nothing, S.Empty)\n"
+        "export define only_present[A : Type](xs : S.Seq[S.Maybe[A]]) : S.Seq[S.Maybe[A]] !{} =\n"
+        "    let kept <- S.keep[S.Maybe[A]](S.present, xs)\n"
+        "    return kept\n"
+    )
+    (result,) = _results(run_module(path)).values()
+    assert (result.kind, result.status) == ("example", "passed"), result.message
+
+
+INDEXED = """index Ty = Entity | Truth | Arrow(Ty, Ty)
+
+family Reading(t : Ty) : Type
+    constructor Read[a : Ty] : Int -> Reading(a)
+
+define code[a : Ty](r : Reading(a)) : Int !{} =
+    let Read(n) = r
+    return n
+
+define lift[a : Ty, b : Ty](r : Reading(a)) : Reading(Arrow(a, b)) !{} =
+    let Read(n) = r
+    return Read(n + 1)
+
+"""
+
+
+def test_a_constructor_solves_its_own_static_binders_as_the_checker_does(
+    tmp_path: Path,
+) -> None:
+    # `Read` has a binder of its own, which the type it is passed at, or a
+    # bracketed argument, determines
+    path = tmp_path / "indexed.qvr"
+    path.write_text(
+        INDEXED + 'test "constructor-local statics" =\n'
+        "    expect code[Entity](Read(3)) == 3\n"
+        "    expect code(a=Truth, r=Read(4)) == 4\n"
+        "    expect code[Arrow(Entity, Truth)](lift[Entity, Truth](Read[Entity](5))) == 6\n"
+        "    expect lift[Entity, Truth](Read(1)) == Read[Arrow(Entity, Truth)](2)\n"
+    )
+    (result,) = _results(run_module(path)).values()
+    assert result.status == "passed", result.message
+
+
+@pytest.mark.parametrize(
+    ("term", "message"),
+    [
+        (
+            "code[Entity](Read[Truth](3)) == 3",
+            "is given as Truth, but the type it is passed at",
+        ),
+        ("Read(3) == Read(3)", "needs the type it is passed at"),
+    ],
+)
+def test_a_constructor_static_binder_is_checked(
+    tmp_path: Path, term: str, message: str
+) -> None:
+    path = tmp_path / "indexed.qvr"
+    path.write_text(INDEXED + f'test "refused" =\n    expect {term}\n')
+    (result,) = _results(run_module(path)).values()
+    assert result.status == "error"
+    assert message in result.message

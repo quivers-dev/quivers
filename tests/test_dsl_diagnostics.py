@@ -186,6 +186,17 @@ _ERROR_CASES: list[tuple[str, str, tuple[str, ...]]] = [
         ("object A : Real -1\nexport A\n"),
         ("line 1", "syntax error"),
     ),
+    (
+        # The damage recovery leaves at the next declaration's name is a
+        # cascade; the report goes to the first damage, the bind.
+        "bind-in-test-body",
+        (
+            "define one() : Int !{} =\n    return 1\n\n"
+            'test "a bound result" =\n    let a <- one()\n    expect a == 1\n\n'
+            "define two() : Int !{} =\n    return 2\n"
+        ),
+        ("syntax error at line 5, col 8: 'a <- one()'",),
+    ),
 ]
 
 

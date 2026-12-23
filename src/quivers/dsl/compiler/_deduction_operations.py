@@ -38,6 +38,7 @@ from quivers._values import HeldValue
 from quivers.dsl.compiler._deduction_positions import BOUND_SYMBOL
 from quivers.dsl.compiler._deduction_presentation import DeductionPresentation
 from quivers.dsl.compiler._deduction_terms import TERM_ATOM_TAG, TERM_VARIABLE_TAG
+from quivers.qiec._ground_values import TEXT_HEAD, text_ground
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import Evaluator, RuntimeConstructor
 from quivers.qiec.kinds import NAT, IndexBinder
@@ -150,8 +151,9 @@ class ChartGrounds:
         Returns
         -------
         Ground
-            A position as an ``int``, an atom as its head, an application as
-            its head followed by its arguments' grounds.
+            A position as an ``int``, a string as its text ground, an atom
+            as its head, an application as its head followed by its
+            arguments' grounds.
 
         Raises
         ------
@@ -164,6 +166,8 @@ class ChartGrounds:
             return value
         if not value:
             raise OperationError("an empty tuple is no chart term of the deduction")
+        if len(value) == 2 and value[0] == TEXT_HEAD and isinstance(value[1], str):
+            return text_ground(value[1])
         if len(value) == 2 and value[0] == TERM_ATOM_TAG:
             return self._head(self.atoms, value[1])
         if len(value) == 2 and value[0] == TERM_VARIABLE_TAG:
@@ -400,26 +404,40 @@ def rule_guard(
 ) -> Callable[[Bindings], bool]:
     """The side condition the agenda checks before a rule's firing is a hyperedge.
 
+    It is the rule's guard and its scopes (`RuleScope`).
+
     Parameters
     ----------
     presented : DeductionPresentation
         The presentation holding the rule and its guard.
     rule : Rule
-        The rule whose guard is read; for a specialized rule, its source.
+        The rule whose guard and scopes are read; for a specialized rule, its
+        source. It has a guard or a scope.
     fixed : Mapping[str, HeldValue]
         The source rule's variables a specialization fixed, as chart values.
 
     Returns
     -------
     Callable[[Bindings], bool]
-        Whether a firing's bindings satisfy the guard.
+        Whether a firing's bindings satisfy the guard and the scopes.
     """
     condition = rule.side_condition
-    assert condition is not None
+    assert condition is not None or rule.scopes
     grounds = ChartGrounds(presented)
     depths = variable_depths(rule, presented.binders)
     presentation = presented.presentation
-    names = condition.arguments
+    names = tuple(
+        dict.fromkeys(
+            (
+                *(() if condition is None else condition.arguments),
+                *(
+                    name
+                    for scope in rule.scopes
+                    for name in (scope.variable, scope.bound)
+                ),
+            )
+        )
+    )
 
     def holds(bindings: Bindings) -> bool:
         """Evaluate the guard on one firing.
