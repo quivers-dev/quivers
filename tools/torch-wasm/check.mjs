@@ -11,7 +11,7 @@ const origin = "http://127.0.0.1:8075";
 const read = name => readFile(new URL(name, import.meta.url), "utf8");
 
 // Ship the repository's actual fixtures to the worker only in this test.
-const paths = ["qiec/tensor_example.py", "qiec/test_wasm.py", "dsl/theories/_sources.py"];
+const paths = ["_worker_stack.py", "qiec/tensor_example.py", "qiec/test_wasm.py", "dsl/theories/_sources.py"];
 const setup = ["from pathlib import Path"];
 for (const path of paths) {
   const text = await read("../../tests/" + path);

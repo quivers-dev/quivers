@@ -13,3 +13,11 @@ crate-type = ["cdylib"]
 pyo3 = "=0.29.3"
 # Match the assembler used by Wasmtime 51 in uv.lock.
 wat = "=1.263.0"
+
+[[bin]]
+name = "worker-stack"
+path = "worker_stack.rs"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wasmparser = { version = "=0.263.0", default-features = false, features = ["std", "simd"] }
+wasm-encoder = { version = "=0.263.0", default-features = false, features = ["std", "wasmparser"] }

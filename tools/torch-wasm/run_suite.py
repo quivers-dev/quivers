@@ -89,9 +89,6 @@ class Results:
 
 def run(args):
     from tqdm import tqdm
-    import qvr_browser_stack
-
-    print("Worker stack bounds (total, guarded):", qvr_browser_stack.BOUNDS, flush=True)
 
     # This CPython build runs on one worker thread.
     tqdm.monitor_interval = 0

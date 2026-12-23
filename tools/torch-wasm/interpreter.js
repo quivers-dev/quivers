@@ -7,6 +7,5 @@ export async function startInterpreter({urls, archives, ...options}) {
   const runtime = await initialize(options);
   for (const url of urls) await runtime.installPackages([url]);
   for (const archive of archives) await runtime.unpackArchive(archive);
-  runtime.runPython("import qvr_browser_stack");
   return runtime;
 }

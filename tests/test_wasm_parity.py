@@ -239,33 +239,7 @@ def test_offline_syntax_probe_compiles_without_executing(monkeypatch):
     assert invalid.returncode and b"SyntaxError" in invalid.stderr
 
 
-@pytest.mark.parametrize(
-    ("size", "used", "guarded"),
-    [
-        (65536, 512, 65536),
-        (131072, 512, 131072),
-        (5242880, 512, 262144),
-        (5242880, 262144, 262144 + 49152),
-    ],
-)
-def test_stack_guard_only_narrows_real_worker_bounds(monkeypatch, size, used, guarded):
-    import ctypes
-    from types import SimpleNamespace
+def test_deferred_cleanup_reclaims_nested_python_containers():
+    from tests._worker_stack import check_deferred_cleanup
 
-    directory = Path(__file__).resolve().parents[1] / "tools/torch-wasm"
-    calls = []
-    low = 8192
-    high = low + size
-    api = SimpleNamespace(
-        emscripten_stack_get_base=lambda: high,
-        emscripten_stack_get_current=lambda: high - used,
-        emscripten_stack_get_end=lambda: low,
-        PyThreadState_Get=lambda: 23,
-        PyUnstable_ThreadState_SetStackProtection=lambda *args: calls.append(args) or 0,
-    )
-    with monkeypatch.context() as patch:
-        patch.setattr(ctypes, "PyDLL", lambda _: api)
-        patch.setattr(sys, "platform", "emscripten")
-        bounds = runpy.run_path(str(directory / "browser_stack.py"))["BOUNDS"]
-    assert bounds == (size, guarded)
-    assert calls == ([(23, high - guarded, guarded)] if size > guarded else [])
+    check_deferred_cleanup()

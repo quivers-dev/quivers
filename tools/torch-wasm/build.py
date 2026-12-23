@@ -190,7 +190,6 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
 
         info = f"quivers-{version}.dist-info"
         add(info + "/METADATA", metadata.encode())
-        add("qvr_browser_stack.py", (HERE / "browser_stack.py").read_bytes())
         add("qvr_browser_git.py", (HERE / "browser_git.py").read_bytes())
         add(info + "/LICENSE", (ROOT / "LICENSE").read_bytes())
         # Follow the wheel's package selection, including transpiler runtimes.
@@ -276,7 +275,7 @@ def bundle_notebook(out: Path, files: list[Path]) -> None:
         subprocess.run(["node", HERE / "bundle-notebook.mjs", temp, out], check=True)
 
 
-def bundle_workers(out: Path, pyjs: Path) -> None:
+def bundle_workers(out: Path, pyjs: Path, cache: Path, offline: bool) -> None:
     """Check the isolated interpreter bundle before compiling native extensions."""
     with tarfile.open(pyjs) as npm:
         for item in npm:
@@ -284,6 +283,29 @@ def bundle_workers(out: Path, pyjs: Path) -> None:
                 ("package/dist/", "package/assets/wasm32/", "package/LICENSE")
             ):
                 npm.extract(item, out, filter="data")
+    # The pinned CPython ABI reports data stack use but cannot observe
+    # browser call depth. Apply the existing trashcan to both limits.
+    image = out / "package/assets/wasm32/pyjs_runtime_browser.wasm"
+    expected = "70e51211d7779dcca5fc8a575bdf477a73a462ea83e957aa18cf06eba48c0345"
+    if hashlib.sha256(image.read_bytes()).hexdigest() != expected:
+        raise ValueError("Review CPython deallocator before changing the pyjs image")
+    subprocess.run(
+        [
+            "cargo",
+            "run",
+            "--locked",
+            *(["--offline"] if offline else []),
+            "--manifest-path",
+            HERE / "assembler/Cargo.toml",
+            "--target-dir",
+            cache / "worker-target",
+            "--bin",
+            "worker-stack",
+            "--",
+            image,
+        ],
+        check=True,
+    )
     shutil.copyfile(HERE / "interpreter.js", out / "interpreter.js")
     subprocess.run(["node", HERE / "bundle-chains.mjs", out], check=True)
 
@@ -352,7 +374,7 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=True)
     pyjs = next(f for f in files if f.name.startswith("pyjs-"))
     files.remove(pyjs)
-    bundle_workers(args.output, pyjs)
+    bundle_workers(args.output, pyjs, args.cache, args.offline)
     bundle_notebook(args.output, files)
     os.environ.setdefault("EM_CACHE", str(args.cache.resolve() / "emscripten"))
     with tempfile.TemporaryDirectory() as work:
@@ -400,6 +422,7 @@ def main() -> None:
             "_qvr_wat",
             "release",
             "--locked",
+            "--lib",
         )
         shutil.copyfile(assembler, Path(work) / "_qvr_wat.wasm")
         artifact = compile_panproto(

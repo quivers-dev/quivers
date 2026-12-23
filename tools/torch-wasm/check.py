@@ -25,6 +25,11 @@ def check():
         fst.set_final(dst, 0.0)
         assert aw.shortest_distance(fst).tolist() == [0.0, 2.0]
         tests = Path("/tests")
+        # Exercise the actual worker before scheduling the browser matrix.
+        import runpy
+
+        controls = runpy.run_path(str(tests / "_worker_stack.py"))
+        controls["check_deferred_cleanup"]()
     else:
         tests = Path(__file__).resolve().parents[2] / "tests"
     sys.path.insert(0, str(tests / "qiec"))
