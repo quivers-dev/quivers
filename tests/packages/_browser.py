@@ -1,6 +1,7 @@
 """Build the same local Git fixtures in a browser filesystem with Dulwich."""
 
 from contextlib import chdir
+from io import BytesIO
 from pathlib import Path
 
 from dulwich import porcelain
@@ -29,7 +30,9 @@ def fixture_git(directory, arguments, stdin=None):
                     copy_refs(src, dest, prune=True)
                 return ""
             case ["clone", "--depth=1", source, target]:
-                porcelain.clone(str(local_path(source)), target, depth=1).close()
+                porcelain.clone(
+                    str(local_path(source)), target, depth=1, errstream=BytesIO()
+                ).close()
                 return ""
             case ["clone", source, target]:
                 location = local_path(source)
@@ -40,7 +43,7 @@ def fixture_git(directory, arguments, stdin=None):
                         ) as dest:
                             porcelain.remote_add(dest, "origin", source)
                     else:
-                        porcelain.clone(source, target).close()
+                        porcelain.clone(source, target, errstream=BytesIO()).close()
                 return ""
     with chdir(directory), Repo.discover(".") as repo:
         match args:
@@ -82,6 +85,8 @@ def fixture_git(directory, arguments, stdin=None):
                     refspecs=["refs/heads/main:refs/heads/main"]
                     if "HEAD" in flags
                     else None,
+                    errstream=BytesIO(),
+                    outstream=BytesIO(),
                     force="--force" in flags,
                     all="--all" in flags,
                     tags="--tags" in flags,

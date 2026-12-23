@@ -3,11 +3,13 @@
 from contextlib import chdir
 from io import BytesIO
 from pathlib import Path
+import stat
 from urllib.parse import unquote, urlparse
 
 from dulwich import porcelain
 from dulwich.diff_tree import tree_changes
 from dulwich.graph import can_fast_forward
+from dulwich.objects import S_ISGITLINK
 from dulwich.objectspec import parse_commit, parse_object, parse_tree
 from dulwich.object_store import iter_tree_contents
 from dulwich.repo import Repo
@@ -115,6 +117,28 @@ def run(arguments, cwd):
                     return resolve(repo, spec).id + b"\n"
                 case ["show", spec] if ":" in spec:
                     return resolve(repo, spec).as_raw_string()
+                case ["ls-tree", spec, "--", path]:
+                    tree = parse_tree(repo, spec)
+                    try:
+                        mode, oid = tree.lookup_path(
+                            repo.object_store.__getitem__, path.encode()
+                        )
+                    except KeyError, NotADirectoryError:
+                        return b""
+                    kind = (
+                        "commit"
+                        if S_ISGITLINK(mode)
+                        else "tree"
+                        if stat.S_ISDIR(mode)
+                        else "blob"
+                    )
+                    return (
+                        f"{mode:06o} {kind} ".encode()
+                        + oid
+                        + b"\t"
+                        + path.encode()
+                        + b"\n"
+                    )
                 case ["ls-tree", "-r", "--name-only", "-z", spec]:
                     tree = parse_tree(repo, spec)
                     return b"".join(
