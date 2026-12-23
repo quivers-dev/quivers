@@ -34,15 +34,31 @@ async function prepare({onProgress, print, printErr, archives = [], migrations =
     // same immutable libraries even when the host is already disconnected.
     const manifest = await fetchLocal(asset("modules.json"));
     if (!manifest.ok) throw Error("Library manifest returned " + manifest.status);
-    const libraries = [];
-    for (const [name, path] of Object.entries(await manifest.json())) {
+    const index = await fetchLocal(asset("sources.json"));
+    if (!index.ok) throw Error("Source manifest returned " + index.status);
+    const ranges = await index.json();
+    async function unpack(path) {
       const response = await fetchLocal(asset(path));
       if (!response.ok) throw Error(path + " returned " + response.status);
       const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
-      libraries.push({name: name.slice(1), data: await new Response(stream).blob()});
+      return new Response(stream).blob();
+    }
+    const sources = {ranges, blob: await unpack("sources.bin.gz")};
+    const libraries = [];
+    for (const [name, path] of Object.entries(await manifest.json())) {
+      const data = await unpack(path);
+      // PyTorch needs both DSOs on every import. Compile each once, outside
+      // the synchronous linker, and share its module with offline workers.
+      const library = {name: name.slice(1), data};
+      if (name.endsWith("/libtorch_cpu.so") || name.endsWith("/libtorch_python.so")) {
+        library.module = await WebAssembly.compileStreaming(
+          new Response(data, {headers: {"Content-Type": "application/wasm"}})
+        );
+      }
+      libraries.push(library);
     }
     const options = {
-      libraries,
+      sources, libraries,
       assetsUrl, cdnFallback: false, cache: false,
       wasmModule: await compileRuntime({assetsUrl, cdnFallback: false}),
       urls: packages.map(asset),

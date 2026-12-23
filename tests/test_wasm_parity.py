@@ -227,6 +227,10 @@ def test_runtime_packages_keep_shared_objects_and_leave_headers_on_builder(
         large = tarfile.TarInfo("lib/large.so")
         large.size = 2**20
         archive.addfile(large, io.BytesIO(b"x" * large.size))
+        for n in range(2):
+            script = tarfile.TarInfo(f"lib/model_{n}.py")
+            script.size = 8192 + n
+            archive.addfile(script, io.BytesIO(bytes([n]) * script.size))
         link = tarfile.TarInfo("lib/alias.so")
         link.type = tarfile.SYMTYPE
         link.linkname = "libtorch.so"
@@ -241,6 +245,12 @@ def test_runtime_packages_keep_shared_objects_and_leave_headers_on_builder(
         gzip.decompress((tmp_path / blobs["/lib/large.so"]).read_bytes())
         == b"x" * large.size
     )
+    ranges = json.loads((tmp_path / "sources.json").read_bytes())
+    sources = gzip.decompress((tmp_path / "sources.bin.gz").read_bytes())
+    assert len(sources) == 16385
+    for n in range(2):
+        start, end = ranges[f"/lib/model_{n}.py"]
+        assert sources[start:end] == bytes([n]) * (8192 + n)
     assert (work / names[2]).read_text() == names[2]
     with tarfile.open(output) as archive:
         assert archive.getnames() == [*names[:2], *names[4:], link.name]

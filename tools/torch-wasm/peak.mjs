@@ -15,7 +15,15 @@ try {
       if (phase === "start" && item === "python" && !done) postMessage({stage:"base environment"});
       if (phase === "extract" && done) postMessage({stage:"installed " + item});
     },
-    beforeImport: py => stage(py, "packages ready"),
+    beforeImport: py => {
+      stage(py, "packages ready");
+      const lookup = py.FS.qvrModuleFor;
+      py.FS.qvrModuleFor = path => {
+        const module = lookup(path);
+        if (module) stage(py, "linking shared " + path);
+        return module;
+      };
+    },
   });
   stage(runtime, "Quivers and PyTorch imported");
   runtime.runPython(\`
@@ -28,7 +36,10 @@ def measure_fit(source):
 \`);
   const fit = runtime.runPython("measure_fit");
   self.onmessage = async ({data}) => {
-    try { postMessage({code: await fit.callPromising(data)}); }
+    try {
+      const code = await fit.callPromising(data);
+      postMessage({code, capacity: runtime.HEAPU8.byteLength});
+    }
     catch (error) { postMessage({error: String(error)}); }
   };
   postMessage({ready:true});
@@ -82,12 +93,12 @@ export async function peakRSS(chromium, root, origin, source) {
     await context.setOffline(true);
     await context.route("**/*", route => route.abort());
     await sample("before fit");
-    await page.evaluate(source => new Promise((ok, fail) => {
-      window.worker.onmessage = ({data}) => data.code === 0 ? ok() : fail(Error(data.error || "Fit failed"));
+    const capacity = await page.evaluate(source => new Promise((ok, fail) => {
+      window.worker.onmessage = ({data}) => data.code === 0 ? ok(data.capacity) : fail(Error(data.error || "Fit failed"));
       window.worker.postMessage(source);
     }), source);
     if (pid !== await renderer()) throw Error("Renderer changed during measurement");
-    const status = await sample("after fit");
+    const status = await sample("after fit (linear capacity " + capacity + ")");
     const peak = /^VmHWM:\s+(\d+) kB$/m.exec(status);
     if (!peak) throw Error("No Linux high-water mark for the renderer");
     return Number(peak[1]);

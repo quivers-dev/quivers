@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 import zipfile
 
 from panproto_build import compile_panproto, compile_extension
-from worker_files import WorkerFiles, bundle_filesystem
+from worker_files import WorkerFiles, adapt_linker, bundle_filesystem
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -187,7 +187,11 @@ def archive(out: Path, work: Path, wheels: list[Path], modules: WorkerFiles) -> 
             entry.size = len(data)
             if entry.size >= 2**20:
                 print("Runtime file", name, entry.size)
-            if name.endswith(".so") and entry.size >= 2**20:
+            if name.endswith((".py", ".pyi", ".c")) and entry.size >= 8192:
+                modules.source(
+                    "/lib/python3.14/site-packages/" + name, io.BytesIO(data)
+                )
+            elif name.endswith(".so") and entry.size >= 2**20:
                 modules.store("/lib/python3.14/site-packages/" + name, io.BytesIO(data))
             else:
                 bundle.addfile(entry, io.BytesIO(data))
@@ -310,6 +314,7 @@ def bundle_workers(out: Path, pyjs: Path, cache: Path, offline: bool) -> None:
         ],
         check=True,
     )
+    adapt_linker(image.with_suffix(".mjs"))
     bundle_filesystem(out)
     shutil.copyfile(HERE / "interpreter.js", out / "interpreter.js")
     subprocess.run(["node", HERE / "bundle-chains.mjs", out], check=True)
@@ -341,7 +346,14 @@ def runtime_package(source: Path, dest: Path, work: Path, modules: WorkerFiles) 
             if item.size >= 2**20:
                 print("Runtime file", item.name, item.size)
             content = package.extractfile(item) if item.isfile() else None
-            if content is not None and path.suffix == ".so" and item.size >= 2**20:
+            if (
+                content is not None
+                and item.name.startswith("lib/")
+                and path.suffix in {".py", ".pyi"}
+                and item.size >= 8192
+            ):
+                modules.source("/" + item.name, content)
+            elif content is not None and path.suffix == ".so" and item.size >= 2**20:
                 modules.store("/" + item.name, content)
             else:
                 runtime.addfile(item, content)

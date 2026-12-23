@@ -1,6 +1,7 @@
 """Mount immutable libraries using the Emscripten SDK's own WORKERFS."""
 
 import gzip
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -34,9 +35,63 @@ export function workerFS(runtime) {
   );
   const WORKERFS = """
         + implementation[0]
-        + "\n  };\n  return WORKERFS;\n}\n"
+        + """
+  };
+  WORKERFS.attach = (parent, name, blob) =>
+    WORKERFS.createNode(parent, name, WORKERFS_FILE_MODE, 0, blob);
+  return WORKERFS;
+}
+"""
     )
     shutil.copyfile(sdk / "LICENSE", out / "workerfs.LICENSE")
+
+
+def adapt_linker(glue: Path) -> None:
+    """Pass precompiled DSOs to the SDK linker, without caching mutable paths."""
+    data = glue.read_bytes()
+    expected = "c00778715e40441d4ca545cb721fe4c011233dd8353bb57be4bb751878b65359"
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError("Review pyjs dlopen and struct dso before updating")
+    source = data.decode()
+    # loadWebAssemblyModule already accepts WebAssembly.Module. The synchronous
+    # FS branch normally reads a Blob into a second, temporary Uint8Array.
+    # Key by the actual WORKERFS contents. A replaced file takes the normal path.
+    read = 'var libData=FS.readFile(f,{encoding:"binary"})'
+    copy = "var libData=HEAP8.slice(data,data+dataSize)"
+    # libc retains file_data for late pthread dlopen synchronization. Each
+    # Quivers worker owns its interpreter and has no pthreads. Once the sync
+    # loader returns, no other thread can use these bytes (dynlink.c, 7.0.2).
+    load = "return dlopenInternal(handle,{loadAsync:false})"
+    if any(source.count(part) != 1 for part in (read, copy, load)):
+        raise ValueError("Unexpected pyjs dynamic linker")
+    # dlopen by path may have read the file into linear memory already.
+    # Synchronous compilation consumes the view before a dependency can grow
+    # that memory. Keep the SDK's snapshot for asynchronous loads.
+    source = (
+        source.replace(
+            copy,
+            """var libData=flags.loadAsync?HEAP8.slice(data,data+dataSize):
+        FS.qvrModuleFor?.(libName)??new WebAssembly.Module(HEAPU8.subarray(data,data+dataSize))""",
+        )
+        .replace(
+            read, 'var libData=FS.qvrModuleFor?.(f)??FS.readFile(f,{encoding:"binary"})'
+        )
+        .replace(
+            load,
+            """try { return dlopenInternal(handle,{loadAsync:false}) }
+        finally {
+          if (HEAPU8.buffer instanceof ArrayBuffer) {
+            const index=(handle+28)>>>2;
+            const data=HEAPU32[index];
+            if (data && HEAPU32[index+1]) {
+              HEAPU32[index]=HEAPU32[index+1]=0;
+              _free(data);
+            }
+          }
+        }""",
+        )
+    )
+    glue.write_text(source)
 
 
 class WorkerFiles:
@@ -45,6 +100,18 @@ class WorkerFiles:
     def __init__(self, out: Path):
         self.out = out
         self.files: dict[str, str] = {}
+        self.sources: dict[str, tuple[int, int]] = {}
+        self.offset = 0
+
+    def source(self, name: str, data: BinaryIO) -> None:
+        """Concatenate installed sources for random access via Blob.slice."""
+        if not name.startswith("/") or ".." in Path(name).parts or name in self.sources:
+            raise ValueError(f"Invalid worker source path {name}")
+        start = self.offset
+        with (self.out / "sources.bin").open("ab" if start else "wb") as stream:
+            shutil.copyfileobj(data, stream)
+            self.offset = stream.tell()
+        self.sources[name] = start, self.offset
 
     def store(self, name: str, data: BinaryIO) -> None:
         """Record an absolute destination in the worker's POSIX filesystem."""
@@ -60,4 +127,15 @@ class WorkerFiles:
 
     def finish(self) -> None:
         """Publish the mapping only when every archive is complete."""
+        if self.sources:
+            path = self.out / "sources.bin"
+            with (
+                path.open("rb") as sources,
+                gzip.GzipFile(
+                    self.out / "sources.bin.gz", "wb", compresslevel=5, mtime=0
+                ) as stream,
+            ):
+                shutil.copyfileobj(sources, stream)
+            path.unlink()
+        (self.out / "sources.json").write_text(json.dumps(self.sources))
         (self.out / "modules.json").write_text(json.dumps(self.files))
