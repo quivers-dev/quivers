@@ -785,6 +785,30 @@ def multiply_indices(*terms: IndexTerm) -> IndexTerm:
     return _from_polynomial(product)
 
 
+def guaranteed_size(term: IndexTerm) -> int:
+    """The least value a ``Nat`` size takes under any instantiation.
+
+    Every monomial of a size polynomial is zero when its variables are, and
+    nonnegative otherwise, so the least value is the constant term of the
+    normal form: ``1`` for ``nat_add(d, 1)``, ``0`` for ``n``. A term that is
+    not a polynomial, such as an instantiated index body, has no guaranteed
+    size beyond zero.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A ``Nat`` index term.
+
+    Returns
+    -------
+    int
+        Its constant term, or zero.
+    """
+    if not isinstance(term, IndexLiteral | IndexVariable | IndexProduct | IndexSum):
+        return 0
+    return _polynomial(term).get((), 0)
+
+
 def divide_indices(dividend: IndexTerm, divisor: IndexTerm) -> IndexTerm | None:
     """The exact quotient of a size by a monomial size, if it exists.
 
@@ -1387,21 +1411,31 @@ class AxisExtent(IndexLiteral):
 
 
 class AbstractAxisExtent(QiecModel):
-    """A dimension over a finite type whose cardinality is hidden.
+    """A dimension over a finite type whose cardinality is not a number here.
 
-    The type is an abstract alphabet, or a finite type built from one,
-    such as a variant over two alphabets of a functor's parameters. The
-    checking program can compare the nominal axis and canonicalize forms
-    over it before linking. The linked program elaborates the same authored
-    types with a concrete extent and coordinates.
+    The type either reaches an abstract alphabet, such as a variant over
+    two alphabets of a functor's parameters, whose cardinality only the
+    module realizing it fixes; or it is built from ``Fin`` types whose
+    extents are static variables, such as ``Fin n * Bool``, whose
+    cardinality is a size polynomial in those variables. The checking
+    program compares the nominal axis. The linked program elaborates the
+    same authored types with a concrete extent and coordinates, and an
+    instantiation that makes a size polynomial a number makes the
+    dimension an [`AxisExtent`][quivers.qiec.types.AxisExtent]
+    (`settled_dimension`).
 
     Parameters
     ----------
     axis
         The type ranged over: an abstract alphabet, or a family, record,
-        variant, or product that reaches one.
+        variant, product, or sum that reaches one or a symbolic ``Fin``.
     label
         The axis's source name when it differs from the alphabet's name.
+    size
+        The cardinality as a size polynomial in static variables, or
+        ``None`` when the type reaches an abstract alphabet. It is
+        determined by the axis, so it is not part of the dimension's
+        identity.
     sort
         The kind of the extent, always Nat.
     tag
@@ -1412,6 +1446,9 @@ class AbstractAxisExtent(QiecModel):
         opaque=True, extras=OPAQUE_BY_VALUE
     )
     label: str | None = None
+    size: IndexTerm | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
     sort: NatSort = dx.field(default=NAT, opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["abstract_axis_extent"] = "abstract_axis_extent"
 
@@ -1424,6 +1461,36 @@ class AbstractAxisExtent(QiecModel):
             The comparison keys for the nominal axis and extent tag.
         """
         return self._comparison_key(self.axis, self.tag)
+
+
+def settled_dimension(dimension: IndexTerm) -> IndexTerm:
+    """A dimension with a size polynomial that is a number, made closed.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A tensor dimension, typically just instantiated.
+
+    Returns
+    -------
+    IndexTerm
+        The [`AxisExtent`][quivers.qiec.types.AxisExtent] of an abstract
+        dimension whose size is now a literal; the dimension itself
+        otherwise.
+    """
+    if (
+        isinstance(dimension, AbstractAxisExtent)
+        and isinstance(dimension.size, IndexLiteral)
+        and not isinstance(dimension.size, AxisExtent)
+        and isinstance(dimension.size.value, int)
+    ):
+        return AxisExtent(
+            value=dimension.size.value,
+            sort=NAT,
+            axis=dimension.axis,
+            label=dimension.label,
+        )
+    return dimension
 
 
 class EffectVariable(QiecModel):
@@ -1548,6 +1615,121 @@ def product_type(*components: TypeExpr) -> TypeApplication:
         ),
     )
     return TypeApplication(constructor=constructor, arguments=components)
+
+
+def sum_type(*summands: TypeExpr) -> TypeApplication:
+    """Construct the positional sum of finite types, in the written order.
+
+    The sum ``A_0 + ... + A_m`` is the coproduct of its summands: an
+    element is one summand's element together with that summand's
+    position. Its elements are laid out summand by summand in the written
+    order, so the sum is not the variant over the same types, whose
+    alternatives are ordered by label.
+
+    Parameters
+    ----------
+    summands : TypeExpr
+        The summand types, in order; at least two.
+
+    Returns
+    -------
+    TypeApplication
+        The sum. Its constructor identity derives from the arity, as a
+        product's does, so ``(A + B) + C`` and ``A + B + C`` are different,
+        isomorphic types.
+
+    Raises
+    ------
+    ValueError
+        If fewer than two summands are given.
+    """
+    arity = len(summands)
+    if arity < 2:
+        raise ValueError(f"a sum has at least two summands, got {arity}")
+    constructor = TypeConstructorRef(
+        id=TypeId.derive("builtin", "Sum", arity),
+        name=f"Sum{arity}",
+        telescope=tuple(
+            TypeBinder(name=f"summand{position}") for position in range(arity)
+        ),
+    )
+    return TypeApplication(constructor=constructor, arguments=summands)
+
+
+def sum_summands(type_: TypeExpr) -> tuple[StaticArgument, ...] | None:
+    """The summands of a positional sum type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    tuple[StaticArgument, ...] or None
+        The summands in order, or ``None`` when the type is not a sum.
+    """
+    if not isinstance(type_, TypeApplication):
+        return None
+    arity = len(type_.arguments)
+    if arity < 2 or type_.constructor.id != TypeId.derive("builtin", "Sum", arity):
+        return None
+    return type_.arguments
+
+
+FIN_CONSTRUCTOR = TypeConstructorRef(
+    id=TypeId.derive("builtin", "Fin"),
+    name="Fin",
+    telescope=(IndexBinder(name="n", sort=NAT),),
+)
+"""``Fin n``: the naturals below ``n``, in their order."""
+
+
+def fin_type(extent: IndexTerm) -> TypeApplication:
+    """The finite type of the naturals below an extent.
+
+    Parameters
+    ----------
+    extent : IndexTerm
+        A ``Nat`` index term: a literal, a static variable, or a size
+        polynomial.
+
+    Returns
+    -------
+    TypeApplication
+        ``Fin extent``. Two such types are equal exactly when their
+        extents have one normal form.
+    """
+    return TypeApplication(constructor=FIN_CONSTRUCTOR, arguments=(extent,))
+
+
+def fin_extent(type_: TypeExpr | UserIndexSort) -> IndexTerm | None:
+    """The extent of a ``Fin`` type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr or UserIndexSort
+        A type, or an index sort.
+
+    Returns
+    -------
+    IndexTerm or None
+        ``n`` for ``Fin n``; ``None`` for any other type.
+
+    Raises
+    ------
+    TypeError
+        If the type applies ``Fin`` to something other than one index
+        term, which no well-formed type does.
+    """
+    if not isinstance(type_, TypeApplication) or type_.constructor != FIN_CONSTRUCTOR:
+        return None
+    if len(type_.arguments) != 1 or not isinstance(
+        type_.arguments[0],
+        IndexVariable | IndexLiteral | IndexSum | IndexProduct | IndexInstantiation,
+    ):
+        raise TypeError(f"Fin takes one Nat index, got {type_.arguments!r}")
+    return type_.arguments[0]
 
 
 def static_kind(term: StaticArgument) -> Kind:
@@ -1882,6 +2064,14 @@ def render_static(term: StaticArgument) -> str:
     if isinstance(term, ShapeIndex):
         inner = ", ".join(render_static(dimension) for dimension in term.dimensions)
         return f"[{inner}]"
+    if isinstance(term, TypeApplication) and term.constructor == FIN_CONSTRUCTOR:
+        (extent,) = term.arguments
+        return f"Fin {render_static(extent)}"
+    summands = (
+        sum_summands(term) if isinstance(term, TypeApplication) else None
+    )
+    if summands is not None:
+        return "(" + " + ".join(_render_part(item) for item in summands) + ")"
     if (
         isinstance(term, TypeApplication)
         and term.constructor.id == _TENSOR_ID
@@ -1949,8 +2139,8 @@ def render_axis(axis: AxisType) -> str:
     Returns
     -------
     str
-        The sort's name, or the type's rendering; a product type renders
-        with ``*`` between parenthesized components.
+        The sort's name, or the type's rendering; a product renders with
+        ``*`` and a sum with ``+`` between its parts, parenthesized.
     """
     if isinstance(axis, UserIndexSort):
         return axis.name
@@ -1960,8 +2150,26 @@ def render_axis(axis: AxisType) -> str:
         == TypeId.derive("builtin", "Product", len(axis.arguments))
         and len(axis.arguments) >= 2
     ):
-        return "(" + " * ".join(render_static(item) for item in axis.arguments) + ")"
+        return "(" + " * ".join(_render_part(item) for item in axis.arguments) + ")"
     return render_static(axis)
+
+
+def _render_part(part: StaticArgument) -> str:
+    """Render one part of a compound axis type.
+
+    Parameters
+    ----------
+    part : StaticArgument
+        A component of a product or a summand of a sum.
+
+    Returns
+    -------
+    str
+        A compound part as an axis, anything else as a static term.
+    """
+    if isinstance(part, TypeApplication | UserIndexSort):
+        return render_axis(part)
+    return render_static(part)
 
 
 def _render_dimension(dimension: IndexTerm) -> str:
@@ -2031,6 +2239,13 @@ def render_row_fields(row: TypeRow, separator: str) -> str:
 
 __all__ = [
     "BOOL",
+    "FIN_CONSTRUCTOR",
+    "fin_extent",
+    "fin_type",
+    "guaranteed_size",
+    "settled_dimension",
+    "sum_summands",
+    "sum_type",
     "COMPLEX",
     "EffectRef",
     "EffectVariable",

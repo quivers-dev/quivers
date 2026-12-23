@@ -100,6 +100,7 @@ from quivers.qiec.kinds import (
     Telescope,
 )
 from quivers.qiec.types import (
+    AbstractAxisExtent,
     EffectRef,
     EffectVariable,
     EqualityType,
@@ -123,6 +124,7 @@ from quivers.qiec.types import (
     TypeVariable,
     VariantType,
     check_static_arguments,
+    settled_dimension,
 )
 
 
@@ -329,6 +331,12 @@ def substitute_index(term: IndexTerm, substitution: StaticSubstitution) -> Index
                 substitute_index(dimension, substitution)
                 for dimension in term.dimensions
             )
+        )
+    if isinstance(term, AbstractAxisExtent) and term.size is not None:
+        axis = substitute_type(term.axis, substitution)
+        assert isinstance(axis, TypeApplication | RecordType | VariantType)
+        return settled_dimension(
+            term.with_(axis=axis, size=substitute_index(term.size, substitution))
         )
     return term
 

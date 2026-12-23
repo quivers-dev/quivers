@@ -456,9 +456,10 @@ _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     UserIndexSort: {"name": "name", "constructors": "name"},
     IndexConstructor: {"name": "name"},
     IndexLiteral: {"value": "name"},
-    # An axis's label is display: the extent is identified by its type.
+    # An axis's label is display: the extent is identified by its type,
+    # which also determines an abstract extent's size polynomial.
     AxisExtent: {"value": "name", "label": "metadata"},
-    AbstractAxisExtent: {"label": "metadata"},
+    AbstractAxisExtent: {"label": "metadata", "size": "metadata"},
     TypeBinder: {"name": "name"},
     IndexBinder: {"name": "name"},
     EffectBinder: {"name": "name"},

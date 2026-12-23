@@ -33,11 +33,18 @@ The canonical order of a finite type's elements:
 | --- | --- |
 | ``Bool`` | ``false``, ``true`` |
 | ``Unit`` | ``unit`` |
+| ``Fin n`` | ``0`` to ``n - 1`` |
 | an index sort of nullary constructors | its constructors, in declaration order |
 | a closed family | its constructors in declaration order, each with its fields varying lexicographically, the first field slowest |
 | a product ``A * B`` | lexicographic, ``A`` slowest |
 | a record ``{a : A, b : B}`` | lexicographic over the fields in label order |
 | a variant ``<a : A, b : B>`` | the labels in order, each with its payload's elements |
+| a sum ``A + B`` | the summands in written order, each with its elements |
+
+The axis over ``Fin n`` is the positional axis of extent ``n``; every other
+finite type names its axis. The order of a product is the one that lets
+``flatten`` move no entry, and the order of a sum the one that lets
+``concat`` move none.
 
 Every other type is not finite, and naming an axis by it is refused with the
 property that fails: an infinite primitive, a recursive family, a family
@@ -64,6 +71,7 @@ from quivers.qiec.kinds import NAT, IndexBinder, TypeBinder, UserIndexSort
 from quivers.qiec.substitution import StaticSubstitution, substitute_type
 from quivers.qiec.types import (
     BOOL,
+    INT,
     UNIT,
     AxisExtent,
     AbstractAxisExtent,
@@ -79,8 +87,12 @@ from quivers.qiec.types import (
     TypeExpr,
     TypeVariable,
     VariantType,
+    add_indices,
+    fin_extent,
+    multiply_indices,
     render_axis,
     render_static,
+    sum_summands,
 )
 
 
@@ -126,11 +138,13 @@ class ElementTree(QiecModel):
     ----------
     kind
         ``"bool"``, ``"unit"``, ``"index"`` (an index sort's constructor),
-        ``"constructor"`` (a family constructor), ``"tuple"``, ``"record"``,
-        or ``"variant"``.
+        ``"position"`` (an element of ``Fin n``), ``"constructor"`` (a
+        family constructor), ``"tuple"``, ``"record"``, ``"variant"``, or
+        ``"injection"`` (an element of a positional sum).
     head
-        The Boolean's spelling, the constructor's name, or the variant's
-        label; empty for a tuple, a record, or unit.
+        The Boolean's spelling, the constructor's name, the variant's
+        label, the position in decimal, or the summand's position in
+        decimal; empty for a tuple, a record, or unit.
     labels
         The record's field labels in order, aligned with ``parts``.
     parts
@@ -310,6 +324,181 @@ def _not_finite(axis: AxisType, reason: str) -> FiniteAxisError:
     return FiniteAxisError(f"{render_axis(axis)} cannot index a tensor axis: {reason}")
 
 
+def _literal_size(axis: AxisType, extent: IndexTerm) -> int:
+    """The number of elements of ``Fin n`` when ``n`` is a number.
+
+    Parameters
+    ----------
+    axis : AxisType
+        The ``Fin`` type, for the diagnostic.
+    extent : IndexTerm
+        Its extent.
+
+    Returns
+    -------
+    int
+        The extent.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the extent is not a number, so the elements are not listed
+        until a static variable is instantiated.
+    """
+    if (
+        isinstance(extent, IndexLiteral)
+        and not isinstance(extent, AxisExtent)
+        and isinstance(extent.value, int)
+    ):
+        return extent.value
+    raise _not_finite(
+        axis, f"its size {render_static(extent)} is not a number until its "
+        "static variables are instantiated"
+    )
+
+
+def _summand_types(axis: AxisType) -> tuple[TypeExpr, ...] | None:
+    """The summands of a positional sum, checked to be types.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A type.
+
+    Returns
+    -------
+    tuple[TypeExpr, ...] or None
+        The summand types, or ``None`` when the type is not a sum.
+
+    Raises
+    ------
+    TypeError
+        If a summand is not a type, which no well-formed sum has.
+    """
+    if isinstance(axis, UserIndexSort):
+        return None
+    summands = sum_summands(axis)
+    if summands is None:
+        return None
+    types: list[TypeExpr] = []
+    for position, summand in enumerate(summands):
+        if not isinstance(
+            summand,
+            TypeVariable
+            | TypeApplication
+            | FunctionType
+            | EqualityType
+            | RecordType
+            | VariantType,
+        ):
+            raise TypeError(f"summand {position} of a sum is not a type: {summand!r}")
+        types.append(summand)
+    return tuple(types)
+
+
+def axis_size(axis: AxisType, registry: Declarations) -> IndexTerm:
+    """The size of a finite type, as a size polynomial.
+
+    The size of ``Fin e`` is ``e``; of a product, record, or family
+    constructor the product of its parts' sizes; of a sum, variant, or
+    family the sum over its alternatives. A type whose ``Fin`` extents
+    are numbers has a number; one with an extent that is a static variable
+    has a polynomial in it, such as ``nat_mul(2, n)`` for ``Fin n * Bool``.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A finite type or index sort that reaches no abstract alphabet.
+    registry : Declarations
+        The declarations in scope.
+
+    Returns
+    -------
+    IndexTerm
+        The size in the normal form of the size semiring.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite.
+    """
+    return _size(axis, registry, frozenset())
+
+
+def _size(
+    axis: AxisType, registry: Declarations, visiting: frozenset[TypeId]
+) -> IndexTerm:
+    """The size polynomial of a finite type.
+
+    Parameters
+    ----------
+    axis : AxisType
+        The type.
+    registry : Declarations
+        The declarations in scope.
+    visiting : frozenset[TypeId]
+        The families enclosing this one.
+
+    Returns
+    -------
+    IndexTerm
+        The size.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite.
+    """
+    if isinstance(axis, UserIndexSort):
+        return IndexLiteral(value=_cardinality(axis, registry, visiting), sort=NAT)
+    extent = fin_extent(axis)
+    if extent is not None:
+        return extent
+    summands = _summand_types(axis)
+    if summands is not None:
+        return add_indices(*(_size(item, registry, visiting) for item in summands))
+    components = product_components(axis)
+    if components is not None:
+        return multiply_indices(
+            *(_size(item, registry, visiting) for item in components)
+        )
+    if isinstance(axis, RecordType) and axis.row.closed:
+        return multiply_indices(
+            *(_size(field.type, registry, visiting) for field in axis.row.fields)
+        )
+    if isinstance(axis, VariantType) and axis.row.closed:
+        return add_indices(
+            *(_size(field.type, registry, visiting) for field in axis.row.fields)
+        )
+    if isinstance(axis, TypeApplication):
+        family = family_of(axis, registry)
+        if family is not None and enumerable(family) and not family.indices:
+            if family.type_constructor.id in visiting:
+                raise _not_finite(axis, "a recursive family has infinitely many values")
+            inner = visiting | {family.type_constructor.id}
+            alternatives: list[IndexTerm] = []
+            for identity in family.constructors:
+                constructor = registry.constructors[identity]
+                if constructor.telescope:
+                    raise _not_finite(
+                        axis,
+                        f"constructor {constructor.name!r} binds static variables "
+                        "of its own",
+                    )
+                alternatives.append(
+                    multiply_indices(
+                        *(
+                            _size(field, registry, inner)
+                            for field in constructor_field_types(
+                                family, constructor, axis
+                            )
+                        )
+                    )
+                )
+            return add_indices(*alternatives)
+    return IndexLiteral(value=_cardinality(axis, registry, visiting), sort=NAT)
+
+
 def _trees(
     axis: AxisType, registry: Declarations, visiting: frozenset[TypeId]
 ) -> Iterator[ElementTree]:
@@ -350,6 +539,19 @@ def _trees(
         return
     if axis == UNIT:
         yield ElementTree(kind="unit")
+        return
+    extent = fin_extent(axis)
+    if extent is not None:
+        for position in range(_literal_size(axis, extent)):
+            yield ElementTree(kind="position", head=str(position))
+        return
+    summands = _summand_types(axis)
+    if summands is not None:
+        for position, summand in enumerate(summands):
+            for payload in _trees(summand, registry, visiting):
+                yield ElementTree(
+                    kind="injection", head=str(position), parts=(payload,)
+                )
         return
     components = product_components(axis)
     if components is not None:
@@ -423,12 +625,15 @@ def element_label(tree: ElementTree) -> str:
     Returns
     -------
     str
-        Its surface spelling: ``true``, ``Red``, ``Pair(Red, true)``,
-        ``(Red, true)``, ``{a = Red, b = true}``, ``<a = Red>``, ``<a>``.
+        Its surface spelling: ``true``, ``Red``, ``2``, ``Pair(Red, true)``,
+        ``(Red, true)``, ``{a = Red, b = true}``, ``<a = Red>``, ``<a>``,
+        ``inj[1](Red)``.
     """
     parts = [element_label(part) for part in tree.parts]
-    if tree.kind in {"bool", "index"}:
+    if tree.kind in {"bool", "index", "position"}:
         return tree.head
+    if tree.kind == "injection":
+        return f"inj[{tree.head}]({parts[0]})"
     if tree.kind == "unit":
         return "unit"
     if tree.kind == "constructor":
@@ -519,6 +724,12 @@ def _cardinality(
     FiniteAxisError
         If the type is not finite.
     """
+    extent = fin_extent(axis)
+    if extent is not None:
+        return _literal_size(axis, extent)
+    summands = _summand_types(axis)
+    if summands is not None:
+        return sum(_cardinality(item, registry, visiting) for item in summands)
     if isinstance(axis, UserIndexSort | VariantType) or axis in (BOOL, UNIT):
         if isinstance(axis, VariantType) and axis.row.closed:
             return sum(
@@ -639,6 +850,21 @@ def _ordinal(
         return 1 if tree.head == "true" else 0
     if axis == UNIT and tree.kind == "unit":
         return 0
+    extent = fin_extent(axis)
+    if extent is not None and tree.kind == "position":
+        position = int(tree.head)
+        if not 0 <= position < _literal_size(axis, extent):
+            raise _not_element(axis, tree)
+        return position
+    summands = _summand_types(axis)
+    if summands is not None and tree.kind == "injection" and tree.parts:
+        chosen = int(tree.head)
+        if not 0 <= chosen < len(summands):
+            raise _not_element(axis, tree)
+        offset = sum(
+            _cardinality(item, registry, visiting) for item in summands[:chosen]
+        )
+        return offset + _ordinal(summands[chosen], tree.parts[0], registry, visiting)
     components = product_components(axis)
     if components is not None and tree.kind == "tuple":
         return _mixed(components, tree, registry, visiting, axis)
@@ -835,7 +1061,9 @@ def _reach_alphabets(
     if isinstance(axis, UserIndexSort):
         _cardinality(axis, registry, visiting)
         return
-    components = product_components(axis)
+    if fin_extent(axis) is not None:
+        return
+    components = product_components(axis) or _summand_types(axis)
     if components is not None:
         for component in components:
             _reach_alphabets(component, registry, visiting, found)
@@ -871,35 +1099,86 @@ def _reach_alphabets(
     _cardinality(axis, registry, visiting)
 
 
-def axis_extent(
-    axis: AxisType, registry: Declarations
-) -> AxisExtent | AbstractAxisExtent:
-    """The dimension of an axis named by a finite type.
+def axis_dimension(axis: AxisType, registry: Declarations) -> IndexTerm:
+    """The dimension of an axis over a finite type.
+
+    One finite type has one dimension. The axis over ``Fin e`` is the plain
+    extent ``e``, the positional axis; every other finite type names its
+    axis (`axis_extent`).
 
     Parameters
     ----------
     axis : AxisType
         A finite type or index sort, or a type built from abstract
         alphabets.
-    registry : KernelRegistry
+    registry : Declarations
         The declarations in scope.
 
     Returns
     -------
-    AxisExtent or AbstractAxisExtent
-        The named extent, or the abstract extent of a type that reaches an
-        abstract alphabet, whose cardinality is fixed once the alphabet
-        is.
+    IndexTerm
+        The dimension.
 
     Raises
     ------
     FiniteAxisError
         If the type is not finite, even once its alphabets are known.
     """
+    extent = fin_extent(axis)
+    if extent is not None:
+        return extent
+    return axis_extent(axis, registry)
+
+
+def axis_extent(
+    axis: AxisType, registry: Declarations
+) -> AxisExtent | AbstractAxisExtent:
+    """The dimension of an axis named by a finite type.
+
+    The axis is named by an [`AxisExtent`][quivers.qiec.types.AxisExtent]
+    when the type's size is a number, and by an
+    [`AbstractAxisExtent`][quivers.qiec.types.AbstractAxisExtent] when it
+    is not: when the type reaches an abstract alphabet, whose cardinality
+    is fixed once the alphabet is, or a ``Fin`` whose extent is a static
+    variable, whose size is then a polynomial in it.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A finite type or index sort other than ``Fin e``, or a type built
+        from abstract alphabets.
+    registry : Declarations
+        The declarations in scope.
+
+    Returns
+    -------
+    AxisExtent or AbstractAxisExtent
+        The named extent.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite, even once its alphabets are known.
+    TypeError
+        If the type is ``Fin e``, whose axis is positional, not named
+        (`axis_dimension`).
+    """
+    if fin_extent(axis) is not None:
+        raise TypeError(
+            f"{render_axis(axis)} is a positional axis; its dimension is its extent"
+        )
     if abstract_alphabets(axis, registry):
         assert isinstance(axis, TypeApplication | RecordType | VariantType)
         return AbstractAxisExtent(axis=axis)
-    return AxisExtent(value=axis_cardinality(axis, registry), sort=NAT, axis=axis)
+    size = axis_size(axis, registry)
+    if (
+        isinstance(size, IndexLiteral)
+        and not isinstance(size, AxisExtent)
+        and isinstance(size.value, int)
+    ):
+        return AxisExtent(value=size.value, sort=NAT, axis=axis)
+    assert isinstance(axis, TypeApplication | RecordType | VariantType)
+    return AbstractAxisExtent(axis=axis, size=size)
 
 
 def registration_order(
@@ -1097,13 +1376,34 @@ def check_axis_extent(
     Raises
     ------
     FiniteAxisError
-        If the axis is not finite, or the extent is not its cardinality.
+        If the axis is not finite, is ``Fin e`` (whose axis is the plain
+        extent ``e``), or the extent is not its cardinality: an abstract
+        extent's size polynomial must be the axis's, and one without a
+        size must reach an abstract alphabet.
     """
+    if fin_extent(extent.axis) is not None:
+        raise FiniteAxisError(
+            f"axis {render_axis(extent.axis)} is positional: its dimension is "
+            "its extent, not a named extent"
+        )
     if isinstance(extent, AbstractAxisExtent):
-        if not abstract_alphabets(extent.axis, registry):
+        if extent.size is None:
+            if not abstract_alphabets(extent.axis, registry):
+                raise FiniteAxisError(
+                    f"axis {render_axis(extent.axis)} reaches no abstract "
+                    "alphabet, so its extent is known"
+                )
+            return
+        if abstract_alphabets(extent.axis, registry):
             raise FiniteAxisError(
-                f"axis {render_axis(extent.axis)} reaches no abstract alphabet, "
-                "so its extent is known"
+                f"axis {render_axis(extent.axis)} reaches an abstract alphabet, "
+                "so its size is not a polynomial in static variables"
+            )
+        size = axis_size(extent.axis, registry)
+        if size != extent.size or isinstance(size, IndexLiteral):
+            raise FiniteAxisError(
+                f"axis {render_axis(extent.axis)} has size {render_static(size)}, "
+                f"not the claimed size {render_static(extent.size)}"
             )
         return
     count = axis_cardinality(extent.axis, registry)
@@ -1144,7 +1444,10 @@ def apart(left: IndexTerm, right: IndexTerm) -> bool:
     when their values differ. An abstract axis is apart from nothing, since
     a family of sort ``Type`` may be realized by any finite type or by
     ``Fin n``, and neither is a positional extent that is not a literal,
-    since inference may solve an extent variable to a named extent.
+    since inference may solve an extent variable to a named extent. A
+    plain extent ``e`` is the axis over ``Fin e``, so these rules are the
+    one rule for finite types: two dimensions are apart when their types
+    differ under every realization and instantiation.
 
     Parameters
     ----------
@@ -1419,7 +1722,8 @@ def _erase(node: object, memo: dict[int, object]) -> object:
     Returns
     -------
     object
-        The node with every named extent replaced by its plain extent; the
+        The node with every named extent replaced by its plain extent and
+        every ``Fin`` type by ``Int``, whose values are its positions; the
         node itself when nothing under it is named.
     """
     known = memo.get(id(node))
@@ -1428,6 +1732,10 @@ def _erase(node: object, memo: dict[int, object]) -> object:
     result: object = node
     if isinstance(node, AxisExtent):
         result = IndexLiteral(value=node.value, sort=NAT)
+    elif isinstance(node, AbstractAxisExtent) and node.size is not None:
+        result = _erase(node.size, memo)
+    elif isinstance(node, TypeApplication) and fin_extent(node) is not None:
+        result = INT
     elif isinstance(node, tuple):
         items = tuple(_erase(item, memo) for item in node)
         if any(new is not old for new, old in zip(items, node, strict=True)):
@@ -1448,8 +1756,8 @@ def erase_axes[T](root: T) -> T:
     """Forget every axis name in a kernel graph.
 
     The compiled runtime and every transpile target read arrays by
-    position, in the order of their types' axes; this is the boundary where
-    names stop.
+    position, in the order of their types' axes, and read an element of
+    ``Fin n`` as the integer it is; this is the boundary where names stop.
 
     Parameters
     ----------
@@ -1459,8 +1767,9 @@ def erase_axes[T](root: T) -> T:
     Returns
     -------
     T
-        The graph with every named extent replaced by its plain extent;
-        the root itself when it names no axis.
+        The graph with every named extent replaced by its plain extent and
+        every ``Fin`` type by ``Int``; the root itself when it names
+        neither.
     """
     if isinstance(root, QiecModel):
         key = id(root)
@@ -1513,8 +1822,10 @@ __all__ = [
     "TensorAxis",
     "abstract_alphabets",
     "axis_cardinality",
+    "axis_dimension",
     "axis_elements",
     "axis_extent",
+    "axis_size",
     "axis_name",
     "apart",
     "check_axes",
