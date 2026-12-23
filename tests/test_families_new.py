@@ -179,22 +179,28 @@ class TestConditionalHorseshoe:
 
     def test_quadrature_normalisation_sanity(self):
         # The marginal density should integrate (roughly) to 1 over
-        # beta. Use a coarse Simpson rule over [-20, 20] and confirm
+        # beta. Use a coarse midpoint rule over [-20, 20] and confirm
         # the integral lies within a tolerant band.
         hs = ConditionalHorseshoe(
             FinSet(name="A", cardinality=1),
             Euclidean(name="Y", dim=1),
             scale=1.0,
         )
-        grid = torch.linspace(-20.0, 20.0, 4001).unsqueeze(-1)
+        # A grid including the origin depends on whether linspace rounds
+        # the midpoint to exactly zero. The density there is infinite.
+        assert torch.isposinf(
+            hs.log_prob(torch.zeros(1, dtype=torch.long), torch.zeros(1, 1))
+        ).all()
+        cells = 4000
+        dx = 40.0 / cells
+        grid = ((torch.arange(cells) + 0.5) * dx - 20.0).unsqueeze(-1)
         # broadcast x against the grid: treat each grid point as a
         # separate "batch" by repeating x.
         x_rep = torch.zeros(grid.shape[0], dtype=torch.long)
         lps = hs.log_prob(x_rep, grid)
         densities = lps.exp()
-        dx = (40.0) / (4001 - 1)
         integral = (densities.sum() * dx).item()
         # The horseshoe marginal has an infinite spike at 0 that the
-        # finite Simpson rule under-samples; a band of [0.7, 1.3] is
+        # finite midpoint rule under-samples; a band of [0.7, 1.3] is
         # generous but still catches gross normalisation errors.
         assert 0.7 < integral < 1.3, f"integral = {integral}"

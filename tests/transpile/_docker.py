@@ -567,7 +567,12 @@ def run_probe(
             # the Python driver without loading a second copy of LibTorch.
             from tests.transpile.probes._scripts import webppl
 
-            webppl.main(scratch)
+            try:
+                webppl.main(scratch)
+            except ValueError as error:
+                # The standalone driver reports an invalid export as a
+                # failed probe. Preserve the diagnostic in either host.
+                raise RuntimeError(f"WebPPL probe failed: {error}") from error
             return json.loads(result_path.read_bytes())
         return _browser_result(scratch, "probe.py", timeout)
 

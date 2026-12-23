@@ -22,6 +22,7 @@ import math
 import os
 import re
 import shutil
+import sys
 import tempfile
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -129,7 +130,13 @@ def sweep_abandoned_probe_roots(parent: Path | None = None) -> list[Path]:
         if pid <= 0:
             continue
         try:
-            os.kill(pid, 0)
+            if sys.platform == "emscripten":
+                # Each browser worker owns a private MEMFS. Emscripten's
+                # kill(pid, 0) stub cannot distinguish absent owners.
+                if pid != os.getpid():
+                    raise ProcessLookupError(pid)
+            else:
+                os.kill(pid, 0)
         except ProcessLookupError:
             # No such process: the owner is gone and cannot come back
             # under this pid without the OS having recycled it, which

@@ -1260,7 +1260,11 @@ def _normalized(
     except RuntimeError as error:
         raise SignalError(f"filter coefficients do not broadcast: {error}") from error
     b, a = b.expand(shape), a.expand(shape)
-    return b / a[..., :1], a / a[..., :1]
+    # Share the leading coefficient view in both graphs. Replay can
+    # coalesce identical slices, changing where autograd sums their
+    # contributions if the eager graph creates two separate views.
+    leading = a[..., :1]
+    return b / leading, a / leading
 
 
 def _state_space(b: torch.Tensor, a: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
