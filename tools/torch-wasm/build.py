@@ -323,7 +323,9 @@ def bundle_workers(out: Path, pyjs: Path, cache: Path, offline: bool) -> None:
 
 def runtime_package(source: Path, dest: Path, work: Path, modules: WorkerFiles) -> None:
     """Keep build inputs on the builder, out of every worker's filesystem."""
-    if not source.name.startswith(("libtorch-", "pytorch-", "openblas-", "numpy-")):
+    if not source.name.startswith(
+        ("libtorch-", "pytorch-", "openblas-", "numpy-", "scipy-")
+    ):
         shutil.copyfile(source, dest)
         return
     # PyJS reads conda metadata and applies prefix relocation itself.

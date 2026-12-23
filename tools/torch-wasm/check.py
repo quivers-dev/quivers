@@ -24,6 +24,17 @@ def check():
         fst.add_arc(src, 1, 1, 2.0, dst)
         fst.set_final(dst, 0.0)
         assert aw.shortest_distance(fst).tolist() == [0.0, 2.0]
+        # The join planner calls HiGHS in the deployed runtime. The test
+        # archive and its optional dependencies are absent in this worker.
+        from scipy.optimize import linprog
+
+        cover = linprog(
+            [1, 1, 1],
+            A_ub=[[-1, -1, 0], [-1, 0, -1], [0, -1, -1]],
+            b_ub=[-1, -1, -1],
+            method="highs",
+        )
+        assert cover.success and cover.fun == 1.5
         tests = Path("/tests")
         # Exercise the actual worker before scheduling the browser matrix.
         import runpy
