@@ -336,7 +336,7 @@ def _combine_small(
     weights: tuple[float, ...],
     stages: list[torch.Tensor],
 ) -> torch.Tensor:
-    """Combine a small adaptive step's stages outside autograd.
+    """Combine a small step's stages outside autograd.
 
     Parameters
     ----------
@@ -1152,6 +1152,10 @@ class _FixedWidthUpdate(torch.autograd.Function):
     ) -> torch.Tensor:
         """Weight the stages in the integrator's order, retaining the width."""
         ctx.save_for_backward(step)
+        if _WORKER:
+            # A single call into the same CPU kernel as adaptive steps
+            # preserves the order of the four products and their sum.
+            return _combine_small(state, step, RK4.b, list(stages))
         w1, w2, w3, w4 = torch._foreach_mul(stages, RK4.b)
         return state + (w1 + w2 + w3 + w4) * step
 
@@ -1163,6 +1167,11 @@ class _FixedWidthUpdate(torch.autograd.Function):
         (step,) = ctx.saved_tensors  # pyright: ignore[reportAttributeAccessIssue]
         (gradient,) = cotangents
         scaled = gradient * step
+        if _WORKER and not torch.is_grad_enabled():
+            # RK4 has only two distinct weights. Keep independent edges
+            # when differentiating the adjoint itself.
+            outer, inner = torch._foreach_mul((scaled, scaled), RK4.b[:2])
+            return gradient, None, outer, inner, inner, outer
         return gradient, None, *torch._foreach_mul((scaled,) * 4, RK4.b)
 
 
@@ -1221,9 +1230,16 @@ def _integrate_rk4(
         strict=True,
     ):
         k1 = field(time, state, parameters)
-        k2 = field(midpoint, state + (k1 * 0.5) * step, parameters)
-        k3 = field(midpoint, state + (k2 * 0.5) * step, parameters)
-        k4 = field(endpoint, state + k3 * step, parameters)
+        if _WORKER and fixed_width:
+            # On the worker, dispatch each intermediate state as one
+            # differentiable ATen operation. The step is a fixed scalar.
+            k2 = field(midpoint, torch.addcmul(state, k1, step, value=0.5), parameters)
+            k3 = field(midpoint, torch.addcmul(state, k2, step, value=0.5), parameters)
+            k4 = field(endpoint, torch.addcmul(state, k3, step), parameters)
+        else:
+            k2 = field(midpoint, state + (k1 * 0.5) * step, parameters)
+            k3 = field(midpoint, state + (k2 * 0.5) * step, parameters)
+            k4 = field(endpoint, state + k3 * step, parameters)
         if fixed_width:
             state = cast(
                 torch.Tensor, _FixedWidthUpdate.apply(state, step, k1, k2, k3, k4)

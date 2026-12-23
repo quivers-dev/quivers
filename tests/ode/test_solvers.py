@@ -95,6 +95,20 @@ def test_grouped_rk4_worker_keeps_the_graph_alive_in_sections(monkeypatch):
     torch.testing.assert_close(run(True), run(False), rtol=0, atol=0)
 
 
+@pytest.mark.parametrize("width", [3, 8, 32, 33])
+def test_worker_stage_combination_preserves_tensor_order(width: int):
+    """Check the native width boundary and the tensor fallback."""
+    scale = torch.tensor(-0.03125, dtype=torch.float64)
+    generator = torch.Generator().manual_seed(width)
+    base, *stages = torch.randn(5, width, dtype=torch.float64, generator=generator)
+    weights = solver_runtime.RK4.b
+    update = solver_runtime.weighted_update_cpu()(base, scale, stages, weights)
+    assert (update is None) == (width > 32)
+    actual = solver_runtime._combine_small(base, scale, weights, stages)
+    expected = solver_runtime._combine(base, scale, weights, stages)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
 def _numpy_field(time: float, state: np.ndarray) -> np.ndarray:
     return _field(torch.tensor(time), torch.from_numpy(state), _PARAMETERS).numpy()
 

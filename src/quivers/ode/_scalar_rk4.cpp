@@ -304,7 +304,7 @@ std::optional<Tensor> weighted_update(
         const auto sizes = value.sizes();
         return std::equal(shape.begin(), shape.end(), sizes.begin(), sizes.end());
     };
-    if ((count != 1 && count != 2) || (base && !matches(*base))) {
+    if (count < 1 || count > 32 || (base && !matches(*base))) {
         return std::nullopt;
     }
 
