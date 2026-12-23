@@ -1,4 +1,4 @@
-"""Product axes as tensor kernels: ``flatten`` and ``unflatten``.
+"""Reshaping axes as tensor kernels: ``flatten``, ``unflatten``, ``reindex_axis``.
 
 A tensor over two adjacent axes ``A`` and ``B`` holds the same entries as
 one over the single axis ``A * B``, whose elements are the pairs with ``A``
@@ -15,9 +15,16 @@ checked lowering fills both for a named product axis, from the factor
 types, and the source writes ``inner`` (and may write ``outer``) for a
 positional one, the other then being the exact quotient.
 
-Both act along the ``axis`` option, a position counted from the outermost
-axis or, when negative, from the innermost; the core stores it counted from
-the innermost, as the axis catalogue does.
+``reindex_axis`` moves one axis from its type ``T`` to a type ``U`` of the
+same size along the order isomorphism, the element at position ``k`` of
+``T`` going to the element at position ``k`` of ``U``: ``Real[Fin 3 * Fin
+2]`` to ``Real[Fin 6]`` and back, or ``Real[Fin 2 + Fin 3]`` to ``Real[Fin
+5]``. The two sizes must have one normal form. It moves no entry, so its
+implementation is the identity.
+
+All three act along the ``axis`` option, a position counted from the
+outermost axis or, when negative, from the innermost; the core stores it
+counted from the innermost, as the axis catalogue does.
 """
 
 from __future__ import annotations
@@ -40,9 +47,11 @@ from quivers.qiec.tensor_kernels import (
     tensor,
 )
 from quivers.qiec.terms import KernelOptionValue
+from quivers.qiec.kinds import NAT
 from quivers.qiec.types import (
     AbstractAxisExtent,
     AxisExtent,
+    IndexLiteral,
     IndexTerm,
     TypeExpr,
     multiply_indices,
@@ -315,6 +324,108 @@ def _unflatten(call: KernelCall) -> KernelOutput:
     return torch.unflatten(operand, _negative(call, "unflatten"), tuple(sizes))
 
 
+def _size(axis: IndexTerm) -> IndexTerm | None:
+    """The number of positions of an axis, as a size polynomial.
+
+    Parameters
+    ----------
+    axis : IndexTerm
+        A positional extent or an axis named by a finite type.
+
+    Returns
+    -------
+    IndexTerm or None
+        The extent itself for a positional axis, the cardinality of a named
+        one, and its size polynomial for one whose size is symbolic; None
+        for an axis whose type reaches an abstract family.
+    """
+    if isinstance(axis, AxisExtent):
+        return IndexLiteral(value=axis.value, sort=NAT)
+    if isinstance(axis, AbstractAxisExtent):
+        return axis.size
+    return multiply_indices(axis)
+
+
+def _reindex_rule(typing: KernelTyping) -> TypeExpr:
+    """``F[..., T, ...]`` to ``F[..., U, ...]`` for ``|T| = |U|``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    TypeExpr
+        The operand's type with the axis at ``axis`` replaced by ``to``.
+
+    Raises
+    ------
+    KernelTypeError
+        If ``axis`` names no axis, ``to`` is not an axis, or the two sizes
+        do not have one normal form.
+    """
+    element, axes = split_tensor("reindex_axis", "x", typing.operands[0], rank=1)
+    position = _position("reindex_axis", typing.options["axis"], len(axes))
+    source = axes[position]
+    target = typing.options["to"]
+    if isinstance(target, bool | int | float | str):
+        raise KernelTypeError(
+            "kernel:reindex_axis:option", "reindex_axis's option 'to' is an axis"
+        )
+    sizes = (_size(source), _size(target))
+    if sizes[0] is None or sizes[1] is None:
+        abstract = render_static(source if sizes[0] is None else target)
+        raise KernelTypeError(
+            "kernel:reindex_axis:size",
+            f"reindex_axis moves {render_static(source)} to "
+            f"{render_static(target)}, and the size of {abstract} is fixed only "
+            "once the abstract family it reaches is realized",
+        )
+    if multiply_indices(sizes[0]) != multiply_indices(sizes[1]):
+        raise KernelTypeError(
+            "kernel:reindex_axis:size",
+            f"reindex_axis moves {render_static(source)}, of size "
+            f"{render_static(sizes[0])}, to {render_static(target)}, of size "
+            f"{render_static(sizes[1])}; an order isomorphism needs equal sizes",
+        )
+    return tensor(element, (*axes[:position], target, *axes[position + 1 :]))
+
+
+def _reindex_canonical(typing: KernelTyping) -> Mapping[str, KernelOptionValue]:
+    """The options of a checked ``reindex_axis``, its axis counted from the end.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    Mapping[str, KernelOptionValue]
+        The options with ``axis`` negative.
+    """
+    _, axes = split_tensor("reindex_axis", "x", typing.operands[0], rank=1)
+    position = _position("reindex_axis", typing.options["axis"], len(axes))
+    return {**typing.options, "axis": position - len(axes)}
+
+
+def _reindex(call: KernelCall) -> KernelOutput:
+    """Run ``reindex_axis``, which moves no entry.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The operand.
+    """
+    return _tensor(call)
+
+
 def _tensor(call: KernelCall) -> torch.Tensor:
     """The operand of a reshape call.
 
@@ -373,6 +484,7 @@ def _kernel(
     implementation: Callable[[KernelCall], KernelOutput],
     canonical: Callable[[KernelTyping], Mapping[str, KernelOptionValue]],
     example: KernelExample | None = None,
+    exact: bool = False,
 ) -> TensorKernelSpec:
     """Declare one reshape kernel.
 
@@ -392,6 +504,8 @@ def _kernel(
         The canonical spelling of its options.
     example : KernelExample | None
         A call the kernel computes, for a kernel with a required option.
+    exact : bool
+        Whether the implementation accepts exact rational operands.
 
     Returns
     -------
@@ -408,6 +522,7 @@ def _kernel(
         implementation=implementation,
         canonical=canonical,
         example=example,
+        exact=exact,
     )
 
 
@@ -435,6 +550,22 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
             operands=(torch.arange(12, dtype=torch.float64).reshape(2, 6),),
             options=(("outer", 2), ("inner", 3)),
         ),
+    ),
+    _kernel(
+        "reindex_axis",
+        "an axis moved to another finite type of the same size, position by position",
+        (
+            OptionSpec(name="axis", kind="int", default=-1),
+            OptionSpec(name="to", kind="index"),
+        ),
+        _reindex_rule,
+        _reindex,
+        _reindex_canonical,
+        example=KernelExample(
+            operands=(torch.arange(6, dtype=torch.float64),),
+            options=(("to", 6),),
+        ),
+        exact=True,
     ),
 )
 """The reshape catalogue."""
