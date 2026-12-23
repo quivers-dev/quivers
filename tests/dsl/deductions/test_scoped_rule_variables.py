@@ -32,7 +32,8 @@ from quivers.qiec.foreign import DeductionWitness
 from quivers.qiec.rules import Binding, Ground, Rule, RulePresentation, text_ground
 from quivers.stochastic import indexed
 from quivers.stochastic.agenda import DeductionSystem, Item
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import check_module
+from tests._qvr_outcomes import qvr_outcomes
 
 LOGIC = """syntax Logic
     sorts
@@ -141,9 +142,7 @@ def _outcomes(source: str) -> dict[str, str]:
     flat = interpret_source(source, loader=MappingLoader({}))
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr")
-    return {
-        test.name: run_test(checked, test).status for test in expansion.module.tests
-    }
+    return qvr_outcomes(checked, expansion.module.tests)
 
 
 def test_the_scoped_calculus_proves_and_refutes_quantifier_exchange():

@@ -17,7 +17,8 @@ from quivers.dsl import parse
 from quivers.dsl.ast_nodes import QiecFamilyDecl
 from quivers.dsl.deduction_composition import compose_deductions
 from quivers.dsl.meta import expand_meta
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import check_module
+from tests._qvr_outcomes import qvr_outcomes
 
 SOURCE = """\
 object Word : FinSet 4
@@ -72,7 +73,7 @@ def _laws(source: str) -> dict[str, str]:
     expansion = expand_meta(parse(source), module_name="law", file_path="law.qvr")
     laws = [test for test in expansion.module.tests if test.kind == "property"]
     checked = check_module(expansion.module, "law.qvr")
-    return {law.name: run_test(checked, law).status for law in laws}
+    return qvr_outcomes(checked, laws)
 
 
 def test_each_sort_assignment_has_its_own_instantiation() -> None:

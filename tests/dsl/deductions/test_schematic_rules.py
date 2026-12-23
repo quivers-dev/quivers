@@ -22,7 +22,8 @@ from quivers.qiec._schematic_search import Unifier
 from quivers.qiec.foreign import DeductionWitness
 from quivers.qiec.rules import Ground, RulePresentation
 from quivers.qiec.types import IndexSum, IndexVariable
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import check_module
+from tests._qvr_outcomes import qvr_outcomes
 
 SOURCE = """import std.semiring
 
@@ -213,9 +214,7 @@ def _outcomes(source: str) -> dict[str, str]:
     flat = interpret_source(source, loader=MappingLoader({}))
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr")
-    return {
-        test.name: run_test(checked, test).status for test in expansion.module.tests
-    }
+    return qvr_outcomes(checked, expansion.module.tests)
 
 
 def test_schematic_rules_are_searched_by_unification():

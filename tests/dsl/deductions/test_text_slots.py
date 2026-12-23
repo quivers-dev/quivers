@@ -21,7 +21,8 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.entries import invoke_entry
 from quivers.qiec.rules import text_ground
 from quivers.stochastic.agenda import DeductionSystem
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import check_module
+from tests._qvr_outcomes import qvr_outcomes
 
 SOURCE = """import std.semiring
 
@@ -133,9 +134,7 @@ def _outcomes(source: str) -> dict[str, str]:
     flat = interpret_source(source, loader=MappingLoader({}))
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr")
-    return {
-        test.name: run_test(checked, test).status for test in expansion.module.tests
-    }
+    return qvr_outcomes(checked, expansion.module.tests)
 
 
 def test_string_slots_in_certificates_and_closures():

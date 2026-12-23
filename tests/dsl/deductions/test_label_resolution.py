@@ -21,7 +21,8 @@ import pytest
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, ModuleError, interpret_source
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import check_module
+from tests._qvr_outcomes import qvr_outcomes
 
 DATA = """export family Mode : Type deriving (Eq, Show)
     constructor Plain : Mode
@@ -210,9 +211,7 @@ def _outcomes(modules: dict[str, str]) -> dict[str, str]:
     flat = interpret_source(root, loader=loader)
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr")
-    return {
-        test.name: run_test(checked, test).status for test in expansion.module.tests
-    }
+    return qvr_outcomes(checked, expansion.module.tests)
 
 
 @pytest.mark.parametrize("layout", sorted(LAYOUTS))

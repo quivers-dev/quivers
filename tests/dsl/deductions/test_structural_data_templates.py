@@ -16,6 +16,7 @@ from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.testing.runner import check_module, run_test
+from tests._qvr_outcomes import outcome
 
 HEAD = """import std.semiring
 
@@ -129,7 +130,7 @@ def _status(source: str) -> str:
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr")
     (test,) = expansion.module.tests
-    return run_test(checked, test).status
+    return outcome(run_test(checked, test))
 
 
 @pytest.mark.parametrize(
@@ -209,4 +210,4 @@ def test_an_imported_view_reads_its_template_in_its_module():
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr")
     (test,) = expansion.module.tests
-    assert run_test(checked, test).status == "passed"
+    assert outcome(run_test(checked, test)) == "passed"

@@ -22,7 +22,8 @@ from quivers.qiec import _schematic_search, rules
 from quivers.qiec._schematic_search import Binders, Unifier, metavariable
 from quivers.qiec.foreign import DeductionWitness
 from quivers.qiec.rules import Ground, Rule, RulePresentation, RuleScope, text_ground
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import check_module
+from tests._qvr_outcomes import qvr_outcomes
 
 SYNTAX = """import std.semiring
 
@@ -150,9 +151,7 @@ def _outcomes(source: str) -> dict[str, str]:
     flat = interpret_source(source, loader=MappingLoader({}))
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr")
-    return {
-        test.name: run_test(checked, test).status for test in expansion.module.tests
-    }
+    return qvr_outcomes(checked, expansion.module.tests)
 
 
 def test_a_scope_on_a_formula_states_the_eigenvariable_condition():

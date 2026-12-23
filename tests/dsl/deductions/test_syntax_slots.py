@@ -19,7 +19,8 @@ from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, ModuleError, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.entries import invoke_entry
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import check_module
+from tests._qvr_outcomes import qvr_outcomes
 
 LOGIC = """export syntax Propositional
     sorts
@@ -135,9 +136,7 @@ def _outcomes(source: str, logic: str = LOGIC) -> dict[str, str]:
     flat = interpret_source(source, loader=MappingLoader({"logic": logic}))
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr")
-    return {
-        test.name: run_test(checked, test).status for test in expansion.module.tests
-    }
+    return qvr_outcomes(checked, expansion.module.tests)
 
 
 def test_a_calculus_over_an_imported_syntax():

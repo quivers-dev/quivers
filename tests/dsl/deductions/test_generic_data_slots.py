@@ -16,7 +16,8 @@ from quivers.dsl import loads
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, ModuleError, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import check_module
+from tests._qvr_outcomes import qvr_outcomes
 
 CORE = """import std.semiring
 
@@ -99,9 +100,7 @@ def _outcomes(root: str, modules: dict[str, str]) -> dict[str, str]:
     flat = interpret_source(root, loader=MappingLoader(modules))
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr")
-    return {
-        test.name: run_test(checked, test).status for test in expansion.module.tests
-    }
+    return qvr_outcomes(checked, expansion.module.tests)
 
 
 def test_generic_code_reads_and_builds_items_holding_data():

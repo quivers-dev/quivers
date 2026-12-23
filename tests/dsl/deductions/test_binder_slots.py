@@ -34,7 +34,8 @@ from quivers.qiec.types import (
     instantiate_indices,
 )
 from quivers.stochastic.agenda import DeductionSystem
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import check_module
+from tests._qvr_outcomes import qvr_outcomes
 
 LOGIC = """syntax Logic
     sorts
@@ -219,9 +220,7 @@ def _outcomes(source: str) -> dict[str, str]:
     flat = interpret_source(source, loader=MappingLoader({}))
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr")
-    return {
-        test.name: run_test(checked, test).status for test in expansion.module.tests
-    }
+    return qvr_outcomes(checked, expansion.module.tests)
 
 
 def test_first_order_rules_search_and_close_alike():

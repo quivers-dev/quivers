@@ -12,6 +12,7 @@ search to prove what the calculus derives and refute what it does not.
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.testing.runner import check_module, run_test
+from tests._qvr_outcomes import outcome
 
 THEORIES = """
 theory NL
@@ -175,7 +176,7 @@ def _outcomes(source: str) -> dict[str, str]:
     outcomes: dict[str, str] = {}
     for test in expansion.module.tests:
         result = run_test(checked, test)
-        outcomes[test.name] = result.status
+        outcomes[test.name] = outcome(result)
     return outcomes
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.testing.runner import check_module, run_test
+from tests._qvr_outcomes import qvr_outcomes
 
 ATOM = """import std.semiring
 
@@ -57,9 +58,7 @@ def _outcomes(source: str) -> dict[str, str]:
     flat = interpret_source(source, loader=MappingLoader({}))
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr")
-    return {
-        test.name: run_test(checked, test).status for test in expansion.module.tests
-    }
+    return qvr_outcomes(checked, expansion.module.tests)
 
 
 def test_a_value_names_the_constructor_before_the_computation() -> None:
