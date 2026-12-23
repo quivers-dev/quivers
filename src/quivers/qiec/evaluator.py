@@ -87,6 +87,8 @@ from quivers.qiec.holes import holes_in
 from quivers.qiec.terms import (
     Apply,
     FieldProjection,
+    FromOrdinal,
+    Ordinal,
     HoleValue,
     Lambda,
     LetRec,
@@ -212,6 +214,8 @@ from quivers.qiec.module import (
     _return_observes_address,
 )
 from quivers.qiec.types import (
+    fin_extent,
+    render_static,
     EffectVariable,
     IndexLiteral,
     IndexVariable,
@@ -4573,7 +4577,54 @@ class Evaluator:
             return self._variant(value.variant, environment)
         if isinstance(value, Lambda):
             return RuntimeClosure(function=value, environment=environment)
+        if isinstance(value, Ordinal):
+            if fin_extent(value.axis) is None:
+                raise EvaluationError(
+                    f"the position of an element of {render_static(value.axis)} is "
+                    "fixed only where its type is realized"
+                )
+            return self._value(value.value, environment)
+        if isinstance(value, FromOrdinal):
+            return self._from_ordinal(value, environment)
         raise TypeError(f"unsupported QIEC value {type(value).__name__}")
+
+    def _from_ordinal(
+        self, value: FromOrdinal, environment: Mapping[Local, object]
+    ) -> object:
+        """The element of ``Fin e`` at a position, which must be below ``e``.
+
+        Parameters
+        ----------
+        value : FromOrdinal
+            The projection.
+        environment : Mapping[Local, object]
+            The bindings in scope.
+
+        Returns
+        -------
+        object
+            The position itself, the element's run-time form.
+
+        Raises
+        ------
+        EvaluationError
+            If the position is not an ``Int`` or is outside ``0`` to
+            ``e - 1``.
+        """
+        shape = tensor_shape(value.result_type)
+        element = value.result_type if shape is None else shape[0]
+        extent = fin_extent(element)
+        assert extent is not None, "a projection's result is Fin e"
+        size = _extent(PlateAxis(name="position", size=extent))
+        position = self._value(value.value, environment)
+        selector = _tensor_operand(position, "position")
+        if selector.dtype.is_floating_point or selector.dtype == torch.bool:
+            raise EvaluationError("a position projected onto Fin n is not an Int")
+        demand(
+            (selector >= 0) & (selector < size),
+            lambda: EvaluationError(f"a position is outside Fin {size}"),
+        )
+        return position
 
     def _record(
         self, value: Value, environment: Mapping[Local, object]
