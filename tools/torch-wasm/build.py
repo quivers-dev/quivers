@@ -19,6 +19,7 @@ from urllib.request import Request, urlopen
 import zipfile
 
 from panproto_build import compile_panproto, compile_extension
+from worker_files import WorkerFiles, bundle_filesystem
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -175,7 +176,7 @@ def compile_extensions(work: Path) -> None:
     )
 
 
-def archive(out: Path, work: Path, wheels: list[Path]) -> None:
+def archive(out: Path, work: Path, wheels: list[Path], modules: WorkerFiles) -> None:
     """Pack the runtime without host binaries, bytecode or a native installation."""
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     metadata = f"Metadata-Version: 2.3\nName: quivers\nVersion: {version}\n"
@@ -186,7 +187,10 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
             entry.size = len(data)
             if entry.size >= 2**20:
                 print("Runtime file", name, entry.size)
-            bundle.addfile(entry, io.BytesIO(data))
+            if name.endswith(".so") and entry.size >= 2**20:
+                modules.store("/lib/python3.14/site-packages/" + name, io.BytesIO(data))
+            else:
+                bundle.addfile(entry, io.BytesIO(data))
 
         info = f"quivers-{version}.dist-info"
         add(info + "/METADATA", metadata.encode())
@@ -306,11 +310,12 @@ def bundle_workers(out: Path, pyjs: Path, cache: Path, offline: bool) -> None:
         ],
         check=True,
     )
+    bundle_filesystem(out)
     shutil.copyfile(HERE / "interpreter.js", out / "interpreter.js")
     subprocess.run(["node", HERE / "bundle-chains.mjs", out], check=True)
 
 
-def runtime_package(source: Path, dest: Path, work: Path) -> None:
+def runtime_package(source: Path, dest: Path, work: Path, modules: WorkerFiles) -> None:
     """Keep build inputs on the builder, out of every worker's filesystem."""
     if not source.name.startswith(("libtorch-", "pytorch-", "openblas-", "numpy-")):
         shutil.copyfile(source, dest)
@@ -336,22 +341,27 @@ def runtime_package(source: Path, dest: Path, work: Path) -> None:
             if item.size >= 2**20:
                 print("Runtime file", item.name, item.size)
             content = package.extractfile(item) if item.isfile() else None
-            runtime.addfile(item, content)
+            if content is not None and path.suffix == ".so" and item.size >= 2**20:
+                modules.store("/" + item.name, content)
+            else:
+                runtime.addfile(item, content)
     print(source.name, "runtime bytes", kept, "build-only bytes", removed)
 
 
 def build(out: Path, work: Path, files: list[Path]) -> None:
     """Use the Emscripten headers matching the worker's Python and LibTorch."""
     packages = []
+    modules = WorkerFiles(out)
     wheels = []
     for file in files:
         if file.suffix == ".whl":
             wheels.append(file)
             continue
-        runtime_package(file, out / file.name, work)
+        runtime_package(file, out / file.name, work, modules)
         packages.append(file.name)
     compile_extensions(work)
-    archive(out, work, wheels)
+    archive(out, work, wheels, modules)
+    modules.finish()
     (out / "packages.json").write_text(json.dumps(packages))
     for name in ("runtime.js", "example.py", "example.qvr", "worker.js", "index.html"):
         shutil.copyfile(HERE / name, out / name)

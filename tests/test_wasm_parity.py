@@ -194,7 +194,9 @@ def test_runtime_packages_keep_shared_objects_and_leave_headers_on_builder(
 
     directory = Path(__file__).resolve().parents[1] / "tools/torch-wasm"
     monkeypatch.syspath_prepend(str(directory))
-    package = runpy.run_path(str(directory / "build.py"))["runtime_package"]
+    build = runpy.run_path(str(directory / "build.py"))
+    package = build["runtime_package"]
+    modules = build["WorkerFiles"](tmp_path)
     source = tmp_path / "libtorch-fixture.tar.bz2"
     output = tmp_path / "runtime.tar.bz2"
     work = tmp_path / "work"
@@ -211,11 +213,23 @@ def test_runtime_packages_keep_shared_objects_and_leave_headers_on_builder(
             entry = tarfile.TarInfo(name)
             entry.size = len(name)
             archive.addfile(entry, io.BytesIO(name.encode()))
+        large = tarfile.TarInfo("lib/large.so")
+        large.size = 2**20
+        archive.addfile(large, io.BytesIO(b"x" * large.size))
         link = tarfile.TarInfo("lib/alias.so")
         link.type = tarfile.SYMTYPE
         link.linkname = "libtorch.so"
         archive.addfile(link)
-    package(source, output, work)
+    package(source, output, work, modules)
+    modules.finish()
+    import gzip
+
+    blobs = json.loads((tmp_path / "modules.json").read_text())
+    assert list(blobs) == ["/lib/large.so"]
+    assert (
+        gzip.decompress((tmp_path / blobs["/lib/large.so"]).read_bytes())
+        == b"x" * large.size
+    )
     assert (work / names[2]).read_text() == names[2]
     with tarfile.open(output) as archive:
         assert archive.getnames() == [*names[:2], *names[4:], link.name]

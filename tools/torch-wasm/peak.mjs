@@ -6,14 +6,18 @@ import {resolve, sep} from "node:path";
 const worker = `
 import {loadQuivers} from "./runtime.js";
 try {
+  function stage(py, label) {
+    const heap = py.HEAPU8?.byteLength;
+    postMessage({stage:label + (heap ? " (linear capacity " + heap + ")" : "")});
+  }
   const runtime = await loadQuivers({
     onProgress: ({item, phase, done}) => {
       if (phase === "start" && item === "python" && !done) postMessage({stage:"base environment"});
       if (phase === "extract" && done) postMessage({stage:"installed " + item});
     },
-    beforeImport: () => postMessage({stage:"packages ready"}),
+    beforeImport: py => stage(py, "packages ready"),
   });
-  postMessage({stage:"Quivers and PyTorch imported"});
+  stage(runtime, "Quivers and PyTorch imported");
   runtime.runPython(\`
 from pathlib import Path
 from quivers.cli import main

@@ -30,7 +30,19 @@ async function prepare({onProgress, print, printErr, archives = [], migrations =
     if (!worker.ok) throw Error("Chain worker returned " + worker.status);
     const source = new Blob([await worker.blob()], {type: "text/javascript"});
     const site = "/lib/python3.14/site-packages";
+    // Keep the offline bytes in shareable Blobs. Child workers receive the
+    // same immutable libraries even when the host is already disconnected.
+    const manifest = await fetchLocal(asset("modules.json"));
+    if (!manifest.ok) throw Error("Library manifest returned " + manifest.status);
+    const libraries = [];
+    for (const [name, path] of Object.entries(await manifest.json())) {
+      const response = await fetchLocal(asset(path));
+      if (!response.ok) throw Error(path + " returned " + response.status);
+      const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
+      libraries.push({name: name.slice(1), data: await new Response(stream).blob()});
+    }
     const options = {
+      libraries,
       assetsUrl, cdnFallback: false, cache: false,
       wasmModule: await compileRuntime({assetsUrl, cdnFallback: false}),
       urls: packages.map(asset),
