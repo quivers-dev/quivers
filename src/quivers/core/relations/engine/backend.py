@@ -11,6 +11,7 @@ plan in PyTorch.
 from __future__ import annotations
 
 from collections.abc import Sequence
+import sys
 from typing import Protocol
 
 import didactic.api as dx
@@ -79,6 +80,9 @@ class Operation(ValueModel):
     tapes: tuple[int, ...] = ()
     word: Word | None = None
     keep_shared: bool = False
+
+    if sys.platform == "emscripten":
+        __del__ = ValueModel._release_recursive
 
 
 type Recipe = Leaf | Operation
