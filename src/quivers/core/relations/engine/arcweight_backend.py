@@ -12,6 +12,7 @@ every field of a `StructuralPlan` with a work budget, is bound.
 from __future__ import annotations
 
 from importlib import import_module
+import sys
 from types import ModuleType
 from typing import Protocol
 
@@ -40,7 +41,9 @@ from quivers.core.relations.engine.reference import _reached, components_in_orde
 from quivers.core.relations.queries import RelationLimitError
 
 
-_UNBOUNDED = 1 << 62
+# ArcWeight converts both budgets to Rust usize. Keep the native sentinel
+# where it fits and use the widest representable value on wasm32.
+_UNBOUNDED = min(1 << 62, 2 * sys.maxsize + 1)
 """The budget passed to ArcWeight for a limit Quivers leaves unbounded."""
 
 

@@ -46,6 +46,7 @@ from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.arcweight_backend import (
     _machine,
+    _UNBOUNDED,
     arcweight_module,
     translate_recipe,
 )
@@ -279,8 +280,8 @@ class ObservedKernel:
         ):
             return None
         bound = self._unobserved(
-            states if states is not None else 1 << 62,
-            work if work is not None else 1 << 62,
+            states if states is not None else _UNBOUNDED,
+            work if work is not None else _UNBOUNDED,
         )
         if bound is None:
             return None
@@ -314,8 +315,8 @@ class ObservedKernel:
                 inputs,
                 translate_recipe(aw, self.leaves, self.recipe),
                 semiring=semiring,
-                max_states=1 << 62,
-                max_work=1 << 62,
+                max_states=_UNBOUNDED,
+                max_work=_UNBOUNDED,
                 **dict(settings),
             )
             if int(evaluator.num_params) != len(self.parameters):  # type: ignore[attr-defined]
@@ -407,7 +408,9 @@ class ObservedKernel:
                 for observation, _, _ in missing
             ]
             # the items fit their limits, so the widest budgets are used
-            compiled = aw.compile_plan_batch(jobs, max_states=1 << 62, max_work=1 << 62)
+            compiled = aw.compile_plan_batch(
+                jobs, max_states=_UNBOUNDED, max_work=_UNBOUNDED
+            )
             for key, plan in zip(missing, compiled, strict=True):
                 self._plans[key] = plan.evaluator(semiring=key[1], **dict(settings))
         found = []
