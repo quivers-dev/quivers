@@ -13,7 +13,6 @@ same strings and must agree with the reference machine byte for byte.
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 from hypothesis import given
@@ -22,7 +21,7 @@ from hypothesis import strategies as st
 import quivers.transpile as transpile_package
 from quivers.qiec.primitives import IMPLEMENTATIONS, PRIMITIVES
 from quivers.qiec.types import STRING
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 
 RUNTIMES = Path(transpile_package.__file__).resolve().parent
 
@@ -167,7 +166,7 @@ def _run(command: list[str], program: str, suffix: str, tmp_path: Path) -> list[
     """
     script = tmp_path / f"quote{suffix}"
     script.write_text(program, encoding="utf-8")
-    done = subprocess.run(
+    done = run_tool(
         [*command, str(script)], capture_output=True, check=True, timeout=300
     )
     return done.stdout.decode("utf-8").split(SEPARATOR)[:-1]

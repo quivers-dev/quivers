@@ -121,8 +121,10 @@ define f(a : Int, b : Int) : Int !{} =
 
 def test_quote_string():
     """Exercise the generated instruction independently of the QVR surface."""
+    from quivers.qiec.primitives import IMPLEMENTATIONS
     from quivers.targets.wasm._module import _assemble
     from quivers.targets.wasm import _text
+    from tests.transpile.test_quote_string import SAMPLES
 
     body = _text.emit("quote_string", ["(i32.const 0)"], "(i32.const 96)", 64)
     binary = _assemble(
@@ -133,6 +135,7 @@ def test_quote_string():
     )
     m = Instance(binary, [], memory="m")
     for s in (
+        *SAMPLES,
         "",
         "a",
         "\n\t\x00",
@@ -147,9 +150,7 @@ def test_quote_string():
         m.write(len(raw).to_bytes(4, "little") + raw, 0)
         assert m.invoke("quote") == 0
         data = m.read(96, 164)
-        expected = (
-            '"' + s.replace(chr(92), chr(92) * 2).replace('"', chr(92) + '"') + '"'
-        ).encode()
+        expected = IMPLEMENTATIONS["quote_string"](None, s).encode()
         assert int.from_bytes(data[:4], "little") == len(expected)
         assert data[4:] == expected.ljust(64, b"\0")
     before = m.read(96, 165)
