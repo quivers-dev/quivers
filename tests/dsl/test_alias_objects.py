@@ -11,12 +11,18 @@ at each application.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from quivers.cli.check import check_file
+from quivers.dsl import load, loads
 from quivers.dsl.ast_nodes import MarginalizeStep, ProgramDecl
 from quivers.dsl.ast_nodes.objects import ObjectExpr, ObjectProduct, TypeName
 from quivers.dsl.markov_chains import markov_cell
 from quivers.dsl.modules import interpret_source
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.testing.runner import run_module
 
 ORDER = """\
 import std.weights as weights
@@ -49,6 +55,28 @@ module ArChain(O : Order)
 """
 
 APPLIED = ORDER + "\nmodule ArTwo = ArChain(Two)\nmodule ArThree = ArChain(Three)\n"
+
+RUN = (
+    ORDER.replace(
+        "module Three : Order\n    export family State : Type = Real[Fin 3]\n\n", ""
+    )
+    + """\
+    export define run[n : Nat](entries : Real[Fin n, Fin 2], residual : Real[Fin n]) : O.State * LogWeight !{} =
+        handle score with weights.weigh in
+            law(entries, [0.0, 0.0], residual)
+
+module ArTwo = ArChain(Two)
+
+define gap() : Real !{} =
+    let entries = [[0.5, 0.2], [0.5, 0.2], [0.5, 0.2]]
+    let residual = [1.0, 0.5, -0.25]
+    let out <- ArTwo.run[3](entries, residual)
+    return weight_value(out[1])
+
+test "an autoregressive chain generic over an order module" [numbers=float64] =
+    expect gap() == 0.0 within 1e-4
+"""
+)
 
 ALIASES = """\
 family Pair : Type = Real[Fin 2]
@@ -118,3 +146,33 @@ def test_the_chain_cell_reads_and_returns_one_state(name: str) -> None:
     cell = markov_cell(_program(APPLIED, name))
     assert (cell.previous, cell.latent) == ("previous", "state")
     assert _named(cell.state_object) == name.split("(")[1].split(")")[0] + ":State"
+
+
+GAP_CODE = "qiec-program-gap"
+GAP = "scan:marginal:affine:main.ArChain:cell; Gaussian messages need the location"
+
+
+def test_the_chain_reaches_the_gaussian_transition_on_every_entry_point(
+    tmp_path: Path,
+) -> None:
+    # The cell's state objects agree; what stops the chain is the Gaussian
+    # reading of a transition that shifts the previous state by an index.
+    with pytest.raises(QiecDiagnosticError) as caught:
+        loads(RUN)
+    assert caught.value.code == GAP_CODE
+    assert caught.value.message.startswith(GAP)
+    path = tmp_path / "main.qvr"
+    path.write_text(RUN, encoding="utf-8")
+    with pytest.raises(QiecDiagnosticError) as loaded:
+        load(path, roots=(tmp_path,))
+    assert loaded.value.code == GAP_CODE
+    assert loaded.value.message.startswith(GAP)
+    diagnostics = [
+        diagnostic
+        for diagnostic in check_file(path, roots=(tmp_path,))
+        if diagnostic.severity == "error"
+    ]
+    assert [diagnostic.code for diagnostic in diagnostics] == [GAP_CODE]
+    assert GAP in diagnostics[0].message
+    report = run_module(path, None, roots=(tmp_path,))
+    assert f"[{GAP_CODE}] {GAP}" in report.error
