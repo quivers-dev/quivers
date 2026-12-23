@@ -429,14 +429,26 @@ type is inferred from the name's uses:
 | Use of the data input `x` | Checked type of `x` |
 | --- | --- |
 | fills a family parameter of a draw over a plate directly, as in `Normal(loc=theta, scale=x)` or `OrderedLogistic(predictor=eta, cutpoints=x)` | one value per row: the plate's first batch axis, then one open extent per axis of the parameter, as `Real[Fin 6, Fin x_extent]` for cutpoints |
-| subscripted, as in `x[i]` or `x[i, j]`, and read no other way | a table with one open extent per index, plus one per axis of a row when the gathered rows fill a vector parameter (several index vectors in one subscript select one entry per position, `x[i[n], j[n]]`) |
+| subscripted, as in `x[i]` or `x[i, j]`, and read no other way | a table with one open extent per index, plus one per axis of a row when the gathered rows fill a vector parameter (several index vectors in one subscript select one entry per position, `x[i[n], j[n]]`); an axis read by a class-valued index has that index's object's extent (below) |
 | combined entry by entry with a value of known shape, as in `x * resid` | that value's shape |
 | read by a `let` that a plated `sample`, `observe`, or `marginalize` step consumes, when the surrounding types determine one batch axis | a vector over that axis |
 | used as an index, or gathered from in an index position as in `E[tokens[q], k]` | a tensor of `Int` |
 | none of the above | a scalar `Real`, or `Int` for an index |
 
 An *open extent* is an axis length left unspecified by the object declaration.
-The run infers it from the data ([open input extents](#open-input-extents)). The *batch axes* of a draw index its
+The run infers it from the data ([open input extents](#open-input-extents)).
+
+A *class-valued* name ranges over an object: a finite domain parameter, as `k` in
+`program p(k, ...) : Position * ...`, a marginalized latent, as `z` in
+`marginalize z : Class <- ...`, or a class-valued draw. Such a name indexes a tensor by its object,
+as an index of a finite type does an axis over the type ([finite axes](finite-axes.md)), so the
+axis it reads has the object's extent. In `let level = levels[z]` with `z : Class` and
+`object Class : FinSet 2`, the data input `levels` is `Real[Fin 2]`, and a datum of another length
+is refused when it is given. An axis that the object's extent cannot equal is refused at the read,
+naming the tensor, the index, and the object: a parameter `levels : Real[Fin 5]` read as `levels[z]`
+gives "'levels' is read at axis 0 by 'z', an index of 'Class', whose extent is 2, but that axis of
+'levels' has extent 5". An object that is a static binder of a scan cell takes its extent from the
+tensors the scanning program passes, as [marginalized chains](#marginalized-chains) describe. The *batch axes* of a draw index its
 independent copies, and its *event axes* belong to one joint value [@pyroTensorShapes].
 
 The rule applies to `let` and `score` expressions alike. A data input that a reduction or a rowwise
@@ -1233,7 +1245,16 @@ under a handler that keeps one weight per state. Gradients reach every parameter
    `reduction=logsumexp`, then `return z`. `S` is a declared `FinSet` or a static binder of the
    cell, as in `program cell[S : Nat](x_t, z_prev) : X * S -> S`; over a binder, the number of
    states is the length of the first state's distribution, which the scanning program gives at
-   any extent, its own static binder included. The block holds `let` steps, observations of one
+   any extent, its own static binder included. A finite entry object `X`, a declared `FinSet` or
+   a static binder of the cell, makes the entry a class-valued name: a table the cell reads by it,
+   as `logits[k, z_prev]` in `program cell[X : Nat, S : Nat](k, z_prev) : X * S -> S`, is read over
+   `X` at that axis, and the previous state reads its axis over `S`. The tables the scanning
+   program passes then fix a binder `X`, as the first state's distribution fixes `S`, and a table
+   passed at an extent that differs from the one the cell reads it at is refused at the apply step,
+   naming the table, the entry, and its object. The entry's value is an `Int`, the position of the
+   element it reads, so `int(k)` and arithmetic on it are unchanged. A binder `X` that no table
+   the cell reads by the entry fixes is refused, as any static binder the scanning program does
+   not fix is. The block holds `let` steps, observations of one
    value per position, and `score` steps. An observation named after the entry, as
    `observe symbol` above, scores the entry itself. Any other name `y` is one observation per position, which the scanning program takes as
    the sequence `y`, laid out as for any scan. An observation draws from any family whose
@@ -1258,7 +1279,10 @@ under a handler that keeps one weight per state. Gradients reach every parameter
 A transition family declaring [`GaussianMessages`][quivers.qiec.chain_messages.GaussianMessages]
 names its location parameter and the spreads it accepts, each with its form: `Normal` takes `loc`
 and `scale`; `MultivariateNormal` takes `loc` and one of `covariance_matrix`, `precision_matrix`,
-and `scale_tril`. The state is a declared `Real` object of dimension $d$.
+and `scale_tril`. The state is a declared `Real` object of dimension $d$. The entry reads tables as a
+finite chain's does: over a static binder of the cell, as in
+`program cell[Step : Nat](k, s_prev) : Step * State -> State` reading `drift[k]`, the tables the
+scanning program passes fix the binder.
 
 <!-- compile: qiec -->
 ```qvr

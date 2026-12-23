@@ -6629,6 +6629,71 @@ class _ProgramsMixin:
             reverse=scan.reverse,
         )
 
+    def _chain_entry(
+        self, cell: MarkovCell, scan: ScanCall, step: LetStep
+    ) -> tuple[AnySpace | None, int | None]:
+        """The space of a marginalized chain's entries and each entry's width.
+
+        An entry of a declared object takes its space: a finite set's
+        entries are indices, a real space's are rows of its width. An entry
+        of a static binder of the cell is an index of the binder, whose
+        extent the tables the cell reads by it fix, and has no space.
+
+        Parameters
+        ----------
+        cell : MarkovCell
+            The chain's cell.
+        scan : ScanCall
+            The marginalized scan, which names the cell's program.
+        step : LetStep
+            The let that runs the chain, for the location of a refusal.
+
+        Returns
+        -------
+        tuple[AnySpace | None, int | None]
+            The entries' space, ``None`` for a binder, and the width of one
+            entry, ``None`` for an index.
+
+        Raises
+        ------
+        CompileError
+            If the entry object is neither declared nor a static binder of
+            the cell.
+        """
+        name = (
+            cell.entry_object.name if isinstance(cell.entry_object, TypeName) else None
+        )
+        if name is not None:
+            space = self._objects.get(name) or self._spaces.get(name)
+            if space is not None:
+                width = None if isinstance(space, SetObject) else int(_event_dim(space))
+                return space, width
+        cell_decl = next(
+            (
+                statement
+                for statement in self._module.statements
+                if isinstance(statement, ProgramDecl) and statement.name == scan.step
+            ),
+            None,
+        )
+        binders = (
+            {
+                parameter.name
+                for parameter in static_program_parameters(cell_decl)
+                if isinstance(parameter, QiecIndexBinder)
+            }
+            if cell_decl is not None
+            else set()
+        )
+        if name is None or name not in binders:
+            raise CompileError(
+                f"the cell {cell.name!r} reads entries of an object that is "
+                f"neither declared nor a static binder of the cell",
+                step.line,
+                step.col,
+            )
+        return None, None
+
     def _compile_marginal_chain(
         self,
         step: LetStep,
@@ -6739,18 +6804,7 @@ class _ProgramsMixin:
         cardinality = (
             int(state_space.cardinality) if isinstance(state_space, FinSet) else None
         )
-        entry_space: AnySpace | None = None
-        if isinstance(cell.entry_object, TypeName):
-            entry_space = self._objects.get(cell.entry_object.name) or self._spaces.get(
-                cell.entry_object.name
-            )
-        if entry_space is None:
-            raise CompileError(
-                f"the cell {cell.name!r} reads entries of an object that is not "
-                f"declared",
-                step.line,
-                step.col,
-            )
+        entry_space, entry_width = self._chain_entry(cell, scan, step)
         source_key: str
         if scan.sequence in bound_vars:
             source_key = scan.sequence
@@ -6773,9 +6827,6 @@ class _ProgramsMixin:
         # The cell reads the program only through its input labels, each
         # the name the apply step binds it to.
         aliases = {binding.label: binding.name for binding in scan.bindings}
-        entry_width = (
-            None if isinstance(entry_space, SetObject) else int(_event_dim(entry_space))
-        )
         local_bv: dict[str, AnySpace | None] = {
             label: bound_vars[name]
             for label, name in aliases.items()
@@ -7340,18 +7391,7 @@ class _ProgramsMixin:
                 step.col,
             )
         width = int(_event_dim(state_space))
-        entry_space: AnySpace | None = None
-        if isinstance(cell.entry_object, TypeName):
-            entry_space = self._objects.get(cell.entry_object.name) or self._spaces.get(
-                cell.entry_object.name
-            )
-        if entry_space is None:
-            raise CompileError(
-                f"the cell {cell.name!r} reads entries of an object that is not "
-                f"declared",
-                step.line,
-                step.col,
-            )
+        entry_space, entry_width = self._chain_entry(cell, scan, step)
         source_key: str
         if scan.sequence in bound_vars:
             source_key = scan.sequence
@@ -7372,9 +7412,6 @@ class _ProgramsMixin:
                 step.col,
             )
         aliases = {binding.label: binding.name for binding in scan.bindings}
-        entry_width = (
-            None if isinstance(entry_space, SetObject) else int(_event_dim(entry_space))
-        )
         local_bv: dict[str, AnySpace | None] = {
             label: bound_vars[name]
             for label, name in aliases.items()

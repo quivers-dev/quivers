@@ -358,16 +358,17 @@ def test_a_block_reads_host_tables_at_the_marginalized_state(
     assert compiled == pytest.approx(expected, abs=_TOLERANCE)
 
 
-# A cell whose entry is a position and whose block binds a let reading a
-# host table at the marginalized state, which the observation reads; the
-# module's test pins the forward algorithm's value over two positions.
+# A cell whose entry is a position, an index of its own binder, and whose
+# block binds a let reading a host table at the marginalized state, which
+# the observation reads; the module's test pins the forward algorithm's
+# value over two positions.
 LET_FEEDS_OBSERVATION = """\
 import std.weights as weights
 
 object Visit : FinSet 1
 object Position : FinSet 1
 
-program step_cell[State : Nat](k, z_prev) : Position * State -> State
+program step_cell[Saccade : Nat, State : Nat](k, z_prev) : Saccade * State -> State
     let row = logits[k, z_prev]
     let before = scores[k, z_prev]
     marginalize z : State <- Categorical(logits=row)

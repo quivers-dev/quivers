@@ -2758,6 +2758,15 @@ class _Elaborator(
         # its apply step binds to one of that program's bindings at that
         # binding's type.
         self._pinned_types: dict[str, TypeExpr] = {}
+        # The axes each program reads by a class-valued name, by program
+        # name: the name read and the axis, with the index and its object,
+        # so a caller passing that name at another extent can say why.
+        self._alphabet_reads: dict[str, dict[tuple[str, int], tuple[str, str]]] = {}
+        # The literal extents each program's reads give its static binders,
+        # by program name: a table pinned at a literal extent read by an
+        # index of a binder gives the binder that extent, which the caller
+        # of a scan cell ties its static argument to.
+        self._binder_extents: dict[str, dict[str, IndexLiteral]] = {}
         # The rows of marginalized chains' cells being elaborated, by
         # program name: the latent each row binds to its block's weighted
         # shots, and the parameter holding one position's entry.
