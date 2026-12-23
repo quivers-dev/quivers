@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from tools.ci_changes import changed_paths, tree_difference
+from tools.ci_changes import _git_output, changed_paths, tree_difference
 
 
 def _git(repository: Path, *arguments: str) -> str:
+    if sys.platform == "emscripten":
+        from tests.packages._browser import fixture_git
+
+        return fixture_git(repository, arguments)
     return subprocess.check_output(
         ["git", *arguments], cwd=repository, text=True, stderr=subprocess.PIPE
     ).strip()
@@ -156,15 +161,8 @@ def test_missing_exact_event_commit_is_fetched_from_shallow_origin(
     _git(repository, "clone", "--quiet", "--bare", str(repository), str(remote))
     checkout = tmp_path / "shallow"
     _git(repository, "clone", "--quiet", "--depth=1", remote.as_uri(), str(checkout))
-    assert (
-        subprocess.run(
-            ["git", "cat-file", "-e", f"{base}^{{commit}}"],
-            cwd=checkout,
-            capture_output=True,
-            check=False,
-        ).returncode
-        != 0
-    )
+    with pytest.raises(subprocess.CalledProcessError):
+        _git_output(checkout, "cat-file", "-e", f"{base}^{{commit}}")
     old, new = (base, head) if missing_role == "base" else (head, base)
     assert tree_difference(checkout, old, new) == ["README.md"]
     assert _git(checkout, "rev-parse", f"{base}^{{commit}}") == base

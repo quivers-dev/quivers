@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from dulwich import porcelain
+from dulwich.diff_tree import tree_changes
 from dulwich.graph import can_fast_forward
 from dulwich.objectspec import parse_commit, parse_object, parse_tree
 from dulwich.object_store import iter_tree_contents
@@ -86,6 +87,24 @@ def run(arguments, cwd):
                     return repo.get_config().get((b"remote", b"origin"), b"url") + b"\n"
                 case ["cat-file", "-e", spec]:
                     resolve(repo, spec)
+                case ["cat-file", "commit", spec]:
+                    return parse_commit(repo, spec).as_raw_string()
+                case ["diff", "--no-renames", "--name-only", "-z", base, head, "--"]:
+                    changes = tree_changes(
+                        repo.object_store,
+                        parse_commit(repo, base).tree,
+                        parse_commit(repo, head).tree,
+                        change_type_same=True,
+                    )
+                    return b"".join(
+                        (change.new or change.old).path + b"\0" for change in changes
+                    )
+                case ["fetch", "--no-tags", "--depth=1", "origin", spec]:
+                    url = repo.get_config().get((b"remote", b"origin"), b"url").decode()
+                    return run(
+                        ["fetch", "--quiet", "--no-tags", "--depth=1", url, spec],
+                        repo.path,
+                    )
                 case ["rev-parse", "--show-toplevel"]:
                     return str(Path(repo.path).resolve()).encode() + b"\n"
                 case ["rev-parse", *options, spec] if set(options) <= {

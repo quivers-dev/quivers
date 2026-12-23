@@ -17,7 +17,7 @@ def fixture_git(directory, arguments, stdin=None):
             case ["init", "--bare", target]:
                 Repo.init_bare(target, mkdir=True, default_branch=b"main").close()
                 return ""
-            case ["init"]:
+            case ["init"] | ["init", "--initial-branch=main"]:
                 Repo.init(".", default_branch=b"main").close()
                 return ""
             case ["clone", "--bare", source, target]:
@@ -26,6 +26,9 @@ def fixture_git(directory, arguments, stdin=None):
                     Repo.init_bare(target, mkdir=True) as dest,
                 ):
                     copy_refs(src, dest, prune=True)
+                return ""
+            case ["clone", "--depth=1", source, target]:
+                porcelain.clone(str(local_path(source)), target, depth=1).close()
                 return ""
             case ["clone", source, target]:
                 location = local_path(source)
@@ -40,6 +43,20 @@ def fixture_git(directory, arguments, stdin=None):
                 return ""
     with chdir(directory), Repo.discover(".") as repo:
         match args:
+            case ["config", key, value]:
+                section, name = key.split(".")
+                config = repo.get_config()
+                config.set((section.encode(),), name.encode(), value.encode())
+                config.write_to_path()
+            case ["merge-tree", "--write-tree", ours, theirs]:
+                from dulwich.graph import find_merge_base
+
+                bases = find_merge_base(repo, [ours.encode(), theirs.encode()])
+                (base,) = bases
+                tree, conflicts = porcelain.merge_tree(repo, base, ours, theirs)
+                if conflicts:
+                    raise ValueError(f"Unresolved merge: {conflicts}")
+                return tree.decode()
             case ["add", "--all"]:
                 porcelain.add(repo, [str(Path.cwd())])
             case ["add", path]:
