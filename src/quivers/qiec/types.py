@@ -2010,13 +2010,32 @@ def check_static_arguments(
     return tuple(types), tuple(indices), tuple(effects)
 
 
-def render_static(term: StaticArgument) -> str:
+def as_stored(name: str) -> str:
+    """A name as it is stored, the spelling a rendering uses by default.
+
+    Parameters
+    ----------
+    name : str
+        A name.
+
+    Returns
+    -------
+    str
+        The name unchanged.
+    """
+    return name
+
+
+def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored) -> str:
     """Render a static term in the surface spelling.
 
     Parameters
     ----------
     term : StaticArgument
         The type, index, or effect term to render.
+    spell : Callable[[str], str]
+        How a type, constructor, index sort, or variable name is written;
+        the name as stored by default.
 
     Returns
     -------
@@ -2032,18 +2051,18 @@ def render_static(term: StaticArgument) -> str:
         If the term is not a static term.
     """
     if isinstance(term, TypeVariable | EffectVariable | IndexVariable):
-        return term.name
+        return spell(term.name)
     if isinstance(term, AxisExtent | AbstractAxisExtent):
-        return render_axis(term.axis)
+        return render_axis(term.axis, spell)
     if isinstance(term, IndexLiteral):
         return str(term.value)
     if isinstance(term, IndexProduct):
-        rendered = render_static(term.factors[0])
+        rendered = render_static(term.factors[0], spell)
         for factor in term.factors[1:]:
-            rendered = f"nat_mul({rendered}, {render_static(factor)})"
+            rendered = f"nat_mul({rendered}, {render_static(factor, spell)})"
         return rendered
     if isinstance(term, IndexSum):
-        parts = [render_static(variable) for variable in term.terms]
+        parts = [render_static(variable, spell) for variable in term.terms]
         if term.constant:
             parts.append(str(term.constant))
         rendered = parts[0]
@@ -2052,26 +2071,28 @@ def render_static(term: StaticArgument) -> str:
         return rendered
     if isinstance(term, IndexConstructor):
         if not term.arguments:
-            return term.name
-        inner = ", ".join(render_static(argument) for argument in term.arguments)
-        return f"{term.name}({inner})"
+            return spell(term.name)
+        inner = ", ".join(render_static(argument, spell) for argument in term.arguments)
+        return f"{spell(term.name)}({inner})"
     if isinstance(term, IndexInstantiation):
-        body = render_static(term.body)
+        body = render_static(term.body, spell)
         if not term.values:
             return body
-        inner = ", ".join(render_static(value) for value in term.values)
+        inner = ", ".join(render_static(value, spell) for value in term.values)
         return f"{body}[{inner}]"
     if isinstance(term, ShapeIndex):
-        inner = ", ".join(render_static(dimension) for dimension in term.dimensions)
+        inner = ", ".join(
+            render_static(dimension, spell) for dimension in term.dimensions
+        )
         return f"[{inner}]"
     if isinstance(term, TypeApplication) and term.constructor == FIN_CONSTRUCTOR:
         (extent,) = term.arguments
-        return f"Fin {render_static(extent)}"
+        return f"Fin {render_static(extent, spell)}"
     summands = (
         sum_summands(term) if isinstance(term, TypeApplication) else None
     )
     if summands is not None:
-        return "(" + " + ".join(_render_part(item) for item in summands) + ")"
+        return "(" + " + ".join(_render_part(item, spell) for item in summands) + ")"
     if (
         isinstance(term, TypeApplication)
         and term.constructor.id == _TENSOR_ID
@@ -2080,22 +2101,24 @@ def render_static(term: StaticArgument) -> str:
         and term.arguments[1].dimensions
     ):
         element = term.arguments[0]
-        rendered = render_static(element)
+        rendered = render_static(element, spell)
         if isinstance(element, FunctionType | EqualityType):
             rendered = f"({rendered})"
         axes = ", ".join(
-            _render_dimension(item) for item in term.arguments[1].dimensions
+            _render_dimension(item, spell) for item in term.arguments[1].dimensions
         )
         return f"{rendered}[{axes}]"
     if isinstance(term, TypeApplication | EffectRef):
-        name = term.constructor.name if isinstance(term, TypeApplication) else term.name
+        name = spell(
+            term.constructor.name if isinstance(term, TypeApplication) else term.name
+        )
         statics = [
-            render_static(argument)
+            render_static(argument, spell)
             for argument in term.arguments
             if not isinstance(argument, ShapeIndex)
         ]
         shapes = [
-            render_static(argument)
+            render_static(argument, spell)
             for argument in term.arguments
             if isinstance(argument, ShapeIndex)
         ]
@@ -2106,21 +2129,21 @@ def render_static(term: StaticArgument) -> str:
             rendered += f"({', '.join(shapes)})"
         return rendered
     if isinstance(term, FunctionType):
-        parameter = render_static(term.parameter)
+        parameter = render_static(term.parameter, spell)
         if isinstance(term.parameter, FunctionType):
             parameter = f"({parameter})"
-        rendered = f"{parameter} -> {render_static(term.result)}"
+        rendered = f"{parameter} -> {render_static(term.result, spell)}"
         if term.effects.entries or term.effects.tail is not None:
             rendered += " !{" + render_row_entries(term.effects) + "}"
         return rendered
     if isinstance(term, TypeRow):
-        return render_row_fields(term, ", ")
+        return render_row_fields(term, ", ", spell)
     if isinstance(term, RecordType):
-        return "{" + render_row_fields(term.row, ", ") + "}"
+        return "{" + render_row_fields(term.row, ", ", spell) + "}"
     if isinstance(term, VariantType):
-        return "<" + render_row_fields(term.row, ", ") + ">"
+        return "<" + render_row_fields(term.row, ", ", spell) + ">"
     if isinstance(term, EqualityType):
-        return f"{render_static(term.left)} ~ {render_static(term.right)}"
+        return f"{render_static(term.left, spell)} ~ {render_static(term.right, spell)}"
     raise TypeError(f"not a static term: {term!r}")
 
 
@@ -2128,13 +2151,15 @@ _TENSOR_ID = TypeId.derive("builtin", "Tensor")
 """The identity of the builtin tensor constructor, which renders as axes."""
 
 
-def render_axis(axis: AxisType) -> str:
+def render_axis(axis: AxisType, spell: Callable[[str], str] = as_stored) -> str:
     """Render what a named axis ranges over, as a tensor type spells it.
 
     Parameters
     ----------
     axis : AxisType
         A finite type or a finite index sort.
+    spell : Callable[[str], str]
+        How a name is written (see `render_static`).
 
     Returns
     -------
@@ -2143,24 +2168,28 @@ def render_axis(axis: AxisType) -> str:
         ``*`` and a sum with ``+`` between its parts, parenthesized.
     """
     if isinstance(axis, UserIndexSort):
-        return axis.name
+        return spell(axis.name)
     if (
         isinstance(axis, TypeApplication)
         and axis.constructor.id
         == TypeId.derive("builtin", "Product", len(axis.arguments))
         and len(axis.arguments) >= 2
     ):
-        return "(" + " * ".join(_render_part(item) for item in axis.arguments) + ")"
-    return render_static(axis)
+        return (
+            "(" + " * ".join(_render_part(item, spell) for item in axis.arguments) + ")"
+        )
+    return render_static(axis, spell)
 
 
-def _render_part(part: StaticArgument) -> str:
+def _render_part(part: StaticArgument, spell: Callable[[str], str]) -> str:
     """Render one part of a compound axis type.
 
     Parameters
     ----------
     part : StaticArgument
         A component of a product or a summand of a sum.
+    spell : Callable[[str], str]
+        How a name is written (see `render_static`).
 
     Returns
     -------
@@ -2168,17 +2197,19 @@ def _render_part(part: StaticArgument) -> str:
         A compound part as an axis, anything else as a static term.
     """
     if isinstance(part, TypeApplication | UserIndexSort):
-        return render_axis(part)
-    return render_static(part)
+        return render_axis(part, spell)
+    return render_static(part, spell)
 
 
-def _render_dimension(dimension: IndexTerm) -> str:
+def _render_dimension(dimension: IndexTerm, spell: Callable[[str], str]) -> str:
     """Render one tensor dimension as the axis it is written as.
 
     Parameters
     ----------
     dimension : IndexTerm
         A named axis's extent, or a positional extent.
+    spell : Callable[[str], str]
+        How a name is written (see `render_static`).
 
     Returns
     -------
@@ -2187,8 +2218,8 @@ def _render_dimension(dimension: IndexTerm) -> str:
         one.
     """
     if isinstance(dimension, AxisExtent | AbstractAxisExtent):
-        return render_axis(dimension.axis)
-    return f"Fin {render_static(dimension)}"
+        return render_axis(dimension.axis, spell)
+    return f"Fin {render_static(dimension, spell)}"
 
 
 def render_row_entries(row: EffectRow) -> str:
@@ -2210,7 +2241,9 @@ def render_row_entries(row: EffectRow) -> str:
     return f"{entries} | {row.tail.name}" if entries else f"| {row.tail.name}"
 
 
-def render_row_fields(row: TypeRow, separator: str) -> str:
+def render_row_fields(
+    row: TypeRow, separator: str, spell: Callable[[str], str] = as_stored
+) -> str:
     """Render a row's entries and tail without delimiters.
 
     Parameters
@@ -2219,6 +2252,8 @@ def render_row_fields(row: TypeRow, separator: str) -> str:
         The row to render.
     separator : str
         What separates two entries.
+    spell : Callable[[str], str]
+        How a name inside an entry's type is written (see `render_static`).
 
     Returns
     -------
@@ -2229,7 +2264,7 @@ def render_row_fields(row: TypeRow, separator: str) -> str:
     entries = separator.join(
         field.label
         if field.type == UNIT
-        else f"{field.label} : {render_static(field.type)}"
+        else f"{field.label} : {render_static(field.type, spell)}"
         for field in row.fields
     )
     if row.tail is None:
@@ -2240,6 +2275,7 @@ def render_row_fields(row: TypeRow, separator: str) -> str:
 __all__ = [
     "BOOL",
     "FIN_CONSTRUCTOR",
+    "as_stored",
     "fin_extent",
     "fin_type",
     "guaranteed_size",
