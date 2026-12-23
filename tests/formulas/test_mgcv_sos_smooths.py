@@ -234,8 +234,12 @@ def test_second_order_kernel_is_the_dilogarithm_sum_of_wahba_series():
     # attained at z = 1. The added 1e-12 covers the rounding of 2000 terms.
     # The squared denominator reaches 16,016,004,000,000 even on wasm32.
     order = np.arange(1, 2001, dtype=np.int64)[:, None]
+    # SciPy dispatches its integer recurrence on C long. Int64 promotes
+    # to the real-degree hypergeometric path on wasm32, which returns NaN
+    # for large degrees at negative arguments. Keep the weights in Int64.
+    polynomials = eval_legendre(order.astype("l"), z[None, :])
     series = np.sum(
-        (2 * order + 1) / (order * (order + 1)) ** 2 * eval_legendre(order, z[None, :]),
+        (2 * order + 1) / (order * (order + 1)) ** 2 * polynomials,
         axis=0,
     )
     np.testing.assert_allclose(
@@ -243,7 +247,7 @@ def test_second_order_kernel_is_the_dilogarithm_sum_of_wahba_series():
     )
     # The first-order series coefficients give a different function.
     wrong = np.sum(
-        (2 * order + 1) / (order * (order + 1)) * eval_legendre(order, z[None, :]),
+        (2 * order + 1) / (order * (order + 1)) * polynomials,
         axis=0,
     )
     assert np.max(np.abs(_sphere_dilogarithm_kernel(z) - wrong)) > 0.1
