@@ -270,12 +270,51 @@ class KernelError(TypeError):
         A member of the published code set. Defaults to ``"qiec-kind"``,
         which is where a rejection with no more specific classification
         belongs.
+    expected : TypeExpr or None
+        For a rejected type, the type the position requires; None for any
+        other rejection.
+    actual : TypeExpr or None
+        For a rejected type, the type the position was given; None for
+        any other rejection.
     """
 
-    def __init__(self, message: str, code: str = "qiec-kind") -> None:
+    def __init__(
+        self,
+        message: str,
+        code: str = "qiec-kind",
+        *,
+        expected: TypeExpr | None = None,
+        actual: TypeExpr | None = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.code = code
+        self.expected = expected
+        self.actual = actual
+
+
+def type_mismatch(
+    message: str, code: str = "qiec-kind", *, expected: TypeExpr, actual: TypeExpr
+) -> KernelError:
+    """The rejection of a value whose type is not the one its position takes.
+
+    Parameters
+    ----------
+    message : str
+        What was rejected, in prose, for a human reader.
+    code : str
+        A member of the published code set.
+    expected : TypeExpr
+        The type the position requires.
+    actual : TypeExpr
+        The type the position was given.
+
+    Returns
+    -------
+    KernelError
+        The rejection, carrying both types.
+    """
+    return KernelError(message, code, expected=expected, actual=actual)
 
 
 class StaticScope(QiecModel):
@@ -1076,10 +1115,12 @@ class KernelRegistry(QiecModel):
                 handler, actual.effects, context, subject="return clause"
             )
             if not context.converts(actual.result, output):
-                raise KernelError(
+                raise type_mismatch(
                     f"return clause of handler {handler.name!r} answers "
                     f"{actual.result!r}, not the declared {output!r}",
                     "qiec-handler-body",
+                    expected=output,
+                    actual=actual.result,
                 )
         for clause in handler.clauses:
             if clause.body is None:
@@ -1109,19 +1150,23 @@ class KernelRegistry(QiecModel):
                 clause.parameters, parameter_types, strict=True
             ):
                 if not context.converts(parameter.type, declared):
-                    raise KernelError(
+                    raise type_mismatch(
                         f"clause {operation.name!r} of handler "
                         f"{handler.name!r} binds {parameter.name!r} at "
                         f"{render_static(parameter.type)}, not the declared {render_static(declared)}",
                         "qiec-handler-body",
+                        expected=declared,
+                        actual=parameter.type,
                     )
                 context = context.extend(parameter)
             actual = infer_computation(clause.body, self, context)
             if not context.converts(actual.result, output):
-                raise KernelError(
+                raise type_mismatch(
                     f"clause {operation.name!r} of handler {handler.name!r} "
                     f"answers {actual.result!r}, not the declared {output!r}",
                     "qiec-handler-body",
+                    expected=output,
+                    actual=actual.result,
                 )
             self._check_introduced(
                 handler, actual.effects, context, subject=f"clause {operation.name!r}"
@@ -3517,10 +3562,12 @@ def infer_value(
         )
         for part, found in (("initial value", initial), ("step", body)):
             if not context.converts(found, state.type):
-                raise KernelError(
+                raise type_mismatch(
                     f"an {subject}'s {part} has type {render_static(found)}, and "
                     f"its accumulator {render_static(state.type)}",
                     "qiec-primitive",
+                    expected=state.type,
+                    actual=found,
                 )
         expected = (
             state.type
@@ -3542,11 +3589,13 @@ def infer_value(
         for binding in value.bindings:
             bound = infer_value(binding.value, registry, inner)
             if not inner.converts(bound, binding.binder.type):
-                raise KernelError(
+                raise type_mismatch(
                     f"let binds {binding.binder.name!r} at "
                     f"{render_static(binding.binder.type)} a value of type "
                     f"{render_static(bound)}",
                     "qiec-primitive",
+                    expected=binding.binder.type,
+                    actual=bound,
                 )
             inner = inner.extend(binding.binder)
         body = infer_value(value.body, registry, inner)
@@ -3861,8 +3910,10 @@ def _constructor_check(
         actual = yield field_value
         expected = substitute_type(field.type, substitution)
         if not context.converts(actual, expected):
-            raise KernelError(
-                f"field {field.name!r} has type {render_static(actual)}, expected {render_static(expected)}"
+            raise type_mismatch(
+                f"field {field.name!r} has type {render_static(actual)}, expected {render_static(expected)}",
+                expected=expected,
+                actual=actual,
             )
     parameter_arguments = value.static_arguments[:parameter_count]
     result_indices = tuple(
@@ -3873,8 +3924,10 @@ def _constructor_check(
         arguments=(*parameter_arguments, *result_indices),
     )
     if not context.converts(value.result_type, expected_result):
-        raise KernelError(
-            f"constructor result is {render_static(value.result_type)}, expected {render_static(expected_result)}"
+        raise type_mismatch(
+            f"constructor result is {render_static(value.result_type)}, expected {render_static(expected_result)}",
+            expected=expected_result,
+            actual=value.result_type,
         )
     return expected_result
 
@@ -3991,12 +4044,16 @@ def check_request(
     for argument, expected in zip(request.arguments, argument_types, strict=True):
         actual = infer_value(argument, registry, context)
         if not context.converts(actual, expected):
-            raise KernelError(
-                f"operation argument has type {render_static(actual)}, expected {render_static(expected)}"
+            raise type_mismatch(
+                f"operation argument has type {render_static(actual)}, expected {render_static(expected)}",
+                expected=expected,
+                actual=actual,
             )
     if not context.converts(request.result_type, result_type):
-        raise KernelError(
-            f"request result is {render_static(request.result_type)}, expected {render_static(result_type)}"
+        raise type_mismatch(
+            f"request result is {render_static(request.result_type)}, expected {render_static(result_type)}",
+            expected=result_type,
+            actual=request.result_type,
         )
     return request.effect, result_type
 
@@ -4216,8 +4273,10 @@ def _infer_computation(
                 subject="bind type",
             )
             if not chain_context.converts(first.result, current.binder.type):
-                raise KernelError(
-                    f"bind expects {render_static(current.binder.type)}, got {render_static(first.result)}"
+                raise type_mismatch(
+                    f"bind expects {render_static(current.binder.type)}, got {render_static(first.result)}",
+                    expected=current.binder.type,
+                    actual=first.result,
                 )
             effects = effects.union(first.effects)
             chain_context = chain_context.extend(current.binder)
@@ -4239,10 +4298,12 @@ def _infer_computation(
         then = _infer_computation(computation.then, registry, context)
         otherwise = _infer_computation(computation.otherwise, registry, context)
         if not context.converts(otherwise.result, then.result):
-            raise KernelError(
+            raise type_mismatch(
                 f"if branches return {render_static(then.result)} and {render_static(otherwise.result)}; "
                 "both must agree",
                 "qiec-primitive",
+                expected=then.result,
+                actual=otherwise.result,
             )
         return _checked_computation_type(
             then.effects.union(otherwise.effects),
@@ -4374,9 +4435,11 @@ def _infer_computation(
             for local, field in zip(branch.fields, constructor.fields, strict=True):
                 expected = substitute_type(field.type, substitution)
                 if not branch_context.converts(local.type, expected):
-                    raise KernelError(
+                    raise type_mismatch(
                         f"branch field {local.name!r} has type {render_static(local.type)}, "
-                        f"expected {render_static(expected)}"
+                        f"expected {render_static(expected)}",
+                        expected=expected,
+                        actual=local.type,
                     )
                 branch_context = branch_context.extend(local)
             body = _infer_computation(branch.body, registry, branch_context)
@@ -4399,9 +4462,11 @@ def _infer_computation(
                 motive_at_constructor,
             )
             if not branch_context.converts(body.result, expected_result):
-                raise KernelError(
+                raise type_mismatch(
                     f"branch {constructor.name!r} returns {render_static(body.result)}, "
-                    f"expected {expected_result!r}"
+                    f"expected {expected_result!r}",
+                    expected=expected_result,
+                    actual=body.result,
                 )
             branch_rows.append((refinement.reachability, body.effects))
         return _checked_computation_type(
@@ -4449,8 +4514,10 @@ def _infer_computation(
         )
         inner = _infer_computation(computation.computation, registry, context)
         if not context.converts(inner.result, input_type):
-            raise KernelError(
-                f"handler {handler.name!r} expects {render_static(input_type)}, got {render_static(inner.result)}"
+            raise type_mismatch(
+                f"handler {handler.name!r} expects {render_static(input_type)}, got {render_static(inner.result)}",
+                expected=input_type,
+                actual=inner.result,
             )
         interface = inner.effects.lookup(computation.instance)
         if interface is None or not context.converts(interface, handled_effect):
@@ -4573,19 +4640,23 @@ def _infer_loop(
     state, index = computation.binders
     initial = infer_value(computation.initial, registry, context)
     if not context.converts(initial, state.type):
-        raise KernelError(
+        raise type_mismatch(
             f"a loop's initial value has type {render_static(initial)}, and its "
             f"state {render_static(state.type)}",
             "qiec-primitive",
+            expected=state.type,
+            actual=initial,
         )
     body = _infer_computation(
         computation.body, registry, context.extend(state).extend(index)
     )
     if not context.converts(body.result, state.type):
-        raise KernelError(
+        raise type_mismatch(
             f"a loop's step returns {render_static(body.result)}, and its state "
             f"has type {render_static(state.type)}",
             "qiec-primitive",
+            expected=state.type,
+            actual=body.result,
         )
     expected = (
         _stacked_type(state.type, computation.extent)
@@ -4695,10 +4766,12 @@ def _check_handler_arguments(
         )
     for position, (given, declared) in enumerate(zip(actual, expected, strict=True)):
         if not context.converts(given, declared):
-            raise KernelError(
+            raise type_mismatch(
                 f"{subject} with parameter {position} of type "
                 f"{render_static(given)}, not the declared {render_static(declared)}",
                 code,
+                expected=declared,
+                actual=given,
             )
 
 
@@ -4945,12 +5018,14 @@ def _infer_call(
     ):
         expected = substitute_type(declared, substitution)
         if not context.converts(actual, expected):
-            raise KernelError(
+            raise type_mismatch(
                 f"call to {signature.name!r} argument {position}: expected "
                 f"{render_static(expected)}, got {render_static(actual)}"
                 f"{_unmapped_hint(expected, actual)}"
                 f"{permuted_axes_note(actual, expected)}",
                 "qiec-call",
+                expected=expected,
+                actual=actual,
             )
     result = substitute_type(signature.result, substitution)
     effects = substitute_row(signature.effects, substitution)
@@ -4958,10 +5033,12 @@ def _infer_call(
     # gets. Comparing them here means a stale call site is a checker
     # error rather than a silently wrong type flowing onward.
     if not context.converts(call.result_type, result):
-        raise KernelError(
+        raise type_mismatch(
             f"call to {signature.name!r} records result {call.result_type!r} "
             f"but the instantiated signature gives {result!r}",
             "qiec-call",
+            expected=result,
+            actual=call.result_type,
         )
     if not context.row_converts(call.effects, effects):
         raise KernelError(
@@ -5251,20 +5328,24 @@ def _infer_lambda(
     registry.validate_type(type_)
     _check_static_variable_scope(type_, context, subject="function type")
     if not context.converts(function.parameter.type, type_.parameter):
-        raise KernelError(
+        raise type_mismatch(
             f"function {function.name!r} binds {render_static(function.parameter.type)} "
             f"where its type takes {render_static(type_.parameter)}",
             "qiec-function",
+            expected=type_.parameter,
+            actual=function.parameter.type,
         )
     # A resumption is not a value: a function built in a handler clause
     # cannot capture the clause's continuation.
     inner = context.extend(function.parameter).with_(resumption=None)
     body = _infer_computation(function.body, registry, inner)
     if not inner.converts(body.result, type_.result):
-        raise KernelError(
+        raise type_mismatch(
             f"function {function.name!r} returns {render_static(body.result)}, "
             f"not {render_static(type_.result)}",
             "qiec-function",
+            expected=type_.result,
+            actual=body.result,
         )
     if not _row_conforms(body.effects, type_.effects, inner):
         raise KernelError(
@@ -5328,10 +5409,12 @@ def _infer_row_or_function_value(
             actual = infer_value(field.value, registry, context)
             declared = row.lookup(field.label)
             if declared is None or not context.converts(actual, declared):
-                raise KernelError(
+                raise type_mismatch(
                     f"field {field.label!r} has type {render_static(actual)}, not "
                     f"{render_static(cast(TypeExpr, row.lookup(field.label)))}",
                     "qiec-row",
+                    expected=cast(TypeExpr, declared),
+                    actual=actual,
                 )
         return value.result_type
     if isinstance(value, FieldProjection):
@@ -5482,10 +5565,12 @@ def _infer_row_or_function_computation(
             )
         argument = infer_value(computation.argument, registry, context)
         if not context.converts(argument, function.parameter):
-            raise KernelError(
+            raise type_mismatch(
                 f"function of type {render_static(function)} applied to a value of "
                 f"type {render_static(argument)}",
                 "qiec-function",
+                expected=function.parameter,
+                actual=argument,
             )
         if not context.converts(
             computation.result_type, function.result
@@ -5504,11 +5589,13 @@ def _infer_row_or_function_computation(
         group = context
         for binding in computation.bindings:
             if not context.converts(binding.binder.type, binding.function.result_type):
-                raise KernelError(
+                raise type_mismatch(
                     f"local definition {binding.binder.name!r} is bound at "
                     f"{render_static(binding.binder.type)} but has type "
                     f"{render_static(binding.function.result_type)}",
                     "qiec-function",
+                    expected=binding.binder.type,
+                    actual=binding.function.result_type,
                 )
             group = group.extend(binding.binder)
         for binding in computation.bindings:
@@ -5533,10 +5620,12 @@ def _infer_row_or_function_computation(
         )
         for side in (first, second):
             if not context.converts(side.result, computation.result_type):
-                raise KernelError(
+                raise type_mismatch(
                     f"split branch returns {render_static(side.result)}, not "
                     f"{render_static(computation.result_type)}",
                     "qiec-row",
+                    expected=computation.result_type,
+                    actual=side.result,
                 )
         return _checked_computation_type(
             first.effects.union(second.effects),
@@ -5577,18 +5666,22 @@ def _infer_row_or_function_computation(
                 "qiec-coverage",
             )
         if not context.converts(branch.binder.type, payload):
-            raise KernelError(
+            raise type_mismatch(
                 f"alternative {branch.label!r} carries {render_static(payload)}, "
                 f"not {render_static(branch.binder.type)}",
                 "qiec-row",
+                expected=branch.binder.type,
+                actual=payload,
             )
         body = _infer_computation(branch.body, registry, context.extend(branch.binder))
         if not context.converts(body.result, computation.result_type):
-            raise KernelError(
+            raise type_mismatch(
                 f"variant case branch {branch.label!r} returns "
                 f"{render_static(body.result)}, not "
                 f"{render_static(computation.result_type)}",
                 "qiec-row",
+                expected=computation.result_type,
+                actual=body.result,
             )
         effects = effects.union(body.effects)
     return _checked_computation_type(
@@ -5827,5 +5920,6 @@ __all__ = [
     "check_type",
     "infer_computation",
     "infer_value",
+    "type_mismatch",
     "validate_outcome_key",
 ]
