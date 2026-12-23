@@ -43,7 +43,7 @@ import didactic.api as dx
 import torch
 
 from quivers._positions import anywhere, depends_on_position
-from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.core.laws import PLUS_IDEMPOTENT, PLUS_SELECTIVE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
@@ -108,7 +108,7 @@ def make_wildcard(name: str) -> Wildcard:
     return Wildcard(name=name)
 
 
-class Computed(dx.Model):
+class Computed(ValueModel):
     """A pattern position whose value is computed from bound wildcards.
 
     In a conclusion the position holds ``compute(bindings)``. In a premise
@@ -170,7 +170,7 @@ Bindings = dict[str, Any]
 values they captured during pattern-matching."""
 
 
-class Completion(dx.Model):
+class Completion(ValueModel):
     """What a rule's complete bindings owe the positions its premises defer.
 
     The agenda matches each premise on its own and joins the matches, so a
