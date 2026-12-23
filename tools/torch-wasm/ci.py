@@ -109,6 +109,11 @@ def batches(nodes):
         yield batch
 
 
+def worker_budget(remaining: int, pending: int) -> int:
+    """Reserve time for later workers, letting the last fit use the balance."""
+    return min(remaining, 5400) if pending > 1 else remaining
+
+
 def run(bundle: Path, results: Path, index: int) -> None:
     """Keep partial results when one worker fails or exhausts its time budget."""
     plan = json.loads((bundle / "plan.json").read_bytes())
@@ -127,11 +132,7 @@ def run(bundle: Path, results: Path, index: int) -> None:
     pending = deque([nodes] if collect else batches(nodes))
     i = 0
     while pending:
-        # Each migration shard checks the full corpus at several releases.
-        # Share its prepared baseline across hops for the whole job budget.
-        seconds = int(deadline - time.monotonic())
-        if not name.startswith("migration hash invariance "):
-            seconds = min(seconds, 5400)
+        seconds = worker_budget(int(deadline - time.monotonic()), len(pending))
         if seconds < 60:
             print("Execution budget exhausted. Outstanding tests remain unresolved.")
             break

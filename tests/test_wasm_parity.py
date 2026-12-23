@@ -32,6 +32,13 @@ def test_corpus_measurement_has_its_own_worker_and_time_budget(runner):
     assert list(runner["batches"](first + corpus + last)) == [first, corpus, last]
 
 
+def test_last_worker_can_finish_recovery_within_job_budget(runner):
+    budget = runner["worker_budget"]
+    assert budget(15000, pending=2) == 5400
+    assert budget(14700, pending=1) == 14700
+    assert budget(900, pending=2) == budget(900, pending=1) == 900
+
+
 @pytest.mark.parametrize(
     "condition",
     [

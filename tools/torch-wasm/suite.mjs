@@ -208,7 +208,10 @@ const browser = await chromium.launch({
 });
 // Let Playwright close its own process tree before the outer hard deadline.
 const seconds = Number(process.env.QVR_BROWSER_TIMEOUT);
-const deadline = seconds > 0 ? setTimeout(() => browser.close(), seconds * 1000) : null;
+const deadline = seconds > 0 ? setTimeout(() => {
+  console.error("Browser execution deadline reached after " + seconds + " seconds");
+  void browser.close();
+}, seconds * 1000) : null;
 try {
   const page = await browser.newPage();
   page.on("console", (m) => console.log(m.text()));
