@@ -1,9 +1,9 @@
 """The outcomes of a module's QVR tests, with the reason for any that did not pass.
 
-A comparison of outcomes reads each as its status, so an assertion that a test
-passed compares strings; when it fails, pytest prints each outcome's
-representation, which carries the message the runner gave for a failed or
-erred test, so the log says why without rerunning it.
+Each outcome is its status, ``"passed"``, ``"failed"`` or ``"error"``. The
+runner's message for a test that did not pass is printed as it is collected;
+pytest reports a failing test's captured output with the failure, so the log
+says why a QVR test failed or erred without rerunning it.
 """
 
 from __future__ import annotations
@@ -14,52 +14,8 @@ from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.testing.runner import CheckedModule, TestResult, run_test
 
 
-class Outcome(str):
-    """A QVR test's status that shows the runner's message in its representation.
-
-    It equals its status, ``"passed"``, ``"failed"`` or ``"error"``, so it
-    compares as the status does.
-
-    Parameters
-    ----------
-    result : TestResult
-        The runner's result.
-    """
-
-    message: str
-
-    def __new__(cls, result: TestResult) -> Outcome:
-        """Build the outcome of a result.
-
-        Parameters
-        ----------
-        result : TestResult
-            The runner's result.
-
-        Returns
-        -------
-        Outcome
-            Its status, keeping its message.
-        """
-        outcome = super().__new__(cls, result.status)
-        outcome.message = result.message
-        return outcome
-
-    def __repr__(self) -> str:
-        """The status, and the message when the runner gave one.
-
-        Returns
-        -------
-        str
-            ``'error' (<message>)`` for a test with a message, else the
-            status's own representation.
-        """
-        status = str.__repr__(self)
-        return f"{status} ({self.message})" if self.message else status
-
-
-def outcome(result: TestResult) -> Outcome:
-    """The outcome of one result.
+def outcome(result: TestResult) -> str:
+    """The status of one result, printing its message when it did not pass.
 
     Parameters
     ----------
@@ -68,14 +24,16 @@ def outcome(result: TestResult) -> Outcome:
 
     Returns
     -------
-    Outcome
-        Its status, keeping its message.
+    str
+        Its status.
     """
-    return Outcome(result)
+    if result.status != "passed":
+        print(f"QVR test {result.name!r} {result.status}: {result.message}")
+    return result.status
 
 
 def qvr_outcomes(checked: CheckedModule, tests: Iterable[TestDecl]) -> dict[str, str]:
-    """Run tests of a checked module and give each outcome by title.
+    """Run tests of a checked module and give each status by title.
 
     Parameters
     ----------
@@ -87,9 +45,7 @@ def qvr_outcomes(checked: CheckedModule, tests: Iterable[TestDecl]) -> dict[str,
     Returns
     -------
     dict of str to str
-        Each test's outcome, an `Outcome`, by title, in the order given.
+        Each test's status, by title, in the order given; the message of
+        each that did not pass is printed.
     """
-    outcomes: dict[str, str] = {
-        test.name: Outcome(run_test(checked, test)) for test in tests
-    }
-    return outcomes
+    return {test.name: outcome(run_test(checked, test)) for test in tests}
