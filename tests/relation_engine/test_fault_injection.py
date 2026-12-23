@@ -47,6 +47,10 @@ CHECKS = (
 
 def _failures() -> int:
     caught = 0
+    try:
+        batches.test_item_gradients_keep_the_observation_order()
+    except AssertionError:
+        caught += 1
     for check in CHECKS:
         for seed in SEEDS:
             try:

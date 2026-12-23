@@ -273,6 +273,24 @@ def test_a_failing_item_is_named():
         query.evaluate_batch(((good, bad), record, LIMITS), handler.output_type)
 
 
+def test_item_gradients_keep_the_observation_order():
+    """Each one-arc path reads one slot, with one slot used twice."""
+    slots = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64, requires_grad=True)
+    labels = [2, 1, 2, 0]
+    items = [batch_module.BatchItem(query=None, words=((label,),)) for label in labels]
+    # Exercise the batch adjoint even if a particular backend refuses
+    # an observation and the high-level query falls back to singles.
+    values, rows = batch_module.batch_totals(
+        items, slots, "log", single=lambda i: lambda x: x[labels[i]]
+    )
+    expected = torch.eye(3, dtype=slots.dtype)[labels]
+    torch.testing.assert_close(values, slots[labels])
+    torch.testing.assert_close(rows, expected)
+    upstream = torch.tensor([1.0, 2.0, 4.0, 8.0], dtype=slots.dtype)
+    (gradient,) = torch.autograd.grad(values, slots, upstream)
+    torch.testing.assert_close(gradient, upstream @ expected)
+
+
 def test_the_permuted_rows_fault_is_caught():
     caught = 0
     with injected("batch_rows"):
