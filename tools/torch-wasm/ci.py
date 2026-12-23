@@ -76,10 +76,11 @@ def plan(destination: Path) -> None:
             targets.append("emcc")
         images = " ".join(targets)
         matrix.append({"index": i, "name": name, "oracles": images})
-    # Interleave groups instead of waiting for every gallery fit before
-    # starting any language, library, migration or performance check.
+    # Run the jobs that challenge wasm32 address space first. Interleave
+    # the remaining groups so a slow family cannot block all the others.
     matrix.sort(
         key=lambda job: (
+            not any(test_file(node) in _MEMORY_CASES for node in jobs[job["name"]]),
             find_job(suite, job["name"])[1],
             -len(jobs[job["name"]]),
         )
@@ -87,6 +88,13 @@ def plan(destination: Path) -> None:
     print(f"{len(nodes)} native tests in {len(jobs)} jobs")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         print("matrix=" + json.dumps(matrix), file=output)
+
+
+_MEMORY_CASES = {
+    "tests/benchmarks/parity/test_spectral.py",
+    "tests/benchmarks/parity/test_ode.py",
+    "tests/relation_engine/test_memory.py",
+}
 
 
 def batches(nodes):
@@ -100,8 +108,7 @@ def batches(nodes):
         # fresh address spaces and independent clocks. Keep each file intact.
         if (
             path == "tests/transpile/test_support_matrix_docs.py"
-            or path.startswith("tests/benchmarks/parity/")
-            and path.endswith(("/test_spectral.py", "/test_ode.py"))
+            or path in _MEMORY_CASES
         ):
             if batch:
                 yield batch

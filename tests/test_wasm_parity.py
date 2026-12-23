@@ -25,9 +25,18 @@ def test_worker_batches_preserve_every_id_and_keep_files_together(runner):
     assert list(runner["batches"](nodes + other)) == [nodes, other]
 
 
-def test_corpus_measurement_has_its_own_worker_and_time_budget(runner):
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/transpile/test_support_matrix_docs.py",
+        "tests/benchmarks/parity/test_spectral.py",
+        "tests/benchmarks/parity/test_ode.py",
+        "tests/relation_engine/test_memory.py",
+    ],
+)
+def test_large_measurement_has_its_own_worker_and_time_budget(runner, path):
     first = ["tests/test_a.py::test_a"]
-    corpus = ["tests/transpile/test_support_matrix_docs.py::test_all"]
+    corpus = [path + "::test_all"]
     last = ["tests/test_b.py::test_b"]
     assert list(runner["batches"](first + corpus + last)) == [first, corpus, last]
 
