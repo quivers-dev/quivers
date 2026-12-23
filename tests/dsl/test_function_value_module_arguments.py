@@ -82,3 +82,32 @@ def test_a_module_used_as_a_value_in_a_function_value_is_refused() -> None:
     assert caught.value.diagnostic.message == (
         "main.Inc is a module, which only a module parameter of a computation takes"
     )
+
+
+FOLDED = """
+define folded[n : Nat](module S : Step, xs : Real[Fin n]) : Real !{} =
+    return fold(xs, 0.0, acc -> x -> apply[n](S, acc + x))
+
+define mapped[n : Nat](module S : Step, xs : Real[Fin n]) : Real[Fin n] !{} =
+    return map(xs, x -> apply[n](S, x))
+
+define run_fold() : Real !{} =
+    folded[2](Inc, [1.0, 2.0])
+
+define run_map() : Real[Fin 2] !{} =
+    mapped[2](Inc, [1.0, 2.0])
+"""
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [("run_fold", 14.0), ("run_map", [4.0, 6.0])],
+    ids=["fold", "map"],
+)
+def test_fold_and_map_pass_a_module_on_through_a_function_value(
+    entry: str, expected: float | list[float]
+) -> None:
+    # apply[2] doubles its step: fold gives 2 * ((2 * (0 + 1 + 1)) + 2 + 1).
+    value = loads(STEP + FOLDED).run(entry).value
+    assert isinstance(value, torch.Tensor)
+    assert value.tolist() == expected

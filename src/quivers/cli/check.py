@@ -475,7 +475,7 @@ def check_file(
                     col=col,
                     severity="error",
                     code="compile" if isinstance(e, CompileError) else e.code,
-                    message=str(e),
+                    message=e.message,
                 ),
             )
         ]
@@ -534,7 +534,7 @@ def check_file(
                     col=error.col,
                     severity="error",
                     code=compile_error_code(error),
-                    message=str(error),
+                    message=error.message,
                 ),
             )
         )
@@ -559,7 +559,7 @@ def check_file(
         error = analysis.compile_error
         # The QIEC core and the statement pass check some causes alike, a
         # judgment or a lexicon among them; one cause is reported once.
-        cause = str(error).removeprefix(f"line {error.line}, col {error.col}: ")
+        cause = error.message
         if not any(
             diagnostic.severity == "error"
             and (diagnostic.line, diagnostic.col) == (error.line, error.col)
@@ -573,7 +573,7 @@ def check_file(
                     col=error.col,
                     severity="error",
                     code=compile_error_code(error),
-                    message=str(error),
+                    message=error.message,
                 )
             )
 
