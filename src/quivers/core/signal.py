@@ -239,6 +239,50 @@ def idft(
 _RFFT_SCRATCH = 128 << 20 if sys.platform == "emscripten" else None
 
 
+class _BatchedRFFT(torch.autograd.Function):
+    """Keep one real adjoint, releasing each complex FFT workspace promptly.
+
+    Simply concatenating independent RFFTs leaves every inverse transform
+    live until SplitBackward joins the real views of those complex tensors.
+    The adjoint of selecting the half spectrum zero-fills the omitted bins.
+    Thus PyTorch's complex inverse with the reciprocal normalization gives
+    the input derivative after projection onto the real component.
+    """
+
+    @staticmethod
+    def forward(ctx, value, dim, width, norm, limit):  # type: ignore[override]
+        ctx.settings = (dim, value.size(dim), width, norm, limit)
+        return torch.fft.rfft(value, n=width, dim=dim, norm=norm)
+
+    @staticmethod
+    def backward(ctx, gradient):  # type: ignore[override]
+        dim, samples, width, norm, limit = ctx.settings
+        inverse = {"backward": "forward", "forward": "backward", "ortho": "ortho"}[norm]
+        shape = list(gradient.shape)
+        shape[dim] = samples
+        result = gradient.real.new_empty(shape)
+
+        def write(part: torch.Tensor, dest: torch.Tensor) -> None:
+            rows = part.numel() // part.size(dim)
+            size = rows * width * part.element_size()
+            if size > limit and rows > 1:
+                batch = max((d for d in range(part.ndim) if d != dim), key=part.size)
+                count = max(1, limit * part.size(batch) // size)
+                # Use a new single view for each write. PyTorch forbids
+                # in-place updates to sibling split views under create_graph.
+                for i, tile in enumerate(part.split(count, batch)):
+                    write(tile, dest.narrow(batch, i * count, tile.size(batch)))
+                return
+            projected = torch.fft.ifft(part, n=width, dim=dim, norm=inverse).real
+            length = min(width, samples)
+            dest.narrow(dim, 0, length).copy_(projected.narrow(dim, 0, length))
+
+        if samples > width:
+            result.narrow(dim, width, samples - width).zero_()
+        write(gradient, result)
+        return result, None, None, None, None
+
+
 def rdft(
     value: torch.Tensor, axis: int = -1, n: int | None = None, norm: Norm = "backward"
 ) -> torch.Tensor:
@@ -280,14 +324,17 @@ def rdft(
         width = length or value.size(dim)
         rows = value.numel() // value.size(dim)
         scratch = rows * width * 2 * value.element_size()
-        if scratch > _RFFT_SCRATCH and rows > 1:
-            batch = max((d for d in range(value.ndim) if d != dim), key=value.size)
-            count = max(1, _RFFT_SCRATCH * value.size(batch) // scratch)
-            # Never cut the transform axis. PyTorch differentiates the split,
-            # each complete transform and the concatenation, also at order two.
-            parts = value.split(count, dim=batch)
-            return torch.cat(
-                [rdft(part, dim, length, norm) for part in parts], dim=batch
+        if (
+            scratch > _RFFT_SCRATCH
+            and rows > 1
+            and type(value) is torch.Tensor
+            and value.dtype in (torch.float32, torch.float64)
+            and not is_functorch_wrapped_tensor(value)
+            and torch.autograd.forward_ad._current_level < 0
+        ):
+            return cast(
+                "torch.Tensor",
+                opaque_call(_BatchedRFFT.apply, value, dim, width, norm, _RFFT_SCRATCH),
             )
     return torch.fft.rfft(value, n=length, dim=dim, norm=norm)
 

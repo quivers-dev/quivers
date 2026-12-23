@@ -114,18 +114,18 @@ def test_multitaper_csd(parity: ParityRecorder) -> None:
     }
 
     def reference(values: Inputs) -> torch.Tensor:
-        tapered = values["x"] * values["tapers"][:, None, :]
-        if sys.platform == "emscripten" and tapered.requires_grad:
-            # A single PyTorch backward needs two full 1.47 GB complex
-            # arrays in addition to the half spectrum and the data. Batch
-            # the same raw PyTorch FFT over independent sensor rows.
-            spectra = torch.cat(
-                [torch.fft.rfft(chunk, dim=-1) for chunk in tapered.split(24, dim=1)],
-                dim=1,
-            )
+        frequencies = slice(BAND_START, BAND_START + BAND_WIDTH)
+        if sys.platform == "emscripten" and values["x"].requires_grad:
+            # Split before broadcasting so SplitBackward holds the sensor
+            # derivatives only. Keep just the requested band of each FFT.
+            bands = []
+            for chunk in values["x"].split(24):
+                tapered = chunk * values["tapers"][:, None, :]
+                bands.append(torch.fft.rfft(tapered, dim=-1)[..., frequencies].clone())
+            band = torch.cat(bands, dim=1)
         else:
-            spectra = torch.fft.rfft(tapered, dim=-1)
-        band = spectra[..., BAND_START : BAND_START + BAND_WIDTH]
+            tapered = values["x"] * values["tapers"][:, None, :]
+            band = torch.fft.rfft(tapered, dim=-1)[..., frequencies]
         csd = torch.einsum("kcf,kdf->cd", band, band.conj())
         return _likelihood(values, csd.abs().sum(-1))
 
