@@ -188,7 +188,9 @@ def archive(out: Path, work: Path, wheels: list[Path], modules: WorkerFiles) -> 
             entry.size = len(data)
             if entry.size >= 2**20:
                 print("Runtime file", name, entry.size)
-            if name.endswith((".py", ".pyi", ".c")) and entry.size >= 8192:
+            if name.endswith((".py", ".pyi", ".c")) or (
+                entry.size >= 8192 and not name.endswith(".so")
+            ):
                 modules.source(
                     "/lib/python3.14/site-packages/" + name, io.BytesIO(data)
                 )
@@ -340,8 +342,15 @@ def runtime_package(source: Path, dest: Path, work: Path, modules: WorkerFiles) 
             path = Path(item.name)
             if source.name.startswith("libtorch-") and item.name.startswith("include/"):
                 package.extract(item, work, filter="data")
-            if not item.name.startswith("info/") and (
-                "include" in path.parts or path.suffix == ".a"
+            # TorchInductor's bundled compiler consumes its own sysroot
+            # in the browser. Only headers for the host build can go.
+            sysroot = item.name.startswith(
+                "lib/python3.14/site-packages/torch/_inductor/wasm/sysroot/"
+            )
+            if (
+                not item.name.startswith("info/")
+                and not sysroot
+                and ("include" in path.parts or path.suffix == ".a")
             ):
                 removed += item.size
                 continue
@@ -352,8 +361,7 @@ def runtime_package(source: Path, dest: Path, work: Path, modules: WorkerFiles) 
             if (
                 content is not None
                 and item.name.startswith("lib/")
-                and path.suffix in {".py", ".pyi"}
-                and item.size >= 8192
+                and (path.suffix in {".py", ".pyi"} or sysroot)
             ):
                 modules.source("/" + item.name, content)
             elif content is not None and path.suffix == ".so" and item.size >= 2**20:

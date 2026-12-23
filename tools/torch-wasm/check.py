@@ -15,6 +15,16 @@ def check():
     if sys.platform == "emscripten":
         from quivers.core.relations.engine.arcweight_backend import arcweight_module
 
+        # WORKERFS reads may request a whole page at the end of a file.
+        # A range must end at EOF even when its neighbor starts mid-page.
+        import quivers
+
+        with Path(quivers.__file__).open("rb") as stream:
+            stream.seek(-1, 2)
+            assert stream.read(8192) == b"\n"
+            assert not stream.read(1)
+        sysroot = Path(torch.__file__).parent / "_inductor/wasm/sysroot/include"
+        assert (sysroot / "compat/arm_neon.h").stat().st_size > 0
         # A failed extension import must not turn this check into an optional skip.
         aw = arcweight_module()
         assert aw is not None

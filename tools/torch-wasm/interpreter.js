@@ -4,6 +4,21 @@
 import {workerFS} from "./workerfs.js";
 import initialize from "./package/dist/wasm32.js";
 
+// WORKERFS needs the file size at mount time and a Blob slice at read
+// time. Defer slicing until a file is opened. In particular, a short
+// read at EOF must never return a byte of the following file.
+class FileRange {
+  constructor(blob, start, end) {
+    this.blob = blob;
+    this.start = start;
+    this.size = end - start;
+  }
+
+  slice(position, end) {
+    return this.blob.slice(this.start + position, this.start + Math.min(this.size, end));
+  }
+}
+
 export async function startInterpreter({urls, archives, sources, libraries, ...options}) {
   const runtime = await initialize(options);
   // A .pyc in this worker would duplicate the live code and disappear on exit.
@@ -17,12 +32,16 @@ export async function startInterpreter({urls, archives, sources, libraries, ...o
   fs.mount(files, {blobs: libraries}, root);
   // Source paths must resolve inside their packages. Leave directories
   // writable so additional archives can still extend installed packages.
+  const parents = new Map();
   for (const [path, [start, end]] of Object.entries(sources.ranges)) {
     const slash = path.lastIndexOf("/");
     const parent = path.slice(0, slash);
-    fs.mkdirTree(parent);
-    files.attach(fs.lookupPath(parent, {follow: true}).node,
-                 path.slice(slash + 1), sources.blob.slice(start, end));
+    if (!parents.has(parent)) {
+      fs.mkdirTree(parent);
+      parents.set(parent, fs.lookupPath(parent, {follow: true}).node);
+    }
+    files.attach(parents.get(parent), path.slice(slash + 1),
+                 new FileRange(sources.blob, start, end));
   }
   const modules = new WeakMap();
   fs.qvrModuleFor = path => {

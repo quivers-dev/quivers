@@ -20,12 +20,17 @@ try {
       const lookup = py.FS.qvrModuleFor;
       py.FS.qvrModuleFor = path => {
         const module = lookup(path);
-        if (module) stage(py, "linking shared " + path);
+        if (module || /(_native|arcweight|openblas|_compiler|scipy|numpy)/.test(path)) {
+          stage(py, (module ? "linking shared " : "linking ") + path);
+        }
         return module;
       };
     },
   });
-  stage(runtime, "Quivers and PyTorch imported");
+  const imports = () => runtime.runPython(
+    '", ".join(m for m in ("torch._dynamo", "scipy", "sympy", "panproto", "arcweight") if m in __import__("sys").modules)'
+  );
+  stage(runtime, "Quivers and PyTorch imported " + imports());
   runtime.runPython(\`
 from pathlib import Path
 from quivers.cli import main
@@ -38,7 +43,7 @@ def measure_fit(source):
   self.onmessage = async ({data}) => {
     try {
       const code = await fit.callPromising(data);
-      postMessage({code, capacity: runtime.HEAPU8.byteLength});
+      postMessage({code, capacity: runtime.HEAPU8.byteLength, imports: imports()});
     }
     catch (error) { postMessage({error: String(error)}); }
   };
@@ -93,12 +98,12 @@ export async function peakRSS(chromium, root, origin, source) {
     await context.setOffline(true);
     await context.route("**/*", route => route.abort());
     await sample("before fit");
-    const capacity = await page.evaluate(source => new Promise((ok, fail) => {
-      window.worker.onmessage = ({data}) => data.code === 0 ? ok(data.capacity) : fail(Error(data.error || "Fit failed"));
+    const {capacity, imports} = await page.evaluate(source => new Promise((ok, fail) => {
+      window.worker.onmessage = ({data}) => data.code === 0 ? ok(data) : fail(Error(data.error || "Fit failed"));
       window.worker.postMessage(source);
     }), source);
     if (pid !== await renderer()) throw Error("Renderer changed during measurement");
-    const status = await sample("after fit (linear capacity " + capacity + ")");
+    const status = await sample("after fit " + imports + " (linear capacity " + capacity + ")");
     const peak = /^VmHWM:\s+(\d+) kB$/m.exec(status);
     if (!peak) throw Error("No Linux high-water mark for the renderer");
     return Number(peak[1]);

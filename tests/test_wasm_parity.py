@@ -231,6 +231,11 @@ def test_runtime_packages_keep_shared_objects_and_leave_headers_on_builder(
             script = tarfile.TarInfo(f"lib/model_{n}.py")
             script.size = 8192 + n
             archive.addfile(script, io.BytesIO(bytes([n]) * script.size))
+        header = tarfile.TarInfo(
+            "lib/python3.14/site-packages/torch/_inductor/wasm/sysroot/include/math.h"
+        )
+        header.size = 4
+        archive.addfile(header, io.BytesIO(b"math"))
         link = tarfile.TarInfo("lib/alias.so")
         link.type = tarfile.SYMTYPE
         link.linkname = "libtorch.so"
@@ -247,13 +252,17 @@ def test_runtime_packages_keep_shared_objects_and_leave_headers_on_builder(
     )
     ranges = json.loads((tmp_path / "sources.json").read_bytes())
     sources = gzip.decompress((tmp_path / "sources.bin.gz").read_bytes())
-    assert len(sources) == 16385
+    start, end = ranges["/" + names[5]]
+    assert sources[start:end] == names[5].encode()
+    start, end = ranges["/" + header.name]
+    assert sources[start:end] == b"math"
+    assert len(sources) == 16385 + len(names[5]) + header.size
     for n in range(2):
         start, end = ranges[f"/lib/model_{n}.py"]
         assert sources[start:end] == bytes([n]) * (8192 + n)
     assert (work / names[2]).read_text() == names[2]
     with tarfile.open(output) as archive:
-        assert archive.getnames() == [*names[:2], *names[4:], link.name]
+        assert archive.getnames() == [*names[:2], names[4], link.name]
         assert archive.extractfile(link.name).read() == b"lib/libtorch.so"
 
 
