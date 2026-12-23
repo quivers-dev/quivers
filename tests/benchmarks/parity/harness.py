@@ -592,6 +592,13 @@ def _repeat(run: Call, calls: int, prepare: Callable[[], None] = _nothing) -> fl
     gc.disable()
     clock = time.perf_counter
     try:
+        if sys.platform == "emscripten" and prepare is _nothing:
+            # A cache hit can fit entirely inside one browser clock tick.
+            # Only fixed inputs allow timing the loop as one interval.
+            start = clock()
+            for _ in range(calls):
+                run()
+            return (clock() - start) / calls
         elapsed = 0.0
         for _ in range(calls):
             prepare()
@@ -674,6 +681,11 @@ def time_pair(
         prepare_reference()
         reference()
     calls = calibrate(reference, prepare_reference)
+    if sys.platform == "emscripten" and prepare_qvr is prepare_reference is _nothing:
+        # The reference may take milliseconds while a cached answer takes
+        # microseconds. Resolve the faster repeat too, with equal call counts.
+        while calls < MAX_CALLS and _repeat(qvr, calls) * calls < 0.001:
+            calls = min(2 * calls, MAX_CALLS)
     # One untimed repeat of each at the calibrated count, so that caches and
     # allocator pools are in their steady state before the first pair.
     _repeat(qvr, calls, prepare_qvr)

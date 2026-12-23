@@ -690,3 +690,32 @@ def test_large_worker_input_cycles_refresh_every_leaf(monkeypatch):
     assert first.requires_grad and second.requires_grad
     assert first.data_ptr() != second.data_ptr() != inputs["x"].data_ptr()
     torch.testing.assert_close(first, second)
+
+
+def test_browser_clock_groups_only_calls_with_no_untimed_setup(monkeypatch):
+    from types import SimpleNamespace
+    from tests.benchmarks.parity import harness
+
+    ticks = 0
+
+    def advance():
+        nonlocal ticks
+        ticks += 1
+        return result
+
+    result = torch.zeros(())
+    monkeypatch.setattr(harness, "sys", SimpleNamespace(platform="emscripten"))
+    clock = SimpleNamespace(perf_counter=lambda: ticks // 10)
+    monkeypatch.setattr(harness, "time", clock)
+    assert harness._repeat(advance, 20) == 0.1
+
+    def prepare():
+        nonlocal ticks
+        ticks += 100
+
+    def measured():
+        nonlocal ticks
+        ticks += 10
+        return result
+
+    assert harness._repeat(measured, 20, prepare) == 1.0
