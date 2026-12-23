@@ -103,6 +103,9 @@ signature that includes itself, directly or through others, is refused (`module-
 
 An `alphabet A` item matches an exported enumerated object such as `object A : {a, ab, bb}`, or
 an index sort whose constructors take no arguments, such as `index A = Early | Late`.
+An abstract `family T : Type` item asks for any type, so it is matched by a family, an index sort,
+or an enumerated object as well. An object that is not a type of values, such as `object T : Real 3`
+or `object T : FinSet 3`, is refused (`signature-mismatch`).
 Its symbol type and nominal tensor axis are available when checking generic code. For instance,
 `Real[A]` gives one entry per symbol and has a different type from `Real[B]` for another alphabet
 `B`. The matching module determines the symbols, their order, and the size of the axis. Generic

@@ -4522,8 +4522,10 @@ class ModuleSystem:
                     f"{prefix}: it exports no {item.kind} {item.name!r}",
                     location,
                 )
-            if item.kind not in entry.kinds and not (
-                item.form == "alphabet" and "index" in entry.kinds
+            if (
+                item.kind not in entry.kinds
+                and not (item.form == "alphabet" and "index" in entry.kinds)
+                and not (item.form == "abstract" and "object" in entry.kinds)
             ):
                 raise module_error(
                     "signature-mismatch",
@@ -5099,6 +5101,14 @@ class ModuleSystem:
                     "signature-mismatch",
                     f"{prefix}: {item.name!r} takes no parameters, and the signature "
                     "specifies a family with parameters",
+                    location,
+                )
+            elif isinstance(declared, ObjectDecl) and self._alphabet(symbol) is None:
+                raise module_error(
+                    "signature-mismatch",
+                    f"{prefix}: {item.name!r} is an object that is not a type of "
+                    "values; a family item is matched by a type, such as a family, "
+                    "an index sort, or an enumerated object",
                     location,
                 )
             return
