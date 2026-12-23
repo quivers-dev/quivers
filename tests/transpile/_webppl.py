@@ -13,7 +13,7 @@ import pathlib
 import subprocess
 import sys
 
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
 
 #: WebPPL compiles a program through a recursive transform whose depth
 #: follows the program's size, and the grafted runtime is large enough
@@ -52,16 +52,24 @@ def run_webppl(
 
         reply = json.loads(run_sync(js.runWebPPL(script.read_text())))
         result = subprocess.CompletedProcess(["webppl", str(script)], **reply)
-        if check:
-            result.check_returncode()
-        return result
-    completed = subprocess.run(
-        [
-            "node",
-            f"--stack-size={_NODE_STACK_SIZE}",
-            require_tool("webppl"),
-            str(script),
-        ],
+        from tests.transpile._docker import _external
+
+        if not (
+            result.returncode
+            and result.stderr == "RangeError: Maximum call stack size exceeded"
+            and _external("panproto-test-languages")
+        ):
+            if check:
+                result.check_returncode()
+            return result
+        # Use the same compiler and larger stack as native CI. The
+        # comparison is explicitly counted as external, and a second
+        # overflow or a different compiler error is still a failure.
+        compiler = "/opt/webppl/webppl"
+    else:
+        compiler = require_tool("webppl")
+    completed = run_tool(
+        ["node", f"--stack-size={_NODE_STACK_SIZE}", compiler, str(script)],
         check=check,
         capture_output=True,
         text=True,
