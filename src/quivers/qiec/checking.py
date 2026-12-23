@@ -1967,6 +1967,12 @@ def check_static(
         check_static(term.axis, scope)
         return
     if isinstance(term, IndexVariable):
+        if term.size_of is not None:
+            # An abstract family's size is bound by no binder; whether the
+            # family is an abstract alphabet here is the axis check's.
+            if term.sort != NAT:
+                raise KernelError(f"the size {render_static(term)} is not a Nat")
+            return
         if scope is not None:
             if term.identity is not None:
                 raise KernelError(
@@ -3542,7 +3548,9 @@ def infer_value(
         try:
             actual = kernel_result_type(value.kernel, operands, value.options)
         except KernelTypeError as error:
-            raise KernelError(error.message, error.code) from error
+            raise KernelError(
+                error.message if error.phrase is None else error.phrase, error.code
+            ) from error
         registry.validate_type(value.result_type)
         if context.converts(value.result_type, actual):
             return actual

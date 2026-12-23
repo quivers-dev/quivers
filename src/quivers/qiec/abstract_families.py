@@ -28,7 +28,6 @@ This module is the one place that recognizes the representative.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
-from typing import TypeIs
 
 from quivers.qiec.declarations import FamilyDecl
 from quivers.qiec.identifiers import ConstructorId
@@ -36,12 +35,12 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     RecordType,
-    StaticArgument,
     TypeApplication,
     TypeConstructorRef,
     TypeExpr,
     TypeVariable,
     VariantType,
+    is_type,
 )
 
 ABSTRACT_CONSTRUCTOR = "#abstract"
@@ -137,30 +136,6 @@ def _hidden(families: Iterable[FamilyDecl]) -> frozenset[TypeConstructorRef]:
     )
 
 
-def _is_type(argument: StaticArgument) -> TypeIs[TypeExpr]:
-    """Whether a static argument is a type.
-
-    Parameters
-    ----------
-    argument : StaticArgument
-        A static argument.
-
-    Returns
-    -------
-    TypeIs[TypeExpr]
-        True for a type expression.
-    """
-    return isinstance(
-        argument,
-        TypeVariable
-        | TypeApplication
-        | FunctionType
-        | EqualityType
-        | RecordType
-        | VariantType,
-    )
-
-
 def _parts(type_: TypeExpr) -> tuple[TypeExpr, ...]:
     """The types a type is built from, in order.
 
@@ -177,11 +152,11 @@ def _parts(type_: TypeExpr) -> tuple[TypeExpr, ...]:
         types of a record or variant row; nothing for a variable.
     """
     if isinstance(type_, TypeApplication):
-        return tuple(argument for argument in type_.arguments if _is_type(argument))
+        return tuple(argument for argument in type_.arguments if is_type(argument))
     if isinstance(type_, FunctionType):
         return (type_.parameter, type_.result)
     if isinstance(type_, EqualityType):
-        return tuple(side for side in (type_.left, type_.right) if _is_type(side))
+        return tuple(side for side in (type_.left, type_.right) if is_type(side))
     if isinstance(type_, RecordType | VariantType):
         return tuple(field.type for field in type_.row.fields)
     return ()

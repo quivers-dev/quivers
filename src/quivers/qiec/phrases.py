@@ -15,6 +15,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers.qiec.axes import axis_name
 from quivers.qiec.types import (
     AxisType,
     IndexTerm,
@@ -140,7 +141,36 @@ class SizeMention(QiecModel):
         return render_static(self.size, spell)
 
 
-type Mention = NameMention | TypeMention | AxisMention | SizeMention
+class DimensionMention(QiecModel):
+    """A tensor dimension, written as `axis_name` writes it.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A tensor dimension.
+    """
+
+    dimension: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    def render(self, spell: Callable[[str], str]) -> str:
+        """The dimension as the message writes it.
+
+        Parameters
+        ----------
+        spell : Callable[[str], str]
+            How a stored name inside the dimension is written.
+
+        Returns
+        -------
+        str
+            The dimension's label, or its axis or extent rendered.
+        """
+        return axis_name(self.dimension, spell)
+
+
+type Mention = (
+    NameMention | TypeMention | AxisMention | SizeMention | DimensionMention
+)
 """A name or a type a diagnostic message mentions."""
 
 
@@ -288,6 +318,22 @@ def mention_size(size: IndexTerm) -> SizeMention:
     return SizeMention(size=size)
 
 
+def mention_dimension(dimension: IndexTerm) -> DimensionMention:
+    """A mention of a tensor dimension.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A tensor dimension.
+
+    Returns
+    -------
+    DimensionMention
+        The mention.
+    """
+    return DimensionMention(dimension=dimension)
+
+
 def mention_type(written: TypeExpr) -> TypeMention:
     """A mention of a type.
 
@@ -306,12 +352,14 @@ def mention_type(written: TypeExpr) -> TypeMention:
 
 __all__ = [
     "AxisMention",
+    "DimensionMention",
     "Mention",
     "NameMention",
     "Phrase",
     "SizeMention",
     "TypeMention",
     "mention_axis",
+    "mention_dimension",
     "mention_name",
     "mention_size",
     "mention_type",

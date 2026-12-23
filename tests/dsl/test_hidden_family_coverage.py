@@ -13,7 +13,6 @@ from __future__ import annotations
 import pytest
 
 from quivers.dsl import loads
-from quivers.dsl.modules.errors import ModuleError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
 GRAMMAR = """import std.grammar.ccg as C
@@ -106,7 +105,8 @@ def test_a_hidden_family_at_depth_without_a_catch_all_is_refused() -> None:
 
 
 def test_a_hidden_family_is_an_abstract_axis() -> None:
-    with pytest.raises(ModuleError, match="after passing"):
+    """Selecting ``Side`` past ``D.Item`` is an axis-order refusal, so ``D.Item`` is an abstract axis."""
+    with pytest.raises(QiecDiagnosticError, match="after passing") as caught:
         loads(
             GRAMMAR
             + "index Side = Left | Right\n\n"
@@ -114,3 +114,4 @@ def test_a_hidden_family_is_an_abstract_axis() -> None:
             + "t : Real[D.Item, Side]) : Real[D.Item] !{} =\n"
             + "    return for d : D.Item. sum over s : Side. t[s, d]\n"
         )
+    assert caught.value.code == "qiec-axis"

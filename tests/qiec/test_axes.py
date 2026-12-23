@@ -40,6 +40,7 @@ from quivers.qiec import (
 from quivers.qiec import axes as axes_module
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.kinds import NAT, UserIndexSort
+from quivers.qiec.types import size_atom
 
 
 class _NoDeclarations:
@@ -123,12 +124,11 @@ def test_named_axes_differ_from_positional_axes_of_one_extent() -> None:
 
 def _abstract(name: str) -> AbstractAxisExtent:
     """The extent of an abstract family of a functor parameter."""
-    return AbstractAxisExtent(
-        axis=TypeApplication(
-            constructor=TypeConstructorRef(id=TypeId.derive("tests", name), name=name),
-            arguments=(),
-        )
+    family = TypeApplication(
+        constructor=TypeConstructorRef(id=TypeId.derive("tests", name), name=name),
+        arguments=(),
     )
+    return AbstractAxisExtent(axis=family, size=size_atom(family))
 
 
 def test_tensor_axes_follow_the_written_order() -> None:

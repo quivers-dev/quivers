@@ -46,12 +46,12 @@ from quivers.qiec.tensor_kernels import (
     split_tensor,
     tensor,
 )
+from quivers.qiec.axes import dimension_size
+from quivers.qiec.phrases import Mention, mention_axis, mention_size, phrase
 from quivers.qiec.terms import KernelOptionValue
-from quivers.qiec.kinds import NAT
 from quivers.qiec.types import (
     AbstractAxisExtent,
     AxisExtent,
-    IndexLiteral,
     IndexTerm,
     TypeExpr,
     multiply_indices,
@@ -324,30 +324,30 @@ def _unflatten(call: KernelCall) -> KernelOutput:
     return torch.unflatten(operand, _negative(call, "unflatten"), tuple(sizes))
 
 
-def _size(axis: IndexTerm) -> IndexTerm | None:
-    """The number of positions of an axis, as a size polynomial.
+def _written(dimension: IndexTerm) -> tuple[str | Mention, ...]:
+    """A dimension as a diagnostic writes it: its type, ``Fin e`` if positional.
 
     Parameters
     ----------
-    axis : IndexTerm
-        A positional extent or an axis named by a finite type.
+    dimension : IndexTerm
+        A tensor dimension.
 
     Returns
     -------
-    IndexTerm or None
-        The extent itself for a positional axis, the cardinality of a named
-        one, and its size polynomial for one whose size is symbolic; None
-        for an axis whose type reaches an abstract family.
+    tuple[str | Mention, ...]
+        The pieces of a phrase that mention it.
     """
-    if isinstance(axis, AxisExtent):
-        return IndexLiteral(value=axis.value, sort=NAT)
-    if isinstance(axis, AbstractAxisExtent):
-        return axis.size
-    return multiply_indices(axis)
+    if isinstance(dimension, AxisExtent | AbstractAxisExtent):
+        return (mention_axis(dimension.axis),)
+    return ("Fin ", mention_size(dimension))
 
 
 def _reindex_rule(typing: KernelTyping) -> TypeExpr:
     """``F[..., T, ...]`` to ``F[..., U, ...]`` for ``|T| = |U|``.
+
+    The sizes are compared as polynomials in the static variables and the
+    size atoms of abstract families, so ``|W| + |S|`` and ``|S| + |W|``
+    are one size and a family's size is no number.
 
     Parameters
     ----------
@@ -373,21 +373,24 @@ def _reindex_rule(typing: KernelTyping) -> TypeExpr:
         raise KernelTypeError(
             "kernel:reindex_axis:option", "reindex_axis's option 'to' is an axis"
         )
-    sizes = (_size(source), _size(target))
-    if sizes[0] is None or sizes[1] is None:
-        abstract = render_static(source if sizes[0] is None else target)
+    sizes = (
+        multiply_indices(dimension_size(source)),
+        multiply_indices(dimension_size(target)),
+    )
+    if sizes[0] != sizes[1]:
         raise KernelTypeError(
             "kernel:reindex_axis:size",
-            f"reindex_axis moves {render_static(source)} to "
-            f"{render_static(target)}, and the size of {abstract} is fixed only "
-            "once the abstract family it reaches is realized",
-        )
-    if multiply_indices(sizes[0]) != multiply_indices(sizes[1]):
-        raise KernelTypeError(
-            "kernel:reindex_axis:size",
-            f"reindex_axis moves {render_static(source)}, of size "
-            f"{render_static(sizes[0])}, to {render_static(target)}, of size "
-            f"{render_static(sizes[1])}; an order isomorphism needs equal sizes",
+            phrase(
+                "reindex_axis moves ",
+                *_written(source),
+                ", of size ",
+                mention_size(sizes[0]),
+                ", to ",
+                *_written(target),
+                ", of size ",
+                mention_size(sizes[1]),
+                "; an order isomorphism needs equal sizes",
+            ),
         )
     return tensor(element, (*axes[:position], target, *axes[position + 1 :]))
 

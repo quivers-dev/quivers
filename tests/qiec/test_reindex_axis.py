@@ -6,7 +6,9 @@ import pytest
 import torch
 
 from quivers.qiec.canonical import tensor_type
+from quivers.qiec.identifiers import TypeId
 from quivers.qiec.kernel_application import (
+    checked_options,
     eager_kernel,
     kernel_result_type,
     normalize_options,
@@ -23,11 +25,14 @@ from quivers.qiec.types import (
     IndexLiteral,
     IndexTerm,
     IndexVariable,
+    TypeApplication,
+    TypeConstructorRef,
     TypeExpr,
     add_indices,
     fin_type,
     multiply_indices,
     product_type,
+    size_atom,
     sum_type,
 )
 
@@ -92,10 +97,58 @@ def test_unequal_sizes_are_refused_naming_both(target: IndexTerm, size: str) -> 
     assert raised.value.code == "kernel:reindex_axis:size"
 
 
-def test_an_axis_whose_size_waits_on_an_abstract_family_is_refused() -> None:
-    abstract = AbstractAxisExtent(axis=product_type(BOOL, BOOL))
-    with pytest.raises(KernelTypeError, match="fixed only once"):
-        _result(tensor_type(REAL, (abstract,)), to=4)
+WORDS = TypeApplication(
+    constructor=TypeConstructorRef(id=TypeId.derive("tests", "W"), name="m.W")
+)
+SLOTS = TypeApplication(
+    constructor=TypeConstructorRef(id=TypeId.derive("tests", "S"), name="m.S")
+)
+
+
+def _abstract(axis: TypeApplication, size: IndexTerm) -> AbstractAxisExtent:
+    return AbstractAxisExtent(axis=axis, size=size)
+
+
+def test_a_sum_of_abstract_families_moves_to_its_other_order() -> None:
+    """``|W| + |S|`` and ``|S| + |W|`` are one size, so the relabelling checks."""
+    words_slots = _abstract(
+        sum_type(WORDS, SLOTS), add_indices(size_atom(WORDS), size_atom(SLOTS))
+    )
+    slots_words = _abstract(
+        sum_type(SLOTS, WORDS), add_indices(size_atom(SLOTS), size_atom(WORDS))
+    )
+    assert _result(tensor_type(REAL, (words_slots,)), to=slots_words) == (
+        tensor_type(REAL, (slots_words,))
+    )
+
+
+def test_an_abstract_family_and_a_number_are_refused_naming_both_sizes() -> None:
+    words = _abstract(WORDS, size_atom(WORDS))
+    with pytest.raises(KernelTypeError) as raised:
+        _result(tensor_type(REAL, (words,)), to=4)
+    assert raised.value.code == "kernel:reindex_axis:size"
+    assert "of size |m.W|" in raised.value.message
+    assert "of size 4" in raised.value.message
+    assert raised.value.phrase is not None
+    spelled = raised.value.phrase.render(lambda name: name.removeprefix("m."))
+    assert "reindex_axis moves W, of size |W|, to Fin 4, of size 4" in spelled
+    assert "m.W" not in spelled
+
+
+def test_two_abstract_families_are_never_one_size() -> None:
+    with pytest.raises(KernelTypeError, match="of size |m.S|"):
+        _result(
+            tensor_type(REAL, (_abstract(WORDS, size_atom(WORDS)),)),
+            to=_abstract(SLOTS, size_atom(SLOTS)),
+        )
+
+
+def test_the_axis_is_stored_counted_from_the_innermost() -> None:
+    """Mutation caught: the canonical options left as written."""
+    options = checked_options(
+        "reindex_axis", (tensor_type(REAL, (PAIRS, _literal(4))),), {"to": 6, "axis": 0}
+    )
+    assert dict((option.name, option.value) for option in options)["axis"] == -2
 
 
 def test_it_moves_no_entry() -> None:

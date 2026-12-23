@@ -315,9 +315,12 @@ module Swap(C : Part, B : Part)
 module Applied = Swap(Flow, Venous)
 """
     )
-    with pytest.raises(QiecDiagnosticError, match="is not a free axis") as caught:
+    with pytest.raises(QiecDiagnosticError) as caught:
         loads(source)
     assert caught.value.code == "qiec-axis"
+    assert caught.value.message == (
+        "B.Component is not a free axis of this tensor's axes [C.Component]"
+    )
 
 
 def test_an_abstract_alphabet_binder_compares_only_with_binders() -> None:

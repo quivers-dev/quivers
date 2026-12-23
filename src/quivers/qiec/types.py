@@ -15,7 +15,7 @@ from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 import didactic.api as dx
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeIs
 
 from quivers.qiec.identifiers import EffectId, StaticVariableId, TypeId
 
@@ -52,6 +52,13 @@ class IndexVariable(QiecModel):
     identity
         The rigid identity of a case branch's skolem, or ``None`` for a
         declaration binder matched by name.
+    size_of
+        For the size of an abstract family, the family whose number of
+        elements the variable stands for; ``None`` for a static variable.
+        Such a size is an atom of the size polynomials (`size_atom`): no
+        binder introduces it and no substitution replaces it, and two atoms
+        are equal exactly when their families are, so equal families have
+        equal sizes wherever the checker holds them equal.
     tag
         The serialization discriminator; always ``"index_variable"``.
     """
@@ -59,6 +66,9 @@ class IndexVariable(QiecModel):
     name: str
     sort: IndexSort = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     identity: StaticVariableId | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    size_of: TypeApplication | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     tag: Literal["index_variable"] = "index_variable"
@@ -71,6 +81,8 @@ class IndexVariable(QiecModel):
         tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]
             Its nominal fields and recursively compared children.
         """
+        if self.size_of is not None:
+            return self._comparison_key(self.sort, self.size_of)
         return self._comparison_key(
             self.sort, self.identity if self.identity is not None else self.name
         )
@@ -1351,6 +1363,31 @@ type AxisType = TypeExpr | UserIndexSort
 """What a named tensor axis ranges over: a finite type or a finite index sort."""
 
 
+def is_type(argument: StaticArgument) -> TypeIs[TypeExpr]:
+    """Whether a static argument is a type, rather than an index, row or effect.
+
+    Parameters
+    ----------
+    argument : StaticArgument
+        A static argument.
+
+    Returns
+    -------
+    TypeIs[TypeExpr]
+        True for an instance of one of the kernel's type classes.
+    """
+    return isinstance(
+        argument,
+        TypeVariable
+        | TypeApplication
+        | FunctionType
+        | EqualityType
+        | RecordType
+        | VariantType,
+    )
+
+
+
 class AxisExtent(IndexLiteral):
     """The extent of a tensor axis named by a finite type.
 
@@ -1416,26 +1453,25 @@ class AbstractAxisExtent(QiecModel):
     The type either reaches an abstract alphabet, such as a variant over
     two alphabets of a functor's parameters, whose cardinality only the
     module realizing it fixes; or it is built from ``Fin`` types whose
-    extents are static variables, such as ``Fin n * Bool``, whose
-    cardinality is a size polynomial in those variables. The checking
-    program compares the nominal axis. The linked program elaborates the
-    same authored types with a concrete extent and coordinates, and an
-    instantiation that makes a size polynomial a number makes the
-    dimension an [`AxisExtent`][quivers.qiec.types.AxisExtent]
-    (`settled_dimension`).
+    extents are static variables, such as ``Fin n * Bool``. Either way its
+    cardinality is a size polynomial, in the static variables and in the
+    sizes of the abstract alphabets it reaches, each an atom
+    (`size_atom`). The checking program compares the nominal axis. The
+    linked program elaborates the same authored types with a concrete
+    extent and coordinates, and an instantiation that makes a size
+    polynomial a number makes the dimension an
+    [`AxisExtent`][quivers.qiec.types.AxisExtent] (`settled_dimension`).
 
     Parameters
     ----------
     axis
         The type ranged over: an abstract alphabet, or a family, record,
         variant, product, or sum that reaches one or a symbolic ``Fin``.
+    size
+        The cardinality as a size polynomial. It is determined by the
+        axis, so it is not part of the dimension's identity.
     label
         The axis's source name when it differs from the alphabet's name.
-    size
-        The cardinality as a size polynomial in static variables, or
-        ``None`` when the type reaches an abstract alphabet. It is
-        determined by the axis, so it is not part of the dimension's
-        identity.
     sort
         The kind of the extent, always Nat.
     tag
@@ -1445,10 +1481,8 @@ class AbstractAxisExtent(QiecModel):
     axis: TypeApplication | RecordType | VariantType = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
+    size: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     label: str | None = None
-    size: IndexTerm | None = dx.field(
-        default=None, opaque=True, extras=OPAQUE_BY_VALUE
-    )
     sort: NatSort = dx.field(default=NAT, opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["abstract_axis_extent"] = "abstract_axis_extent"
 
@@ -1491,6 +1525,60 @@ def settled_dimension(dimension: IndexTerm) -> IndexTerm:
             label=dimension.label,
         )
     return dimension
+
+
+def size_atom(family: TypeApplication) -> IndexVariable:
+    """The size of an abstract family, as an atom of the size polynomials.
+
+    The number of elements of a family a module leaves abstract is fixed
+    only by the module realizing it, so where it is abstract the size is a
+    variable that no binder introduces and no substitution replaces. It is
+    keyed by the family itself: two atoms are one exactly when their
+    families are one type, so sizes reached by two paths to one family
+    agree, and sizes of two families never do.
+
+    Parameters
+    ----------
+    family : TypeApplication
+        The abstract family, applied to no arguments.
+
+    Returns
+    -------
+    IndexVariable
+        The atom, named ``|F|`` after the family's stored name ``F``.
+    """
+    return IndexVariable(
+        name=f"|{family.constructor.name}|", sort=NAT, size_of=family
+    )
+
+
+def size_atoms(term: IndexTerm) -> tuple[IndexVariable, ...]:
+    """The atoms standing for abstract families' sizes in a size term.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A ``Nat`` index term.
+
+    Returns
+    -------
+    tuple[IndexVariable, ...]
+        Each atom the term mentions, once, in order of first mention.
+    """
+    found: dict[IndexVariable, None] = {}
+    pending: list[IndexTerm] = [term]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, IndexVariable):
+            if current.size_of is not None:
+                found[current] = None
+        elif isinstance(current, IndexProduct):
+            pending.extend(reversed(current.factors))
+        elif isinstance(current, IndexSum):
+            pending.extend(reversed(current.terms))
+        elif isinstance(current, AbstractAxisExtent):
+            pending.append(current.size)
+    return tuple(found)
 
 
 class EffectVariable(QiecModel):
@@ -2050,6 +2138,8 @@ def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored)
     TypeError
         If the term is not a static term.
     """
+    if isinstance(term, IndexVariable) and term.size_of is not None:
+        return f"|{render_axis(term.size_of, spell)}|"
     if isinstance(term, TypeVariable | EffectVariable | IndexVariable):
         return spell(term.name)
     if isinstance(term, AxisExtent | AbstractAxisExtent):
@@ -2279,7 +2369,10 @@ __all__ = [
     "fin_extent",
     "fin_type",
     "guaranteed_size",
+    "is_type",
     "settled_dimension",
+    "size_atom",
+    "size_atoms",
     "sum_summands",
     "sum_type",
     "COMPLEX",

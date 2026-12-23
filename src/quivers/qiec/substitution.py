@@ -293,9 +293,12 @@ def substitute_index(term: IndexTerm, substitution: StaticSubstitution) -> Index
     -------
     IndexTerm
         The rewritten index. A branch variable can only be substituted
-        by its rigid identity, independently of its displayed name.
+        by its rigid identity, independently of its displayed name, and
+        the size atom of an abstract family by nothing.
     """
     if isinstance(term, IndexVariable):
+        if term.size_of is not None:
+            return term
         if term.identity is None:
             return substitution.index(term.name) or term
         return cast(IndexTerm | None, substitution.at_identity(term.identity)) or term
@@ -334,7 +337,7 @@ def substitute_index(term: IndexTerm, substitution: StaticSubstitution) -> Index
                 for dimension in term.dimensions
             )
         )
-    if isinstance(term, AbstractAxisExtent) and term.size is not None:
+    if isinstance(term, AbstractAxisExtent):
         axis = substitute_type(term.axis, substitution)
         assert isinstance(axis, TypeApplication | RecordType | VariantType)
         return settled_dimension(

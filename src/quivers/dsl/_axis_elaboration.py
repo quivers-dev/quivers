@@ -99,6 +99,12 @@ from quivers.qiec.terms import (
     Var,
     VariantInjection,
 )
+from quivers.qiec.phrases import (
+    Mention,
+    mention_axis,
+    mention_dimension,
+    phrase,
+)
 from quivers.qiec.types import (
     BOOL,
     INT,
@@ -522,10 +528,14 @@ class _AxisElaboration:
             name = authored.name
             family = symbol_family(self, name)
             if family is not None and not enumerable(family):
-                return AbstractAxisExtent(
-                    axis=TypeApplication(constructor=family.type_constructor),
-                    label=name,
-                )
+                try:
+                    abstract = axis_extent(
+                        TypeApplication(constructor=family.type_constructor),
+                        self._declaration_tables(),
+                    )
+                except FiniteAxisError as error:
+                    self._fail(authored, error.message, code=error.code)
+                return abstract.with_(label=name)
             # an enumerated object is the type of its symbols even where
             # its size is also an extent in scope, as in a program header
             if enumerated_object(self, name) is None and (
@@ -871,10 +881,13 @@ class _AxisElaboration:
                 return structured
             self._fail(
                 argument,
-                f"{render_axis(type_)} is an abstract alphabet, whose symbols "
-                "have no known position where it is abstract; take `int` of a "
-                "binder over it",
+                phrase(
+                    mention_axis(type_),
+                    " is an abstract alphabet, whose symbols have no known "
+                    "position where it is abstract; take `int` of a binder over it",
+                ),
                 code="qiec-axis",
+                operand=type_,
             )
         return self._position_of(dimension, value, argument, path)
 
@@ -978,7 +991,11 @@ class _AxisElaboration:
             options = checked_options("unflatten", (operand_type,), given)
             result = kernel_result_type("unflatten", (operand_type,), options)
         except KernelTypeError as error:
-            self._fail(authored, error.message, code=error.code)
+            self._fail(
+                authored,
+                error.message if error.phrase is None else error.phrase,
+                code=error.code,
+            )
         return TensorKernel(
             kernel="unflatten",
             arguments=(operand,),
@@ -1790,10 +1807,14 @@ class _AxisElaboration:
         if isinstance(dimension, AbstractAxisExtent):
             self._fail(
                 authored,
-                f"{render_axis(dimension.axis)} is an abstract alphabet, whose "
-                "symbols are not known where it is abstract; compare a binder "
-                "over it with another binder over it",
+                phrase(
+                    mention_axis(dimension.axis),
+                    " is an abstract alphabet, whose symbols are not known where "
+                    "it is abstract; compare a binder over it with another binder "
+                    "over it",
+                ),
                 code="qiec-axis",
+                operand=dimension.axis,
             )
         if isinstance(dimension.axis, UserIndexSort):
             if (
@@ -2072,10 +2093,21 @@ class _AxisElaboration:
                 for position in free:
                     if dimensions[position] == binding.dimension:
                         return position, binding.ordinal
+                axes: list[str | Mention] = []
+                for item in dimensions:
+                    axes.extend(
+                        (", ", mention_dimension(item))
+                        if axes
+                        else (mention_dimension(item),)
+                    )
                 self._fail(
                     index,
-                    f"{render_axis(binding.dimension.axis)} is not a free axis of "
-                    f"this tensor's axes [{rendered}]",
+                    phrase(
+                        mention_axis(binding.dimension.axis),
+                        " is not a free axis of this tensor's axes [",
+                        *axes,
+                        "]",
+                    ),
                     code="qiec-axis",
                 )
             if context.local_type(index.name) is None:

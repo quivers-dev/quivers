@@ -37,7 +37,6 @@ from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import (
     REAL,
-    AbstractAxisExtent,
     IndexLiteral,
     IndexTerm,
     RecordType,
@@ -192,9 +191,7 @@ class _SchemaChecker:
         family = symbol_family(self.elaborator, domain)
         assert family is not None
         type_ = TypeApplication(constructor=family.type_constructor)
-        if family.closed:
-            return axis_extent(type_, self.elaborator.registry).with_(label=domain)
-        return AbstractAxisExtent(axis=type_, label=domain)
+        return axis_extent(type_, self.elaborator.registry).with_(label=domain)
 
     def weight(
         self, weight: QiecRelationWeight, env: Mapping[str, _Domain], where: object

@@ -116,6 +116,7 @@ from quivers.qiec.terms import (
     WithTraceAddresses,
 )
 from quivers.qiec.types import (
+    NAT,
     REAL,
     EffectRef,
     EffectVariable,
@@ -1937,7 +1938,9 @@ def _validate_named_static_scope(value: object, telescope: Telescope) -> None:
     ------
     KernelError
         If a free named variable is not bound by the telescope, or is
-        bound at a different kind or sort than it is used at.
+        bound at a different kind or sort than it is used at, or the
+        size of an abstract family is not a ``Nat``. Such a size is a
+        constant of the declaration, which no telescope binds.
     """
 
     def bindings(
@@ -1981,6 +1984,10 @@ def _validate_named_static_scope(value: object, telescope: Telescope) -> None:
             binder = type_binders.get(node.name)
             if binder is None or binder.kind != node.kind:
                 raise KernelError(f"unbound or mistyped type variable {node.name!r}")
+            continue
+        if isinstance(node, IndexVariable) and node.size_of is not None:
+            if node.sort != NAT:
+                raise KernelError(f"the size {node.name!r} is not a Nat")
             continue
         if isinstance(node, IndexVariable) and node.identity is None:
             index_binder = index_binders.get(node.name)

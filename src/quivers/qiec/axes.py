@@ -55,7 +55,7 @@ type, an open row, an abstract type variable.
 from __future__ import annotations
 
 import weakref
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from itertools import product as cartesian
 from typing import Protocol, cast
 
@@ -88,6 +88,7 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexLiteral,
+    IndexVariable,
     IndexTerm,
     RecordType,
     ShapeIndex,
@@ -97,10 +98,14 @@ from quivers.qiec.types import (
     TypeVariable,
     VariantType,
     add_indices,
+    as_stored,
     fin_extent,
+    is_type,
     multiply_indices,
     render_axis,
     render_static,
+    size_atom,
+    size_atoms,
     sum_summands,
 )
 
@@ -391,15 +396,7 @@ def _summand_types(axis: AxisType) -> tuple[TypeExpr, ...] | None:
         return None
     types: list[TypeExpr] = []
     for position, summand in enumerate(summands):
-        if not isinstance(
-            summand,
-            TypeVariable
-            | TypeApplication
-            | FunctionType
-            | EqualityType
-            | RecordType
-            | VariantType,
-        ):
+        if not is_type(summand):
             raise TypeError(f"summand {position} of a sum is not a type: {summand!r}")
         types.append(summand)
     return tuple(types)
@@ -413,11 +410,15 @@ def axis_size(axis: AxisType, registry: Declarations) -> IndexTerm:
     family the sum over its alternatives. A type whose ``Fin`` extents
     are numbers has a number; one with an extent that is a static variable
     has a polynomial in it, such as ``nat_mul(2, n)`` for ``Fin n * Bool``.
+    The size of an abstract alphabet is its atom (`size_atom`), so a type
+    built from one has a polynomial in that atom: ``nat_add(|W|, 2)`` for
+    ``W + Bool``.
 
     Parameters
     ----------
     axis : AxisType
-        A finite type or index sort that reaches no abstract alphabet.
+        A finite type or index sort, or a type built from abstract
+        alphabets.
     registry : Declarations
         The declarations in scope.
 
@@ -458,6 +459,8 @@ def _size(
     FiniteAxisError
         If the type is not finite.
     """
+    if is_abstract_alphabet(axis, registry):
+        return size_atom(cast(TypeApplication, axis))
     if isinstance(axis, UserIndexSort):
         return IndexLiteral(value=_cardinality(axis, registry, visiting), sort=NAT)
     extent = fin_extent(axis)
@@ -1147,9 +1150,10 @@ def axis_extent(
     The axis is named by an [`AxisExtent`][quivers.qiec.types.AxisExtent]
     when the type's size is a number, and by an
     [`AbstractAxisExtent`][quivers.qiec.types.AbstractAxisExtent] when it
-    is not: when the type reaches an abstract alphabet, whose cardinality
-    is fixed once the alphabet is, or a ``Fin`` whose extent is a static
-    variable, whose size is then a polynomial in it.
+    is not: when the type reaches an abstract alphabet, whose size is an
+    atom until the alphabet is realized, or a ``Fin`` whose extent is a
+    static variable. Either way the abstract extent carries the size
+    polynomial (`axis_size`).
 
     Parameters
     ----------
@@ -1172,22 +1176,74 @@ def axis_extent(
         If the type is ``Fin e``, whose axis is positional, not named
         (`axis_dimension`).
     """
+    return named_extent(axis, axis_size(axis, registry))
+
+
+def named_extent(axis: AxisType, size: IndexTerm) -> AxisExtent | AbstractAxisExtent:
+    """The dimension of an axis named by a finite type of a given size.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A finite type or index sort other than ``Fin e``, or a type built
+        from abstract alphabets.
+    size : IndexTerm
+        Its size polynomial, as `axis_size` gives it. A rule that forms
+        the type from parts of known dimensions, such as a sum from its
+        summands, gives the size from theirs without the declarations.
+
+    Returns
+    -------
+    AxisExtent or AbstractAxisExtent
+        The closed extent of a size that is a number; the abstract extent
+        carrying the size otherwise.
+
+    Raises
+    ------
+    TypeError
+        If the size is a number and the axis is ``Fin e``, whose axis is
+        positional; or the size is not a number and the axis is not a
+        family, record, variant, product, or sum.
+    """
     if fin_extent(axis) is not None:
         raise TypeError(
             f"{render_axis(axis)} is a positional axis; its dimension is its extent"
         )
-    if abstract_alphabets(axis, registry):
-        assert isinstance(axis, TypeApplication | RecordType | VariantType)
-        return AbstractAxisExtent(axis=axis)
-    size = axis_size(axis, registry)
     if (
         isinstance(size, IndexLiteral)
         and not isinstance(size, AxisExtent)
         and isinstance(size.value, int)
     ):
         return AxisExtent(value=size.value, sort=NAT, axis=axis)
-    assert isinstance(axis, TypeApplication | RecordType | VariantType)
+    if not isinstance(axis, TypeApplication | RecordType | VariantType):
+        raise TypeError(
+            f"{render_axis(axis)} has the size {render_static(size)}, which is "
+            "not a number, but it is not a type built from parts"
+        )
     return AbstractAxisExtent(axis=axis, size=size)
+
+
+def dimension_size(dimension: IndexTerm) -> IndexTerm:
+    """The number of positions of a tensor dimension, as a size polynomial.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A tensor dimension: a positional extent, or an axis named by a
+        finite type.
+
+    Returns
+    -------
+    IndexTerm
+        The literal of a closed named axis; the size polynomial of an
+        abstract one, in its static variables and its families' size
+        atoms; a positional extent itself.
+    """
+    if isinstance(dimension, AxisExtent):
+        return IndexLiteral(value=dimension.value, sort=NAT)
+    if isinstance(dimension, AbstractAxisExtent):
+        return dimension.size
+    return dimension
 
 
 def registration_order(
@@ -1348,9 +1404,11 @@ def named_extents(root: object) -> Iterator[ShapeIndex]:
 
 
 def check_axes(root: object, registry: Declarations) -> None:
-    """Check every named shape under a term.
+    """Check every named shape and every abstract family's size under a term.
 
-    A named dimension must be the cardinality of a finite type.
+    A named dimension must be the cardinality of a finite type, and the
+    size atom of a family (`size_atom`) may stand only where that family
+    is an abstract alphabet: declared here, and not enumerable.
 
     Parameters
     ----------
@@ -1362,12 +1420,77 @@ def check_axes(root: object, registry: Declarations) -> None:
     Raises
     ------
     FiniteAxisError
-        If an axis is not finite or its extent is not its cardinality.
+        If an axis is not finite, its extent is not its cardinality, or a
+        size atom names a family that is not an abstract alphabet here.
     """
     for shape in named_extents(root):
         for dimension in shape.dimensions:
             if isinstance(dimension, AxisExtent | AbstractAxisExtent):
                 check_axis_extent(dimension, registry)
+    if isinstance(root, QiecModel):
+        for atom in _atoms_under(root):
+            check_size_atom(atom, registry)
+
+
+def _atoms_under(root: QiecModel) -> Iterator[IndexVariable]:
+    """Every size atom under a static term or kernel node.
+
+    Parameters
+    ----------
+    root : QiecModel
+        A type, a static term, or any kernel node.
+
+    Yields
+    ------
+    IndexVariable
+        Each atom, once per occurrence.
+    """
+    stack: list[QiecModel] = [root]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, IndexVariable):
+            if node.size_of is not None:
+                yield node
+            continue
+        for name in type(node).__field_specs__:
+            pending = [getattr(node, name)]
+            while pending:
+                value = pending.pop()
+                if isinstance(value, tuple):
+                    pending.extend(value)
+                elif isinstance(value, QiecModel):
+                    stack.append(value)
+
+
+def check_size_atom(atom: IndexVariable, registry: Declarations) -> None:
+    """Check that a size atom stands for an abstract alphabet in scope.
+
+    Parameters
+    ----------
+    atom : IndexVariable
+        A variable whose ``size_of`` names a family.
+    registry : Declarations
+        The declarations in scope.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the family is not declared here, or its constructors are all
+        known, so its size is a number and no atom stands for it.
+    TypeError
+        If the variable is not a size atom.
+    """
+    if atom.size_of is None:
+        raise TypeError(f"{atom.name} is a static variable, not a size atom")
+    if family_of(atom.size_of, registry) is None:
+        raise FiniteAxisError(
+            f"the size {render_static(atom)} names a family not declared here"
+        )
+    if not is_abstract_alphabet(atom.size_of, registry):
+        raise FiniteAxisError(
+            f"the size {render_static(atom)} names a family whose elements are "
+            "known here, so its size is the number of them"
+        )
 
 
 def check_axis_extent(
@@ -1387,8 +1510,8 @@ def check_axis_extent(
     FiniteAxisError
         If the axis is not finite, is ``Fin e`` (whose axis is the plain
         extent ``e``), or the extent is not its cardinality: an abstract
-        extent's size polynomial must be the axis's, and one without a
-        size must reach an abstract alphabet.
+        extent's size polynomial must be the axis's, and must not be a
+        number, whose axis is an ``AxisExtent``.
     """
     if fin_extent(extent.axis) is not None:
         raise FiniteAxisError(
@@ -1396,20 +1519,10 @@ def check_axis_extent(
             "its extent, not a named extent"
         )
     if isinstance(extent, AbstractAxisExtent):
-        if extent.size is None:
-            if not abstract_alphabets(extent.axis, registry):
-                raise FiniteAxisError(
-                    f"axis {render_axis(extent.axis)} reaches no abstract "
-                    "alphabet, so its extent is known"
-                )
-            return
-        if abstract_alphabets(extent.axis, registry):
-            raise FiniteAxisError(
-                f"axis {render_axis(extent.axis)} reaches an abstract alphabet, "
-                "so its size is not a polynomial in static variables"
-            )
         size = axis_size(extent.axis, registry)
-        if size != extent.size or isinstance(size, IndexLiteral):
+        if multiply_indices(size) != multiply_indices(extent.size) or isinstance(
+            size, IndexLiteral
+        ):
             raise FiniteAxisError(
                 f"axis {render_axis(extent.axis)} has size {render_static(size)}, "
                 f"not the claimed size {render_static(extent.size)}"
@@ -1603,13 +1716,16 @@ def _permutation_source(
     return tuple(placed)
 
 
-def axis_name(dimension: IndexTerm) -> str:
+def axis_name(dimension: IndexTerm, spell: Callable[[str], str] = as_stored) -> str:
     """The name of one dimension as data and targets spell it.
 
     Parameters
     ----------
     dimension : IndexTerm
         A tensor dimension.
+    spell : Callable[[str], str]
+        How a stored label, type or sort name in the dimension's rendering
+        is written (see `render_static`); the name as stored by default.
 
     Returns
     -------
@@ -1619,9 +1735,9 @@ def axis_name(dimension: IndexTerm) -> str:
     """
     if isinstance(dimension, AxisExtent | AbstractAxisExtent):
         if dimension.label is not None:
-            return dimension.label
-        return render_axis(dimension.axis)
-    return f"Fin {render_static(dimension)}"
+            return spell(dimension.label)
+        return render_axis(dimension.axis, spell)
+    return f"Fin {render_static(dimension, spell)}"
 
 
 def tensor_axes(
@@ -1771,7 +1887,17 @@ def _erase(node: object, memo: dict[int, object]) -> object:
     object
         The node with every named extent replaced by its plain extent and
         every ``Fin`` type by ``Int``, whose values are its positions; the
-        node itself when nothing under it is named.
+        node itself when nothing under it is named. An axis whose size
+        holds the size of an abstract family has no plain extent: it stays
+        an abstract extent, its axis erased, as a checking program's
+        abstract type.
+
+    Raises
+    ------
+    TypeError
+        If the node holds the size of an abstract family outside such an
+        axis, or the ordinal of an element of one, which only a checking
+        program's types reach.
     """
     known = memo.get(id(node))
     if known is not None:
@@ -1779,8 +1905,18 @@ def _erase(node: object, memo: dict[int, object]) -> object:
     result: object = node
     if isinstance(node, AxisExtent):
         result = IndexLiteral(value=node.value, sort=NAT)
-    elif isinstance(node, AbstractAxisExtent) and node.size is not None:
+    elif isinstance(node, AbstractAxisExtent) and not size_atoms(node.size):
         result = _erase(node.size, memo)
+    elif isinstance(node, AbstractAxisExtent):
+        axis = _erase(node.axis, memo)
+        if axis is not node.axis:
+            result = node.with_(axis=axis)
+    elif isinstance(node, IndexVariable) and node.size_of is not None:
+        raise TypeError(
+            f"the size {render_static(node)} of an abstract family reaches the "
+            "first-order boundary, which only a checking program's abstract "
+            "type would"
+        )
     elif isinstance(node, TypeApplication) and fin_extent(node) is not None:
         result = INT
     elif isinstance(node, Ordinal):
@@ -1827,6 +1963,13 @@ def erase_axes[T](root: T) -> T:
         The graph with every named extent replaced by its plain extent and
         every ``Fin`` type by ``Int``; the root itself when it names
         neither.
+
+    Raises
+    ------
+    TypeError
+        If the graph holds the size of an abstract family outside the
+        abstract axis it sizes, or the ordinal of an element of one: a
+        checking program's types, which no backend runs.
     """
     if isinstance(root, QiecModel):
         key = id(root)
@@ -1880,14 +2023,17 @@ __all__ = [
     "abstract_alphabets",
     "axis_cardinality",
     "axis_dimension",
+    "dimension_size",
     "axis_elements",
     "axis_extent",
     "axis_size",
     "axis_name",
     "apart",
     "check_axes",
+    "named_extent",
     "constructor_field_types",
     "check_axis_extent",
+    "check_size_atom",
     "element_label",
     "element_ordinal",
     "erase_axes",

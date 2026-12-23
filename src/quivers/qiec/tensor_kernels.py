@@ -36,6 +36,7 @@ import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
+from quivers.qiec.axes import dimension_size, named_extent
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.kernel_functions import KernelFunction, StructureValue
 from quivers.qiec.kinds import NAT
@@ -839,19 +840,6 @@ def axis_product(kernel: str, first: IndexTerm, second: IndexTerm) -> IndexTerm:
     KernelTypeError
         If the axes mix a named and a positional extent.
     """
-    if (
-        isinstance(first, AxisExtent)
-        and isinstance(second, AxisExtent)
-        and isinstance(first.value, int)
-        and isinstance(second.value, int)
-        and isinstance(first.axis, TypeExpr.__value__)
-        and isinstance(second.axis, TypeExpr.__value__)
-    ):
-        return AxisExtent(
-            value=first.value * second.value,
-            sort=NAT,
-            axis=product_type(first.axis, second.axis),
-        )
     if isinstance(first, AxisExtent | AbstractAxisExtent) and isinstance(
         second, AxisExtent | AbstractAxisExtent
     ):
@@ -859,9 +847,13 @@ def axis_product(kernel: str, first: IndexTerm, second: IndexTerm) -> IndexTerm:
         if isinstance(left, TypeExpr.__value__) and isinstance(
             right, TypeExpr.__value__
         ):
-            # A product reaching an abstract alphabet has the cardinality
-            # of its components once the alphabet is fixed.
-            return AbstractAxisExtent(axis=product_type(left, right))
+            # The product's size is the product of its factors' sizes: a
+            # number when both are, a polynomial in their static variables
+            # and abstract families' size atoms otherwise.
+            return named_extent(
+                product_type(left, right),
+                multiply_indices(dimension_size(first), dimension_size(second)),
+            )
     if _positional(first) and _positional(second):
         return multiply_indices(first, second)
     raise KernelTypeError(
