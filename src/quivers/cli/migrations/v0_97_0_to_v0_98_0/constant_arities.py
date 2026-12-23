@@ -16,7 +16,10 @@ operation. The elaborator read the written name, not the type it
 resolved to, so the released meaning is no arguments wherever the entry
 is spelled ``Unit``, whatever a static binder in scope is named. The
 text parses at both revisions with different meanings, so the hop
-rewrites it to ``get : Int`` by deleting the entry and its arrow. A
+rewrites it to ``get : Int`` by deleting the entry and its arrow, also
+where a static binder named ``Unit`` shadows the type: that operation was
+nullary at v0.97.0 too, and the rewrite keeps it nullary, which the
+example ``unit-shadowed-by-a-static-binder`` pins. A
 family constructor with a ``Unit`` field was a constructor of one field
 at v0.97.0 and keeps that spelling and meaning, as does an operation
 whose one argument is a type built from ``Unit``.
@@ -220,6 +223,17 @@ theory Monoid[C : Carrier]
     read_value : Real
     pick[n : Nat] : Bool  # a constant
     put : Real -> Unit
+""",
+        ),
+        RewriteExample(
+            name="unit-shadowed-by-a-static-binder",
+            source=b"""effect Box[Unit : Type]
+    take : Unit -> Unit
+    give : Int -> Unit
+""",
+            expected=b"""effect Box[Unit : Type]
+    take : Unit
+    give : Int -> Unit
 """,
         ),
     ),
