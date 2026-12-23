@@ -39,6 +39,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.kernel_functions import KernelFunction, StructureValue
 from quivers.qiec.kinds import NAT
+from quivers.qiec.phrases import Phrase
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import (
     COMPLEX,
@@ -84,14 +85,17 @@ class KernelTypeError(Exception):
     ----------
     code : str
         A stable diagnostic code, ``kernel:<name>:<reason>``.
-    message : str
-        The refusal, naming the operand and the property it lacks.
+    message : str | Phrase
+        The refusal, naming the operand and the property it lacks: text,
+        or a phrase that keeps the types and sizes it mentions so that the
+        reporter writes them as its user spells them.
     """
 
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
+    def __init__(self, code: str, message: str | Phrase) -> None:
+        self.phrase = message if isinstance(message, Phrase) else None
+        self.message = message if isinstance(message, str) else message.render()
+        super().__init__(self.message)
         self.code = code
-        self.message = message
 
 
 class KernelAbort(ValueError):
