@@ -119,6 +119,7 @@ jobs:
             tests/transpile/test_qiec_ranked_target_observation.py::test_actual_stan_compiler_accepts_the_selected_answer \
             tests/ode/test_solvers.py::test_grouped_rk4_worker_keeps_the_graph_alive_in_sections \
             tests/qiec/test_spectral_kernels.py::test_checked_rdft_band_uses_bounded_transforms \
+            tests/packages/test_continuity.py::test_rewritten_history_does_not_continue \
             tests/test_signal_kernels.py::test_tiled_rdft_preserves_sample_axis_and_adjoint \
             tests/benchmarks/parity/test_harness.py::test_large_worker_input_cycles_refresh_every_leaf \
             tests/packages/test_workspace.py::test_parallel_checks_preserve_linked_package_pins_and_diagnostics \

@@ -34,10 +34,12 @@ def copy_refs(source, target, *, prune):
 
 
 def resolve(repo, spec):
+    # Resolve ancestry operators before peeling. Dulwich handles ~ and ^
+    # in parse_object, whereas parse_tree and parse_commit expect a ref or ID.
     if spec.endswith("^{tree}"):
-        return parse_tree(repo, spec.removesuffix("^{tree}"))
+        return parse_tree(repo, parse_object(repo, spec.removesuffix("^{tree}")).id)
     if spec.endswith("^{commit}"):
-        return parse_commit(repo, spec.removesuffix("^{commit}"))
+        return parse_commit(repo, parse_object(repo, spec.removesuffix("^{commit}")).id)
     return parse_object(repo, spec)
 
 
