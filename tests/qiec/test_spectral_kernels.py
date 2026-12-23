@@ -108,6 +108,45 @@ def _value(compiled, name: str, *arguments) -> np.ndarray:
     return compiled.run(name, *arguments).value.detach().numpy()
 
 
+@pytest.mark.parametrize("width, start", [(16, 0), (17, 3), (12, 4)])
+def test_checked_rdft_band_uses_bounded_transforms(monkeypatch, width, start):
+    compiled = loads(f"""
+define select_band(x : Real[Fin 3, Fin 4, Fin 16]) : Complex[Fin 3, Fin 4, Fin 3] !{{}} =
+    return slice(rdft(x, n={width}, norm="ortho"), {start}, 3)
+""")
+    x = torch.arange(192, dtype=torch.float64).view(3, 4, 16).requires_grad_()
+    limit = 3 * width * 16
+    native = torch.fft.rfft
+    expected = native(x, n=width, norm="ortho")[..., start : start + 3]
+    rows = []
+
+    def bounded(value, *args, **kwargs):
+        rows.append(value.numel() // value.size(-1))
+        return native(value, *args, **kwargs)
+
+    monkeypatch.setattr(signal, "_RFFT_SCRATCH", limit)
+    monkeypatch.setattr(torch.fft, "rfft", bounded)
+    actual = compiled.run("select_band", x).value
+    assert sum(rows) == 12 and max(rows) <= 3
+    torch.testing.assert_close(actual, expected)
+    cotangent = torch.randn_like(expected)
+    for y in (actual, expected):
+        assert y.requires_grad
+
+    def derivatives(y):
+        (first,) = torch.autograd.grad(
+            torch.view_as_real(y).square().sum(), x, create_graph=True
+        )
+        (second,) = torch.autograd.grad(first.sum(), x)
+        return first, second
+
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, x, cotangent, retain_graph=True),
+        torch.autograd.grad(expected, x, cotangent, retain_graph=True),
+    )
+    torch.testing.assert_close(derivatives(actual), derivatives(expected))
+
+
 def test_transforms_match_numpy(compiled):
     x = _X.tolist()
     np.testing.assert_allclose(

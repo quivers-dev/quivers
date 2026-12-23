@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from functools import lru_cache
+from typing import cast
 
 import torch
 
@@ -19,6 +20,7 @@ from quivers.qiec.terms import (
     PrimitiveApplication,
     Reduction,
     ReductionOperator,
+    TensorKernel,
     TensorValue,
     Value,
     Var,
@@ -147,6 +149,43 @@ def _slice_operands(
     ):
         return None
     return source.local, shape, start, length
+
+
+def dense_rdft_slice(
+    source: Local,
+    kernel: TensorKernel,
+    body: Comprehension | TensorValue,
+    environment: Mapping[Local, object],
+) -> torch.Tensor | None:
+    """Read a band only when the whole body is a slice of this binding.
+
+    A single variable operand is already evaluated. All other expressions
+    retain ordinary kernel evaluation, including its diagnostics.
+    """
+    from quivers.core import signal
+
+    if signal._RFFT_SCRATCH is None or kernel.kernel != "rdft":
+        return None
+    operand = kernel.arguments[0]
+    if not isinstance(operand, Var):
+        return None
+    value = environment.get(operand.local)
+    if type(value) is not torch.Tensor or value.ndim < 2 or value.is_nested:
+        return None
+    options = {option.name: option.value for option in kernel.options}
+    if options.get("axis") != -1:
+        return None
+    size, norm = options["n"], options["norm"]
+    if type(size) is not int or norm not in ("backward", "forward", "ortho"):
+        return None
+    width = size or value.size(-1)
+    operands = _slice_operands(body)
+    if operands is None:
+        return None
+    local, shape, start, length = operands
+    if local != source or shape != (*value.shape[:-1], width // 2 + 1):
+        return None
+    return signal._rdft_band(value, width, cast("signal.Norm", norm), start, length)
 
 
 def dense_slice(

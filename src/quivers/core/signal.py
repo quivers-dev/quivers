@@ -250,13 +250,26 @@ class _BatchedRFFT(torch.autograd.Function):
     """
 
     @staticmethod
-    def forward(ctx, value, dim, width, norm, limit):  # type: ignore[override]
-        ctx.settings = (dim, value.size(dim), width, norm, limit)
-        return torch.fft.rfft(value, n=width, dim=dim, norm=norm)
+    def forward(ctx, value, dim, width, norm, limit, band):  # type: ignore[override]
+        ctx.settings = (dim, value.size(dim), width, norm, limit, band)
+        if band is None:
+            return torch.fft.rfft(value, n=width, dim=dim, norm=norm)
+        # A contiguous final-axis band can discard the other frequencies
+        # before transforming the next group of rows. Never keep an FFT
+        # alive through a view of the selected bins.
+        start, length = band
+        rows = value.flatten(0, -2)
+        count = max(1, limit // (width * 2 * value.element_size()))
+        bands = []
+        for part in rows.split(count):
+            spectrum = torch.fft.rfft(part, n=width, dim=-1, norm=norm)
+            bands.append(spectrum.narrow(-1, start, length).clone())
+            del spectrum
+        return torch.cat(bands).view(*value.shape[:-1], length)
 
     @staticmethod
     def backward(ctx, gradient):  # type: ignore[override]
-        dim, samples, width, norm, limit = ctx.settings
+        dim, samples, width, norm, limit, band = ctx.settings
         inverse = {"backward": "forward", "forward": "backward", "ortho": "ortho"}[norm]
         shape = list(gradient.shape)
         shape[dim] = samples
@@ -273,6 +286,10 @@ class _BatchedRFFT(torch.autograd.Function):
                 for i, tile in enumerate(part.split(count, batch)):
                     write(tile, dest.narrow(batch, i * count, tile.size(batch)))
                 return
+            # The adjoint of a band selection inserts zeros on both sides.
+            # ifft already pads on the right to its requested length.
+            if band is not None and band[0]:
+                part = torch.nn.functional.pad(part, (band[0], 0))
             projected = torch.fft.ifft(part, n=width, dim=dim, norm=inverse).real
             length = min(width, samples)
             dest.narrow(dim, 0, length).copy_(projected.narrow(dim, 0, length))
@@ -280,7 +297,41 @@ class _BatchedRFFT(torch.autograd.Function):
         if samples > width:
             result.narrow(dim, width, samples - width).zero_()
         write(gradient, result)
-        return result, None, None, None, None
+        return result, None, None, None, None, None
+
+
+def _rdft_band(
+    value: torch.Tensor, width: int, norm: Norm, start: int, length: int
+) -> torch.Tensor | None:
+    """Fuse a checked slice of a large final-axis transform if it saves space."""
+    limit = _RFFT_SCRATCH
+    if (
+        limit is None
+        or type(value) is not torch.Tensor
+        or value.ndim < 2
+        or value.dtype not in (torch.float32, torch.float64)
+        or not value.is_contiguous()
+        or value.numel() == 0
+        or is_functorch_wrapped_tensor(value)
+        or torch.autograd.forward_ad._current_level >= 0
+        or length * 2 > width // 2 + 1
+    ):
+        return None
+    rows = value.numel() // value.size(-1)
+    if rows <= 1 or rows * width * 2 * value.element_size() <= limit:
+        return None
+    return cast(
+        "torch.Tensor",
+        opaque_call(
+            _BatchedRFFT.apply,
+            value,
+            value.ndim - 1,
+            width,
+            norm,
+            limit,
+            (start, length),
+        ),
+    )
 
 
 def rdft(
@@ -334,7 +385,9 @@ def rdft(
         ):
             return cast(
                 "torch.Tensor",
-                opaque_call(_BatchedRFFT.apply, value, dim, width, norm, _RFFT_SCRATCH),
+                opaque_call(
+                    _BatchedRFFT.apply, value, dim, width, norm, _RFFT_SCRATCH, None
+                ),
             )
     return torch.fft.rfft(value, n=length, dim=dim, norm=norm)
 
