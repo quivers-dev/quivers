@@ -169,3 +169,62 @@ def test_a_functor_joining_two_parameters_alphabets_is_refused_at_its_body(
     assert GENERIC_APART in diagnostic.message
     report = run_module(path)
     assert report.error is not None and GENERIC_APART in report.error
+
+
+def test_an_applied_functor_is_refused_at_its_body_before_its_instance(
+    tmp_path: Path,
+) -> None:
+    source = (
+        INTERFACE + RUN + MODULES + "\nmodule Played = Run(Attempts, UntilSuccess)\n"
+    )
+    path = tmp_path / "main.qvr"
+    path.write_text(source, encoding="utf-8")
+    line = _line(source, "relation run")
+    error = _refused(source)
+    assert (error.code, error.message, error.line) == (
+        "qiec-relation-signature",
+        GENERIC_APART,
+        line,
+    )
+    with pytest.raises(QiecDiagnosticError) as caught:
+        load(path)
+    assert caught.value.message == GENERIC_APART
+    (diagnostic,) = check_file(path)
+    assert (diagnostic.line, GENERIC_APART in diagnostic.message) == (line, True)
+    report = run_module(path)
+    assert report.error is not None and GENERIC_APART in report.error
+
+
+def test_a_primitive_refused_after_an_earlier_refused_join_is_not_reported() -> None:
+    source = (
+        INTERFACE
+        + MODULES
+        + "\nrelation joined = join(Attempts.answer, UntilSuccess.task, 0, 1, "
+        "keep_shared=true)\n"
+        "relation broken [algebra=markov]\n"
+        "    input Attempts.Input\n"
+        "    output Attempts.Response\n"
+        "    state s\n"
+        "    initial s [weight=1.0]\n"
+        "    arc s -> missing [labels=(offer, failure), weight=1.0]\n"
+        "    final s [weight=1.0]\n"
+    )
+    error = _refused(source)
+    assert (error.message, error.line) == (
+        CONCRETE_APART,
+        _line(source, "relation joined"),
+    )
+
+
+def test_a_concrete_refusal_written_before_a_functor_is_reported_first() -> None:
+    source = (
+        INTERFACE + MODULES + "\nmodule Early\n"
+        "    relation joined = join(Attempts.answer, UntilSuccess.task, 0, 1, "
+        "keep_shared=true)\n" + RUN + "\nmodule Played = Run(Attempts, UntilSuccess)\n"
+    )
+    error = _refused(source)
+    assert (error.code, error.message, error.line) == (
+        "qiec-relation-declaration",
+        CONCRETE_APART,
+        _line(source, "relation joined"),
+    )

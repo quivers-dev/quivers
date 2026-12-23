@@ -421,7 +421,7 @@ def _cause(error: TypeError | ValueError | dx.ValidationError) -> str:
     )
 
 
-def _dependencies_first(
+def dependencies_first(
     dependencies: Mapping[str, tuple[str, ...]],
 ) -> tuple[str, ...]:
     """The relations in source order, each after the operands it reaches.
@@ -471,8 +471,14 @@ def authored_relation_specs(
     file_path: str,
     expansions: dict[str, ExpandedRelation] | None = None,
     read_tables: bool = True,
+    refused: dict[str, QiecDiagnosticError] | None = None,
 ) -> dict[str, AuthoredRelationSpec]:
     """Build checked primitive and derived relation specifications from source.
+
+    A relation whose own construction fails is refused; one that reaches a
+    refused relation is not built, since its operand's refusal is the
+    cause. Of several refusals the earliest declaration's is the one
+    reported.
 
     Parameters
     ----------
@@ -489,11 +495,22 @@ def authored_relation_specs(
         Whether to read the files of table-backed relations. Tooling that
         needs only each relation's tapes passes False, which gives a
         table-backed relation its declared tapes and no arcs.
+    refused : dict or None
+        When given, receives each refused relation's diagnostic by name, in
+        declaration order, in place of raising the first; the relations
+        built are returned.
 
     Returns
     -------
     dict
-        Each relation's specification, in declaration order.
+        Each relation's specification, in declaration order; without
+        ``refused``, every relation's.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        For a duplicate, unknown, or cyclic relation, and, without
+        ``refused``, the earliest declaration's refusal.
     """
     if expansions is None:
         expansions = {}
@@ -518,6 +535,7 @@ def authored_relation_specs(
         relation_declarations(syntax.statements, lifted=False)
     )
     primitive: dict[str, RationalRelationSpec] = {}
+    found: dict[str, QiecDiagnosticError] = {}
     symbols = symbol_alphabets(syntax)
     layouts: dict[str, tuple[str, WeightField]] = {}
     for declaration in _with_lifted(syntax.statements):
@@ -538,39 +556,51 @@ def authored_relation_specs(
             try:
                 _weight_namespace(declaration)
             except ValueError as error:
-                raise diagnostic(declaration, str(error)) from error
+                found[declaration.name] = diagnostic(declaration, str(error))
+                continue
 
         if isinstance(declaration, QiecRelationDecl):
             try:
                 expanded = _expansion(
                     declaration, objects, symbols, file_path, read_tables
                 )
-                primitive[declaration.name] = _specification(
-                    declaration, expanded, objects, module_name
-                )
+                built = _specification(declaration, expanded, objects, module_name)
             except RelationExpansionError as error:
-                raise QiecDiagnosticError(
+                found[declaration.name] = QiecDiagnosticError(
                     str(error),
                     code="qiec-relation-declaration",
                     file=file_path,
                     line=error.line or declaration.line,
                     column=error.col if error.line else declaration.col,
-                ) from error
+                )
+                continue
             except (TypeError, ValueError, dx.ValidationError) as error:
-                raise diagnostic(declaration, _cause(error)) from error
+                found[declaration.name] = diagnostic(declaration, _cause(error))
+                continue
+            clash = next(
+                (
+                    (name, used, layouts[name])
+                    for name, used in expanded.fields.items()
+                    if name in layouts and not layouts[name][1].same_layout(used)
+                ),
+                None,
+            )
+            if clash is not None:
+                name, used, (owner, known) = clash
+                found[declaration.name] = QiecDiagnosticError(
+                    f"weight {name!r} has one layout per module; it is "
+                    f"{_layout_text(used)} in relation {declaration.name!r} and "
+                    f"{_layout_text(known)} in relation {owner!r}",
+                    code="qiec-relation-declaration",
+                    file=file_path,
+                    line=used.line or declaration.line,
+                    column=used.col if used.line else declaration.col,
+                )
+                continue
+            primitive[declaration.name] = built
             expansions[declaration.name] = expanded
             for name, used in expanded.fields.items():
-                owner, known = layouts.setdefault(name, (declaration.name, used))
-                if not known.same_layout(used):
-                    raise QiecDiagnosticError(
-                        f"weight {name!r} has one layout per module; it is "
-                        f"{_layout_text(used)} in relation {declaration.name!r} and "
-                        f"{_layout_text(known)} in relation {owner!r}",
-                        code="qiec-relation-declaration",
-                        file=file_path,
-                        line=used.line or declaration.line,
-                        column=used.col if used.line else declaration.col,
-                    )
+                layouts.setdefault(name, (declaration.name, used))
 
     dependencies = {
         name: _operands(declaration) for name, declaration in declarations.items()
@@ -582,7 +612,7 @@ def authored_relation_specs(
                     declarations[name], f"unknown authored relation {operand!r}"
                 )
     try:
-        order = _dependencies_first(dependencies)
+        order = dependencies_first(dependencies)
     except CycleError as error:
         names = tuple(cast(list[str], error.args[1]))
         raise diagnostic(
@@ -613,8 +643,12 @@ def authored_relation_specs(
         )
 
     result: dict[str, AuthoredRelationSpec] = {}
+    blocked = set(found)
     for name in order:
         declaration = declarations[name]
+        if name in blocked or any(operand in blocked for operand in dependencies[name]):
+            blocked.add(name)
+            continue
         if isinstance(declaration, QiecRelationDecl):
             result[name] = primitive[name]
             continue
@@ -635,12 +669,18 @@ def authored_relation_specs(
                 other = primitive[operands[1]] if len(operands) == 2 else None
                 result[name] = _transform_spec(declaration, source, other)
         except (TypeError, ValueError, dx.ValidationError) as error:
-            raise diagnostic(declaration, _cause(error)) from error
+            found[name] = diagnostic(declaration, _cause(error))
+            blocked.add(name)
+    written = [(name, found[name]) for name in declarations if name in found]
+    if written and refused is None:
+        raise written[0][1]
+    if refused is not None:
+        refused.update(written)
     # a recipe lifted from an operand is reached only through its owner
     return {
         name: result[name]
         for name, declaration in declarations.items()
-        if declaration.name not in lifted
+        if declaration.name not in lifted and name in result
     }
 
 
@@ -707,7 +747,11 @@ def _reached(
 
 
 def text_relations(
-    syntax: Module, module_name: str, file_path: str, read_tables: bool = True
+    syntax: Module,
+    module_name: str,
+    file_path: str,
+    read_tables: bool = True,
+    refused: dict[str, QiecDiagnosticError] | None = None,
 ) -> dict[str, TextRelation]:
     """Select the relations whose result tapes read and render text.
 
@@ -726,6 +770,9 @@ def text_relations(
     read_tables : bool
         Whether to read the files of table-backed relations; see
         `authored_relation_specs`.
+    refused : dict or None
+        When given, receives each refused relation's diagnostic in place of
+        raising the first; see `authored_relation_specs`.
 
     Returns
     -------
@@ -740,10 +787,12 @@ def text_relations(
     symbols = symbol_alphabets(syntax)
     expansions: dict[str, ExpandedRelation] = {}
     specs = authored_relation_specs(
-        syntax, module_name, file_path, expansions, read_tables
+        syntax, module_name, file_path, expansions, read_tables, refused
     )
     result = {}
     for name, declaration in declarations.items():
+        if name not in specs:
+            continue
         tapes = relation_layout(specs[name]).tapes
         alphabets = tuple(symbols.get(tape.alphabet.name) for tape in tapes)
         if all(alphabet is not None for alphabet in alphabets):

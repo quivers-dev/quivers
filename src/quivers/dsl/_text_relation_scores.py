@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field as dataclass_field
-from graphlib import CycleError, TopologicalSorter
+from graphlib import CycleError
 from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
@@ -32,6 +32,7 @@ from quivers.dsl._relation_specs import (
     _register_weight_origin,
     _scoped_field,
     _weight_namespace,
+    dependencies_first,
     relation_declarations,
     text_relations,
 )
@@ -384,8 +385,40 @@ def _shared_opaque_weights(
     return family
 
 
+def _concrete_relations(
+    elaborator: _Elaborator,
+) -> tuple[dict[str, TextRelation], dict[str, QiecDiagnosticError]]:
+    """Read the module's concrete text relations once per elaboration.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+
+    Returns
+    -------
+    tuple
+        Each text relation built, with its specification, alphabets, and
+        weights layout; and each refused relation's diagnostic, in
+        declaration order.
+    """
+    cached = getattr(elaborator, "_text_relations", None)
+    if cached is None:
+        source = elaborator.source
+        concrete, _ = _split_relations(source.syntax)
+        refused: dict[str, QiecDiagnosticError] = {}
+        cached = (
+            text_relations(
+                concrete, source.module_name, source.file_path, refused=refused
+            ),
+            refused,
+        )
+        elaborator._text_relations = cached  # type: ignore[attr-defined]
+    return cached
+
+
 def _relations(elaborator: _Elaborator) -> dict[str, TextRelation]:
-    """Read the module's text relations once per elaboration.
+    """The module's text relations, once every relation is accepted.
 
     Parameters
     ----------
@@ -397,25 +430,76 @@ def _relations(elaborator: _Elaborator) -> dict[str, TextRelation]:
     dict
         Each text relation with its specification, alphabets, and weights
         layout.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        The refusal of the earliest relation refused, concrete or abstract
+        (see `_abstract_relations`).
     """
-    cached = getattr(elaborator, "_text_relations", None)
-    if cached is None:
-        source = elaborator.source
-        concrete, _ = _split_relations(source.syntax)
-        cached = text_relations(concrete, source.module_name, source.file_path)
-        elaborator._text_relations = cached  # type: ignore[attr-defined]
-    return cached
+    relations, refused = _concrete_relations(elaborator)
+    if refused:
+        _abstract_relations(elaborator)
+        raise next(iter(refused.values()))
+    return relations
+
+
+def _written_relations(statements: tuple[object, ...]) -> list[str]:
+    """Every relation a module declares, in the order it is written.
+
+    Parameters
+    ----------
+    statements : tuple[object, ...]
+        The module's statements.
+
+    Returns
+    -------
+    list[str]
+        Each relation signature, primitive, and recipe, a recipe's lifted
+        operands before it.
+    """
+    written: list[str] = []
+    for statement in statements:
+        if isinstance(statement, RelationSpec):
+            written.append(statement.name)
+        else:
+            written.extend(relation_declarations((statement,)))
+    return written
 
 
 def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]:
-    """Check relation interfaces without realizing their sparse topologies."""
+    """Check relation interfaces without realizing their sparse topologies.
+
+    Every relation is judged in the order it is written, each after the
+    relations it reaches, so the first refusal is the earliest declaration
+    whose own check fails: a concrete relation refused when it was built,
+    or an abstract one, such as a functor body's recipe at its parameters'
+    signatures, which comes before the instances built from it.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+
+    Returns
+    -------
+    dict
+        Each abstract relation's interface, weights, and weight origins.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        The earliest relation's refusal.
+    """
     cached = getattr(elaborator, "_abstract_text_relations", None)
     if cached is not None:
         return cached
     _, declarations = _split_relations(elaborator.source.syntax)
+    concrete, refused = _concrete_relations(elaborator)
     if not declarations:
+        if refused:
+            raise next(iter(refused.values()))
         return {}
-    concrete = _relations(elaborator)
     origins = {
         label: origin
         for relation in concrete.values()
@@ -428,8 +512,16 @@ def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]
         for name, decl in declarations.items()
     }
     facts: dict[str, _AbstractRelation] = {}
+    used = {operand for operands in dependencies.values() for operand in operands}
+    graph = {
+        name: dependencies.get(name, ())
+        for name in _written_relations(elaborator.source.syntax.statements)
+        if name in declarations or name in refused or name in used
+    }
+    for operand in used:
+        graph.setdefault(operand, ())
     try:
-        order = tuple(TopologicalSorter(dependencies).static_order())
+        order = dependencies_first(graph)
     except CycleError as error:
         names = error.args[1]
         elaborator._fail(
@@ -438,6 +530,10 @@ def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]
             code="qiec-relation-signature",
         )
     for name in order:
+        if name in refused:
+            raise refused[name]
+        if name not in declarations and name not in used:
+            continue
         if name not in declarations:
             if name not in concrete:
                 dependent = next(d for d, used in dependencies.items() if name in used)
