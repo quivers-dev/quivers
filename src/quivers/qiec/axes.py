@@ -64,11 +64,20 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.abstract_families import enumerable, hides_constructors
-from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId, TypeId
 from quivers.qiec.kinds import NAT, IndexBinder, TypeBinder, UserIndexSort
 from quivers.qiec.substitution import StaticSubstitution, substitute_type
+from quivers.qiec.terms import (
+    Comprehension,
+    FromOrdinal,
+    Gather,
+    Local,
+    Ordinal,
+    Value,
+    Var,
+)
 from quivers.qiec.types import (
     BOOL,
     INT,
@@ -1708,6 +1717,44 @@ def positional_dimension(dimension: IndexTerm) -> IndexTerm:
     return dimension
 
 
+def _checked_position(node: FromOrdinal, memo: dict[int, object]) -> object:
+    """The first-order form of a checked projection onto ``Fin e``.
+
+    The positions ``0`` to ``e - 1`` tabulated and selected at the
+    projected position: a selection outside them fails as every
+    out-of-range selection does, on every backend.
+
+    Parameters
+    ----------
+    node : FromOrdinal
+        The projection.
+    memo : dict[int, object]
+        The erasure memo.
+
+    Returns
+    -------
+    object
+        The erased selection, of type ``Int`` or a tensor of ``Int``.
+    """
+    shape = tensor_shape(node.result_type)
+    element = node.result_type if shape is None else shape[0]
+    extent = fin_extent(element)
+    assert extent is not None, "a projection's result is Fin e"
+    plain = cast(IndexTerm, _erase(extent, memo))
+    binder = Local(name="position", type=INT)
+    table = Comprehension(
+        binder=binder,
+        extent=plain,
+        body=Var(local=binder),
+        result_type=tensor_type(INT, (plain,)),
+    )
+    return Gather(
+        value=table,
+        index=cast(Value, _erase(node.value, memo)),
+        result_type=cast(TypeExpr, _erase(node.result_type, memo)),
+    )
+
+
 def _erase(node: object, memo: dict[int, object]) -> object:
     """Forget the axis names in one node and everything under it.
 
@@ -1736,6 +1783,16 @@ def _erase(node: object, memo: dict[int, object]) -> object:
         result = _erase(node.size, memo)
     elif isinstance(node, TypeApplication) and fin_extent(node) is not None:
         result = INT
+    elif isinstance(node, Ordinal):
+        if fin_extent(node.axis) is None:
+            raise TypeError(
+                f"the ordinal of an element of {render_axis(node.axis)} reaches the "
+                "first-order boundary, which only a checking program's abstract "
+                "type would"
+            )
+        result = _erase(node.value, memo)
+    elif isinstance(node, FromOrdinal):
+        result = _checked_position(node, memo)
     elif isinstance(node, tuple):
         items = tuple(_erase(item, memo) for item in node)
         if any(new is not old for new, old in zip(items, node, strict=True)):

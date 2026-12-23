@@ -109,6 +109,8 @@ from quivers.qiec.rows import (
 from quivers.qiec.terms import (
     Apply,
     ApplyPure,
+    FromOrdinal,
+    Ordinal,
     FieldProjection,
     HoleValue,
     Lambda,
@@ -178,7 +180,12 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
-from quivers.qiec.axes import FiniteAxisError, check_axes, permuted_axes_note
+from quivers.qiec.axes import (
+    FiniteAxisError,
+    abstract_alphabets,
+    check_axes,
+    permuted_axes_note,
+)
 from quivers.qiec.canonical import (
     LOG_WEIGHT,
     SITE_CONSTRUCTOR,
@@ -233,6 +240,8 @@ from quivers.qiec.types import (
     TypeRow,
     TypeVariable,
     VariantType,
+    fin_extent,
+    guaranteed_size,
     index_sort,
     render_static,
     static_kind,
@@ -2137,8 +2146,19 @@ def _check_literal(value: object, type_: TypeExpr) -> None:
         if not isinstance(value, str):
             raise KernelError("String literal has a non-string value")
         return
+    extent = fin_extent(type_)
+    if extent is not None:
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise KernelError(f"{render_static(type_)} literal has a non-integer value")
+        if not 0 <= value < guaranteed_size(extent):
+            raise KernelError(
+                f"{value} is not an element of {render_static(type_)} under every "
+                "value of its static variables; an element of Fin n is below n",
+                "qiec-kind",
+            )
+        return
     raise KernelError(
-        "literal values are restricted to Unit, Bool, Int, Real, and String"
+        "literal values are restricted to Unit, Bool, Int, Real, String, and Fin n"
     )
 
 
@@ -3682,7 +3702,131 @@ def infer_value(
         if observer is not None:
             observer(value, context)
         return value.type
+    if isinstance(value, Ordinal):
+        return _infer_ordinal(value, registry, context)
+    if isinstance(value, FromOrdinal):
+        return _infer_from_ordinal(value, registry, context)
     raise KernelError(f"unknown value term {value!r}")
+
+
+def _entrywise(type_: TypeExpr) -> tuple[TypeExpr, tuple[IndexTerm, ...] | None]:
+    """A type as an entry type and the tensor dimensions around it.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    tuple[TypeExpr, tuple[IndexTerm, ...] | None]
+        The element type and dimensions of a tensor type; the type itself
+        and ``None`` otherwise.
+    """
+    shape = tensor_shape(type_)
+    if shape is None:
+        return type_, None
+    return shape[0], tuple(shape[1])
+
+
+def _infer_ordinal(
+    value: Ordinal, registry: KernelRegistry, context: CheckContext
+) -> TypeExpr:
+    """Type the position of an element of ``Fin e`` or of an abstract type.
+
+    Parameters
+    ----------
+    value : Ordinal
+        The term.
+    registry : KernelRegistry
+        The declarations in scope.
+    context : CheckContext
+        Bindings and branch givens in scope.
+
+    Returns
+    -------
+    TypeExpr
+        ``Int``, or the tensor of ``Int`` shaped like a tensor operand.
+
+    Raises
+    ------
+    KernelError
+        If the operand is not an element of the stated type, or the type is
+        a finite type whose elements the program takes apart by cases, so
+        its position is computed from its parts.
+    """
+    registry.validate_type(value.axis)
+    _check_static_variable_scope(value.axis, context, subject="ordinal type")
+    element, dimensions = _entrywise(infer_value(value.value, registry, context))
+    if not context.converts(element, value.axis):
+        raise type_mismatch(
+            f"the ordinal of a {render_static(value.axis)} is taken of a "
+            f"{render_static(element)}",
+            expected=value.axis,
+            actual=element,
+        )
+    if fin_extent(value.axis) is None:
+        try:
+            abstract = bool(abstract_alphabets(value.axis, registry))
+        except FiniteAxisError as error:
+            raise KernelError(error.message, error.code) from error
+        if not abstract:
+            raise KernelError(
+                f"the position of an element of {render_static(value.axis)} is "
+                "computed from its parts; the ordinal term takes an element of "
+                "Fin n or of an abstract type",
+                "qiec-axis",
+            )
+    if dimensions is None:
+        return INT
+    return tensor_type(INT, dimensions)
+
+
+def _infer_from_ordinal(
+    value: FromOrdinal, registry: KernelRegistry, context: CheckContext
+) -> TypeExpr:
+    """Type the element of ``Fin e`` at an ``Int`` position.
+
+    Parameters
+    ----------
+    value : FromOrdinal
+        The term.
+    registry : KernelRegistry
+        The declarations in scope.
+    context : CheckContext
+        Bindings and branch givens in scope.
+
+    Returns
+    -------
+    TypeExpr
+        The stated result type.
+
+    Raises
+    ------
+    KernelError
+        If the result is not ``Fin e`` or a tensor of it, or the operand is
+        not an ``Int`` (or a tensor of ``Int``) of the result's shape.
+    """
+    registry.validate_type(value.result_type)
+    _check_static_variable_scope(
+        value.result_type, context, subject="from-ordinal type"
+    )
+    element, dimensions = _entrywise(value.result_type)
+    if fin_extent(element) is None:
+        raise KernelError(
+            f"a position is projected onto Fin n, not onto {render_static(element)}",
+            "qiec-kind",
+        )
+    expected = INT if dimensions is None else tensor_type(INT, dimensions)
+    actual = infer_value(value.value, registry, context)
+    if not context.converts(actual, expected):
+        raise type_mismatch(
+            f"the position projected onto {render_static(element)} is a "
+            f"{render_static(actual)}, not a {render_static(expected)}",
+            expected=expected,
+            actual=actual,
+        )
+    return value.result_type
 
 
 def validate_outcome_key(

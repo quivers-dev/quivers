@@ -6,6 +6,17 @@ import pytest
 
 from quivers.qiec import (
     BOOL,
+    Evaluator,
+    FromOrdinal,
+    Gather,
+    KernelError,
+    KernelRegistry,
+    LiteralValue,
+    Ordinal,
+    Return,
+    dumps,
+    infer_value,
+    loads,
     INT,
     REAL,
     AbstractAxisExtent,
@@ -30,7 +41,14 @@ from quivers.qiec.axes import axis_dimension, axis_size
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.substitution import StaticSubstitution, substitute_type
-from quivers.qiec.types import fin_type, multiply_indices, sum_type
+from quivers.qiec.evaluator import EvaluationError
+from quivers.qiec.types import (
+    add_indices,
+    fin_type,
+    guaranteed_size,
+    multiply_indices,
+    sum_type,
+)
 
 
 class _NoDeclarations:
@@ -151,3 +169,50 @@ def test_the_first_order_boundary_reads_fin_as_int() -> None:
     assert erase_axes(symbolic) == tensor_type(
         REAL, (multiply_indices(_literal(2), N),)
     )
+
+
+def test_a_literal_is_an_element_of_fin_only_below_its_least_extent() -> None:
+    assert infer_value(LiteralValue(value=2, type=fin_type(_literal(3))), KernelRegistry())
+    with pytest.raises(KernelError, match="not an element of Fin 3"):
+        infer_value(LiteralValue(value=3, type=fin_type(_literal(3))), KernelRegistry())
+    with pytest.raises(KernelError, match="non-integer"):
+        infer_value(LiteralValue(value=True, type=fin_type(_literal(3))), KernelRegistry())
+    assert guaranteed_size(add_indices(N, _literal(1))) == 1
+    assert guaranteed_size(N) == 0
+    assert guaranteed_size(multiply_indices(_literal(2), add_indices(N, _literal(2)))) == 4
+
+
+def test_a_position_projected_onto_fin_and_back_is_typed_and_serialized() -> None:
+    three = fin_type(_literal(3))
+    element = FromOrdinal(value=LiteralValue(value=2, type=INT), result_type=three)
+    position = Ordinal(value=element, axis=three)
+    assert infer_value(element, KernelRegistry()) == three
+    assert infer_value(position, KernelRegistry()) == INT
+    assert loads(dumps(Return(value=position))) == Return(value=position)
+
+
+def test_an_ordinal_is_refused_where_the_position_comes_from_the_parts() -> None:
+    with pytest.raises(KernelError, match="computed from its parts"):
+        infer_value(
+            Ordinal(value=LiteralValue(value=True, type=BOOL), axis=BOOL),
+            KernelRegistry(),
+        )
+    with pytest.raises(KernelError, match="projected onto Fin n"):
+        infer_value(
+            FromOrdinal(value=LiteralValue(value=0, type=INT), result_type=BOOL),
+            KernelRegistry(),
+        )
+
+
+def test_the_first_order_boundary_selects_a_projected_position_from_the_positions() -> None:
+    three = fin_type(_literal(3))
+    element = FromOrdinal(value=LiteralValue(value=2, type=INT), result_type=three)
+    erased = erase_axes(Ordinal(value=element, axis=three))
+    assert isinstance(erased, Gather)
+    assert erased.result_type == INT
+    assert int(Evaluator().evaluate(Return(value=erased))) == 2  # type: ignore[arg-type]
+    outside = erase_axes(
+        FromOrdinal(value=LiteralValue(value=3, type=INT), result_type=three)
+    )
+    with pytest.raises(EvaluationError, match="outside"):
+        Evaluator().evaluate(Return(value=outside))

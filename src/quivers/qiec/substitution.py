@@ -20,7 +20,9 @@ from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
 from quivers.qiec.identifiers import RowVariableId, StaticVariableId
 from quivers.qiec.rows import RowCombination, RowContainment, RowOptional, RowPredicate
 from quivers.qiec.terms import (
+    FromOrdinal,
     HoleValue,
+    Ordinal,
     Apply,
     FieldProjection,
     Lambda,
@@ -1083,6 +1085,16 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
     if isinstance(value, VariantEmbed):
         return VariantEmbed(
             variant=substitute_value(value.variant, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, Ordinal):
+        return Ordinal(
+            value=substitute_value(value.value, substitution),
+            axis=substitute_type(value.axis, substitution),
+        )
+    if isinstance(value, FromOrdinal):
+        return FromOrdinal(
+            value=substitute_value(value.value, substitution),
             result_type=substitute_type(value.result_type, substitution),
         )
     if isinstance(value, Lambda):

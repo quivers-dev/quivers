@@ -1187,6 +1187,54 @@ class VariantEmbed(QiecModel):
     tag: Literal["variant_embed"] = "variant_embed"
 
 
+class Ordinal(QiecModel):
+    """The position of an element of a finite type the program cannot take apart.
+
+    An element of ``Fin e`` is its own position. An element of a type that
+    reaches an abstract family of a functor's parameter has the position
+    the module realizing the family fixes, which the checking program does
+    not know; there the ordinal is typed and never run. An element of
+    every other finite type is taken apart by cases, so its position is
+    computed from its parts and not by this term. Applied to a tensor of
+    elements, the ordinal is taken entrywise.
+
+    Parameters
+    ----------
+    value
+        The element, or a tensor of elements.
+    axis
+        The element type.
+    tag
+        The serialization discriminator; always ``"ordinal"``.
+    """
+
+    value: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    axis: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["ordinal"] = "ordinal"
+
+
+class FromOrdinal(QiecModel):
+    """The element of ``Fin e`` at an ``Int`` position, checked.
+
+    The projection is partial: a position outside ``0`` to ``e - 1`` fails
+    the evaluation, as an out-of-range selection does. Applied to a tensor
+    of positions, it is taken entrywise.
+
+    Parameters
+    ----------
+    value
+        The position, or a tensor of positions.
+    result_type
+        ``Fin e``, or the tensor of ``Fin e`` shaped like the positions.
+    tag
+        The serialization discriminator; always ``"from_ordinal"``.
+    """
+
+    value: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["from_ordinal"] = "from_ordinal"
+
+
 class Lambda(QiecModel):
     """A function value: a closure over the locals in scope.
 
@@ -1295,6 +1343,8 @@ type Value = (
     | RecordDefaults
     | VariantInjection
     | VariantEmbed
+    | Ordinal
+    | FromOrdinal
     | Lambda
     | HoleValue
 )
@@ -2069,6 +2119,8 @@ __all__ = [
     "VariantBranch",
     "VariantCase",
     "VariantEmbed",
+    "Ordinal",
+    "FromOrdinal",
     "VariantInjection",
     "VariantRest",
     "VariantSplit",
