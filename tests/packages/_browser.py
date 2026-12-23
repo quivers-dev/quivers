@@ -107,7 +107,19 @@ def fixture_git(directory, arguments, stdin=None):
                     repo, target=base[0] if base else "HEAD", new_branch=name
                 )
             case ["checkout", *flags, name]:
-                porcelain.checkout(repo, target=name, force="--force" in flags)
+                # After init + update-ref the current branch has a tree but
+                # no index yet. Dulwich sees every path as a staged deletion.
+                # Only materialize directly in an untouched empty worktree.
+                initial = (
+                    not Path(repo.index_path()).exists()
+                    and all(p.name == ".git" for p in Path.cwd().iterdir())
+                    and repo.refs.read_ref(b"HEAD")
+                    == b"ref: refs/heads/" + name.encode()
+                )
+                if initial:
+                    repo.get_worktree().reset_index()
+                else:
+                    porcelain.checkout(repo, target=name, force="--force" in flags)
             case ["log", "--format=%s", "-1"]:
                 return resolve(repo, "HEAD").message.decode().splitlines()[0]
             case ["mktree"]:

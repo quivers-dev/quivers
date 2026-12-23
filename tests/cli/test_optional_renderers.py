@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import textwrap
 
 import pytest
@@ -69,7 +70,10 @@ def _run_isolated(blocked: str, checks: str) -> subprocess.CompletedProcess[str]
         The child interpreter's status and diagnostic output.
     """
     return fresh_python(
-        f"blocked = {blocked!r}\n" + _BLOCK_DEPENDENCY + checks, timeout=30
+        f"blocked = {blocked!r}\n" + _BLOCK_DEPENDENCY + checks,
+        # The import finder must be active before the first cold LibTorch
+        # link in this interpreter. Keep a separate bound for browser CI.
+        timeout=180 if sys.platform == "emscripten" else 30,
     )
 
 
