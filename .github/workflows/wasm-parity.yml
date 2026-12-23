@@ -98,6 +98,8 @@ jobs:
             tests/test_signal_kernels.py::test_tiled_rdft_preserves_sample_axis_and_adjoint \
             tests/benchmarks/parity/test_harness.py::test_large_worker_input_cycles_refresh_every_leaf \
             tests/dsl/deductions/test_authored_reindexed_proofs.py::test_reindexed_proof_query_retains_the_target_refusal \
+            tests/packages/test_derivation_lens.py::test_the_restricted_lens_relates_sources_to_chosen_targets \
+            tests/cli/test_migrate_chain.py::test_v014_hop_uses_pinned_v015_parser \
             tests/test_stan_image_installation.py \
             tests/dsl/meta/test_library_store.py::test_a_later_process_reuses_the_persisted_library \
             tests/dsl/test_scan_initial_binding.py::test_qvr_check_reports_an_unbound_initial_state_without_a_traceback \

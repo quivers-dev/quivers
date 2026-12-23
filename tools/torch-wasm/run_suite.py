@@ -15,6 +15,13 @@ for name in ("parsers", ".panproto"):
     packaged = Path("src/quivers/cli/migrations/_grammar_vcs") / name
     if packaged.is_dir() and not (vcs / name).exists():
         (vcs / name).symlink_to(packaged.absolute(), target_is_directory=True)
+    elif name == "parsers" and packaged.is_dir():
+        # Tracked README files already created the parent directories.
+        # Mount the verified sources without duplicating the parser archive.
+        for source in packaged.glob("*/source/src"):
+            local = vcs / name / source.relative_to(packaged)
+            local.parent.mkdir(exist_ok=True, parents=True)
+            local.symlink_to(source.absolute(), target_is_directory=True)
 sys.path.insert(0, "/repo")
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 # tests/transpile/conftest.py otherwise provisions all Docker images even

@@ -220,3 +220,20 @@ def test_runtime_packages_keep_shared_objects_and_leave_headers_on_builder(
     with tarfile.open(output) as archive:
         assert archive.getnames() == [*names[:2], *names[4:], link.name]
         assert archive.extractfile(link.name).read() == b"lib/libtorch.so"
+
+
+def test_offline_syntax_probe_compiles_without_executing(monkeypatch):
+    from tests.transpile._tools import run_tool
+
+    argv = [
+        "python",
+        "-c",
+        "import sys; compile(sys.stdin.buffer.read(), '<qvr>', 'exec')",
+    ]
+    monkeypatch.setattr(sys, "platform", "emscripten")
+    assert (
+        run_tool(argv, input=b"raise AssertionError", capture_output=True).returncode
+        == 0
+    )
+    invalid = run_tool(argv, input=b"return 42", capture_output=True)
+    assert invalid.returncode and b"SyntaxError" in invalid.stderr

@@ -55,6 +55,26 @@ def run_tool(argv, **kwargs):
 
             ast.parse(kwargs["input"].decode())
             return subprocess.CompletedProcess(argv, 0, b"", b"")
+        if argv == [
+            "python",
+            "-c",
+            "import sys; compile(sys.stdin.buffer.read(), '<qvr>', 'exec')",
+        ]:
+            try:
+                compile(kwargs["input"], "<qvr>", "exec", dont_inherit=True)
+            except SyntaxError as error:
+                import traceback
+
+                result = subprocess.CompletedProcess(
+                    argv,
+                    1,
+                    b"",
+                    "".join(traceback.format_exception_only(error)).encode(),
+                )
+                if kwargs.get("check"):
+                    result.check_returncode()
+                return result
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
         if argv[0] in {"scheme", "julia", "jags", "node"}:
             return _language(argv, **kwargs)
     return subprocess.run(argv, **kwargs)
