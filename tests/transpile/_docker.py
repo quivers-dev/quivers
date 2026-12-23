@@ -179,6 +179,34 @@ def require_probe(image: str) -> None:
         )
 
 
+def _browser_pyro(scratch: pathlib.Path) -> None:
+    """Score conditioned traces without booting LibTorch for every point set."""
+    import pyro
+    import torch
+
+    from tests.transpile.probes._scripts import pyro as driver
+
+    # The driver creates a fresh namespace for each emitted model. Pyro
+    # provides scopes for its process-wide state, including all three RNGs.
+    state = pyro.util.get_rng_state()
+    dtype = torch.get_default_dtype()
+    validate = torch.distributions.Distribution._validate_args
+    try:
+        torch.set_default_dtype(torch.float32)
+        with (
+            pyro.get_param_store().scope(),
+            pyro.validation_enabled(),
+            torch.enable_grad(),
+        ):
+            driver.main(scratch)
+    except Exception as error:
+        raise RuntimeError(f"Pyro probe failed: {error}") from error
+    finally:
+        pyro.util.set_rng_state(state)
+        torch.set_default_dtype(dtype)
+        torch.distributions.Distribution.set_default_validate_args(validate)
+
+
 def _browser_result(scratch: pathlib.Path, entry: str, timeout: float) -> dict | list:
     """Mount the probe inputs under /io in an isolated CPython interpreter."""
     from tests._fresh_python import fresh_python
@@ -562,6 +590,9 @@ def run_probe(
     if browser_script is not None:
         if script.name != browser_script:
             raise RuntimeError(f"expected {browser_script}, got {script.name}")
+        if browser_script == "pyro.py":
+            _browser_pyro(scratch)
+            return json.loads(result_path.read_bytes())
         if browser_script == "webppl.py":
             # WebPPL itself already runs in a disposable JS worker. Reuse
             # the Python driver without loading a second copy of LibTorch.
