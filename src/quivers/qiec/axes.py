@@ -56,6 +56,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers.qiec.abstract_families import enumerable, hides_constructors
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId, TypeId
@@ -381,6 +382,10 @@ def _trees(
             raise _not_finite(axis, "its values are not finitely many")
         if not family.closed:
             raise _not_finite(axis, "an opaque family has no constructor list")
+        if hides_constructors(family):
+            raise _not_finite(
+                axis, "a family a module hides has no constructor list its clients know"
+            )
         if family.indices:
             raise _not_finite(
                 axis, "an indexed family's constructors depend on its indices"
@@ -530,7 +535,7 @@ def _cardinality(
         )
     if isinstance(axis, TypeApplication):
         family = family_of(axis, registry)
-        if family is not None and family.closed and not family.indices:
+        if family is not None and enumerable(family) and not family.indices:
             if family.type_constructor.id in visiting:
                 raise _not_finite(axis, "a recursive family has infinitely many values")
             inner = visiting | {family.type_constructor.id}
@@ -739,8 +744,9 @@ def is_abstract_alphabet(axis: AxisType, registry: Declarations) -> bool:
     """Whether a type is an abstract alphabet.
 
     An abstract alphabet is a family without parameters or indices whose
-    constructors are not known where it is used, such as the ``alphabet``
-    item of a functor's parameter in the functor's body.
+    constructors are not all known where it is used, such as the
+    ``alphabet`` or abstract ``family`` item of a functor's parameter in
+    the functor's body (`quivers.qiec.abstract_families`).
 
     Parameters
     ----------
@@ -759,7 +765,7 @@ def is_abstract_alphabet(axis: AxisType, registry: Declarations) -> bool:
     family = family_of(axis, registry)
     return (
         family is not None
-        and not family.closed
+        and not enumerable(family)
         and not family.parameters
         and not family.indices
     )
@@ -845,7 +851,7 @@ def _reach_alphabets(
         return
     if isinstance(axis, TypeApplication):
         family = family_of(axis, registry)
-        if family is not None and family.closed and not family.indices:
+        if family is not None and enumerable(family) and not family.indices:
             if family.type_constructor.id in visiting:
                 raise _not_finite(axis, "a recursive family has infinitely many values")
             inner = visiting | {family.type_constructor.id}

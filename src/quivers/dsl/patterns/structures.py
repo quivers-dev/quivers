@@ -25,6 +25,7 @@ from typing import Literal, Protocol, cast
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers.qiec.abstract_families import representative_id
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.coverage import (
     BranchRefinement,
@@ -89,7 +90,10 @@ class Alternative(ValueModel):
         The number of fields.
     form
         How a witness prints the alternative: a constructor applied to
-        its fields, a tuple, a record, or a bare name.
+        its fields, a tuple, a record, or a bare name; or ``"hidden"``
+        for the representative of a family a module hides, which stands
+        for the constructors no client can name and which no pattern
+        names (`quivers.qiec.abstract_families`).
     labels
         The field labels, for an alternative whose fields are labelled.
     telescope
@@ -104,7 +108,7 @@ class Alternative(ValueModel):
     key: str
     name: str
     arity: int
-    form: Literal["constructor", "tuple", "record", "name"] = "constructor"
+    form: Literal["constructor", "tuple", "record", "name", "hidden"] = "constructor"
     labels: tuple[str, ...] = ()
     telescope: Telescope = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
     binders: tuple[tuple[str, ...], ...] = ()
@@ -304,14 +308,22 @@ class FamilyStructure(ValueModel):
         Returns
         -------
         tuple[Alternative, ...]
-            The alternatives.
+            The alternatives; the representative of a family a module hides
+            is the ``"hidden"`` alternative named by the family.
         """
+        hidden = representative_id(self.family)
         return tuple(
             Alternative(
                 key=str(constructor.id),
-                name=constructor.name,
+                name=self.family.name if constructor.id == hidden else constructor.name,
                 arity=len(constructor.fields),
-                form="constructor" if constructor.fields else "name",
+                form=(
+                    "hidden"
+                    if constructor.id == hidden
+                    else "constructor"
+                    if constructor.fields
+                    else "name"
+                ),
                 telescope=constructor.telescope,
                 binders=tuple(
                     tuple(str(variable) for variable in field)

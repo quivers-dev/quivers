@@ -27,9 +27,7 @@ This module is the one place that recognizes the representative.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-
-from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
+from quivers.qiec.declarations import FamilyDecl
 from quivers.qiec.identifiers import ConstructorId
 
 ABSTRACT_CONSTRUCTOR = "#abstract"
@@ -52,83 +50,49 @@ def representative_name(family: str) -> str:
     return family + ABSTRACT_CONSTRUCTOR
 
 
-def is_representative(family: str, constructor: str) -> bool:
-    """Whether a constructor is the representative of a family.
+def representative_id(family: FamilyDecl) -> ConstructorId:
+    """The identity a family's representative has, if it has one.
+
+    A declared constructor's identity derives from its family's identity
+    and its name, and the representative's does too.
 
     Parameters
     ----------
-    family : str
-        The family's declared name.
-    constructor : str
-        A constructor's declared name.
+    family : FamilyDecl
+        The family.
 
     Returns
     -------
-    bool
-        True when the constructor stands for the family's unknown
-        constructors.
+    ConstructorId
+        The identity of the constructor named `representative_name` of
+        the family's name.
     """
-    return constructor == representative_name(family)
+    return ConstructorId.derive(family.id, "constructor", representative_name(family.name))
 
 
-def names_hidden_constructors(family: str, constructors: Iterable[str]) -> bool:
-    """Whether a family's declared constructor names include its representative.
-
-    Parameters
-    ----------
-    family : str
-        The family's declared name.
-    constructors : Iterable[str]
-        The names of the constructors declared for it, or of every
-        constructor in scope.
-
-    Returns
-    -------
-    bool
-        True for a family a module hides.
-    """
-    return any(is_representative(family, name) for name in constructors)
-
-
-def hides_constructors(
-    family: FamilyDecl, constructors: Mapping[ConstructorId, ConstructorDecl]
-) -> bool:
+def hides_constructors(family: FamilyDecl) -> bool:
     """Whether a declared family stands for a type a module hides.
 
     Parameters
     ----------
     family : FamilyDecl
         The family.
-    constructors : Mapping[ConstructorId, ConstructorDecl]
-        The declared constructors, by identity.
 
     Returns
     -------
     bool
         True when one of the family's constructors is its representative.
-
-    Raises
-    ------
-    KeyError
-        If a constructor the family lists is not declared.
     """
-    return any(
-        is_representative(family.name, constructors[identity].name)
-        for identity in family.constructors
-    )
+    return representative_id(family) in family.constructors
 
 
-def enumerable(
-    family: FamilyDecl, constructors: Mapping[ConstructorId, ConstructorDecl]
-) -> bool:
+def enumerable(family: FamilyDecl) -> bool:
     """Whether a family's clients know its constructors, all of them.
 
     Parameters
     ----------
     family : FamilyDecl
         The family.
-    constructors : Mapping[ConstructorId, ConstructorDecl]
-        The declared constructors, by identity.
 
     Returns
     -------
@@ -136,14 +100,13 @@ def enumerable(
         True for a closed family with no representative, whose constructor
         list a client may enumerate.
     """
-    return family.closed and not hides_constructors(family, constructors)
+    return family.closed and not hides_constructors(family)
 
 
 __all__ = [
     "ABSTRACT_CONSTRUCTOR",
     "enumerable",
     "hides_constructors",
-    "is_representative",
-    "names_hidden_constructors",
+    "representative_id",
     "representative_name",
 ]

@@ -132,7 +132,6 @@ from quivers.dsl._string_graph_members import (
     declare_string_graph_queries,
     declare_string_graph_words,
 )
-from quivers.dsl._abstract_families import declares_abstract_family
 from quivers.dsl._text_relation_scores import (
     check_relation_contracts,
     declare_text_relation_queries,
@@ -3180,17 +3179,12 @@ class _Elaborator(
                 ConstructorId.derive(family_id, "constructor", item.name)
                 for item in declaration.constructors
             )
-            # an abstract module item's constructor list is not exhaustive
-            abstract = declares_abstract_family(
-                declaration.name, {item.name for item in declaration.constructors}
-            )
             self.families[declaration.name] = FamilyDecl(
                 id=family_id,
                 name=declaration.name,
                 parameters=parameters,
                 indices=indices,
                 constructors=constructor_ids,
-                closed=not abstract,
             )
 
     def _declare_constructors(self) -> None:

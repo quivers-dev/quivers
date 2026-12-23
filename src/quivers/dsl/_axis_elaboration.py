@@ -30,6 +30,7 @@ The forms over such tensors elaborate to the kernel's existing terms:
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
@@ -57,6 +58,7 @@ from quivers.dsl._symbol_families import (
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl.let_expr_traversal import free_let_names, substitute_let_expr
 from quivers.qiec._models import QiecModel
+from quivers.qiec.abstract_families import enumerable
 from quivers.qiec.axes import (
     ElementTree,
     FiniteAxisError,
@@ -152,6 +154,20 @@ _INDEX_TERMS = (
 )
 """The classes of static index terms."""
 
+
+
+TabulationObserver = Callable[[int, int, int, tuple[IndexTerm, ...]], None]
+"""Called with a tabulation's line and column in the elaborated program, its
+number of binders, and the dimensions of its value in layout order."""
+
+TABULATION_OBSERVER: ContextVar[TabulationObserver | None] = ContextVar(
+    "TABULATION_OBSERVER", default=None
+)
+"""The observer of every tabulation elaborated in this context, if any.
+
+A tool that compares the layouts of tabulations, such as a migration that
+verifies it kept each tabulation's layout, sets it around a check; the
+elaboration does not depend on it."""
 
 class _AxisBinding(QiecModel):
     """A binder ranging over a named axis.
@@ -505,7 +521,7 @@ class _AxisElaboration:
         if isinstance(authored, surface.QiecTypeName):
             name = authored.name
             family = symbol_family(self, name)
-            if family is not None and not family.closed:
+            if family is not None and not enumerable(family):
                 return AbstractAxisExtent(
                     axis=TypeApplication(constructor=family.type_constructor),
                     label=name,
@@ -1214,7 +1230,7 @@ class _AxisElaboration:
             The tensor, its axes the binders' in written order followed by
             the body's.
         """
-        value, _ = self._tabulate(
+        value, value_type = self._tabulate(
             authored.binders,
             authored.body,
             scope,
@@ -1222,6 +1238,11 @@ class _AxisElaboration:
             static_bindings,
             (*path, "for"),
         )
+        observer = TABULATION_OBSERVER.get()
+        if observer is not None:
+            split = tensor_shape(value_type)
+            assert split is not None, "a tabulation is a tensor"
+            observer(authored.line, authored.col, len(authored.binders), split[1])
         return value
 
     def _lower_reduction(
@@ -2776,4 +2797,4 @@ def _without(context: CheckContext, bindings: list[LetBinding]) -> CheckContext:
     )
 
 
-__all__: list[str] = []
+__all__: list[str] = ["TABULATION_OBSERVER", "TabulationObserver"]

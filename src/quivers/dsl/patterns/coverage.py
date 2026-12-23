@@ -30,6 +30,7 @@ from collections.abc import Callable, Iterator
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.dsl.modules.elaborate import written_item
 from quivers.dsl.patterns.resolution import (
     RAlternative,
     RAs,
@@ -105,10 +106,15 @@ class CoverageReport(dx.Model):
         match is exhaustive.
     redundant
         The clauses and or-pattern alternatives no value reaches.
+    hidden
+        The families a module hides some of whose values no clause
+        matches: values built by a constructor no client can name, which
+        only a wildcard or variable pattern matches.
     """
 
     witnesses: tuple[str, ...] = ()
     redundant: tuple[Redundancy, ...] = ()
+    hidden: tuple[str, ...] = ()
 
 
 class _Guard(dx.Model):
@@ -709,6 +715,54 @@ def _render(nabla: _Nabla, variable: int, space: _Space, depth: int) -> str:
     return "_"
 
 
+def _hidden(nabla: _Nabla, variable: int, space: _Space, depth: int) -> Iterator[str]:
+    """The hidden families whose unnamed values a constraint set admits.
+
+    Parameters
+    ----------
+    nabla : _Nabla
+        A satisfiable constraint set.
+    variable : int
+        The variable, read from the value's root down its known fields.
+    space : _Space
+        The analysis's variables.
+    depth : int
+        How many more levels of known fields to read.
+
+    Yields
+    ------
+    str
+        The name of each family a module hides whose representative the
+        set admits for the variable or one of its known fields.
+    """
+    representative = nabla.find(variable)
+    known = nabla.positive.get(representative)
+    if known is not None:
+        key, fields = known
+        if key.startswith("literal:"):
+            return
+        alternative = space.alternative(representative, key, nabla.assumptions)
+        assert alternative is not None
+        if alternative.form == "hidden":
+            yield written_item(alternative.name)
+            return
+        if depth > 0:
+            for field in fields:
+                yield from _hidden(nabla, field, space, depth - 1)
+        return
+    structure = space.structure_of(space.types[representative], nabla.assumptions)
+    if structure.lowering == "literal":
+        return
+    excluded = nabla.negative.get(representative, frozenset())
+    for alternative in structure.alternatives():
+        if (
+            alternative.form == "hidden"
+            and alternative.key not in excluded
+            and structure.possible(alternative)
+        ):
+            yield written_item(alternative.name)
+
+
 def _render_alternative(alternative: Alternative, fields: tuple[str, ...]) -> str:
     """Render an alternative applied to rendered fields.
 
@@ -724,6 +778,9 @@ def _render_alternative(alternative: Alternative, fields: tuple[str, ...]) -> st
     str
         The pattern text.
     """
+    name = written_item(alternative.name)
+    if alternative.form == "hidden":
+        return f"_ (a {name} no client can build)"
     if alternative.form == "tuple":
         return "(" + ", ".join(fields) + ")"
     if alternative.form == "record":
@@ -736,8 +793,8 @@ def _render_alternative(alternative: Alternative, fields: tuple[str, ...]) -> st
             + "}"
         )
     if not fields:
-        return alternative.name
-    return f"{alternative.name}(" + ", ".join(fields) + ")"
+        return name
+    return f"{name}(" + ", ".join(fields) + ")"
 
 
 def check_coverage(
@@ -804,15 +861,21 @@ def check_coverage(
                 if choices
             )
     witnesses: list[str] = []
+    hidden: list[str] = []
     for nabla in uncovered:
         if not _inhabited(nabla, space):
+            continue
+        for family in _hidden(nabla, root, space, _FUEL):
+            if family not in hidden:
+                hidden.append(family)
+        if len(witnesses) >= 3:
             continue
         rendered = _render(nabla, root, space, _FUEL)
         if rendered not in witnesses:
             witnesses.append(rendered)
-        if len(witnesses) >= 3:
-            break
-    return CoverageReport(witnesses=tuple(witnesses), redundant=tuple(redundant))
+    return CoverageReport(
+        witnesses=tuple(witnesses), redundant=tuple(redundant), hidden=tuple(hidden)
+    )
 
 
 __all__ = [

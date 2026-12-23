@@ -1660,6 +1660,18 @@ class _PatternElaboration:
                 scrutinee_type,
                 given_equations(context.givens),
             )
+        if report.hidden:
+            families = ", ".join(report.hidden)
+            verb = "is" if len(report.hidden) == 1 else "are"
+            listing = ", ".join(report.witnesses)
+            self._fail(
+                authored,
+                f"{'the pattern of this let' if subject == 'let' else 'case'} is not "
+                f"exhaustive: {families} {verb} abstract here, so a value built by a "
+                "constructor no client can name reaches no branch; add a wildcard "
+                f"or variable arm (no branch matches {listing})",
+                code="qiec-coverage",
+            )
         if report.witnesses:
             listing = ", ".join(report.witnesses)
             if subject == "let":
