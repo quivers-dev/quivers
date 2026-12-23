@@ -28,12 +28,12 @@ from quivers.cli.migrations._features import Edit, Feature, RewriteExample
 
 __all__: list[str] = []
 
-_ENTRY_FIELD = {
-    "qiec_constructor_decl": "arguments",
-    "qiec_operation_decl": "arguments",
-    "deduction_item_constructor": "slots",
-}
-"""Each declaration whose arity this feature rewrites, and its entry field."""
+_DECLARATIONS = (
+    "qiec_constructor_decl",
+    "qiec_operation_decl",
+    "deduction_item_constructor",
+)
+"""The declarations whose arity this feature rewrites."""
 
 
 def separator_edits(view: SchemaView, vid: str) -> list[Edit]:
@@ -52,43 +52,35 @@ def separator_edits(view: SchemaView, vid: str) -> list[Edit]:
     list[Edit]
         One edit per separator, each replacing the spaces before the
         ``*`` and the ``*`` itself by a comma, followed by a space when no
-        whitespace follows the ``*``; nothing for an arity of one entry or
-        a declaration with no arity.
+        whitespace follows the ``*``. Every ``*`` among the declaration's
+        own tokens is a separator, since an entry's products are nodes of
+        their own.
     """
-    entries = view.fields(vid, _ENTRY_FIELD[view.kind(vid)])
-    if len(entries) < 2:
-        return []
-    lower = view.span(entries[0])[1]
-    upper = view.span(entries[-1])[0]
     edits: list[Edit] = []
     for run_start, text in view.interstitials(vid):
         index = text.find("*")
         while index >= 0:
             offset = run_start + len(text[:index].encode("utf-8"))
-            if lower <= offset < upper:
-                begin = index
-                while begin > 0 and text[begin - 1] in " \t":
-                    begin -= 1
-                after = text[index + 1 : index + 2]
-                if not after:
-                    end_offset = offset + 1
-                    after = view.source[end_offset : end_offset + 1].decode(
-                        "utf-8", errors="replace"
-                    )
-                edits.append(
-                    Edit(
-                        start=run_start + len(text[:begin].encode("utf-8")),
-                        end=offset + 1,
-                        replacement="," if after in (" ", "\t", "\n", "\r") else ", ",
-                    )
+            begin = index
+            while begin > 0 and text[begin - 1] in " \t":
+                begin -= 1
+            after = text[index + 1 : index + 2] or view.source[
+                offset + 1 : offset + 2
+            ].decode("utf-8", errors="replace")
+            edits.append(
+                Edit(
+                    start=run_start + len(text[:begin].encode("utf-8")),
+                    end=offset + 1,
+                    replacement="," if after in (" ", "\t", "\n", "\r") else ", ",
                 )
+            )
             index = text.find("*", index + 1)
     return edits
 
 
 FEATURE = Feature(
     name="arity_lists",
-    vertex_collectors={kind: separator_edits for kind in _ENTRY_FIELD},
+    vertex_collectors={kind: separator_edits for kind in _DECLARATIONS},
     rewrites=(
         RewriteExample(
             name="family-constructors",
