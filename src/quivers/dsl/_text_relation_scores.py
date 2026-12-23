@@ -42,7 +42,7 @@ from quivers.dsl._symbol_families import (
     symbol_family,
 )
 from quivers.dsl.program_elaboration import RANDOM_INSTANCE
-from quivers.dsl.modules.elaborate import ABSTRACT_CONSTRUCTOR
+from quivers.dsl._abstract_families import declares_abstract_family
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.ast_nodes import (
     Module,
@@ -543,7 +543,7 @@ def _abstract_weights(
     family = elaborator.families.get(name)
     if family is None or len(family.constructors) != 1:
         return None
-    if name + ABSTRACT_CONSTRUCTOR not in elaborator.constructors:
+    if not declares_abstract_family(name, elaborator.constructors):
         return None
     return weights
 

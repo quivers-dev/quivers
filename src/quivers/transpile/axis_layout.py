@@ -2,9 +2,8 @@
 
 Every transpile target reads tensors positionally: axis names stop at the
 first-order boundary ([`erase_axes`][quivers.qiec.axes.erase_axes]). An array
-whose type has axes named by finite types is laid out in the canonical order
-that type fixes ([`canonical_dimensions`][quivers.qiec.axes.canonical_dimensions]),
-and the index map records that order: for each program and computation
+is laid out in the order its type writes its axes, and the index map records
+that order: for each program and computation
 parameter of tensor type, its axes in layout order, each with its name, its
 extent, and its coordinate labels in position order. A caller lays data out
 for a target by the map, and reads a target's results back by it.
