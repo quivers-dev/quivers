@@ -4,10 +4,6 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
-### Fixed
-
-- A marginalized chain's block may read a table of the scanning program at the marginalized state in a `score` or a `let`, as its draws already could: `score after = tails[k, z]`, or `let center = centers[z]` then `observe landing <- Normal(loc=center, scale=1.0)`, in a cell `program step_cell[State : Nat](k, z_prev) : Position * State -> State`. A table the cell first reads after a use has fixed the number of states was refused with "unbound index variable '$enclosing$State'" or "unbound or mistyped local 'centers'"; it is now read at that number, as the tables read before it are.
-
 ## [0.97.0] - 2026-12-22
 
 ### Added
@@ -50,6 +46,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- A marginalized chain's block may read a table of the scanning program at the marginalized state in a `score` or a `let`, as its draws already could: `score after = tails[k, z]`, or `let center = centers[z]` then `observe landing <- Normal(loc=center, scale=1.0)`, in a cell `program step_cell[State : Nat](k, z_prev) : Position * State -> State`. A table the cell first reads after a use has fixed the number of states was refused with "unbound index variable '$enclosing$State'" or "unbound or mistyped local 'centers'"; it is now read at that number, as the tables read before it are.
+- A `let` in a `marginalize` block that binds a family's vector or matrix parameter builds the family at its checked extents in the compiled runtime, as an argument written inline does: `let row = emission[z]` then `observe symbol <- Categorical(probs=row)` in a marginalized chain's cell or a program's block, or `let cov = covs[z]` then `MultivariateNormal(loc=mus[z], covariance_matrix=cov)`. The compiled log joint built the family over one category, or refused the matrix as one whose shape the checked program leaves to the data; it now equals the reference machine's to `1e-12`.
 - The checks of `quivers.continuous.declared_checks` and the interval mass of a declared family without a `log_cdf` member integrate by `quivers.special.gauss_legendre`, whose nodes are SciPy's and whose weights are correctly rounded to within `1e-16` (SciPy's differ by up to `1.1e-13` at 4096 nodes), so the interval mass of a normal family agrees with its closed form to `1e-16`.
 - A test that compares a tuple or tensor with a number, such as `expect scanned(ticks()) == 0.5 within 1e-12` for a scan whose state object is `Real 1`, is an error of the test naming both sides ("`==` compares a tuple or tensor of 1 entry with a number"), and an ordering of one names what it was given ("`<=` applies to numbers, not a tuple or tensor of 1 entry"). A test term may read an entry, `total[0]` or `grid[1, 0]`, so such a value compares as a number.
 - A program with a static binder may pass it to a call or a draw from a computation: `let w <- widths[Width](scale)` and `let e <- sample noise[Width](scale)` in `program summed[Width : Nat](...)` read `Width`, as the program's own `let` steps do. A binder that only the callee's result type mentions is given this way.

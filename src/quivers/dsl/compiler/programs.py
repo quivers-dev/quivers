@@ -298,6 +298,7 @@ from quivers.qiec import (
     PlateAxis,
     PlateShape,
     StaticSubstitution,
+    instantiate_telescope,
     substitute_computation,
     substitute_plate,
     substitute_static,
@@ -305,7 +306,7 @@ from quivers.qiec import (
 )
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.terms import Computation, Local
+from quivers.qiec.terms import Call as CheckedCall, Computation, Local
 from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.family_catalog import FamilyCatalog
@@ -604,21 +605,19 @@ def _static_extents(type_: TypeExpr) -> tuple[int, ...] | None:
 
 
 def _checked_local_extents(
-    parameters: tuple[Local, ...], body: Computation
+    parts: tuple[tuple[Local, ...] | Computation, ...],
 ) -> dict[str, tuple[int, ...]]:
-    """The extents of every value a checked computation binds by name.
+    """The extents of every value checked computations bind by name.
 
-    The computation's parameters and every local its body binds (each
-    site's draw and each let) are read off their checked types. A name
-    bound at two different types, or at an extent no literal fixes, is
-    left out, so no width is read for it.
+    The parameters given and every local the bodies bind (each site's
+    draw and each let) are read off their checked types. A name bound at
+    two different types, or at an extent no literal fixes, is left out,
+    so no width is read for it.
 
     Parameters
     ----------
-    parameters : tuple[Local, ...]
-        The computation's parameters.
-    body : Computation
-        The computation's body, a tree of checked terms.
+    parts : tuple[tuple[Local, ...] | Computation, ...]
+        Parameter lists and bodies, trees of checked terms.
 
     Returns
     -------
@@ -627,7 +626,7 @@ def _checked_local_extents(
     """
     types: dict[str, set[TypeExpr]] = {}
     seen: set[int] = set()
-    pending: list[Hashable] = [*parameters, body]
+    pending: list[Hashable] = [*parts]
     while pending:
         node = pending.pop()
         if id(node) in seen:
@@ -647,6 +646,71 @@ def _checked_local_extents(
         if static is not None:
             extents[name] = static
     return extents
+
+
+def _program_helpers(
+    module: QiecModule, body: Computation
+) -> tuple[tuple[Local, ...] | Computation, ...]:
+    """The parameters and bodies of the computations a program's elaboration calls.
+
+    Elaborating a program generates computations its body calls: a
+    ``marginalize`` block's helper, whose lets and draws are the block's,
+    a scan's step and recursion, and the cell a step runs. Each has an
+    origin under the ``programs`` path, unlike a ``define`` the program
+    calls, and a program drawn from another is inlined rather than
+    called. Each such computation the body calls, and each one those call
+    in turn, is instantiated once per static instantiation, at the call's
+    static arguments, so its locals are typed in the program's extents.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    body : Computation
+        The program's checked body.
+
+    Returns
+    -------
+    tuple[tuple[Local, ...] | Computation, ...]
+        Each called computation's instantiated parameters and body, in the
+        order they are reached.
+    """
+    by_id = {computation.id: computation for computation in module.computations}
+    parts: list[tuple[Local, ...] | Computation] = []
+    seen: set[int] = set()
+    instantiated: set[Hashable] = set()
+    pending: list[Hashable] = [body]
+    while pending:
+        node = pending.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, tuple | list):
+            pending.extend(node)
+            continue
+        if not isinstance(node, QiecModel):
+            continue
+        if isinstance(node, CheckedCall):
+            helper = by_id.get(node.callee)
+            instance = (node.callee, node.static_arguments)
+            if (
+                helper is not None
+                and helper.origin.structural_path[:1] == ("programs",)
+                and instance not in instantiated
+            ):
+                instantiated.add(instance)
+                substitution = instantiate_telescope(
+                    helper.telescope, node.static_arguments
+                )
+                parameters = tuple(
+                    local.with_(type=substitute_type(local.type, substitution))
+                    for local in helper.parameters
+                )
+                helper_body = substitute_computation(helper.body, substitution)
+                parts.extend((parameters, helper_body))
+                pending.append(helper_body)
+        pending.extend(getattr(node, name) for name in type(node).__field_specs__)
+    return tuple(parts)
 
 
 def _space_rows(space: AnySpace | None) -> tuple[int | None, int] | None:
@@ -8684,15 +8748,18 @@ class _ProgramsMixin:
         )
         if computation is None:
             return {}
+        parameters = computation.parameters
+        body = computation.body
         if instantiated is not None:
             substitution = instantiated[1]
             parameters = tuple(
                 local.with_(type=substitute_type(local.type, substitution))
-                for local in computation.parameters
+                for local in parameters
             )
-            body = substitute_computation(computation.body, substitution)
-            return _checked_local_extents(parameters, body)
-        return _checked_local_extents(computation.parameters, computation.body)
+            body = substitute_computation(body, substitution)
+        return _checked_local_extents(
+            (parameters, body, *_program_helpers(module, body))
+        )
 
     def _checked_site_plate(
         self, plates: Mapping[str, PlateShape], name: str, line: int, col: int
