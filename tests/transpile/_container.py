@@ -14,10 +14,10 @@ import tempfile
 # Only their reference measurements can be requested from a hosted runner.
 SCRIPTS = {
     "bugs": {"jags.py"},
-    "edward2": {"edward2.py", "half_student_edward2.py"},
+    "edward2": {"edward2.py", "half_student_edward2.py", "qiec_python.py"},
     "jags": {"jags.py"},
-    "julia": {"turing.jl", "gen.jl"},
-    "numpyro": {"numpyro.py"},
+    "julia": {"turing.jl", "gen.jl", "qiec_julia.jl"},
+    "numpyro": {"numpyro.py", "qiec_python.py"},
     "stan": {"stan.py"},
 }
 
