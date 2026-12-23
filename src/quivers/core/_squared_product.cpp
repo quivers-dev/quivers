@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -36,8 +37,14 @@ void mean_out(Tensor& out, const Tensor& values) {
 __attribute__((target_clones("avx2", "default")))
 #endif
 #endif
-void square_product_row(const double* samples, const double* weights, double* squares, Index width) {
-    for (Index point = 0; point < width; ++point) {
+void square_product_row(const double* samples, const double* weights,
+                        double* __restrict squares, std::size_t width) {
+    // Only the freshly allocated scratch is disjoint. The inputs may alias.
+    // Use pointer-width offsets even on wasm32 and leave the reduction to ATen.
+#if defined(__wasm_simd128__) && defined(__clang__)
+#pragma clang loop vectorize_width(2) interleave_count(4)
+#endif
+    for (std::size_t point = 0; point < width; ++point) {
         // The checked product rounds before the second multiplication.
         const double product = samples[point] * weights[point];
         squares[point] = product * product;

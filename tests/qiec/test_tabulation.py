@@ -705,6 +705,16 @@ def test_native_squared_product_preserves_partial_rows_and_tiles(width: int) -> 
     torch.testing.assert_close(actual, expected, rtol=0, atol=0, equal_nan=True)
 
 
+def test_squared_product_can_read_two_views_of_the_same_storage() -> None:
+    samples = torch.linspace(-2.0, 3.0, 7 * 101, dtype=torch.float64).view(7, 101)
+    rows, weights = samples[None, :, :], samples[:, None, :]
+    product = rows * weights
+    expected = (product * product).mean(-1)
+    with torch.no_grad():
+        actual = signal._mean_squared_product(rows, weights, torch.mul, torch.mean)
+    assert torch.equal(actual, expected)
+
+
 def test_native_squared_product_uses_the_torch_mean_and_skips_strided_inputs(
     monkeypatch,
 ) -> None:

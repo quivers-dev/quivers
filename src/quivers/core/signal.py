@@ -1215,8 +1215,13 @@ def _mean_squared_product(
         and weights.is_contiguous()
         and getattr(rows, "names", (None, None, None)) == (None, None, None)
         and getattr(weights, "names", (None, None, None)) == (None, None, None)
-        and torch.autograd.forward_ad.unpack_dual(rows).tangent is None
-        and torch.autograd.forward_ad.unpack_dual(weights).tangent is None
+        and (
+            torch.autograd.forward_ad._current_level < 0
+            or (
+                torch.autograd.forward_ad.unpack_dual(rows).tangent is None
+                and torch.autograd.forward_ad.unpack_dual(weights).tangent is None
+            )
+        )
     ):
         if not torch.is_grad_enabled() or not (
             rows.requires_grad or weights.requires_grad
