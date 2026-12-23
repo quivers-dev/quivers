@@ -39,6 +39,7 @@ for the recursion and back to its device after it.
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable
 from functools import cache
 from typing import TYPE_CHECKING, Literal, cast
@@ -232,6 +233,12 @@ def idft(
     return torch.fft.ifft(value, n=_length(n), dim=_axis(value, axis), norm=norm)
 
 
+# An RFFT adjoint pads its upstream derivative to a full complex
+# spectrum and takes a complex inverse FFT. Keep each of those two
+# temporaries below 128 MiB on wasm32 whenever a batch is splittable.
+_RFFT_SCRATCH = 128 << 20 if sys.platform == "emscripten" else None
+
+
 def rdft(
     value: torch.Tensor, axis: int = -1, n: int | None = None, norm: Norm = "backward"
 ) -> torch.Tensor:
@@ -261,7 +268,28 @@ def rdft(
     """
     if value.is_complex():
         raise SignalError("rdft takes real samples; use dft for complex ones")
-    return torch.fft.rfft(value, n=_length(n), dim=_axis(value, axis), norm=norm)
+    length = _length(n)
+    dim = _axis(value, axis)
+    if (
+        _RFFT_SCRATCH is not None
+        and value.ndim > 1
+        and value.requires_grad
+        and torch.is_grad_enabled()
+        and value.numel()
+    ):
+        width = length or value.size(dim)
+        rows = value.numel() // value.size(dim)
+        scratch = rows * width * 2 * value.element_size()
+        if scratch > _RFFT_SCRATCH and rows > 1:
+            batch = max((d for d in range(value.ndim) if d != dim), key=value.size)
+            count = max(1, _RFFT_SCRATCH * value.size(batch) // scratch)
+            # Never cut the transform axis. PyTorch differentiates the split,
+            # each complete transform and the concatenation, also at order two.
+            parts = value.split(count, dim=batch)
+            return torch.cat(
+                [rdft(part, dim, length, norm) for part in parts], dim=batch
+            )
+    return torch.fft.rfft(value, n=length, dim=dim, norm=norm)
 
 
 def irdft(

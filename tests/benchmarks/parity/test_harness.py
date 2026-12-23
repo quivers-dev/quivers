@@ -674,3 +674,19 @@ def test_a_result_memoized_on_its_inputs_cannot_pass_for_the_computation() -> No
             varying=("x",),
             min_pairs=5,
         )
+
+
+def test_large_worker_input_cycles_refresh_every_leaf(monkeypatch):
+    from tests.benchmarks.parity import harness
+
+    monkeypatch.setattr(harness, "_INPUT_BANK_BYTES", 1)
+    inputs = _inputs()
+    cycle = harness._Cycle(lambda values: values["x"], inputs, ("x",), ("x",))
+    cycle.prepare()
+    first = cycle()
+    cycle.prepare()
+    second = cycle()
+    assert isinstance(first, torch.Tensor) and isinstance(second, torch.Tensor)
+    assert first.requires_grad and second.requires_grad
+    assert first.data_ptr() != second.data_ptr() != inputs["x"].data_ptr()
+    torch.testing.assert_close(first, second)

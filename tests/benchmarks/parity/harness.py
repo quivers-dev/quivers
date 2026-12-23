@@ -44,8 +44,9 @@ garbage collector runs before and is paused during each repeat.
 
 The inputs a case names as ``varying`` (its latents, parameters and
 positions) are new at every timed call, as they are in an inference loop: the
-calls cycle through :data:`INPUT_SETS` copies of them and, untimed before each
-call, bump the version counter of the copies the call reads. The other inputs
+calls cycle through :data:`INPUT_SETS` copies or, for large wasm32 inputs,
+use fresh copies per call. Untimed preparation advances the version
+counter of each varying tensor. The other inputs
 (data) are the same tensors at every call. A compiled path may thus cache
 what depends on data alone, as it may in use, but no result memoized on a
 varying tensor's identity or version can stand in for the computation.
@@ -741,6 +742,9 @@ def _input_sets(
     ]
 
 
+_INPUT_BANK_BYTES = 128 << 20 if sys.platform == "emscripten" else None
+
+
 class _Cycle:
     """Calls of a computation that each see inputs no earlier call saw.
 
@@ -754,8 +758,10 @@ class _Cycle:
     ----------
     compute : Callable[[Mapping[str, torch.Tensor]], torch.Tensor | tuple[torch.Tensor, ...]]
         The computation.
-    sets : Sequence[Mapping[str, torch.Tensor]]
-        The sets of inputs.
+    inputs : Inputs
+        The tensors to copy into independent input sets.
+    differentiate : Sequence[str]
+        Which inputs require gradients.
     varying : Sequence[str]
         The names of the inputs that vary.
     """
@@ -765,11 +771,26 @@ class _Cycle:
         compute: Callable[
             [Mapping[str, torch.Tensor]], torch.Tensor | tuple[torch.Tensor, ...]
         ],
-        sets: Sequence[Mapping[str, torch.Tensor]],
+        inputs: Inputs,
         varying: Sequence[str],
+        differentiate: Sequence[str] = (),
     ) -> None:
         self._compute = compute
-        self._sets = list(sets)
+        # Two banks of large recordings alone can exceed wasm32's entire
+        # address space. Make fresh copies during untimed preparation on
+        # both sides instead. No timed call may reuse the previous leaves.
+        self._fresh = (
+            _INPUT_BANK_BYTES is not None
+            and INPUT_SETS * sum(inputs[name].nbytes for name in varying)
+            > _INPUT_BANK_BYTES
+        )
+        self._sets = _input_sets(
+            inputs, varying, differentiate, count=1 if self._fresh else INPUT_SETS
+        )
+        self._originals = (
+            {name: inputs[name] for name in varying} if self._fresh else {}
+        )
+        self._differentiate = differentiate
         self._varying = [[inputs[name] for name in varying] for inputs in self._sets]
         self._index = 0
 
@@ -777,6 +798,15 @@ class _Cycle:
         """Turn to the next set and give its varying tensors a new version."""
         self._index = (self._index + 1) % len(self._sets)
         with torch.no_grad():
+            if self._fresh:
+                current = self._sets[self._index]
+                for name, value in self._originals.items():
+                    current[name] = (
+                        value.detach()
+                        .clone()
+                        .requires_grad_(name in self._differentiate)
+                    )
+                self._varying[self._index] = [current[name] for name in self._originals]
             for tensor in self._varying[self._index]:
                 # An in-place no-op that advances the tensor's version counter.
                 tensor.mul_(1)
@@ -899,7 +929,7 @@ def _profile_forward(
     try:
         with pinned_threads(THREADS), torch.no_grad():
             for label, computation in (("QVR", qvr), ("Reference", reference)):
-                cycle = _Cycle(computation, _input_sets(inputs, varying, ()), varying)
+                cycle = _Cycle(computation, inputs, varying)
                 for _ in range(WARMUP):
                     cycle.prepare()
                     cycle()
@@ -1081,10 +1111,8 @@ class ParityRecorder:
                 del actual_gradients, expected_gradients
             with torch.no_grad():
                 phase("forward timings")
-                qvr_forward = _Cycle(qvr, _input_sets(inputs, varying, ()), varying)
-                reference_forward = _Cycle(
-                    reference, _input_sets(inputs, varying, ()), varying
-                )
+                qvr_forward = _Cycle(qvr, inputs, varying)
+                reference_forward = _Cycle(reference, inputs, varying)
                 timings = [
                     _timing(
                         "forward",
@@ -1106,13 +1134,15 @@ class ParityRecorder:
                 phase("backward timings")
                 qvr_backward = _Cycle(
                     lambda leaves: _gradient(qvr, leaves, differentiate),
-                    _input_sets(inputs, varying, differentiate),
+                    inputs,
                     varying,
+                    differentiate,
                 )
                 reference_backward = _Cycle(
                     lambda leaves: _gradient(reference, leaves, differentiate),
-                    _input_sets(inputs, varying, differentiate),
+                    inputs,
                     varying,
+                    differentiate,
                 )
                 timings.append(
                     _timing(
