@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from itertools import product
-from subprocess import run
 
 import pytest
 
@@ -99,7 +98,7 @@ def test_finite_target_emits_only_the_original_named_answer(rank, monkeypatch):
 
 @pytest.mark.parametrize("rank", (1, 2))
 def test_actual_stan_compiler_accepts_the_selected_answer(rank, tmp_path):
-    from tests.transpile._tools import require_tool
+    from tests.transpile._tools import require_tool, run_tool
 
     source, expected = _boolean_case(rank)
     plan, algebra = _fixture(source)
@@ -108,7 +107,7 @@ def test_actual_stan_compiler_accepts_the_selected_answer(rank, tmp_path):
     )
     path = tmp_path / "ranked_answer.stan"
     path.write_bytes(standalone)
-    cpp = run(
+    cpp = run_tool(
         [require_tool("stanc"), "--print-cpp", str(path)],
         check=True,
         text=True,
