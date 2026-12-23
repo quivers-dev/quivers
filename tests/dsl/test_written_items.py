@@ -267,3 +267,12 @@ def test_the_elaborator_names_a_sealed_module_item_by_its_parenthesized_sealing(
 def test_an_open_slot_class_is_described_by_its_first_slot() -> None:
     family = flat_name(ParameterModule(functor=F, name="D"), "Item")
     assert written_item(slot_class(family, "span", 1)) == "the type of slot 1 of D.span"
+
+
+QUOTED = flat_name(W, 'G."a b"')
+TRICKY = flat_name(W, 'G."(x#y{0}"')
+
+
+def test_a_quoted_member_is_read_whole() -> None:
+    assert written_item(QUOTED) == 'W.G."a b"'
+    assert written_item(TRICKY) == 'W.G."(x#y{0}"'

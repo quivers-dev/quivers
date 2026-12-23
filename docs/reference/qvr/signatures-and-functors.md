@@ -38,7 +38,9 @@ A signature's items are not exported one by one: a module matches the signature 
 all of them. A family without constructors, a computation without a body, a deduction without
 rules, or a program without a body outside a signature is refused (`signature-item`): it specifies
 an item and declares nothing. In a module, `family T : Type = U` names the type `U`, and every use
-of `T` reads `U`.
+of `T` reads `U`. In a program's domain, codomain, or step index, which name objects, every alias
+of one type names one object, so a parameter family such as `O.State` written there several times
+is one object at each application, and two applications at different types give two.
 
 ### Programs, morphisms, and nested modules
 

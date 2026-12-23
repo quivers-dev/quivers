@@ -171,6 +171,7 @@ from quivers.qiec.names import (
 from quivers.qiec.foreign import KernelSemiring
 from quivers.qiec.types import render_static
 from quivers.qiec.abstract_families import representative_name
+from quivers.qiec._json import JsonValue
 from quivers.structural.patterns import PatternSyntax
 from quivers.dsl.deduction_interface import (
     DEDUCTION_INTERFACE,
@@ -354,10 +355,13 @@ BINDER_ITEM = "type"
 def _top_level(text: str, separator: str) -> list[int]:
     """The offsets of ``separator`` in ``text`` outside every parenthesis.
 
+    A quoted member (`quivers.qiec.names.quoted_member_name`) is read as a
+    whole, so nothing inside its quotes is found or counted.
+
     Parameters
     ----------
     text : str
-        A module display.
+        A module display or a flat name.
     separator : str
         The text to find.
 
@@ -370,6 +374,12 @@ def _top_level(text: str, separator: str) -> list[int]:
     depth = 0
     index = 0
     while index < len(text):
+        if text[index] == '"':
+            index += 1
+            while index < len(text) and text[index] != '"':
+                index += 2 if text[index] == "\\" else 1
+            index += 1
+            continue
         if depth == 0 and text.startswith(separator, index):
             found.append(index)
             if separator == "(":
@@ -580,7 +590,7 @@ def written_item(name: str) -> str:
         return written_module(display)
     _, mark, slot = item.partition("#")
     symbol, _, position = slot.rpartition(SLOT_POSITION)
-    if mark and symbol and position.isdigit():
+    if mark and symbol.isidentifier() and position.isdigit():
         return f"the type of slot {position} of {written_module(display)}.{symbol}"
     return f"{written_module(display)}.{item}"
 
@@ -1175,6 +1185,37 @@ def substitute(
     return identity
 
 
+def _denotation(realization: TypeRealization) -> str:
+    """The type a realization denotes, without where it is written.
+
+    Parameters
+    ----------
+    realization : TypeRealization
+        A type alias's realization.
+
+    Returns
+    -------
+    str
+        Its binders and type as canonical JSON with every source position
+        left out; two realizations denote one type exactly when these agree.
+    """
+
+    def unlocated(value: JsonValue) -> JsonValue:
+        if isinstance(value, dict):
+            return {
+                key: unlocated(item)
+                for key, item in value.items()
+                if key not in ("line", "col")
+            }
+        if isinstance(value, list):
+            return [unlocated(item) for item in value]
+        return value
+
+    return json.dumps(
+        unlocated(json.loads(realization.model_dump_json())), sort_keys=True
+    )
+
+
 def _equation_keys(
     equation: EquationDecl, names: Mapping[str, str]
 ) -> tuple[tuple[str, str], ...]:
@@ -1532,6 +1573,8 @@ class ModuleSystem:
         self._markers: dict[ModuleIdentity, str] = {}
         self._marked: dict[str, ModuleIdentity] = {}
         self._types: dict[str, TypeRealization] = {}
+        self._type_markers: dict[tuple[Mode, str], str] = {}
+        self._type_origins: dict[str, str] = {}
         self._named: dict[str, Symbol] = {}
         self._templates: dict[str, ModuleIdentity] = {}
         self._generative: dict[ModuleIdentity, str | None] = {}
@@ -5734,7 +5777,9 @@ class ModuleSystem:
                     f"{path[0]!r}",
                     location,
                 )
-            reference = self.type_marker(realization)
+            reference = self.type_marker(
+                realization, flat_name(symbol.module, symbol.name), mode
+            )
         elif isinstance(realization, NamedRealization):
             reference = (
                 member_name(realization.name, *path) if path else realization.name
@@ -5809,21 +5854,38 @@ class ModuleSystem:
         """
         return self._marked.get(name)
 
-    def type_marker(self, realization: TypeRealization) -> str:
+    def type_marker(self, realization: TypeRealization, origin: str, mode: Mode) -> str:
         """The name a token reads as when it names a type alias.
+
+        A type alias denotes its type: every occurrence of one type in one
+        program, however it is spelled and wherever it is written, reads as
+        one marker. In a type position `expand` replaces the marker by the
+        type; in an object position of a program, which names a declared
+        object, by the alias the program first named the type by, so two
+        object positions name one object exactly when they denote one type.
 
         Parameters
         ----------
         realization : TypeRealization
             The alias's type.
+        origin : str
+            The flat name of the alias the token names, which the program
+            declares.
+        mode : Mode
+            The program the token is walked into.
 
         Returns
         -------
         str
-            A name source cannot spell, which `expand` replaces by the type.
+            A name source cannot spell.
         """
-        marker = f"{TYPE_MARK}{len(self._types)}"
-        self._types[marker] = realization
+        key = (mode, _denotation(realization))
+        marker = self._type_markers.get(key)
+        if marker is None:
+            marker = f"{TYPE_MARK}{len(self._types)}"
+            self._types[marker] = realization
+            self._type_origins[marker] = origin
+            self._type_markers[key] = marker
         return marker
 
     def expand_type(self, node: QiecTypeExpr) -> QiecTypeExpr:
@@ -5858,6 +5920,9 @@ class ModuleSystem:
 
     def _expand_node(self, node: dx.Model) -> dx.Model | None:
         """Expand one alias marker node (see `expand`)."""
+        if isinstance(node, TypeName):
+            origin = self._type_origins.get(node.name)
+            return None if origin is None else node.with_(name=origin)
         if isinstance(node, QiecTypeName):
             found = self._types.get(node.name)
             if found is None:
