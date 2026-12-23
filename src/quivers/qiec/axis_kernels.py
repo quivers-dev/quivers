@@ -17,6 +17,7 @@ compiled runtime, and the Python transpile targets call.
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable, Sequence
 from functools import cache
 from itertools import product
@@ -1000,6 +1001,20 @@ def window(
     position = value.dim() + dim
     offsets = torch.arange(length, device=value.device, dtype=torch.long)
     rows = first.unsqueeze(-1) + offsets
+    # On wasm32 avoid the general multidimensional indexing loop for a
+    # dense vector. The adjoint of index_select accumulates repeated rows
+    # directly, without allocating every possible sliding window.
+    if (
+        sys.platform == "emscripten"
+        and value.ndim == 1
+        and type(value) is torch.Tensor
+        and value.layout == torch.strided
+        and value.dtype in (torch.float32, torch.float64)
+        and rows.dtype == torch.long
+        and not is_functorch_wrapped_tensor(value)
+        and not is_functorch_wrapped_tensor(rows)
+    ):
+        return torch.index_select(value, 0, rows.flatten()).reshape(rows.shape)
     if position == 0:
         return value[rows]
     return value.movedim(position, 0)[rows].movedim(start.dim(), start.dim() + position)

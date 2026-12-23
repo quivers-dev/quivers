@@ -399,6 +399,20 @@ def test_window_differentiates():
     assert torch.autograd.gradcheck(lambda v: K.window(v, starts, 3, -1), (value,))
 
 
+@pytest.mark.parametrize("starts", [[], [0], [[3, 1], [3, 5]]])
+def test_vector_windows_accumulate_overlapping_and_repeated_samples(starts):
+    signal = _data(16)[::2].requires_grad_()
+    index = torch.tensor(starts, dtype=torch.long)
+    actual = K.window(signal, index, 3, -1)
+    expected = signal[index[..., None] + torch.arange(3)]
+    torch.testing.assert_close(actual, expected)
+    weights = torch.arange(actual.numel(), dtype=signal.dtype).reshape_as(actual)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, signal, weights),
+        torch.autograd.grad(expected, signal, weights),
+    )
+
+
 def test_concat_along_any_axis():
     parts = (_data(2, 3, 4), _data(2, 5, 4, seed=1))
     _close(K.concat(parts, -2), np.concatenate([p.numpy() for p in parts], axis=-2))
