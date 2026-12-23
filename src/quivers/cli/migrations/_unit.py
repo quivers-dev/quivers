@@ -1,0 +1,376 @@
+"""The files a migration rewrites together, and what their source means.
+
+Most rewrites of a release hop read one file's parse: a renamed keyword, a
+moved token, a cut construct. Some cannot, because what the source means
+at the source revision depends on declarations elsewhere: the type an axis
+name denotes, the module a functor is applied to, the instances a generic
+declaration has. A `MigrationUnit` is the set of files migrated together
+(the modules of a workspace, the files named on one command line, or one
+fenced documentation block), and a `FileContext` gives a feature's
+collector the unit, the file it is migrating, and the meaning of its
+source, resolved by the compiler's own front end over the unit as it
+stands before the hop: every file of the unit is read from the unit, never
+from disk, so a hop later in a chain sees what the earlier hops wrote.
+
+A unit is migrated whole. Every file's edits are computed before any file
+is written, and a refusal in any file refuses the unit, so a partly
+migrated workspace never exists. A feature may also attach a `MigrationNote`
+to a position: a site the hop leaves unchanged that the author should
+review, such as a generic declaration no instance in the unit fixes.
+
+Resolution is lazy: a unit whose files need no meaning is never resolved.
+A file is resolved as the root of its own module graph. A module of a
+package is read in its package's build, resolved from its manifest, with
+every module of the unit read from the unit; a loose file resolves its
+imports among the unit's files and then beside itself.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from pathlib import Path
+
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
+from quivers.cli.migrations._common import MigrationError
+from quivers.dsl.loading import module_stem
+from quivers.dsl.modules import MappingLoader, interpret_source
+from quivers.dsl.modules.errors import ModuleError
+from quivers.dsl.modules.interpret import FlatProgram, interpret
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.tensor_sites import TensorSite, tensor_sites
+from quivers.packages.workspace import (
+    PackageError,
+    Resolution,
+    Workspace,
+    package_module_of,
+)
+
+
+class UnitFile(dx.Model):
+    """One file of a migration unit.
+
+    Parameters
+    ----------
+    path : str
+        The file's path, as the unit names it; a documentation block is
+        named by its page and line.
+    source : bytes
+        The file's source at the hop's source revision.
+    """
+
+    path: str
+    source: bytes
+
+
+class MigrationNote(dx.Model):
+    """A site a hop leaves unchanged that the author should review.
+
+    Parameters
+    ----------
+    path : str
+        The file.
+    line : int
+        The 1-based line.
+    column : int
+        The 1-based character column.
+    message : str
+        What the site is, and why the hop left it.
+    """
+
+    path: str
+    line: int
+    column: int
+    message: str
+
+    def format(self) -> str:
+        """The note as one line of command output.
+
+        Returns
+        -------
+        str
+            ``path:line:column: note: message``.
+        """
+        return f"{self.path}:{self.line}:{self.column}: note: {self.message}"
+
+
+class MigrationUnit(ValueModel):
+    """The files a hop migrates together, and their resolved meaning.
+
+    Parameters
+    ----------
+    files : tuple[UnitFile, ...]
+        The unit's files, in the order given.
+    memo : dict[str, tuple[TensorSite, ...]]
+        The resolved sites of each file already asked for, by path; filled
+        on demand.
+    builds : dict[Path, Resolution]
+        The build of each workspace a file was resolved in, by root;
+        filled on demand.
+    """
+
+    files: tuple[UnitFile, ...]
+    memo: dict[str, tuple[TensorSite, ...]] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    builds: dict[Path, Resolution] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    @dx.model_validator()
+    def _validate_unit(self) -> None:
+        """Require distinct paths.
+
+        Raises
+        ------
+        ValueError
+            If two files share a path.
+        """
+        paths = [item.path for item in self.files]
+        repeated = sorted({path for path in paths if paths.count(path) > 1})
+        if repeated:
+            raise ValueError(f"a migration unit names {repeated!r} more than once")
+
+    @classmethod
+    def of(cls, files: Iterable[tuple[str, bytes]]) -> MigrationUnit:
+        """Build a unit from paths and sources.
+
+        Parameters
+        ----------
+        files : Iterable[tuple[str, bytes]]
+            Each file's path and source.
+
+        Returns
+        -------
+        MigrationUnit
+            The unit, with nothing resolved yet.
+        """
+        return cls(
+            files=tuple(UnitFile(path=path, source=source) for path, source in files),
+            memo={},
+            builds={},
+        )
+
+    def source(self, path: str) -> bytes:
+        """The source of one file of the unit.
+
+        Parameters
+        ----------
+        path : str
+            The file.
+
+        Returns
+        -------
+        bytes
+            Its source.
+
+        Raises
+        ------
+        MigrationError
+            If the unit has no such file.
+        """
+        for item in self.files:
+            if item.path == path:
+                return item.source
+        raise MigrationError(f"{path} is not a file of the migration unit")
+
+    def tensor_sites(self, path: str) -> tuple[TensorSite, ...]:
+        """The tensor sites the program rooted at one file writes.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+
+        Returns
+        -------
+        tuple[TensorSite, ...]
+            Every written tensor type and tabulation of the file's module
+            graph with two or more axes, at the abstract types of a
+            functor's parameters and at each instance
+            (`quivers.dsl.tensor_sites.tensor_sites` over the checking
+            program).
+
+        Raises
+        ------
+        MigrationError
+            If the file's module graph does not load, or its data layer or
+            an axis does not elaborate; the message names the file and the
+            compiler's diagnostic.
+        """
+        found = self.memo.get(path)
+        if found is None:
+            try:
+                flat = self._flat_program(path)
+                found = tensor_sites(
+                    flat,
+                    module_name=module_stem(path),
+                    file_path=path,
+                    checking=True,
+                )
+            except (ModuleError, PackageError, QiecDiagnosticError) as error:
+                raise MigrationError(
+                    f"{path}: the hop reads what the source's types denote, and the "
+                    f"source does not resolve: {error}"
+                ) from error
+            self.memo[path] = found
+        return found
+
+    def _overlay(self, workspace: Workspace) -> dict[str, str]:
+        """The unit's modules of one workspace, by module path."""
+        overlay: dict[str, str] = {}
+        for item in self.files:
+            found = _package_module(item.path)
+            if found is not None and found[0].root == workspace.root:
+                overlay[found[1]] = item.source.decode("utf-8")
+        return overlay
+
+    def _loose_modules(self, directory: Path) -> dict[str, str]:
+        """The unit's loose files below a directory, by module path."""
+        modules: dict[str, str] = {}
+        for item in self.files:
+            candidate = Path(item.path)
+            if candidate.suffix != ".qvr" or not candidate.is_relative_to(directory):
+                continue
+            relative = candidate.relative_to(directory).with_suffix("")
+            modules[".".join(relative.parts)] = item.source.decode("utf-8")
+        return modules
+
+    def _flat_program(self, path: str) -> FlatProgram:
+        """Interpret the module graph rooted at one file of the unit."""
+        text = self.source(path).decode("utf-8")
+        found = _package_module(path)
+        if found is not None:
+            workspace, module = found
+            resolution = self.builds.get(workspace.root)
+            if resolution is None:
+                resolution = workspace.resolve()
+                self.builds[workspace.root] = resolution
+            overlay = self._overlay(workspace)
+            overlay[module] = text
+            return interpret(workspace.load(module, resolution, overlay=overlay))
+        here = Path(path).parent
+        return interpret_source(
+            text,
+            label=path,
+            loader=MappingLoader(self._loose_modules(here), label="<migration unit>"),
+            roots=(here,),
+        )
+
+
+def _package_module(path: str) -> tuple[Workspace, str] | None:
+    """The package and module path of a file, if it lies in a package."""
+    candidate = Path(path)
+    if not candidate.is_file():
+        return None
+    return package_module_of(candidate)
+
+
+class FileContext(dx.Model):
+    """What a feature's unit collector knows about the file it migrates.
+
+    Parameters
+    ----------
+    unit : MigrationUnit
+        The unit the file belongs to.
+    path : str
+        The file.
+    notes : list[MigrationNote]
+        The notes the hop's features attach to the file, in the order
+        attached.
+    """
+
+    unit: MigrationUnit
+    path: str
+    notes: list[MigrationNote] = dx.field(
+        default=[], opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    def tensor_sites(self) -> tuple[TensorSite, ...]:
+        """The tensor sites of the file's module graph that the file writes.
+
+        Returns
+        -------
+        tuple[TensorSite, ...]
+            The sites located in this file; a site of an imported module
+            is left to that module's own file.
+
+        Raises
+        ------
+        MigrationError
+            If the file's module graph does not resolve.
+        """
+        here = Path(self.path).resolve(strict=False)
+        return tuple(
+            site
+            for site in self.unit.tensor_sites(self.path)
+            if site.file == self.path or Path(site.file).resolve(strict=False) == here
+        )
+
+    def note(self, line: int, column: int, message: str) -> None:
+        """Attach a note to a position of the file.
+
+        Parameters
+        ----------
+        line : int
+            The 1-based line.
+        column : int
+            The 1-based character column.
+        message : str
+            What the site is, and why the hop left it.
+        """
+        self.notes.append(
+            MigrationNote(path=self.path, line=line, column=column, message=message)
+        )
+
+
+def single_file_context(source: bytes, *, path: str = "<source>") -> FileContext:
+    """The context of a file migrated alone, as its own unit.
+
+    Parameters
+    ----------
+    source : bytes
+        The file's source.
+    path : str
+        The name its notes and diagnostics carry.
+
+    Returns
+    -------
+    FileContext
+        A context whose unit holds only this file.
+    """
+    return FileContext(
+        unit=MigrationUnit.of(((path, source),)), path=path, notes=[]
+    )
+
+
+class UnitMigration(dx.Model):
+    """The result of migrating a unit through one or more hops.
+
+    Parameters
+    ----------
+    files : tuple[UnitFile, ...]
+        Every file of the unit at the target revision, in the unit's
+        order.
+    notes : tuple[MigrationNote, ...]
+        Every note the hops attached, in hop order and then file order.
+    """
+
+    files: tuple[UnitFile, ...]
+    notes: tuple[MigrationNote, ...] = ()
+
+
+UnitMigrator = Callable[[MigrationUnit], UnitMigration]
+"""A hop, or a chain of hops, over a whole unit."""
+
+
+__all__ = [
+    "FileContext",
+    "MigrationNote",
+    "MigrationUnit",
+    "UnitFile",
+    "UnitMigration",
+    "UnitMigrator",
+    "single_file_context",
+]
