@@ -1080,12 +1080,15 @@ def _checked(
         )
         if data is not None:
             compiler.bind_data(data)
+        # the QIEC core is checked before the statements on both routes, as
+        # compiling checks it, so a module refused by both is refused alike
         if compiled:
             program: Program | None = compiler.compile()
+            runtime = compiler.qiec_module
         else:
+            runtime = compiler.qiec_module
             compiler.check()
             program = None
-        runtime = compiler.qiec_module
     except (CompileError, QiecDiagnosticError) as error:
         moved = located_error(error, flat)
         if moved is error:

@@ -28,7 +28,8 @@ from quivers.cli._targets import (
     parse_target,
     search_roots,
 )
-from quivers.dsl import Compiler, ParseError
+from quivers.dsl import ParseError, check_flat_program
+from quivers.dsl.loading import refuse_unfilled
 from quivers.dsl.modules import ModuleError, module_display
 from quivers.dsl.modules.sites import (
     SiteError,
@@ -261,6 +262,16 @@ def _checked(
     CheckedTarget or None
         The checked module, its root's display path, and its site ties;
         ``None`` when the module has no checked entry points.
+
+    Raises
+    ------
+    ModuleError
+        With code ``hole-unfilled`` if the module needs a hole no link
+        fills, or a module-layer code from the check.
+    CompileError
+        If the module is not accepted by `quivers.dsl.check_flat_program`.
+    QiecDiagnosticError
+        If its QIEC core does not check.
     """
     members = (entry,) if entry else ()
     current = current_store()
@@ -274,10 +285,11 @@ def _checked(
         if kept is not None:
             return kept
     flat = interpret_target(target, roots)
-    compiler = Compiler(
-        flat.module, module_name=path.stem, file_path=str(path), members=members
-    )
-    module = compiler.qiec_module
+    # a module runs only if it is accepted as every entry point accepts it
+    refuse_unfilled(flat, str(path))
+    module = check_flat_program(
+        flat, module_name=path.stem, file_path=str(path), members=members
+    ).runtime
     if module is None:
         return None
     checked = CheckedTarget(

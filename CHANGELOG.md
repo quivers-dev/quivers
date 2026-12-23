@@ -4,13 +4,6 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
-### Changed
-
-- `quivers.dsl.check_flat_program` is the one check every entry point makes before it accepts a module: the module layer through the checking program, every declaration of the run-time program with its theories, views, models and semiring instances, and the laws of every signature a module matches. `load`, `loads`, `qvr test` (and `qvr test --mutate`), `qvr lock` and `qvr build` accept a module exactly when it passes, and `qvr check` reports the same refusals. `qvr test` checks every module it is given, whether or not the module declares tests, and reports a refused module as failing to load with the message `load` raises, so a model that violates an equation of its theory, a view whose obligation is neither established nor assumed, a functor body refused at its parameters' signatures, and a module whose relation's weights differ from its signature's no longer pass `qvr test`. A mutant that does not pass the check is invalid. The verdict of a module that passes is kept in the project cache under the key of its checked lowering and the engine identity, so an unchanged module is not checked twice; `--no-cache` keeps verdicts for the command only.
-- `qvr test` prints a `law` line for each equation of the theory of each model given by interpretations or by a free extension, as for the laws of a signature, and `LawReport` names the model as its `instance` and the theory as its `signature`.
-- `qvr lock` checks every module of the root package, as it checks the exposed modules of its path and git dependencies, so a package locks only if its own source loads. `qvr lock --check` also checks the modules of registered releases against their published hashes.
-- `qvr check` and `Compiler.compile_env` check the judgments and lexicons of a module's object languages, as `load` does.
-
 ## [0.97.0] - 2026-12-22
 
 ### Added

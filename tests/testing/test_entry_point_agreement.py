@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from quivers.cli import main
 from quivers.cli.check import check_file
 from quivers.dsl import CompileError, check_flat_program, load
 from quivers.dsl.compiler._checked_verdicts import using_checked_verdicts
@@ -301,6 +302,28 @@ def test_every_entry_point_refuses_with_one_message(
     assert report.results == ()
     assert any(message in error for error in _check_errors(path))
     assert message in _load_refusal(path)
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [(BROKEN_MODEL, MODEL_REFUSAL), (LAWFUL_MODEL, "")],
+    ids=["a model that breaks its theory", "a lawful model"],
+)
+def test_qvr_run_runs_only_a_module_the_check_accepts(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    source: str,
+    message: str,
+) -> None:
+    path = _write(tmp_path, "subject.qvr", source)
+    status = main(["run", str(path), "good_join", "true", "false"])
+    captured = capsys.readouterr()
+    if message:
+        assert status != 0
+        assert message in captured.out + captured.err
+    else:
+        assert status == 0, captured.err
+        assert captured.out == "good_join = True : Bool\n"
 
 
 def test_a_module_without_tests_is_checked_by_the_test_runner(tmp_path: Path) -> None:

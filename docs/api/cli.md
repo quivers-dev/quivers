@@ -199,7 +199,9 @@ diagnostics of that transpile target beside the module's own, as
 ## `qvr run FILE [ENTRY [ARGUMENTS...]]`
 
 Execute one entry point of a checked module: a `define` computation or a
-`program`. With no entry name, or with `--list`, the command prints every
+`program`. The module is checked first as `quivers.dsl.load` and `qvr test` check it
+([`check_flat_program`][quivers.dsl.check_flat_program]), and a module it refuses does not run.
+With no entry name, or with `--list`, the command prints every
 entry point with its signature. A computation's signature gives its value
 parameters, static parameters, performed effects, and result type. A program's
 gives its [data inputs](../reference/qvr/probabilistic-programs.md#host-data), its result type, and the sample sites a run may
