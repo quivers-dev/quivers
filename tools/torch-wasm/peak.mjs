@@ -8,9 +8,10 @@ import {loadQuivers} from "./runtime.js";
 try {
   const runtime = await loadQuivers({
     onProgress: ({item, phase, done}) => {
-      if (phase === "start" && item === "python" && !done) postMessage({stage:"unpacked"});
+      if (phase === "start" && item === "python" && !done) postMessage({stage:"base environment"});
+      if (phase === "extract" && done) postMessage({stage:"installed " + item});
     },
-    beforeImport: () => postMessage({stage:"CPython ready"}),
+    beforeImport: () => postMessage({stage:"packages ready"}),
   });
   postMessage({stage:"Quivers and PyTorch imported"});
   runtime.runPython(\`

@@ -284,6 +284,7 @@ def bundle_workers(out: Path, pyjs: Path) -> None:
                 ("package/dist/", "package/assets/wasm32/", "package/LICENSE")
             ):
                 npm.extract(item, out, filter="data")
+    shutil.copyfile(HERE / "interpreter.js", out / "interpreter.js")
     subprocess.run(["node", HERE / "bundle-chains.mjs", out], check=True)
 
 

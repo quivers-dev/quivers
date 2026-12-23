@@ -1,5 +1,6 @@
 // Import this module inside a dedicated module worker. All resources are local.
-import initialize, {compileRuntime} from "./package/dist/wasm32.js";
+import {startInterpreter} from "./interpreter.js";
+import {compileRuntime} from "./package/dist/wasm32.js";
 
 const asset = name => new URL(name, import.meta.url).href;
 const assetsUrl = asset("package/assets/");
@@ -12,11 +13,17 @@ async function prepare({onProgress, print, printErr, archives = [], migrations =
   // library. Blob references can be shared with workers without copying.
   self.fetch = async (input, options) => {
     const response = await fetchLocal(input, options);
-    if (response.ok) assets.set(new Request(input).url, response.clone().blob());
-    return response;
+    if (!response.ok) return response;
+    // Workers share the compiled module itself. Let compileStreaming consume
+    // its response directly, without retaining a second copy of the binary.
+    const url = new Request(input).url;
+    if (new URL(url).pathname.endsWith(".wasm")) return response;
+    const blob = await response.blob();
+    assets.set(url, blob);
+    return new Response(blob, {headers: response.headers, status: response.status});
   };
   try {
-    const response = await fetch(asset("packages.json"));
+    const response = await fetchLocal(asset("packages.json"));
     if (!response.ok) throw Error("Package manifest returned " + response.status);
     const packages = await response.json();
     const worker = await fetchLocal(asset("chains.js"));
@@ -33,9 +40,7 @@ async function prepare({onProgress, print, printErr, archives = [], migrations =
         ...archives,
       ],
     };
-    const runtime = await initialize({...options, onProgress, print, printErr});
-    runtime.runPython("import qvr_browser_stack");
-    for (const [url, blob] of assets) assets.set(url, await blob);
+    const runtime = await startInterpreter({...options, onProgress, print, printErr});
     bootstrap = {source, options, assets};
     return runtime;
   } finally {
@@ -124,8 +129,7 @@ export async function createInterpreter({onProgress, print, printErr, beforeImpo
     return new Response(assets.get(url));
   };
   try {
-    const runtime = await initialize({...options, onProgress, print, printErr});
-    runtime.runPython("import qvr_browser_stack");
+    const runtime = await startInterpreter({...options, onProgress, print, printErr});
     await beforeImport?.(runtime);
     return runtime;
   } finally {

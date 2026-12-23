@@ -1,6 +1,6 @@
 // One interpreter per assignment. The parent sends the same opaque recipe
 // and reads the same records as the native Python entry point.
-import initialize from "./package/dist/wasm32.js";
+import {startInterpreter} from "./interpreter.js";
 
 self.onmessage = async ({data}) => {
   const {assets, options, recipe, threads, paths} = data;
@@ -14,8 +14,7 @@ self.onmessage = async ({data}) => {
       self.postMessage({result: await runPython(options, data.python, data.services)});
       return;
     }
-    const py = await initialize(options);
-    py.runPython("import qvr_browser_stack");
+    const py = await startInterpreter(options);
     py.runPython(`
 import base64, json, sys
 from pathlib import Path
@@ -38,7 +37,7 @@ def run_chain(encoded, threads, paths):
 // module initialization in one global scope retains dynamic linker state.
 async function runPython(options, {setup, source, outputs}, services) {
   let stdout = "", stderr = "", returncode = 0;
-  const py = await initialize({...options,
+  const py = await startInterpreter({...options,
     print: s => { stdout += s + "\n"; },
     printErr: s => { stderr += s + "\n"; },
   });
@@ -54,7 +53,6 @@ async function runPython(options, {setup, source, outputs}, services) {
       self.postMessage({service, request}, [channel.port2]);
     });
   }
-  py.runPython("import qvr_browser_stack");
   py.runPython(setup);
   self.postMessage({ready: true});
   try {
