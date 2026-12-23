@@ -117,6 +117,28 @@ const preamble = "import os, sys; os.environ['PYTENSOR_FLAGS']='linker=vm,cxx=,n
 self.freshPython = (setup, source, outputs, timeout) => workerRuntime.runIsolated(
   {setup: preamble + setup, source, outputs: JSON.parse(outputs), timeout}, {runWebPPL: self.runWebPPL}
 );
+// xdist normally exchanges collection and report messages through pipes.
+// Each browser client owns a complete, independent interpreter and checkout.
+self.verificationWorkers = async request => {
+  const clients = JSON.parse(request);
+  let waiting = new Map();
+  const results = await Promise.all(clients.map(async (python, index) => {
+    const exchange = value => new Promise(resolve => {
+      waiting.set(index, {resolve, value: JSON.parse(value)});
+      if (waiting.size === clients.length) {
+        const round = waiting;
+        waiting = new Map();
+        const batch = JSON.stringify(clients.map((_, i) => round.get(i).value));
+        for (const entry of round.values()) entry.resolve(batch);
+      }
+    });
+    const result = await workerRuntime.runIsolated(
+      {...python, setup: preamble + python.setup}, {exchange}
+    );
+    return JSON.parse(result);
+  }));
+  return JSON.stringify(results);
+};
 // Run a notebook in an independent, offline CPython instance. The test
 // client checks the JupyterLite shell reply against the actual request ID.
 let notebook;
