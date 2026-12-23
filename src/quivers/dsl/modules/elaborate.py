@@ -165,6 +165,7 @@ from quivers.dsl.parser.scopes import top_level_statements as top_level
 from quivers.qiec.names import member_name, split_member
 from quivers.qiec.foreign import KernelSemiring
 from quivers.qiec.types import render_static
+from quivers.structural.patterns import PatternSyntax
 from quivers.dsl.deduction_interface import (
     DEDUCTION_INTERFACE,
     WEIGHT_SORT,
@@ -893,6 +894,101 @@ def substitute(
             instance=identity.instance,
         )
     return identity
+
+
+def _equation_keys(
+    equation: EquationDecl, names: Mapping[str, str]
+) -> tuple[tuple[str, str], ...]:
+    """An equation as comparable text, read in both directions.
+
+    Each name the signature declares is replaced by what realizes it, and
+    every other bare name (a variable of the law) and every name an
+    abstraction binds by its position of first occurrence, so two laws
+    have a key in common exactly when they state one equation, up to the
+    names of their variables and the direction they are written in. An
+    oriented law ``l ~> r`` states the equation ``l = r``.
+
+    Parameters
+    ----------
+    equation : EquationDecl
+        The law.
+    names : Mapping[str, str]
+        Each sort, operation, and constructor the law may name, mapped to
+        its realization.
+
+    Returns
+    -------
+    tuple[tuple[str, str], ...]
+        The key of ``left = right`` and of ``right = left``; empty when
+        the law applies a name the signature does not declare, which no
+        comparison can read.
+    """
+    keys: list[tuple[str, str]] = []
+    for first, second in (
+        (equation.left, equation.right),
+        (equation.right, equation.left),
+    ):
+        variables: dict[str, str] = {}
+        sides: list[str] = []
+        for side in (first, second):
+            text = _pattern_key(side, names, variables, ())
+            if text is None:
+                return ()
+            sides.append(text)
+        keys.append((sides[0], sides[1]))
+    return tuple(keys)
+
+
+def _pattern_key(
+    pattern: PatternSyntax,
+    names: Mapping[str, str],
+    variables: dict[str, str],
+    bound: tuple[str, ...],
+) -> str | None:
+    """One side of a law as comparable text (see `_equation_keys`).
+
+    Parameters
+    ----------
+    pattern : PatternSyntax
+        The written term.
+    names : Mapping[str, str]
+        The signature's names and their realizations.
+    variables : dict[str, str]
+        The law's free variables numbered so far; extended in place.
+    bound : tuple[str, ...]
+        The names abstractions around the term bind, innermost last.
+
+    Returns
+    -------
+    str | None
+        The text, or ``None`` when the term applies an undeclared name.
+    """
+    if pattern.kind == "leaf":
+        return f"leaf:{pattern.leaf!r}"
+    if pattern.kind == "name":
+        if pattern.name in bound:
+            return f"bound:{len(bound) - 1 - bound[::-1].index(pattern.name)}"
+        if pattern.name in names:
+            return f"name:{names[pattern.name]}"
+        return "var:" + variables.setdefault(pattern.name, str(len(variables)))
+    if pattern.kind == "abstract":
+        inner = (*bound, *pattern.names)
+        parts = [_pattern_key(arg, names, variables, inner) for arg in pattern.args]
+        if any(part is None for part in parts):
+            return None
+        return f"abstract{len(pattern.names)}({','.join(str(p) for p in parts)})"
+    if pattern.kind == "apply" and pattern.name not in names:
+        return None
+    parts = [_pattern_key(arg, names, variables, bound) for arg in pattern.args]
+    if any(part is None for part in parts):
+        return None
+    head = (
+        names[pattern.name]
+        if pattern.kind == "apply"
+        else "var:" + variables.setdefault(pattern.name, str(len(variables)))
+    )
+    extra = ",".join(pattern.names) if pattern.kind == "extend" else ""
+    return f"{pattern.kind}:{head}[{extra}]({','.join(str(p) for p in parts)})"
 
 
 def _identity_size(identity: ModuleIdentity) -> int:
@@ -1734,6 +1830,7 @@ class ModuleSystem:
             )
             return self._ascribe(value, context, functor_vid, identity)
         if info.parameters:
+            self._ascribe_functor(identity)
             return ModuleValue(
                 identity=identity,
                 interface=self.region_interface(context),
@@ -1799,6 +1896,50 @@ class ModuleSystem:
             location = self.vertex_location(context.region, sealed)
             return self.seal(value, signature, module_display(site), location)
         return value
+
+    def _ascribe_functor(self, functor: ModuleIdentity) -> None:
+        """Match a functor's body, at its own parameters, against its result signature.
+
+        A functor's ``: S`` or ``:> S`` is part of the functor. Its body is
+        matched against ``S`` where the functor is declared, with every
+        parameter known by its signature alone, so a body that matches
+        only some arguments is refused at the ascription. Matching commutes
+        with instantiation (a realization of the parameters carries the
+        generic match to each application's), so an application never
+        refuses what this match accepts.
+
+        Parameters
+        ----------
+        functor : ModuleIdentity
+            The functor, as the checking program walks its body.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-mismatch`` or ``sharing-mismatch`` when
+            the body does not match the signature.
+        TypeError
+            If the functor has no region.
+        """
+        context = self.context(functor)
+        info = self.info(context.region)
+        if info is None:
+            raise TypeError(f"functor {module_display(functor)} has no declaration")
+        tree = self.tree(context.region)
+        for field in ("signature", "sealed"):
+            vid = tree.field(info.vid, field)
+            if vid is None:
+                continue
+            body = ModuleValue(
+                identity=functor,
+                interface=self.region_interface(context),
+                form="structure",
+            )
+            self.match(
+                body,
+                self.signature_expr(vid, context),
+                self.vertex_location(context.region, vid),
+            )
 
     def evaluate(
         self,
@@ -4086,10 +4227,171 @@ class ModuleSystem:
                 item, spec, realization[item.name], prefix, location, probe
             )
         if signature.laws:
+            self._owe_laws(signature, value, realization, probe, location, prefix)
+        return realization
+
+    def is_generic(self, identity: ModuleIdentity) -> bool:
+        """Whether an identity names generic code, which has no run-time declarations.
+
+        A functor's or a computation's module parameter and a hole are
+        generic, and so is a functor's body at its own parameters, which
+        the checking program alone holds. An application binds the
+        functor's parameters, so it is generic exactly when an argument is
+        or the functor is declared in generic code.
+
+        Parameters
+        ----------
+        identity : ModuleIdentity
+            A module identity.
+
+        Returns
+        -------
+        bool
+            True when the run-time program has each instance of the module
+            instead of the module itself.
+        """
+        if isinstance(identity, ParameterModule | HoleModule):
+            return True
+        if isinstance(identity, SealedModule):
+            return self.is_generic(identity.module)
+        if isinstance(identity, AppliedModule):
+            declared_in = (
+                identity.functor.parent
+                if isinstance(identity.functor, NestedModule)
+                else identity.functor
+            )
+            return self.is_generic(declared_in) or any(
+                self.is_generic(item.module) for item in identity.arguments
+            )
+        if isinstance(identity, NestedModule):
+            if self.is_generic(identity.parent):
+                return True
+            if isinstance(identity.parent, SealedModule):
+                return False
+            region = self.child(self.context(identity.parent).region, identity.name)
+            info = self.info(region) if region is not None else None
+            return info is not None and bool(info.parameters)
+        return False
+
+    def _owe_laws(
+        self,
+        signature: SignatureValue,
+        value: ModuleValue,
+        realization: Mapping[str, Symbol],
+        probe: ModuleIdentity,
+        location: SourceLocation,
+        prefix: str,
+    ) -> None:
+        """Settle the laws a match owes, where the matched module says they are settled.
+
+        A module with run-time declarations owes the laws as an obligation,
+        checked or tested on its realizations once the program is compiled.
+        A module known by its signature alone inside generic code (a
+        functor's or a computation's module parameter, a module item of
+        one, a hole, a sealing of generic code) satisfies exactly the laws
+        its signature states, by hypothesis: each law owed must be one of
+        them, read through the realization, or the match is refused here,
+        in the generic code. Any other generic module (a functor body, or
+        an application at generic arguments) owes the laws at each of its
+        instances, whose own matches record them; generic code has no
+        values to test them on.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature, which has laws.
+        value : ModuleValue
+            The matching module.
+        realization : Mapping[str, Symbol]
+            Each item of the signature mapped to the module's declaration.
+        probe : ModuleIdentity
+            The module as the match knows it.
+        location : SourceLocation
+            Where the match is required.
+        prefix : str
+            The match's diagnostic prefix.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-mismatch`` when a module known by its
+            signature alone owes a law that signature does not state.
+        """
+        if not self.is_generic(value.identity):
             self.laws.append(
                 self._law_obligation(signature, value, realization, probe, location)
             )
-        return realization
+            return
+        if value.form not in ("parameter", "sealed"):
+            return
+        known = self.known_signature(value.identity)
+        if known is None:
+            raise TypeError(
+                f"module {module_display(value.identity)} has no signature it is "
+                "known by"
+            )
+        known_realization = {
+            item.name: Symbol(module=value.identity, name=item.name, kinds=(item.kind,))
+            for item in known.items
+        }
+        stated: set[tuple[str, str]] = set()
+        known_names = self._law_names(known, known_realization, value.identity)
+        for law in known.laws:
+            for equation in walk_syntax_equations(
+                self.tree(self.context(law.origin).region), law.vid
+            )[0]:
+                for key in _equation_keys(equation, known_names):
+                    stated.add(key)
+        owed_names = self._law_names(signature, realization, probe)
+        for law in signature.laws:
+            for equation in walk_syntax_equations(
+                self.tree(self.context(law.origin).region), law.vid
+            )[0]:
+                keys = _equation_keys(equation, owed_names)
+                if keys and keys[0] in stated:
+                    continue
+                raise module_error(
+                    "signature-mismatch",
+                    f"{prefix}: it owes the law {equation.name!r} of "
+                    f"{signature.display}, and {module_display(value.identity)} is "
+                    f"known by {known.display} alone, whose laws do not include it; "
+                    "a module known by its signature satisfies exactly the laws that "
+                    "signature states",
+                    location,
+                )
+
+    def _law_names(
+        self,
+        signature: SignatureValue,
+        realization: Mapping[str, Symbol],
+        module: ModuleIdentity,
+    ) -> dict[str, str]:
+        """What each sort, operation, and constructor a signature's laws name denotes.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature.
+        realization : Mapping[str, Symbol]
+            Each of its items mapped to a module's declaration.
+        module : ModuleIdentity
+            The module as the match knows it.
+
+        Returns
+        -------
+        dict[str, str]
+            Each name a law may write (``Base.rate`` for an item of a
+            nested module ``Base``) mapped to its realization in the
+            checking program.
+        """
+        part = self._law_part(signature, realization, module, "", "checking")
+        names = {item.symbol: item.value for item in part.interpretations}
+        for item in signature.items:
+            if item.form == "member" and item.name in realization:
+                names[item.name] = _display_realization(
+                    self.realize(realization[item.name], "checking")
+                )
+        return names
 
     def _law_obligation(
         self,
@@ -4132,7 +4434,7 @@ class ModuleSystem:
             lacks an item the match already established, or a computation
             item walks to another statement.
         """
-        part = self._law_part(signature, realization, probe, "")
+        part = self._law_part(signature, realization, probe, "", "runtime")
         families = set(part.sorts)
         types = tuple(
             dict.fromkeys(
@@ -4166,6 +4468,7 @@ class ModuleSystem:
         realization: Mapping[str, Symbol],
         module: ModuleIdentity,
         prefix: str,
+        mode: Mode,
     ) -> _LawPart:
         """The family sorts and operations one signature adds to a theory.
 
@@ -4181,6 +4484,11 @@ class ModuleSystem:
         prefix : str
             The path of nested module items leading to it, as ``Base.``;
             empty for the matched signature.
+        mode : Mode
+            The program whose declarations interpret the sorts and
+            operations: the run-time program, where an obligation is
+            checked, or the checking program, where the laws of generic
+            code are compared.
 
         Returns
         -------
@@ -4223,7 +4531,7 @@ class ModuleSystem:
                     module=entry.origin, name=entry.origin_name, kinds=entry.kinds
                 )
             part = self._law_part(
-                nested, nested_realization, inner, f"{prefix}{item.name}."
+                nested, nested_realization, inner, f"{prefix}{item.name}.", mode
             )
             nested_parts.append(part)
             for sort in part.sorts:
@@ -4255,7 +4563,7 @@ class ModuleSystem:
         interpretations = tuple(
             LawInterpretation(
                 symbol=prefix + name,
-                value=_display_realization(self.realize(realization[name], "runtime")),
+                value=_display_realization(self.realize(realization[name], mode)),
             )
             for name in (*own_families, *computations)
         )
@@ -5702,6 +6010,7 @@ class ModuleSystem:
                         ParameterModule(functor=identity, name=parameter.name)
                     )
                 self.emit(self.context(identity), mode, out, emitted, active)
+                self.value(identity)
             return
         value = self.value(identity)
         if tree.field(vid, "definition") is None:

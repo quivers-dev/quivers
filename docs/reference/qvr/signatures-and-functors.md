@@ -244,6 +244,16 @@ that runs `exp` or a floating-point tensor kernel. Such a law is written instead
 values and in the numbers it declares, and, for a computation with static binders, at the
 instances the property names.
 
+Generic code may pass a module parameter where a signature with laws is required, to a functor
+its body applies or to a computation it calls. A parameter has no values to test a law on, and it
+satisfies exactly the laws its own signature states. Each law owed must be one of them, the same
+equation read through the match up to the names of its variables and the direction it is written
+in, or the use is refused in the generic code, whether or not that code is ever applied
+(`signature-mismatch`). The same holds for a module item of a parameter, a hole, and a sealing of
+generic code, each known by its signature alone. The laws are checked on each concrete argument
+where it is matched. Other generic modules, a functor's body or an application at a parameter, owe
+their laws at each application, where the module they stand for is concrete.
+
 <!-- compile: standalone -->
 ```qvr
 signature Monoid
@@ -388,6 +398,10 @@ define rate(n : Int) : Bool !{} =
 
 The body is checked once at the signatures of its parameters, whether or not the functor is ever
 applied, so a body that relies on more than its parameters' signatures is refused at the functor.
+A result signature written after the parameters, `module F(A : S) : R` or `:> R`, is part of the
+functor: the body is matched against `R` there, at the parameters' signatures, so a body that
+matches `R` only for some arguments is refused at the ascription (`signature-mismatch`), and an
+application never refuses what that match accepts.
 Each argument must match its parameter's signature, with the item and the parameter named when it
 does not. A functor cannot be named into before it is applied (`module-application`).
 
