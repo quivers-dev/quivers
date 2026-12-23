@@ -178,7 +178,7 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
-from quivers.qiec.axes import FiniteAxisError, check_axes
+from quivers.qiec.axes import FiniteAxisError, check_axes, permuted_axes_note
 from quivers.qiec.canonical import (
     LOG_WEIGHT,
     SITE_CONSTRUCTOR,
@@ -4948,7 +4948,8 @@ def _infer_call(
             raise KernelError(
                 f"call to {signature.name!r} argument {position}: expected "
                 f"{render_static(expected)}, got {render_static(actual)}"
-                f"{_unmapped_hint(expected, actual)}",
+                f"{_unmapped_hint(expected, actual)}"
+                f"{permuted_axes_note(actual, expected)}",
                 "qiec-call",
             )
     result = substitute_type(signature.result, substitution)

@@ -15,16 +15,17 @@ This module answers what such an axis is:
 - its cardinality ([`axis_cardinality`][quivers.qiec.axes.axis_cardinality])
   and the extent that names it
   ([`axis_extent`][quivers.qiec.axes.axis_extent]);
-- the canonical order of a tensor's axes
-  ([`canonical_dimensions`][quivers.qiec.axes.canonical_dimensions]): named
-  axes first, sorted by the axis's rendering, then positional axes in the
-  order written, so a tensor type does not depend on the order its axes
-  are written in;
+- whether two dimensions are apart
+  ([`apart`][quivers.qiec.axes.apart]): equal under no realization of a
+  functor's abstract families, which is what lets an index select an axis
+  by its type past earlier axes. A tensor type's axes are a sequence, in
+  the order the type writes them, and that order is the layout;
 - the axis map of a tensor type, which data binding and transpile targets
   read ([`tensor_axes`][quivers.qiec.axes.tensor_axes]);
 - the erasure of names at the first-order boundary
   ([`erase_axes`][quivers.qiec.axes.erase_axes]), after which every
-  compiled or exported reader sees positional arrays in canonical order.
+  compiled or exported reader sees positional arrays in the order of the
+  type's axes.
 
 The canonical order of a finite type's elements:
 
@@ -55,6 +56,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId, TypeId
 from quivers.qiec.kinds import NAT, IndexBinder, TypeBinder, UserIndexSort
@@ -71,6 +73,7 @@ from quivers.qiec.types import (
     IndexTerm,
     RecordType,
     ShapeIndex,
+    StaticArgument,
     TypeApplication,
     TypeExpr,
     TypeVariable,
@@ -1053,10 +1056,7 @@ def named_extents(root: object) -> Iterator[ShapeIndex]:
 def check_axes(root: object, registry: Declarations) -> None:
     """Check every named shape under a term.
 
-    A named dimension must be the cardinality of a finite type. Axis order
-    is not checked here: a type written in source is put in canonical
-    order by the elaborator, while terms the elaborator builds may lay an
-    intermediate out in another order before permuting it.
+    A named dimension must be the cardinality of a finite type.
 
     Parameters
     ----------
@@ -1108,8 +1108,8 @@ def check_axis_extent(
         )
 
 
-def _axis_key(dimension: IndexTerm) -> tuple[int, str]:
-    """The sort key of one dimension in canonical axis order.
+def closed_axis(dimension: IndexTerm) -> bool:
+    """Whether a dimension is named by a finite type no module can change.
 
     Parameters
     ----------
@@ -1118,68 +1118,171 @@ def _axis_key(dimension: IndexTerm) -> tuple[int, str]:
 
     Returns
     -------
-    tuple[int, str]
-        Named axes first, by their rendering; positional axes after them,
-        all with one key so a stable sort keeps their written order.
+    bool
+        True for an [`AxisExtent`][quivers.qiec.types.AxisExtent], whose
+        type reaches no abstract family.
     """
-    if isinstance(dimension, AxisExtent | AbstractAxisExtent):
-        return (0, render_axis(dimension.axis))
-    return (1, "")
+    return isinstance(dimension, AxisExtent)
 
 
-def canonical_dimensions(dimensions: tuple[IndexTerm, ...]) -> tuple[IndexTerm, ...]:
-    """A tensor's dimensions in canonical axis order.
+def apart(left: IndexTerm, right: IndexTerm) -> bool:
+    """Whether two dimensions differ under every realization.
+
+    A choice made by the type of an axis, such as which axis an index
+    selects, holds at every application of a functor only when it does not
+    depend on the modules supplied for the functor's parameters. Two
+    dimensions are apart when no realization of the abstract families and
+    no instantiation of the extent variables makes them equal. Two closed
+    named axes are apart when their types differ, a closed named axis is
+    apart from a positional literal, and two positional literals are apart
+    when their values differ. An abstract axis is apart from nothing, since
+    a family of sort ``Type`` may be realized by any finite type or by
+    ``Fin n``, and neither is a positional extent that is not a literal,
+    since inference may solve an extent variable to a named extent.
 
     Parameters
     ----------
-    dimensions : tuple[IndexTerm, ...]
-        The dimensions as written.
-
-    Returns
-    -------
-    tuple[IndexTerm, ...]
-        Named axes sorted by the rendering of their types (repeats of one
-        type keep their written order), then positional axes in written
-        order.
-    """
-    return tuple(sorted(dimensions, key=_axis_key))
-
-
-def canonical_axis_order(dimensions: tuple[IndexTerm, ...]) -> tuple[int, ...]:
-    """The source position of each axis in canonical order.
-
-    Parameters
-    ----------
-    dimensions : tuple[IndexTerm, ...]
-        The dimensions as laid out.
-
-    Returns
-    -------
-    tuple[int, ...]
-        For each canonical position, the position of the dimension that
-        goes there; the identity when the layout is canonical.
-    """
-    return tuple(
-        sorted(
-            range(len(dimensions)), key=lambda position: _axis_key(dimensions[position])
-        )
-    )
-
-
-def is_canonical(dimensions: tuple[IndexTerm, ...]) -> bool:
-    """Whether dimensions are in canonical axis order.
-
-    Parameters
-    ----------
-    dimensions : tuple[IndexTerm, ...]
-        A tensor's dimensions.
+    left, right : IndexTerm
+        Two tensor dimensions.
 
     Returns
     -------
     bool
-        True when sorting them canonically leaves them unchanged.
+        True when the two can never be equal.
     """
-    return canonical_dimensions(dimensions) == dimensions
+    if closed_axis(left) and closed_axis(right):
+        return left != right
+    if closed_axis(left) or closed_axis(right):
+        other = right if closed_axis(left) else left
+        return _positional_literal(other)
+    if _positional_literal(left) and _positional_literal(right):
+        return left != right
+    return False
+
+
+def int_apart(dimension: IndexTerm) -> bool:
+    """Whether an ``Int`` index can never select a dimension.
+
+    An ``Int`` selects a positional axis, of some extent it does not fix,
+    so it is apart from exactly the closed named axes: an abstract axis may
+    be realized by ``Fin n``.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A tensor dimension.
+
+    Returns
+    -------
+    bool
+        True for a closed named axis.
+    """
+    return closed_axis(dimension)
+
+
+def _positional_literal(dimension: IndexTerm) -> bool:
+    """Whether a dimension is a positional extent of a known size.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A tensor dimension.
+
+    Returns
+    -------
+    bool
+        True for the integer literal of ``Fin n`` with ``n`` written as a
+        number.
+    """
+    return (
+        isinstance(dimension, IndexLiteral)
+        and not isinstance(dimension, AxisExtent)
+        and isinstance(dimension.value, int)
+        and not isinstance(dimension.value, bool)
+    )
+
+
+def permuted_axes_note(actual: StaticArgument, expected: StaticArgument) -> str:
+    """The remedy for two tensor types whose axes differ only in order.
+
+    A tensor type's axes are its layout, so a tensor over the same axes in
+    another order has another type, related to the first by a transpose
+    the program writes.
+
+    Parameters
+    ----------
+    actual : StaticArgument
+        The type a term has.
+    expected : StaticArgument
+        The type its position requires.
+
+    Returns
+    -------
+    str
+        A sentence beginning with ``"; "`` when both are tensors of one
+        element type whose axes are one another's permutation, naming the
+        transpose to write; empty otherwise.
+    """
+    if not isinstance(actual, TypeExpr.__value__) or not isinstance(
+        expected, TypeExpr.__value__
+    ):
+        return ""
+    left = tensor_shape(actual)
+    right = tensor_shape(expected)
+    if left is None or right is None or left[0] != right[0]:
+        return ""
+    have, want = tuple(left[1]), tuple(right[1])
+    if have == want or len(have) != len(want):
+        return ""
+    remaining = list(have)
+    for dimension in want:
+        if dimension not in remaining:
+            return ""
+        remaining.remove(dimension)
+    names = [f"x{position}" for position in range(len(want))]
+    source = _permutation_source(have, want)
+    binders = ", ".join(
+        f"{name} : {axis_name(dimension)}"
+        for name, dimension in zip(names, want, strict=True)
+    )
+    indices = ", ".join(names[position] for position in source)
+    return (
+        "; the axes are the same in another order, and a tensor's axes in "
+        "order are its layout, so the types differ: write the transpose, "
+        f"as `for {binders}. t[{indices}]` for the tensor `t`"
+    )
+
+
+def _permutation_source(
+    have: tuple[IndexTerm, ...], want: tuple[IndexTerm, ...]
+) -> tuple[int, ...]:
+    """For each axis a tensor has, the position it takes in another order.
+
+    Repeats of one dimension keep their relative order.
+
+    Parameters
+    ----------
+    have : tuple[IndexTerm, ...]
+        The axes the tensor has.
+    want : tuple[IndexTerm, ...]
+        The same axes in the order required.
+
+    Returns
+    -------
+    tuple[int, ...]
+        For each position of ``have``, the position of ``want`` it fills.
+    """
+    taken: set[int] = set()
+    placed: list[int] = []
+    for dimension in have:
+        target = next(
+            position
+            for position, wanted in enumerate(want)
+            if position not in taken and wanted == dimension
+        )
+        taken.add(target)
+        placed.append(target)
+    return tuple(placed)
 
 
 def axis_name(dimension: IndexTerm) -> str:
@@ -1211,7 +1314,7 @@ def tensor_axes(
     Parameters
     ----------
     dimensions : tuple[IndexTerm, ...]
-        The tensor's dimensions, in canonical order.
+        The tensor's dimensions, in the type's order.
     registry : KernelRegistry
         The declarations in scope.
 
@@ -1338,8 +1441,9 @@ def _erase(node: object, memo: dict[int, object]) -> object:
 def erase_axes[T](root: T) -> T:
     """Forget every axis name in a kernel graph.
 
-    The compiled runtime and every transpile target read arrays in
-    canonical order by position; this is the boundary where names stop.
+    The compiled runtime and every transpile target read arrays by
+    position, in the order of their types' axes; this is the boundary where
+    names stop.
 
     Parameters
     ----------
@@ -1406,8 +1510,7 @@ __all__ = [
     "axis_elements",
     "axis_extent",
     "axis_name",
-    "canonical_dimensions",
-    "canonical_axis_order",
+    "apart",
     "check_axes",
     "constructor_field_types",
     "check_axis_extent",
@@ -1416,7 +1519,9 @@ __all__ = [
     "erase_axes",
     "family_of",
     "is_abstract_alphabet",
-    "is_canonical",
+    "int_apart",
+    "closed_axis",
+    "permuted_axes_note",
     "named_dimensions",
     "named_extents",
     "positional_dimension",

@@ -39,6 +39,7 @@ from quivers.dsl.ast_nodes.rows import (
 )
 from quivers.dsl.let_expr_traversal import substitute_let_expr
 from quivers.dsl.row_inference import InferenceError, principal_type
+from quivers.qiec.axes import permuted_axes_note
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.checking import (
     CheckContext,
@@ -2387,7 +2388,7 @@ class _RowElaboration:
                     argument,
                     f"argument {position + 1} of {signature.name!r} has type "
                     f"{render_static(actual)}, which does not have the shape of "
-                    f"{render_static(declared)}",
+                    f"{render_static(declared)}{permuted_axes_note(actual, declared)}",
                     code="qiec-call",
                 )
         for predicate in signature.predicates:

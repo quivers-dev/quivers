@@ -1,29 +1,30 @@
 """Elaboration of tensors indexed by finite types.
 
 A tensor type ``E[T1, ..., Tk]`` lowers to the kernel's tensor type whose
-dimensions are the axes' extents: an
+dimensions are the axes' extents, in the order written: an
 [`AxisExtent`][quivers.qiec.types.AxisExtent] for an axis named by a finite
-type, a plain extent for ``Fin n``. The dimensions are put in canonical
-order ([`canonical_dimensions`][quivers.qiec.axes.canonical_dimensions]),
-so ``Real[Subject, Item]`` and ``Real[Item, Subject]`` are one type.
+type, a plain extent for ``Fin n``. The order is the layout, so
+``Real[Subject, Item]`` and ``Real[Item, Subject]`` are two types.
 
 The forms over such tensors elaborate to the kernel's existing terms:
 
 - ``for w : World. e`` is a [`Comprehension`][quivers.qiec.terms.Comprehension]
   over the extent of ``World`` whose index is ``w``'s position, with ``w``
   bound to the element at that position when the body reads it as a value;
-  several binders nest, and a result whose axes are out of canonical order
-  is permuted into it;
+  several binders nest, and the result's axes are the binders' in written
+  order followed by the body's;
 - ``op over w : World. e`` reduces the tabulation of ``e`` over ``w`` with
   the kernel's [`Reduction`][quivers.qiec.terms.Reduction], keeping the
   axes of ``e``;
-- ``t[w]`` selects by value: each index is matched to the axis of its type
-  (an ``Int`` to the next positional axis), its position computed from the
-  binder that ranges over the axis, from a closed value at elaboration
-  time, or by arithmetic on a run-time value of a type whose elements are
-  Booleans, units, tuples, and records of them. The selection is a chain
-  of [`Gather`][quivers.qiec.terms.Gather] terms in canonical order under a
-  comprehension over the axes left unselected.
+- ``t[w]`` selects by value: each index is matched to the first unselected
+  axis of its type (an ``Int`` to the next positional axis), passing only
+  axes [`apart`][quivers.qiec.axes.apart] from its type, so the choice is
+  the same at every application of a functor; its position is computed
+  from the binder that ranges over the axis, from a closed value at
+  elaboration time, or by arithmetic on a run-time value of a type whose
+  elements are Booleans, units, tuples, and records of them. The selection
+  is a chain of [`Gather`][quivers.qiec.terms.Gather] terms in the tensor's
+  axis order under a comprehension over the axes left unselected.
 """
 
 from __future__ import annotations
@@ -61,12 +62,12 @@ from quivers.qiec.axes import (
     FiniteAxisError,
     axis_cardinality,
     axis_extent,
+    apart,
     axis_name,
-    canonical_dimensions,
-    canonical_axis_order,
     constructor_field_types,
     element_ordinal,
     family_of,
+    int_apart,
     named_dimensions,
     product_components,
 )
@@ -366,7 +367,7 @@ class _AxisElaboration:
         authored: surface.QiecTypeExpr,
         lowered: TypeExpr,
     ) -> tuple[str | None, ...] | None:
-        """The names a written tensor type gives its axes, in canonical order.
+        """The names a written tensor type gives its axes, in written order.
 
         Parameters
         ----------
@@ -461,12 +462,12 @@ class _AxisElaboration:
         Returns
         -------
         TypeExpr
-            The tensor type, its dimensions in canonical order.
+            The tensor type, its dimensions in the order written.
         """
         dimensions = tuple(
             self._axis_dimension(axis, scope, static_bindings) for axis in axes
         )
-        return tensor_type(element, canonical_dimensions(dimensions))
+        return tensor_type(element, dimensions)
 
     def _axis_dimension(
         self: _Elaborator,
@@ -875,7 +876,7 @@ class _AxisElaboration:
         product of the rest, read from its type. A positional axis is split
         at the written ``inner`` extent, or ``outer``, or both; an omitted
         factor is the exact quotient of the axis by the written one. The
-        split axes are put in canonical order.
+        two factors take the split axis's place, outer first.
 
         Parameters
         ----------
@@ -893,7 +894,7 @@ class _AxisElaboration:
         Returns
         -------
         Value
-            The checked kernel application, canonically ordered.
+            The checked kernel application.
 
         Raises
         ------
@@ -962,13 +963,12 @@ class _AxisElaboration:
             result = kernel_result_type("unflatten", (operand_type,), options)
         except KernelTypeError as error:
             self._fail(authored, error.message, code=error.code)
-        value = TensorKernel(
+        return TensorKernel(
             kernel="unflatten",
             arguments=(operand,),
             options=options,
             result_type=result,
         )
-        return self._canonical(value, result, context, authored, path)
 
     def _unflatten_factors(
         self: _Elaborator,
@@ -1211,9 +1211,10 @@ class _AxisElaboration:
         Returns
         -------
         Value
-            The tensor, its axes in canonical order.
+            The tensor, its axes the binders' in written order followed by
+            the body's.
         """
-        value, value_type = self._tabulate(
+        value, _ = self._tabulate(
             authored.binders,
             authored.body,
             scope,
@@ -1221,87 +1222,7 @@ class _AxisElaboration:
             static_bindings,
             (*path, "for"),
         )
-        return self._canonical(value, value_type, context, authored, path)
-
-    def _canonical(
-        self: _Elaborator,
-        value: Value,
-        value_type: TypeExpr,
-        context: CheckContext,
-        authored: surface.LetExprNode | surface.QiecCallComputation,
-        path: tuple[str | int, ...],
-    ) -> Value:
-        """Permute a tensor's axes into canonical order.
-
-        Parameters
-        ----------
-        value : Value
-            The tensor.
-        value_type : TypeExpr
-            Its type.
-        context : CheckContext
-            Value bindings in scope.
-        authored : surface.LetExprNode or surface.QiecCallComputation
-            The source form, for provenance.
-        path : tuple[str | int, ...]
-            Structural path of the form.
-
-        Returns
-        -------
-        Value
-            The value itself when its axes are canonical, else a
-            comprehension over the canonical axes reading the value once
-            bound.
-        """
-        split = tensor_shape(value_type)
-        if split is None:
-            return value
-        element, dimensions = split
-        order = canonical_axis_order(tuple(dimensions))
-        if order == tuple(range(len(dimensions))):
-            return value
-        source = self._shared_local("axes_source", value_type, context)
-        outer = context.extend(source)
-        targets: list[Local] = []
-        for position in range(len(dimensions)):
-            target = Local(
-                name=self._fresh_collection_index(
-                    outer, (*path, "permute", str(position))
-                ),
-                type=INT,
-            )
-            outer = outer.extend(target)
-            targets.append(target)
-        # The canonical position of each source axis.
-        placed = {
-            source_position: target for target, source_position in enumerate(order)
-        }
-        current: Value = Var(local=source)
-        current_type: TypeExpr = value_type
-        for source_position in range(len(dimensions)):
-            rest = tuple(dimensions[source_position + 1 :])
-            current_type = element if not rest else tensor_type(element, rest)
-            current = Gather(
-                value=current,
-                index=Var(local=targets[placed[source_position]]),
-                result_type=current_type,
-            )
-        ordered = tuple(dimensions[position] for position in order)
-        result: Value = current
-        result_type: TypeExpr = element
-        for target, dimension in reversed(tuple(zip(targets, ordered, strict=True))):
-            split_result = tensor_shape(result_type)
-            result_type = (
-                tensor_type(result_type, (dimension,))
-                if split_result is None
-                else tensor_type(split_result[0], (dimension, *split_result[1]))
-            )
-            result = Comprehension(
-                binder=target, extent=dimension, body=result, result_type=result_type
-            )
-        return self._let(
-            (LetBinding(binder=source, value=value),), result, context, authored
-        )
+        return value
 
     def _lower_reduction(
         self: _Elaborator,
@@ -2011,14 +1932,92 @@ class _AxisElaboration:
         static_bindings: Mapping[str, StaticArgument] | None,
         path: tuple[str | int, ...],
     ) -> tuple[int, Value]:
-        """Match one index to the axis it selects, and compute its position.
+        """Match one index to the axis it selects, passing only apart axes.
+
+        An index selects the first unselected axis of its type. It passes
+        an earlier unselected axis only when that axis is
+        [`apart`][quivers.qiec.axes.apart] from the axis it selects (for an
+        ``Int``, only a closed named axis): an axis that is not apart may
+        be the index's type once modules are supplied for a functor's
+        parameters, and the index would then select it instead.
 
         Parameters
         ----------
         index : surface.LetExprNode
             The index as written.
         dimensions : tuple[IndexTerm, ...]
-            The tensor's axes, in canonical order.
+            The tensor's axes, in the order of its type.
+        selected : Mapping[int, Value]
+            The axes earlier indices selected.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the index.
+
+        Returns
+        -------
+        tuple[int, Value]
+            The axis's position among the dimensions, and the ``Int``
+            position the index selects on it.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If no unselected axis has the index's type, an earlier
+            unselected axis is not apart from the one it selects, or the
+            index's position is not computable as a pure value.
+        """
+        position, ordinal = self._match_axis(
+            index, dimensions, selected, scope, context, static_bindings, path
+        )
+        chosen = dimensions[position]
+        named = isinstance(chosen, AxisExtent | AbstractAxisExtent)
+        for earlier in range(position):
+            if earlier in selected:
+                continue
+            passed = dimensions[earlier]
+            if apart(passed, chosen) if named else int_apart(passed):
+                continue
+            rendered = ", ".join(axis_name(item) for item in dimensions)
+            what = (
+                f"the index selects the axis {axis_name(chosen)}"
+                if named
+                else "an Int selects a positional axis"
+            )
+            self._fail(
+                index,
+                f"{what} of this tensor's axes [{rendered}] after passing "
+                f"{axis_name(passed)}, which may be the same "
+                f"{'type' if named else 'kind of axis'} once modules are "
+                "supplied for a functor's parameters, and would then be "
+                "selected instead; write the indices in the order of the "
+                "tensor's axes",
+                code="qiec-axis",
+            )
+        return position, ordinal
+
+    def _match_axis(
+        self: _Elaborator,
+        index: surface.LetExprNode,
+        dimensions: tuple[IndexTerm, ...],
+        selected: Mapping[int, Value],
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> tuple[int, Value]:
+        """Find the first unselected axis of an index's type, and its position.
+
+        Parameters
+        ----------
+        index : surface.LetExprNode
+            The index as written.
+        dimensions : tuple[IndexTerm, ...]
+            The tensor's axes, in the order of its type.
         selected : Mapping[int, Value]
             The axes earlier indices selected.
         scope : Telescope

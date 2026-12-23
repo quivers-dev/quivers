@@ -74,7 +74,6 @@ from quivers.qiec._text_relation_contract import (
     tape_symbols_types,
     weight_fields,
 )
-from quivers.qiec.axes import canonical_axis_order, canonical_dimensions
 from quivers.qiec.builtins import COMPUTE_APPLY, COMPUTE_EFFECT
 from quivers.qiec.canonical import (
     LOG_WEIGHT,
@@ -974,14 +973,16 @@ def _field_type(
     scalar : TypeExpr
         The type of one entry.
     selected : int
-        The number of leading axes, in canonical order, already selected.
+        The number of leading axes, in the weight's index order, already
+        selected.
 
     Returns
     -------
     TypeExpr
-        The scalar, or a tensor over the remaining axes in canonical order.
+        The scalar, or a tensor over the remaining axes in the weight's
+        index order.
     """
-    dimensions = canonical_dimensions(field_dimensions(elaborator, field))[selected:]
+    dimensions = field_dimensions(elaborator, field)[selected:]
     if not dimensions:
         return scalar
     return tensor_type(scalar, dimensions)
@@ -1106,12 +1107,11 @@ def _slot_record(
                 label=slot.field,
                 result_type=_field_type(elaborator, field, carrier),
             )
-            # the field's axes are laid out in canonical order
-            order = canonical_axis_order(field_dimensions(elaborator, field))
-            for depth, axis in enumerate(order):
+            # the field's axes are laid out in the weight's index order
+            for depth, position in enumerate(slot.position):
                 value = Gather(
                     value=value,
-                    index=LiteralValue(value=slot.position[axis], type=INT),
+                    index=LiteralValue(value=position, type=INT),
                     result_type=_field_type(elaborator, field, carrier, depth + 1),
                 )
         entries.append(RecordFieldValue(label=row_field.label, value=value))
@@ -1147,19 +1147,14 @@ def _user_counts(
     }
 
     def entry(name: str, prefix: tuple[int, ...]) -> Value:
-        """The counts of one field below a prefix of canonical positions."""
+        """The counts of one field below a prefix of its positions."""
         field = relation.fields[name]
-        order = canonical_axis_order(field_dimensions(elaborator, field))
-        if len(prefix) == len(order):
-            # the slot is named by its positions in written axis order
-            written = [0] * len(prefix)
-            for canonical, axis in enumerate(order):
-                written[axis] = prefix[canonical]
-            slot = by_entry.get((name, tuple(written)))
+        if len(prefix) == len(field.shape):
+            slot = by_entry.get((name, prefix))
             if slot is None:
                 return LiteralValue(value=0.0, type=REAL)
             return FieldProjection(record=counts, label=slot, result_type=REAL)
-        size = field.shape[order[len(prefix)]]
+        size = field.shape[len(prefix)]
         return TensorValue(
             items=tuple(entry(name, (*prefix, index)) for index in range(size)),
             result_type=_field_type(elaborator, field, REAL, len(prefix)),

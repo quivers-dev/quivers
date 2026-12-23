@@ -82,7 +82,7 @@ from quivers.qiec._packed_boolean_interpretation import (
     check_packed_boolean_bindings,
 )
 from quivers.qiec._proof_interpretation import bind_operands
-from quivers.qiec.axes import is_canonical, registration_order
+from quivers.qiec.axes import permuted_axes_note, registration_order
 from quivers.qiec.checking import _plated_sample_type
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.effects import EMPTY_ROW, render_row
@@ -4289,7 +4289,8 @@ class _Elaborator(
             self._fail(
                 declaration,
                 f"computation body returns {render_static(actual.result)}, "
-                f"expected {render_static(computation.type.result)}",
+                f"expected {render_static(computation.type.result)}"
+                f"{permuted_axes_note(actual.result, computation.type.result)}",
                 code="qiec-kind",
             )
         if not computation_type_conforms(
@@ -10022,7 +10023,8 @@ class _Elaborator(
                 self._fail(
                     authored,
                     f"{subject} gives incompatible static types "
-                    f"{render_static(wanted)} and {render_static(actual)}",
+                    f"{render_static(wanted)} and {render_static(actual)}"
+                    f"{permuted_axes_note(actual, wanted)}",
                     code="qiec-kind",
                 )
 
@@ -11012,7 +11014,6 @@ class _Elaborator(
             if inner is None
             else tensor_type(inner[0], (extent, *inner[1]))
         )
-        split = tensor_shape(tensor_result)
 
         def collected(items: tuple[Value, ...], bound: tuple[Local, ...]) -> Value:
             """The tensor of the traversal's results.
@@ -11027,17 +11028,11 @@ class _Elaborator(
             Returns
             -------
             Value
-                The tensor, its axes in canonical order.
+                The tensor, the traversal's axis first and then the axes
+                of each result.
             """
-            value: Value = TensorValue(items=items, result_type=tensor_result)
-            if split is None or is_canonical(tuple(split[1])):
-                return value
-            scope_ = context
-            for local in bound:
-                scope_ = scope_.extend(local)
-            return self._canonical(
-                value, tensor_result, scope_, authored, (*path, "canonical")
-            )
+            del bound
+            return TensorValue(items=items, result_type=tensor_result)
 
         body = self._sequenced_calls(tuple(calls), collected, context)
         if shared is not None:
@@ -11162,68 +11157,12 @@ class _Elaborator(
             if inner is None
             else tensor_type(inner[0], (extent, *inner[1]))
         )
-        body: Computation = self._canonical_traversal(
-            Traverse(binder=index, extent=extent, body=call, result_type=result_type),
-            result_type,
-            context,
-            authored,
-            path,
+        body: Computation = Traverse(
+            binder=index, extent=extent, body=call, result_type=result_type
         )
         if shared is not None:
             body = Bind(binder=shared, first=Return(value=source), then=body)
         return body
-
-    def _canonical_traversal(
-        self,
-        traversal: Computation,
-        result_type: TypeExpr,
-        context: CheckContext,
-        authored: surface.QiecCallComputation,
-        path: tuple[str | int, ...],
-    ) -> Computation:
-        """A traversal whose result has its axes in canonical order.
-
-        A traversal stacks its items along its source's leading axis, so a
-        positional source and items with named axes give a tensor whose
-        positional axis comes first; the result is permuted into the
-        canonical order every tensor type is written in.
-
-        Parameters
-        ----------
-        traversal : Computation
-            The traversal, its result laid out source axis first.
-        result_type : TypeExpr
-            That result's type.
-        context : CheckContext
-            Value bindings in scope.
-        authored : surface.QiecCallComputation
-            The traversal as written, for provenance.
-        path : tuple[str | int, ...]
-            Structural path of the traversal.
-
-        Returns
-        -------
-        Computation
-            The traversal itself when its layout is canonical, else the
-            traversal bound once and returned permuted.
-        """
-        split = tensor_shape(result_type)
-        if split is None or is_canonical(tuple(split[1])):
-            return traversal
-        stacked = self._shared_local("traverse_stacked", result_type, context)
-        return Bind(
-            binder=stacked,
-            first=traversal,
-            then=Return(
-                value=self._canonical(
-                    Var(local=stacked),
-                    result_type,
-                    context.extend(stacked),
-                    authored,
-                    (*path, "canonical"),
-                )
-            ),
-        )
 
     def _rename_binder(
         self,
