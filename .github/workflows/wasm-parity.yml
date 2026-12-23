@@ -85,7 +85,27 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      # Give fast feedback on worker transports before the longer jobs.
+  probes:
+    needs: build
+    if: always() && !cancelled() && needs.build.outputs.bundle != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: wasm-bundle
+          path: ${{ runner.temp }}/bundle
+      - name: Install the browser
+        run: |
+          npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
+          tools/package-index/node_modules/.bin/playwright install chromium
+      # Check worker transports alongside the full matrix.
       # The matrix still runs every ID and counts it exactly once.
       - name: Exercise offline parallel chains and compiler probes
         run: |
@@ -99,6 +119,9 @@ jobs:
             tests/benchmarks/parity/test_harness.py::test_large_worker_input_cycles_refresh_every_leaf \
             tests/dsl/deductions/test_authored_reindexed_proofs.py::test_reindexed_proof_query_retains_the_target_refusal \
             tests/packages/test_derivation_lens.py::test_the_restricted_lens_relates_sources_to_chosen_targets \
+            tests/cli/test_editor_release.py::test_vscode_archive_matches_release_sources \
+            tests/cli/test_optional_renderers.py::test_plain_cli_does_not_require_rich \
+            tests/test_verification.py::test_pruning_drops_the_durations_of_tests_that_are_gone \
             tests/cli/test_migrate_chain.py::test_v014_hop_uses_pinned_v015_parser \
             tests/test_stan_image_installation.py \
             tests/dsl/meta/test_library_store.py::test_a_later_process_reuses_the_persisted_library \
@@ -127,7 +150,8 @@ jobs:
             'tests/transpile/test_boolean_unary_render.py::test_actual_webppl_scalar_and_lifted_not_match_piecewise_law[source0]' \
             'tests/transpile/test_bernoulli_logits_numeric.py::test_target_scores_the_reference_joint[drawn-pyro]' \
             'tests/transpile/test_bernoulli_logits_numeric.py::test_target_scores_the_reference_joint[drawn-pymc]' \
-            'tests/transpile/test_bernoulli_logits_numeric.py::test_target_scores_the_reference_joint[drawn-webppl]'
+            'tests/transpile/test_bernoulli_logits_numeric.py::test_target_scores_the_reference_joint[drawn-webppl]' \
+            tests/transpile/test_qiec_host_runtimes.py::test_python_recursion_runs_on_a_trampoline
 
   browser:
     needs: build
@@ -182,7 +206,7 @@ jobs:
           retention-days: 3
 
   parity:
-    needs: [build, browser]
+    needs: [build, probes, browser]
     if: always() && !cancelled() && needs.build.outputs.bundle != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -206,7 +230,8 @@ jobs:
         shell: bash
         env:
           BUILD_RESULT: ${{ needs.build.result }}
+          PROBES_RESULT: ${{ needs.probes.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
         run: |
           python tools/torch-wasm/ci.py summarize "$RUNNER_TEMP/bundle/plan.json" "$RUNNER_TEMP/results" | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$BUILD_RESULT" = success && test "$BROWSER_RESULT" = success
+          test "$BUILD_RESULT" = success && test "$PROBES_RESULT" = success && test "$BROWSER_RESULT" = success
