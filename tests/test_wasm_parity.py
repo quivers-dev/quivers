@@ -109,6 +109,10 @@ def test_foreign_probe_rejects_unassigned_targets_and_unverified_inputs():
     request = {"image": "stan", "script": "stan.py", "extension": "stan", "files": {}}
     with pytest.raises(ValueError, match="Unassigned"):
         measure(request, ["julia"])
+    with pytest.raises(ValueError, match="Unassigned"):
+        measure({"image": "emcc", "digest": "unknown"}, [])
+    with pytest.raises(ValueError, match="digest only"):
+        measure({"image": "emcc", "digest": "unknown", "flags": []}, ["emcc"])
     with pytest.raises(ValueError, match="input name"):
         measure(dict(request, files={"../source.stan": ""}), ["stan"])
     with pytest.raises(ValueError, match="differs from checkout"):

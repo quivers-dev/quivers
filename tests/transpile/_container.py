@@ -6,6 +6,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -89,13 +90,36 @@ def _language(request):
         }
 
 
+def _parser_module(request):
+    """Compile only an exact checkout snapshot, with fixed compiler flags."""
+    root = Path(__file__).resolve().parents[2]
+    build = runpy.run_path(str(root / "src/quivers/_grammar_build.py"))
+    if set(request) != {"image", "digest"}:
+        raise ValueError("Expected a parser digest only")
+    for source in (root / "grammars/qvr/vcs/parsers").glob("*/source"):
+        if not (source / "src/parser.c").is_file():
+            continue
+        if build["_grammar_source_digest"](source) == request["digest"]:
+            with tempfile.TemporaryDirectory() as tmp:
+                library = Path(tmp) / "qvr.so"
+                build["_compile_shared_lib_to"](
+                    source, library, compiler="emcc", flags=build["_EMSCRIPTEN_FLAGS"]
+                )
+                return base64.b64encode(library.read_bytes()).decode("ascii")
+    raise ValueError("Source does not match a checked parser snapshot")
+
+
 def measure(request, allowed):
     """Return only the foreign runtime's measurement, never a QVR result."""
     name = request["image"]
-    if name == "languages" and name in allowed:
+    if name not in allowed:
+        raise ValueError("Unassigned comparison target")
+    if name == "emcc":
+        return _parser_module(request)
+    if name == "languages":
         return _language(request)
     script = request["script"]
-    if name not in allowed or script not in SCRIPTS.get(name, ()):
+    if script not in SCRIPTS.get(name, ()):
         raise ValueError("Unassigned comparison target")
     root = Path(__file__).parent / "probes" / "_scripts"
     ext = request["extension"]

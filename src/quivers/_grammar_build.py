@@ -27,6 +27,14 @@ from typing import Any
 
 _NATIVE_MANIFEST_VERSION = 1
 _NATIVE_LIBRARY_STEM = "qvr_grammar"
+# Every revision uses the same five C names for its layout
+# scanner. Keep those pointers local even when a migration
+# loads an older parser before the current one.
+_EMSCRIPTEN_FLAGS = (
+    "-sSIDE_MODULE=2",
+    "-sEXPORTED_FUNCTIONS=_tree_sitter_qvr",
+    "-fvisibility=hidden",
+)
 
 
 def _packaged_grammar_dir() -> Path:

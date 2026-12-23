@@ -572,6 +572,42 @@ def test_package_assets_take_precedence_over_repository_assets(
     assert _assets.vcs_root() == package_root
 
 
+@pytest.fixture
+def parser_compiler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the runner's Emscripten compiler for the source-only install."""
+    if sys.platform != "emscripten":
+        return
+    import base64
+    import json
+    from types import SimpleNamespace
+
+    import js
+    from pyjs import run_sync
+
+    from quivers._grammar_build import _grammar_source_digest
+    from tests._comparison import record_comparison
+
+    def compile_snapshot(command, **kwargs):
+        # The runner selects its own paths and flags. Only the digest of
+        # the browser's immutable snapshot crosses the worker boundary.
+        root = Path(command[command.index("-I") + 1]).parent
+        request = {"image": "emcc", "digest": _grammar_source_digest(root)}
+        record_comparison("emcc")
+        data = run_sync(js.measureTarget(json.dumps(request)))
+        Path(command[-1]).write_bytes(base64.b64decode(json.loads(data), validate=True))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(_grammar, "_compiler_for_platform", lambda: "emcc")
+    monkeypatch.setattr(
+        _grammar,
+        "subprocess",
+        SimpleNamespace(
+            run=compile_snapshot, CalledProcessError=subprocess.CalledProcessError
+        ),
+    )
+
+
+@pytest.mark.usefixtures("parser_compiler")
 def test_packaged_source_snapshot_compiles_without_prebuilt_library(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

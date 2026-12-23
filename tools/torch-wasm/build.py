@@ -237,14 +237,7 @@ def archive(out: Path, work: Path, wheels: list[Path], modules: WorkerFiles) -> 
             ROOT / "grammars/qvr",
             work,
             compiler="emcc",
-            # Every revision uses the same five C names for its layout
-            # scanner. Keep those pointers local even when a migration
-            # loads an older parser before the current one.
-            flags=(
-                "-sSIDE_MODULE=2",
-                "-sEXPORTED_FUNCTIONS=_tree_sitter_qvr",
-                "-fvisibility=hidden",
-            ),
+            flags=parser["_EMSCRIPTEN_FLAGS"],
             extension=".so",
             platform="emscripten-wasm32",
         )

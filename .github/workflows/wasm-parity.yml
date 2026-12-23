@@ -49,10 +49,7 @@ jobs:
       - name: Prepare the pinned Emscripten and Panproto sources
         run: |
           rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-emscripten
-          git clone --quiet --depth 1 --branch 7.0.2 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
-          test "$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)" = d18346021965ececf2500a728fa45aaa1f6e6639
-          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.2
-          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.2
+          bash tools/torch-wasm/install-emsdk.sh
           git clone --quiet --depth 1 --branch v0.79.0 https://github.com/panproto/panproto.git "$RUNNER_TEMP/panproto"
       - name: Build the CPython worker and offline test archive
         env:
@@ -201,6 +198,10 @@ jobs:
         run: |
           npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
           tools/package-index/node_modules/.bin/playwright install chromium
+          if [[ " $QVR_WASM_ORACLES " == *" emcc "* ]]; then
+            bash tools/torch-wasm/install-emsdk.sh
+            source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          fi
           python tools/torch-wasm/ci.py run "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/results" "$INDEX"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

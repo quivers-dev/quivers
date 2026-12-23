@@ -36,6 +36,8 @@ def plan(destination: Path) -> None:
     suite = browser_suite()
     jobs: dict[str, list[str]] = defaultdict(list)
 
+    compilers = set()
+
     class Inventory:
         def pytest_collectreport(self, report):
             if report.failed or report.skipped:
@@ -44,7 +46,10 @@ def plan(destination: Path) -> None:
         def pytest_collection_finish(self, session):
             for item in session.items:
                 markers = frozenset(m.name for m in item.iter_markers())
-                jobs[suite.owner(item.nodeid, markers)].append(item.nodeid)
+                job = suite.owner(item.nodeid, markers)
+                jobs[job].append(item.nodeid)
+                if "parser_compiler" in getattr(item, "fixturenames", ()):
+                    compilers.add(job)
 
     rc = pytest.main(
         ["tests", "--runslow", "--collect-only", "-p", "no:terminal"],
@@ -67,6 +72,8 @@ def plan(destination: Path) -> None:
         targets = [tag for tag in part.images if tag in SCRIPTS]
         if part.tools == "languages":
             targets.append("languages")
+        if name in compilers:
+            targets.append("emcc")
         images = " ".join(targets)
         matrix.append({"index": i, "name": name, "oracles": images})
     # Interleave groups instead of waiting for every gallery fit before
