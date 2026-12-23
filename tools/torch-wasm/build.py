@@ -93,6 +93,7 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
         arviz-stats lazy-loader requests-cache url-normalize mne decorator pooch pymc
         pytensor better-optimize cachetools prompt-toolkit wcwidth xarray-einstats pytest-xdist execnet traitlets
         click colorama colorlog enum-tools inquirerpy owlrl pfzy prettytable pyparsing
+        pybtex latexcodec mkdocs markdown ghp-import mergedeep mkdocs-get-deps pathspec pyyaml-env-tag
         pyshacl rdflib rich-click roc-validator toml""".split()
         )
     for pkg in tomllib.loads((ROOT / "uv.lock").read_text())["package"]:
