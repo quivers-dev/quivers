@@ -1547,6 +1547,38 @@ class _RowElaboration:
             return normal.hoisted, normal.statement(authored)
         return [], authored
 
+    def _normal_expression(
+        self: _Elaborator,
+        authored: surface.LetExprNode,
+        scope: Telescope,
+        context: CheckContext,
+        path: tuple[str | int, ...],
+    ) -> tuple[list[_Hoisted], surface.LetExprNode]:
+        """Put an expression bound on its own in A-normal form.
+
+        Parameters
+        ----------
+        authored : surface.LetExprNode
+            The expression.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        path : tuple[str | int, ...]
+            Structural path of the binding.
+
+        Returns
+        -------
+        tuple[list[_Hoisted], surface.LetExprNode]
+            The bindings to place before the expression, each a
+            computation bound with ``<-`` or an expression bound with
+            ``=``, and the expression with each application replaced by
+            the name it is bound to.
+        """
+        normal = _NormalForm(self, scope, context, path, None)
+        value = normal.expression(authored)
+        return normal.hoisted, value
+
     # -----------------------------------------------------------------
     # function values and applications
     # -----------------------------------------------------------------

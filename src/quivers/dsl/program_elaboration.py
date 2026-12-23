@@ -94,6 +94,7 @@ from quivers.dsl.ast_nodes import (
     ReturnStep,
     QiecAnnotatedValue,
     QiecCallComputation,
+    QiecComputation,
     QiecTypeApplication,
     QiecTypeExpr,
     QiecTypeName,
@@ -8181,13 +8182,36 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             mismatch = self._read_by_alphabets(base, indices, scope, state)
             if mismatch is not None:
                 self._fail(node, mismatch, code="qiec-program")
-        return self._lower_value(
-            expr,
-            (*state.static_binders, *state.extents.values()),
-            scope.context(),
-            None,
-            ("programs", state.declaration.name, "lets"),
+        statics = (*state.static_binders, *state.extents.values())
+        path = ("programs", state.declaration.name, "lets")
+        # A function value a collection operation applies is a traversal,
+        # bound as a step of its own before the expression reads it.
+        hoisted, expr = self._normal_expression(
+            expr, statics, scope.context(), (*path, getattr(node, "line", 0))
         )
+        for name, bound in hoisted:
+            context = scope.context()
+            if isinstance(bound, QiecComputation):
+                computation = self._lower_computation(
+                    bound, statics, context, path, None
+                )
+                try:
+                    type_ = infer_computation(
+                        computation, self.registry, context
+                    ).result
+                except (
+                    KernelError,
+                    TypeError,
+                    ValueError,
+                    dx.ValidationError,
+                ) as error:
+                    self._fail_kernel(bound, error)
+            else:
+                value = self._lower_value(bound, statics, context, None, path)
+                type_ = self._value_type(value, context, bound)
+                computation = Return(value=value)
+            self._bind_step(scope, name, type_, computation, node)
+        return self._lower_value(expr, statics, scope.context(), None, path)
 
     def _arrow_annotation(
         self: _Elaborator, written: QiecTypeExpr
