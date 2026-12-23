@@ -306,7 +306,8 @@ def mentions_abstract_item(text: str) -> bool:
 
 
 _ABSTRACT_OPENING = re.compile(
-    r"(\([^()]*:>[^()]*\)#[A-Za-z0-9_.]+|[A-Za-z0-9_.]+#[A-Za-z_][A-Za-z0-9_]*):"
+    r"\((\([^()]*:>[^()]*\)#[A-Za-z0-9_./]+)\)(?:\.[A-Za-z_][A-Za-z0-9_]*)+:"
+    r"|(\([^()]*:>[^()]*\)#[A-Za-z0-9_./]+|[A-Za-z0-9_.]+#[A-Za-z_][A-Za-z0-9_]*):"
 )
 
 
@@ -315,9 +316,10 @@ def abstract_openings(text: str) -> frozenset[str]:
 
     An abstraction is a functor parameter, whose items are named
     ``F#W:item`` and which is named ``F#W``, or a sealed module, whose
-    items are named ``(M:>S)#site:item`` and which is named
-    ``(M:>S)#site``. Items of one abstraction share its families; items of
-    two are distinct families that an instantiation may or may not equate.
+    items are named ``(M:>S)#site:item``, those of its module items
+    ``((M:>S)#site).Inner:item``, and which is named ``(M:>S)#site``.
+    Items of one abstraction share its families; items of two are distinct
+    families that an instantiation may or may not equate.
 
     Parameters
     ----------
@@ -329,7 +331,9 @@ def abstract_openings(text: str) -> frozenset[str]:
     frozenset[str]
         The names of the abstractions it names an item of.
     """
-    return frozenset(match.group(1) for match in _ABSTRACT_OPENING.finditer(text))
+    return frozenset(
+        match.group(1) or match.group(2) for match in _ABSTRACT_OPENING.finditer(text)
+    )
 
 
 SITE_SEPARATOR = "/"
@@ -395,6 +399,53 @@ def _last_segment(path: str) -> str:
     return path[dots[-1] + 1 :] if dots else path
 
 
+def _enclosed(display: str) -> bool:
+    """Whether a display is one parenthesized whole, ``(...)``.
+
+    Parameters
+    ----------
+    display : str
+        A module display.
+
+    Returns
+    -------
+    bool
+        Whether its first parenthesis closes at its last character.
+    """
+    if not display.startswith("("):
+        return False
+    depth = 0
+    for index, character in enumerate(display):
+        depth += {"(": 1, ")": -1}.get(character, 0)
+        if depth == 0:
+            return index == len(display) - 1
+    return False
+
+
+def _abstraction(display: str) -> bool:
+    """Whether a display names a functor parameter, a sealing, or a module in one.
+
+    Parameters
+    ----------
+    display : str
+        A module display.
+
+    Returns
+    -------
+    bool
+        Whether the module is known by a signature alone: a parameter
+        ``F#W``, a sealing ``(M:>S)#site``, or a module item of either.
+    """
+    marks = _top_level(display, "#")
+    if marks:
+        left = display[: marks[-1]]
+        return _sealing(left) is not None or not left.endswith(")")
+    dots = _top_level(display, ".")
+    if dots:
+        return _abstraction(display[: dots[-1]])
+    return _enclosed(display) and _abstraction(display[1:-1])
+
+
 def _sealing(display: str) -> tuple[str, str] | None:
     """The module and the signature of a sealing ``(M:>S)``.
 
@@ -409,14 +460,7 @@ def _sealing(display: str) -> tuple[str, str] | None:
         The sealed module's display and the signature's, or None when
         ``display`` is not one parenthesized sealing.
     """
-    if not display.startswith("("):
-        return None
-    depth = 0
-    for index, character in enumerate(display):
-        depth += {"(": 1, ")": -1}.get(character, 0)
-        if depth == 0 and index != len(display) - 1:
-            return None
-    if depth != 0:
+    if not _enclosed(display):
         return None
     inner = display[1:-1]
     seals = _top_level(inner, ":>")
@@ -434,7 +478,8 @@ def written_module(display: str) -> str:
     ``(M:>S)#site`` by the binding it is the whole expression of, or by
     ``(M :> S)`` when it is written inside a larger expression (its site
     then carries an index, see `SITE_SEPARATOR`) or is a signature
-    match's probe. A nested module extends its parent's spelling.
+    match's probe. A nested module extends its parent's spelling, and a
+    parenthesized parent ``(X#site).Inner`` is spelled as ``X#site`` is.
 
     Parameters
     ----------
@@ -448,6 +493,8 @@ def written_module(display: str) -> str:
     """
     marks = _top_level(display, "#")
     if not marks:
+        if _enclosed(display):
+            return written_module(display[1:-1])
         opening = _top_level(display, "(")
         if not opening:
             return _last_segment(display)
@@ -497,16 +544,10 @@ def written_item(name: str) -> str:
     if not separators:
         return name
     display, item = name[: separators[-1]], name[separators[-1] + 1 :]
-    marks = _top_level(display, "#")
-    if not marks or not item or ":>" in item:
-        return name
-    left, right = display[: marks[-1]], display[marks[-1] + 1 :]
-    if _sealing(left) is not None:
-        return f"{written_module(display)}.{item}"
-    if left.endswith(")") or not right:
+    if not item or not _abstraction(display):
         return name
     if item == BINDER_ITEM:
-        return right
+        return written_module(display)
     return f"{written_module(display)}.{item}"
 
 

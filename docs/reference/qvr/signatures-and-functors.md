@@ -458,9 +458,10 @@ arguments (`main.Discourse(main.Parity):truth`), followed by `#` and the applica
 a generative functor (`main.Prior(main.Ints)#main.G1:draw`). A site is the binding when the
 application or sealing is the binding's whole module expression, and the binding followed by `/`
 and an index from 1 for each one written inside it, outermost first (`module Q = F(M :> S)` seals
-at `main.Q/1`). The checking program names an abstract family `F#W:World` for a functor parameter
+at `main.Q/1`). A module declared in a generative application or a sealing extends the
+parenthesized parent, `((main.M:>main.S)#main.P).Inner:T`. The checking program names an abstract family `F#W:World` for a functor parameter
 and `(M:>S)#site:World` for a sealed module, and a diagnostic spells it as source does: `W.World`,
-`P.World` for `module P = M :> S`, and `(M :> S).World` for a sealing inside a larger expression.
+`P.World` for `module P = M :> S` (`P.Inner.T` for a module item of it), and `(M :> S).World` for a sealing inside a larger expression.
 
 ## Module parameters of computations
 

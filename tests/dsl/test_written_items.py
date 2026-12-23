@@ -19,6 +19,7 @@ from quivers.dsl.modules.elaborate import (
     BINDER_ITEM,
     PROBE_SITE,
     SITE_SEPARATOR,
+    abstract_openings,
     written_item,
     written_module,
 )
@@ -103,6 +104,26 @@ FORMS: list[tuple[str, ModuleIdentity, str, str]] = [
         "(F(M) :> S).T",
     ),
     (
+        "module item of a whole-binding sealing",
+        NestedModule(parent=_sealed(M, WHOLE), name="Inner"),
+        "T",
+        "P.Inner.T",
+    ),
+    (
+        "module item of an inner sealing",
+        NestedModule(parent=_sealed(M, INNER), name="Inner"),
+        "T",
+        "(M :> S).Inner.T",
+    ),
+    (
+        "module item of a module item of a sealing",
+        NestedModule(
+            parent=NestedModule(parent=_sealed(M, WHOLE), name="Inner"), name="Deeper"
+        ),
+        "T",
+        "P.Inner.Deeper.T",
+    ),
+    (
         "binder of a template",
         ParameterModule(functor=NestedModule(parent=MAIN, name="describe"), name="K"),
         BINDER_ITEM,
@@ -117,6 +138,10 @@ UNCHANGED: list[tuple[str, str]] = [
     (
         "nested module of an application",
         flat_name(NestedModule(parent=_applied(F, M), name="Inner"), "T"),
+    ),
+    (
+        "nested module of a generative application",
+        flat_name(NestedModule(parent=_applied(F, M, site=WHOLE), name="Inner"), "T"),
     ),
     ("plain name", "Int"),
     ("member name", "Tree.Node"),
@@ -176,7 +201,7 @@ def _names(source: str) -> set[str]:
     rendered = repr(flat.checking.statements)
     found: set[str] = set()
     for start in range(len(rendered)):
-        if rendered.startswith("'(main.", start):
+        if rendered.startswith("'(", start):
             stop = rendered.index("'", start + 1)
             found.add(rendered[start + 1 : stop])
     return found
@@ -190,3 +215,49 @@ def test_the_elaborator_stamps_the_whole_binding_and_numbers_inner_sites() -> No
         "Whole.T",
         "(M :> S).T",
     }
+
+
+def test_a_site_and_a_module_nested_in_its_sealing_are_told_apart() -> None:
+    nested = NestedModule(parent=_sealed(M, WHOLE), name="Inner")
+    longer = _sealed(M, f"{WHOLE}.Inner")
+    assert module_display(nested) == "((main.M:>main.S)#main.P).Inner"
+    assert module_display(longer) == "(main.M:>main.S)#main.P.Inner"
+    assert written_item(flat_name(longer, "T")) == "Inner.T"
+    assert written_item(flat_name(nested, "T")) == "P.Inner.T"
+
+
+def test_a_module_nested_in_a_generative_application_is_told_apart() -> None:
+    nested = NestedModule(parent=_applied(F, M, site=WHOLE), name="Inner")
+    assert module_display(nested) == "(main.F(main.M)#main.P).Inner"
+    assert module_display(_applied(F, M, site=f"{WHOLE}.Inner")) == (
+        "main.F(main.M)#main.P.Inner"
+    )
+
+
+NESTED = """signature Carrier
+    family T : Type
+
+signature Outer
+    module Inner : Carrier
+
+module Impl : Outer
+    export module Inner
+        export family T : Type = Int
+
+module Sealed = Impl :> Outer
+
+define keep(x : Sealed.Inner.T) : Sealed.Inner.T !{} =
+    return x
+"""
+
+
+def test_the_elaborator_names_a_sealed_module_item_by_its_parenthesized_sealing() -> (
+    None
+):
+    names = _names(NESTED)
+    item = "((main.Impl:>main.Outer)#main.Sealed).Inner:T"
+    assert item in names
+    assert written_item(item) == "Sealed.Inner.T"
+    assert abstract_openings(f"a value of {item} is used") == frozenset(
+        {"(main.Impl:>main.Outer)#main.Sealed"}
+    )

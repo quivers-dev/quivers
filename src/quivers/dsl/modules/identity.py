@@ -197,8 +197,10 @@ def module_display(identity: ModuleIdentity) -> str:
 
     A nested module extends its parent's display with its name, an
     application is ``F(A,B)`` (with ``#site`` when generative), a
-    functor's parameter is ``F#W``, and a sealing is ``(M:>S)#site``; the
-    rendering is injective.
+    functor's parameter is ``F#W``, and a sealing is ``(M:>S)#site``. A
+    site is a dotted display too, so a module nested in a generative
+    application or a sealing extends the parenthesized parent,
+    ``((M:>S)#site).Inner``; the rendering is injective.
 
     Parameters
     ----------
@@ -221,7 +223,12 @@ def module_display(identity: ModuleIdentity) -> str:
     if isinstance(identity, HoleModule):
         return HOLE_MARK + ".".join(identity.path)
     if isinstance(identity, NestedModule):
-        return f"{module_display(identity.parent)}.{identity.name}"
+        parent = module_display(identity.parent)
+        if isinstance(identity.parent, SealedModule) or (
+            isinstance(identity.parent, AppliedModule) and identity.parent.instance
+        ):
+            return f"({parent}).{identity.name}"
+        return f"{parent}.{identity.name}"
     if isinstance(identity, ParameterModule):
         return f"{module_display(identity.functor)}#{identity.name}"
     if isinstance(identity, AppliedModule):
