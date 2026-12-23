@@ -1,5 +1,6 @@
 """The 0.98.0 hop's spelling rewrites: constants, schema binders, relation
-binders and the case arrow of ``factor``.
+binders, the case arrow of ``factor`` and program returns, and the
+extensions whose released forms keep their trees.
 
 Each feature's released forms rewrite to pinned bytes, alone and within the
 whole hop; released forms that keep their spelling get no edit; and the
@@ -24,6 +25,8 @@ FEATURES = tuple(
         "schema_binder_names",
         "relation_binders",
         "factor_case_arrows",
+        "return_values",
+        "size_terms_and_sums",
     )
 )
 EXAMPLES = [(item, example) for item in FEATURES for example in item.rewrites]
@@ -157,3 +160,39 @@ program model : Resp -> Resp
     edits = released_edits(source, (feature("factor_case_arrows"),))
     assert [source[e.edit.start : e.edit.end] for e in edits] == [b"->", b"->"]
     assert [e.edit.replacement for e in edits] == ["=>", "=>"]
+
+
+@pytest.mark.parametrize(
+    ("ending", "expected"),
+    [
+        ("return (y,)", "return y"),
+        ("return (y , )", "return y"),
+        ("return (y)", "return (y)"),
+        ("return (mu, y,)", "return (mu, y,)"),
+        ("return (response: y)", "return (response: y,)"),
+        ("return (response: y,)", "return (response: y,)"),
+        ("return (mean: mu, response: y)", "return (mean: mu, response: y)"),
+    ],
+)
+def test_only_the_returns_whose_reading_changes_are_rewritten(
+    ending: str, expected: str
+) -> None:
+    """Rewrite a one-element tuple and a one-entry labelled return only.
+
+    Parameters
+    ----------
+    ending
+        The released return step.
+    expected
+        The migrated return step.
+    """
+    program = b"""object Resp : FinSet 4
+
+program model : Resp -> Resp
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Resp <- Normal(loc=mu, scale=1.0)
+"""
+    source = program + f"    {ending}\n".encode()
+    assert rewrite_released(source, (feature("return_values"),)) == (
+        program + f"    {expected}\n".encode()
+    )
