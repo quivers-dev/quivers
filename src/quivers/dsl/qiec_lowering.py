@@ -10182,22 +10182,59 @@ class _Elaborator(
         subject: str,
         evidence: tuple[tuple[StaticArgument, StaticArgument], ...] = (),
     ) -> tuple[StaticArgument, ...]:
-        """Infer an application from its expected result and operands."""
-        inference = _StaticInference(telescope)
+        """Infer an application from its expected result and operands.
 
-        def constrain(pattern: StaticArgument, actual: StaticArgument) -> None:
+        The equations the expected result and the operands give are one
+        system, solved in no particular order: an equation that cannot be
+        solved yet, such as ``nat_add(?n, ?m) = 5``, waits until the others
+        have fixed enough of its unknowns.
+
+        Parameters
+        ----------
+        authored : dx.Model
+            The application, blamed on failure.
+        telescope : Telescope
+            The callee's static binders.
+        arguments : tuple[surface.LetExprNode, ...]
+            The written operands.
+        parameter_types : tuple[TypeExpr, ...]
+            The callee's parameter types over its binders.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the application.
+        subject : str
+            How the diagnostics name the application.
+        evidence : tuple[tuple[StaticArgument, StaticArgument], ...]
+            Further equations, each a pattern over the binders and the
+            static it must equal, such as the result and the type the
+            context expects.
+
+        Returns
+        -------
+        tuple[StaticArgument, ...]
+            The static arguments.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an equation contradicts the others, or a binder stays
+            unsolved.
+        """
+        inference = _StaticInference(telescope)
+        pending: list[tuple[StaticArgument, StaticArgument]] = []
+
+        def constrain(pattern: StaticArgument, actual: StaticArgument) -> bool:
             wanted = inference.instantiate(pattern)
-            if unsolved(wanted) and not inference.constrain(wanted, actual):
-                self._fail(
-                    authored,
-                    f"{subject} gives incompatible static types "
-                    f"{render_static(wanted)} and {render_static(actual)}"
-                    f"{permuted_axes_note(actual, wanted)}",
-                    code="qiec-kind",
-                )
+            return not unsolved(wanted) or inference.constrain(wanted, actual)
 
         for formal, actual in evidence:
-            constrain(formal, actual)
+            if not constrain(formal, actual):
+                pending.append((formal, actual))
         for position, (argument, parameter) in enumerate(
             zip(arguments, parameter_types, strict=True)
         ):
@@ -10230,8 +10267,25 @@ class _Elaborator(
             except QiecDiagnosticError:
                 # The operand may need a type fixed by another operand.
                 continue
-            constrain(parameter, actual)
-
+            if not constrain(parameter, actual):
+                pending.append((parameter, actual))
+        while pending:
+            waiting = [
+                (formal, actual)
+                for formal, actual in pending
+                if not constrain(formal, actual)
+            ]
+            if len(waiting) == len(pending):
+                formal, actual = waiting[0]
+                wanted = inference.instantiate(formal)
+                self._fail(
+                    authored,
+                    f"{subject} gives incompatible static types "
+                    f"{render_static(wanted)} and {render_static(actual)}"
+                    f"{permuted_axes_note(actual, wanted)}",
+                    code="qiec-kind",
+                )
+            pending = waiting
         resolved = inference.resolved()
         missing = [
             binder.name
