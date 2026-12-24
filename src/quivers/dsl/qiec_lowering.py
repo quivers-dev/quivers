@@ -60,6 +60,7 @@ from quivers.dsl._effect_law_declarations import (
     _authored_implicit_derivatives,
 )
 from quivers.dsl._symbol_families import (
+    declare_index_sort_family,
     enumerated_object,
     expected_symbol,
     index_sort_named,
@@ -6146,6 +6147,15 @@ class _Elaborator(
                     authored,
                     f"the static {authored.name!r} is read as a value, and "
                     + str(infinite_index_sort(self, sort.name)),
+                    code="qiec-kind",
+                )
+            if sort is not None and declare_index_sort_family(self, sort) is None:
+                self._fail(
+                    authored,
+                    f"the static {authored.name!r} is read as a value, and the "
+                    f"family {sort.name} declared here takes the name of the type "
+                    f"of the elements of the index sort {sort.name}; rename one of "
+                    "the two",
                     code="qiec-kind",
                 )
             if sort is not None:

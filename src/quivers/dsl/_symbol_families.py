@@ -199,7 +199,7 @@ def index_sort_named(elaborator: _Elaborator, name: str) -> UserIndexSort | None
     return elaborator.index_sorts.get(target)
 
 
-def _declare_index_sort_family(
+def declare_index_sort_family(
     elaborator: _Elaborator, sort: UserIndexSort
 ) -> FamilyDecl | None:
     """Declare, once, the family of a finite index sort's elements.
@@ -253,7 +253,7 @@ def declare_index_constructor_families(elaborator: _Elaborator, name: str) -> No
     """
     for sort in tuple(elaborator.index_sorts.values()):
         if finite_index_sort(sort) and name in sort.constructors:
-            _declare_index_sort_family(elaborator, sort)
+            declare_index_sort_family(elaborator, sort)
 
 
 def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
@@ -284,7 +284,7 @@ def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
         sort = index_sort_named(elaborator, name)
         if sort is None or not finite_index_sort(sort):
             return None
-        return _declare_index_sort_family(elaborator, sort)
+        return declare_index_sort_family(elaborator, sort)
     declared = elaborator.families.get(root)
     if declared is not None:
         return declared
@@ -490,6 +490,7 @@ def expected_symbol(
 
 __all__ = [
     "declare_index_constructor_families",
+    "declare_index_sort_family",
     "enumerated_object",
     "enumerated_root",
     "enumerated_symbols",

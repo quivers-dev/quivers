@@ -97,6 +97,31 @@ def test_a_static_binder_reads_as_the_element_it_denotes() -> None:
     assert int(_value(source, "main").item()) == 210  # type: ignore[attr-defined]
 
 
+def test_a_static_binder_is_read_where_no_signature_names_the_type() -> None:
+    source = (
+        "index Side = Left | Right\n\n"
+        "define position[s : Side]() : Int !{} =\n    return int(s)\n\n"
+        "define main() : Int !{} =\n"
+        "    let a <- position[Right]()\n"
+        "    let b <- position[Left]()\n"
+        "    return 10 * a + b\n"
+    )
+    assert int(_value(source, "main").item()) == 10  # type: ignore[attr-defined]
+
+
+def test_a_static_whose_sort_shares_its_name_with_a_family_is_no_value() -> None:
+    source = (
+        "index Side = Left | Right\n\n"
+        "family Side : Type\n    constructor Top : Side\n\n"
+        "define position[s : Side]() : Int !{} =\n    return int(s)\n"
+    )
+    with pytest.raises(QiecDiagnosticError) as refused:
+        Compiler(parse(source)).qiec_module
+    assert refused.value.code == "qiec-kind"
+    assert (refused.value.line, refused.value.column) == (7, 15)
+    assert "the family Side declared here takes the name" in str(refused.value)
+
+
 def test_the_reflection_of_a_closed_term_is_its_constructor() -> None:
     family = index_sort_family(DIR)
     for position, name in enumerate(DIR.constructors):
