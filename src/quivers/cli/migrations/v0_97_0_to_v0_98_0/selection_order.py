@@ -16,8 +16,8 @@ it from the axis observer of the target check of the migrated file
 reports the refused selection with the axis it matched each index to by
 type. A selection the compiler refuses this way is rewritten into that
 order; one whose observation does not give every index its own axis (an
-index matching no axis is left out of it), or whose programs disagree, is
-refused at the selection.
+index matching no axis has none), or whose programs disagree, is refused
+at the selection.
 """
 
 from __future__ import annotations
@@ -125,7 +125,9 @@ def written_order(view: SchemaView, context: FileContext) -> list[Edit]:
         determined = {
             order
             for order in orders
-            if len(order) == len(written) and len(set(order)) == len(order)
+            if len(order) == len(written)
+            and None not in order
+            and len(set(order)) == len(order)
         }
         if not orders or len(orders) != 1 or len(determined) != 1:
             raise MigrationError(
@@ -137,7 +139,8 @@ def written_order(view: SchemaView, context: FileContext) -> list[Edit]:
                 "axes"
             )
         (order,) = determined
-        ranked = sorted(range(len(written)), key=lambda slot: order[slot])
+        positions = [position for position in order if position is not None]
+        ranked = sorted(range(len(written)), key=lambda slot: positions[slot])
         if ranked == list(range(len(written))):
             continue
         texts = [view.text(index) for index in written]
