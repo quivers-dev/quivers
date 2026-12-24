@@ -424,6 +424,8 @@ class _MetaPhase:
         self._queried: dict[int, dict[str, bool] | None] = {}
         self._serial = 0
         self._outcomes: set[str] = set()
+        # per meta computation: the computations its body calls, read once
+        self._callees: dict[str, tuple[str, ...]] = {}
 
     # ------------------------------------------------------------------
     # driver
@@ -2131,18 +2133,8 @@ class _MetaPhase:
             name = pending.pop()
             if name in reached or name not in self.meta_computations:
                 continue
-            declaration = self.meta_computations[name]
-            reached[name] = declaration
-            pending.extend(
-                node.callee
-                for node in _nodes(declaration)
-                if isinstance(node, QiecCallComputation)
-            )
-            pending.extend(
-                node.func
-                for node in _nodes(declaration)
-                if isinstance(node, LetExprCall)
-            )
+            reached[name] = self.meta_computations[name]
+            pending.extend(self._called_by(name))
         module_declarations = {
             declaration.name
             for declaration in self.meta_declarations
@@ -2153,6 +2145,34 @@ class _MetaPhase:
             for name in sorted(reached)
             if name in module_declarations
         )
+
+    def _called_by(self, name: str) -> tuple[str, ...]:
+        """The computations a meta computation's declaration calls, by name.
+
+        A meta computation's declaration does not change during a run, so
+        its calls are read off its syntax once and kept.
+
+        Parameters
+        ----------
+        name : str
+            A meta computation of the run.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The callee of each computation call and the function of each
+            call expression in the declaration, in the order the syntax
+            walk meets them.
+        """
+        called = self._callees.get(name)
+        if called is None:
+            called = tuple(
+                node.callee if isinstance(node, QiecCallComputation) else node.func
+                for node in _nodes(self.meta_computations[name])
+                if isinstance(node, QiecCallComputation | LetExprCall)
+            )
+            self._callees[name] = called
+        return called
 
     def _generated(
         self,
