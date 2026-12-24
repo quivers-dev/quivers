@@ -876,3 +876,24 @@ def test_a_step_the_checker_refuses_is_a_program_that_does_not_check(
     path.write_text(source)
     assert migrate_cli.main(_args(path)) == 0
     assert path.read_text() == source
+
+
+def _qvr_block(page: str) -> str:
+    """The QVR source of a one-block Markdown fixture."""
+    return page.split("```qvr\n", 1)[1].split("```", 1)[0]
+
+
+def test_a_root_that_is_also_the_directory_argument_is_one_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--root DIR DIR`, spelled relatively and absolutely, reads each module once.
+
+    The literate module is read from disk below the import directories.
+    """
+    (tmp_path / "dur.qvr.md").write_text(_DURATIONS)
+    (tmp_path / "use.qvr").write_text(_qvr_block(_WIDTHS))
+    monkeypatch.chdir(tmp_path)
+    args = _args(Path("."))
+    args.roots = [str(tmp_path)]
+    assert migrate_cli.main(args) == 0
+    assert (tmp_path / "use.qvr").read_text() == _qvr_block(_WIDTHS)

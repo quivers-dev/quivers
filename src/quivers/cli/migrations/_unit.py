@@ -116,6 +116,33 @@ def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int, int]
     return None, None, 0, 0
 
 
+def _distinct_directories(directories: Iterable[Path]) -> tuple[Path, ...]:
+    """Each directory once, in the order given, however it is spelled.
+
+    A file's own directory may also be named as an import root, relatively
+    in one place and absolutely in the other; it is one provider of its
+    modules, not two.
+
+    Parameters
+    ----------
+    directories : Iterable[Path]
+        The directories, possibly repeated.
+
+    Returns
+    -------
+    tuple[Path, ...]
+        The first spelling of each directory, by resolved path.
+    """
+    seen: set[Path] = set()
+    distinct: list[Path] = []
+    for directory in directories:
+        resolved = directory.resolve(strict=False)
+        if resolved not in seen:
+            seen.add(resolved)
+            distinct.append(directory)
+    return tuple(distinct)
+
+
 def _same_file(label: str, path: str) -> bool:
     """Whether a compiler's file label names a unit's file."""
     if label == path:
@@ -701,7 +728,9 @@ class MigrationUnit(ValueModel):
             overlay = self._overlay(workspace)
             overlay[module] = text
             return workspace.load(module, self._build(workspace), overlay=overlay)
-        directories = (Path(path).parent, *(Path(root) for root in self.roots))
+        directories = _distinct_directories(
+            (Path(path).parent, *(Path(root) for root in self.roots))
+        )
         loose = self._loose_loader(directories)
         host = None if self.roots else _host_workspace(path)
         if host is not None and self.build is not None:
