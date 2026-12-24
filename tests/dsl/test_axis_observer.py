@@ -195,3 +195,21 @@ def test_without_an_observer_the_refused_selection_is_refused_alike() -> None:
         loads(REFUSED)
     assert caught.value.code == "qiec-axis"
     assert "the index selects the axis S.Cols" in str(caught.value)
+
+
+def test_a_refused_selection_keeps_the_axes_its_earlier_indices_selected() -> None:
+    source = REFUSED.replace(
+        "(m : Real[S.Rows, S.Cols]) : Real[S.Cols]",
+        "(m : Real[S.Rows, S.Cols, S.Depth]) : Real[S.Cols]",
+    ).replace(
+        "sum over r : S.Rows. m[c, r]",
+        "sum over r : S.Rows. sum over d : S.Depth. m[r, d, c]",
+    )
+    assert _refused_selections(source) == [
+        (
+            8,
+            74,
+            ["main.Sums#S:Rows", "main.Sums#S:Cols", "main.Sums#S:Depth"],
+            [0, 2, 1],
+        ),
+    ]
