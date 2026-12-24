@@ -360,7 +360,7 @@ signature C
 """
     )
     assert error.code == "signature-item"
-    assert "specifies 'f' twice (from main.A and main.B)" in str(error)
+    assert "specifies 'f' twice (from A and B)" in str(error)
 
 
 def test_an_included_abstract_family_of_another_kind_is_refused() -> None:
@@ -453,7 +453,7 @@ module Impl : Outer
 """
     )
     assert error.code == "signature-mismatch"
-    assert "module main.Impl.Inner does not match signature main.Carrier" in str(error)
+    assert "module Inner does not match signature Carrier" in str(error)
     assert "exports no computation 'zero'" in str(error)
 
 

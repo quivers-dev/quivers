@@ -1206,7 +1206,7 @@ def test_coverage_counts_a_guarded_clause_as_covering_nothing() -> None:
         _COLOR,
         _abstract_structure,
     )
-    assert report.witnesses == ("Red",)
+    assert tuple(witness.render() for witness in report.witnesses) == ("Red",)
     assert report.redundant == ()
 
 

@@ -55,7 +55,7 @@ test "the joined alphabet has five symbols" =
 """
 
 KIND_MISMATCH = (
-    "module main.Joined does not match signature main.Indexed: 'Component' is a "
+    "module Joined does not match signature Indexed: 'Component' is a "
     "family, and the signature specifies a object"
 )
 

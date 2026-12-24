@@ -415,8 +415,8 @@ module Looping
     export define permission() : Crossing !{} =
         permission()
 """,
-        "calls 'main.Looping:permission' in a cycle with no decrease "
-        "(main.Looping:permission -> main.Looping:permission)",
+        "calls 'Looping.permission' in a cycle with no decrease "
+        "(Looping.permission -> Looping.permission)",
     ),
     "not-total": (
         """
@@ -443,7 +443,8 @@ def test_an_instance_discharges_its_members_totality(argument: str, message: str
     assert message in str(refusal.value)
     assert "[qiec-deduction-rule-guard]" in str(refusal.value)
     # The instance is named by the module it applies the functor to.
-    assert f"guard 'main.Linking(main.{name}):Chart.when_" in str(refusal.value)
+    assert "guard 'Chart.when_" in str(refusal.value)
+    assert str(refusal.value).endswith(f"(in the instance Linking({name}))")
 
 
 def test_only_a_checking_program_states_abstract_computations():

@@ -61,10 +61,7 @@ def test_two_generative_applications_in_a_body_have_distinct_families() -> None:
     with pytest.raises(QiecDiagnosticError) as caught:
         loads(GENERATIVE)
     assert caught.value.code == "qiec-kind"
-    assert caught.value.message == (
-        "computation body returns main.Wrap(main.Use#A)#main.Use.X:Box, "
-        "expected main.Wrap(main.Use#A)#main.Use.Y:Box"
-    )
+    assert caught.value.message == "computation body returns X.Box, expected Y.Box"
     # The refusal sits at the computation whose declared result it contradicts.
     assert GENERATIVE.splitlines()[caught.value.line - 1].strip() == (
         "export define same(n : Int) : Y.Box !{} ="

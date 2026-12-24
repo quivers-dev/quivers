@@ -252,7 +252,7 @@ test "an importer's program draws through the imported instance" [numbers=float6
 """
 
 IMPORTED_INSTANCE_REFUSAL = (
-    "call to 'lender:draw' performs on instance `lender:random : Random`, "
+    "call to 'L.draw' performs on instance `L.random : Random`, "
     "which the program's row cannot carry"
 )
 

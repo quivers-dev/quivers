@@ -30,7 +30,6 @@ from collections.abc import Callable, Iterator
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
-from quivers.dsl.modules.elaborate import written_item
 from quivers.dsl.patterns.resolution import (
     RAlternative,
     RAs,
@@ -48,6 +47,7 @@ from quivers.dsl.patterns.structures import (
 )
 from quivers.qiec.coverage import IndexEquation, solve_equations
 from quivers.qiec.identifiers import StaticScopeId
+from quivers.qiec.phrases import Phrase, mention_name, phrase
 from quivers.qiec.types import StaticArgument, TypeExpr
 
 
@@ -102,17 +102,20 @@ class CoverageReport(dx.Model):
     Parameters
     ----------
     witnesses
-        Values no clause matches, rendered as patterns; empty when the
-        match is exhaustive.
+        Values no clause matches, as patterns that keep the constructors
+        they name; empty when the match is exhaustive.
     redundant
         The clauses and or-pattern alternatives no value reaches.
     hidden
         The families a module hides some of whose values no clause
         matches: values built by a constructor no client can name, which
-        only a wildcard or variable pattern matches.
+        only a wildcard or variable pattern matches. Each is its stored
+        name, which the reporter writes as the use site does.
     """
 
-    witnesses: tuple[str, ...] = ()
+    witnesses: tuple[Phrase, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     redundant: tuple[Redundancy, ...] = ()
     hidden: tuple[str, ...] = ()
 
@@ -666,7 +669,7 @@ def _inhabited(nabla: _Nabla, space: _Space) -> bool:
     return True
 
 
-def _render(nabla: _Nabla, variable: int, space: _Space, depth: int) -> str:
+def _render(nabla: _Nabla, variable: int, space: _Space, depth: int) -> Phrase:
     """Render a value a constraint set admits for a variable.
 
     Parameters
@@ -682,8 +685,9 @@ def _render(nabla: _Nabla, variable: int, space: _Space, depth: int) -> str:
 
     Returns
     -------
-    str
-        A pattern describing the value.
+    Phrase
+        A pattern describing the value, which keeps the constructors it
+        names.
     """
     representative = nabla.find(variable)
     known = nabla.positive.get(representative)
@@ -691,7 +695,7 @@ def _render(nabla: _Nabla, variable: int, space: _Space, depth: int) -> str:
     if known is not None:
         key, fields = known
         if key.startswith("literal:"):
-            return key[len("literal:") :]
+            return phrase(key[len("literal:") :])
         alternative = space.alternative(representative, key, nabla.assumptions)
         assert alternative is not None
         return _render_alternative(
@@ -702,17 +706,17 @@ def _render(nabla: _Nabla, variable: int, space: _Space, depth: int) -> str:
     if structure.lowering == "literal":
         literals = sorted(key[len("literal:") :] for key in excluded)
         if literals:
-            return f"_ (not {', '.join(literals)})"
-        return "_"
+            return phrase(f"_ (not {', '.join(literals)})")
+        return phrase("_")
     if not excluded or depth <= 0:
-        return "_"
+        return phrase("_")
     for alternative in structure.alternatives():
         if alternative.key in excluded or not structure.possible(alternative):
             continue
         return _render_alternative(
-            alternative, tuple("_" for _ in range(alternative.arity))
+            alternative, tuple(phrase("_") for _ in range(alternative.arity))
         )
-    return "_"
+    return phrase("_")
 
 
 def _hidden(nabla: _Nabla, variable: int, space: _Space, depth: int) -> Iterator[str]:
@@ -732,7 +736,7 @@ def _hidden(nabla: _Nabla, variable: int, space: _Space, depth: int) -> Iterator
     Yields
     ------
     str
-        The name of each family a module hides whose representative the
+        The stored name of each family a module hides whose representative the
         set admits for the variable or one of its known fields.
     """
     representative = nabla.find(variable)
@@ -760,41 +764,67 @@ def _hidden(nabla: _Nabla, variable: int, space: _Space, depth: int) -> Iterator
             and alternative.key not in excluded
             and structure.possible(alternative)
         ):
-            yield written_item(alternative.name)
+            yield alternative.name
 
 
-def _render_alternative(alternative: Alternative, fields: tuple[str, ...]) -> str:
+def _render_alternative(alternative: Alternative, fields: tuple[Phrase, ...]) -> Phrase:
     """Render an alternative applied to rendered fields.
 
     Parameters
     ----------
     alternative : Alternative
         The alternative.
-    fields : tuple[str, ...]
+    fields : tuple[Phrase, ...]
         Its rendered fields.
 
     Returns
     -------
-    str
-        The pattern text.
+    Phrase
+        The pattern, which keeps the constructor or family it names.
     """
-    name = written_item(alternative.name)
+    name = mention_name(alternative.name)
     if alternative.form == "hidden":
-        return f"_ (a {name} no client can build)"
+        return phrase("_ (a ", name, " no client can build)")
     if alternative.form == "tuple":
-        return "(" + ", ".join(fields) + ")"
+        return phrase("(", *_separated(fields, ", "), ")")
     if alternative.form == "record":
-        return (
-            "{"
-            + ", ".join(
-                f"{label} = {field}"
-                for label, field in zip(alternative.labels, fields, strict=True)
-            )
-            + "}"
+        return phrase(
+            "{",
+            *_separated(
+                tuple(
+                    phrase(f"{label} = ", field)
+                    for label, field in zip(alternative.labels, fields, strict=True)
+                ),
+                ", ",
+            ),
+            "}",
         )
     if not fields:
-        return name
-    return f"{name}(" + ", ".join(fields) + ")"
+        return phrase(name)
+    return phrase(name, "(", *_separated(fields, ", "), ")")
+
+
+def _separated(phrases: tuple[Phrase, ...], separator: str) -> tuple[str | Phrase, ...]:
+    """Phrases with text between each two, to be spread into `phrase`.
+
+    Parameters
+    ----------
+    phrases : tuple[Phrase, ...]
+        The phrases, in order.
+    separator : str
+        The text between two consecutive phrases.
+
+    Returns
+    -------
+    tuple[str | Phrase, ...]
+        The pieces.
+    """
+    pieces: list[str | Phrase] = []
+    for item in phrases:
+        if pieces:
+            pieces.append(separator)
+        pieces.append(item)
+    return tuple(pieces)
 
 
 def check_coverage(
@@ -860,7 +890,7 @@ def check_coverage(
                 for choices in unreached
                 if choices
             )
-    witnesses: list[str] = []
+    witnesses: list[Phrase] = []
     hidden: list[str] = []
     for nabla in uncovered:
         if not _inhabited(nabla, space):

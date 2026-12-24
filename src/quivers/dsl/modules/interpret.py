@@ -57,6 +57,7 @@ from quivers.dsl.modules.elaborate import (
     at_line,
     LawObligation,
     ModuleSystem,
+    merged_spellings,
     uses_module_language,
 )
 from quivers.dsl.modules.errors import SourceLocation, module_error
@@ -76,7 +77,12 @@ from quivers.dsl.modules.quoted_names import (
 )
 from quivers.dsl.modules.resolve import CheckedModule, Symbol
 from quivers.dsl.parser._registry import NameUse, NameView
-from quivers.dsl.ast_nodes.module import ImportedCode, ImportedModule, LineSpan
+from quivers.dsl.ast_nodes.module import (
+    ImportedCode,
+    ImportedModule,
+    LineSpan,
+    Spellings,
+)
 from quivers.dsl.ast_nodes.notation import OpenNotationDecl
 from quivers.dsl.notation.elaborate import has_notation_surface
 from quivers.dsl.notation.scoping import (
@@ -767,6 +773,7 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
             tests=tests,
             experiments=experiments,
             imported=_imported_code(graph, spans),
+            spellings=file_spellings(graph, offsets),
         ),
         root=graph.root,
         source_map=SourceMap(spans=tuple(spans)),
@@ -888,6 +895,28 @@ def _declared_names(statement: Statement) -> frozenset[str]:
     return frozenset({name}) if isinstance(name, str) else frozenset()
 
 
+def file_spellings(graph: ModuleGraph, offsets: dict[ModuleIdentity, int]) -> Spellings:
+    """How each file of a graph without module language writes what it reaches.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The loaded, checked graph.
+    offsets : dict[ModuleIdentity, int]
+        Each file's first flat line, less one.
+
+    Returns
+    -------
+    Spellings
+        One record per file, read from its scope as module elaboration
+        reads a file region's (`ModuleSystem.scope_spelling`).
+    """
+    system = ModuleSystem(graph, offsets)
+    return merged_spellings(
+        [system.scope_spelling(system.context(identity)) for identity in graph.order]
+    )
+
+
 def _interpret_module_language(
     graph: ModuleGraph,
     offsets: dict[ModuleIdentity, int],
@@ -946,6 +975,7 @@ def _interpret_module_language(
         checking, [item for item in skolems if isinstance(item, ProgramDecl)]
     )
     checking.extend(programs)
+    spellings = system.spellings()
     return FlatProgram(
         module=Module(
             statements=tuple(runtime),
@@ -953,6 +983,7 @@ def _interpret_module_language(
             experiments=system.experiments,
             imported=_imported_code(graph, spans),
             specialized=tuple(system.specialized),
+            spellings=spellings,
         ),
         root=graph.root,
         source_map=SourceMap(spans=tuple(spans)),
@@ -962,6 +993,7 @@ def _interpret_module_language(
             imported=_imported_code(graph, spans),
             checking=True,
             abstract=tuple(system.abstract),
+            spellings=spellings,
         ),
         checks=tuple(checks),
         laws=tuple(system.laws),

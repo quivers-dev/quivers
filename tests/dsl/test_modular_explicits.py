@@ -139,7 +139,7 @@ define main(n : Int) : Int !{} =
 """
         )
     assert caught.value.code == "module-application"
-    assert "main.Numbers is a module" in str(caught.value)
+    assert ": Numbers is a module" in str(caught.value)
 
 
 def test_a_call_with_too_few_arguments_is_refused() -> None:

@@ -132,7 +132,14 @@ from quivers.qiec.types import (
     render_static,
     sum_summands,
 )
-from quivers.qiec.phrases import Mention, joined, mention_row, mention_static, phrase
+from quivers.qiec.phrases import (
+    Mention,
+    joined,
+    mention_name,
+    mention_row,
+    mention_static,
+    phrase,
+)
 from quivers.qiec.names import declaration_of
 
 if TYPE_CHECKING:
@@ -902,8 +909,12 @@ class _RowElaboration:
             except KernelError as error:
                 self._fail(
                     field,
-                    f"the default of field {field.label!r} of record type "
-                    f"{declaration.name!r} is not a closed value: {error}",
+                    phrase(
+                        f"the default of field {field.label!r} of record type ",
+                        mention_name(declaration.name, quoted=True),
+                        " is not a closed value: ",
+                        error.message if error.phrase is None else error.phrase,
+                    ),
                     code="qiec-row",
                 )
             if actual != type_:
@@ -2291,8 +2302,12 @@ class _RowElaboration:
         if len(authored.arguments) != len(signature.parameters):
             self._fail(
                 authored,
-                f"call to {signature.name!r} supplies {len(authored.arguments)} "
-                f"argument(s); the declaration takes {len(signature.parameters)}",
+                phrase(
+                    "call to ",
+                    mention_name(signature.name, quoted=True),
+                    f" supplies {len(authored.arguments)} argument(s); the "
+                    f"declaration takes {len(signature.parameters)}",
+                ),
                 code="qiec-call-arity",
             )
         expectations = tuple(

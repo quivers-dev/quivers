@@ -180,10 +180,10 @@ def test_qvr_check_and_qvr_test_accept_the_functor_body(tmp_path: Path) -> None:
 
 
 FOUR_REFUSED = (
-    "module main.Four#A does not match signature main.Model of parameter A: it "
-    "owes the law 'fixed' of main.Model, and main.Four#A is known by main.Bare "
-    "alone, whose laws do not include it; a module known by its signature "
-    "satisfies exactly the laws that signature states"
+    "module A does not match signature Model of parameter A: it owes the law "
+    "'fixed' of Model, and A is known by Bare alone, whose laws do not include "
+    "it; a module known by its signature satisfies exactly the laws that "
+    "signature states"
 )
 
 
@@ -227,8 +227,7 @@ def test_a_concrete_argument_is_still_checked_against_the_law() -> None:
         loads(broken)
     assert caught.value.code == "signature-mismatch"
     assert caught.value.diagnostic.message.startswith(
-        "module main.Inc does not satisfy the laws of signature main.Model: law "
-        "'fixed' fails"
+        "module Inc does not satisfy the laws of signature Model: law 'fixed' fails"
     )
 
 
@@ -287,10 +286,10 @@ def test_another_law_does_not_carry_the_one_owed(law: str) -> None:
         loads(_pointed("Restated", RESTATED + law))
     assert caught.value.code == "signature-mismatch"
     assert caught.value.diagnostic.message == (
-        "module main.outer#A does not match signature main.Pointed of parameter "
-        "A: it owes the law 'left_unit' of main.Pointed, and main.outer#A is "
-        "known by main.Restated alone, whose laws do not include it; a module "
-        "known by its signature satisfies exactly the laws that signature states"
+        "module A does not match signature Pointed of parameter A: it owes the "
+        "law 'left_unit' of Pointed, and A is known by Restated alone, whose laws "
+        "do not include it; a module known by its signature satisfies exactly the "
+        "laws that signature states"
     )
 
 
@@ -302,7 +301,7 @@ def test_a_concrete_caller_argument_breaking_the_law_is_refused() -> None:
     with pytest.raises(ModuleError) as caught:
         loads(broken)
     assert caught.value.diagnostic.message.startswith(
-        "module main.Ints does not satisfy the laws of signature main.Pointed: law "
+        "module Ints does not satisfy the laws of signature Pointed: law "
         "'left_unit' fails"
     )
 

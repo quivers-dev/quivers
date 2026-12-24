@@ -173,9 +173,11 @@ def test_a_carried_code_is_reported_as_carried(code: str) -> None:
         code=code,
         file="main.qvr",
     )
-    assert qiec_diagnostic(error).code == code
+    assert qiec_diagnostic(error, None).code == code
 
 
 def test_an_exception_without_a_code_is_classified_by_its_text() -> None:
     """Control: classification remains for an exception that carries no code."""
-    assert qiec_diagnostic(ValueError("unknown handler 'h'")).code == "qiec-handler"
+    assert (
+        qiec_diagnostic(ValueError("unknown handler 'h'"), None).code == "qiec-handler"
+    )

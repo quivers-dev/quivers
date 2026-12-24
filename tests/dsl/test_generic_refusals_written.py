@@ -43,9 +43,29 @@ module Concrete : Shape
 
 """
 
-GENERATED = re.compile(r"\w#\w|__\w")
-"""A generated spelling of an abstract item, ``module#Binder:Member``, or a
-``__``-prefixed name."""
+GENERATED = re.compile(r"\w#\w|__\w|[\w)]:\w")
+"""A generated spelling: of an abstract item, ``module#Binder:Member``; of
+any module's item, ``module:item`` or ``F(A):item``; or a ``__``-prefixed
+name."""
+
+CODE = re.compile(r"\[[^\]]*\]")
+"""A diagnostic code a message quotes in brackets, ``[qiec-kind]``."""
+
+
+def _generated(message: str) -> re.Match[str] | None:
+    """The first generated spelling a refusal's message writes.
+
+    Parameters
+    ----------
+    message : str
+        The message, without its location.
+
+    Returns
+    -------
+    re.Match[str] | None
+        The match, or None when every name is written as source writes it.
+    """
+    return GENERATED.search(CODE.sub("", message))
 
 
 def _generic(body: str) -> str:
@@ -121,10 +141,10 @@ def test_a_generic_refusal_names_its_types_as_written_and_is_an_abstraction_use(
 ) -> None:
     with pytest.raises(ModuleError) as caught:
         loads(_generic(body))
-    message = str(caught.value)
+    message = caught.value.diagnostic.message
     assert caught.value.diagnostic.code == "module-abstraction", message
     assert reason in message
-    assert GENERATED.search(message) is None, message
+    assert _generated(message) is None, message
 
 
 CONCRETE = {
@@ -165,6 +185,7 @@ def test_the_same_refusal_on_known_types_keeps_its_own_code(
         loads(source)
     assert caught.value.code == code
     assert reason in str(caught.value)
+    assert _generated(caught.value.message) is None, caught.value.message
 
 
 def test_a_refusal_relating_two_abstractions_is_no_abstraction_use() -> None:
@@ -182,10 +203,10 @@ def test_a_refusal_relating_two_abstractions_is_no_abstraction_use() -> None:
     )
     with pytest.raises((ModuleError, QiecDiagnosticError)) as caught:
         loads(source)
-    message = str(caught.value)
-    assert not isinstance(caught.value, ModuleError), message
+    assert isinstance(caught.value, QiecDiagnosticError), str(caught.value)
+    message = caught.value.message
     assert "S.T and S.U" in message
-    assert GENERATED.search(message) is None, message
+    assert _generated(message) is None, message
 
 
 ELABORATORS = (
@@ -193,9 +214,6 @@ ELABORATORS = (
     "quivers.dsl._axis_elaboration",
     "quivers.dsl._row_elaboration",
     "quivers.dsl._hole_elaboration",
-    "quivers.dsl._observation_lowering",
-    "quivers.dsl._scoped_interpretations",
-    "quivers.dsl._text_relation_scores",
     "quivers.dsl.structural_elaboration",
     "quivers.dsl.deduction_elaboration",
     "quivers.dsl.patterns.elaboration",
@@ -215,10 +233,12 @@ TEXT_USES = frozenset(
         ("quivers.dsl._row_elaboration", "_RowElaboration._generic_instance"),
         ("quivers.dsl.deduction_elaboration", "_DeductionElaboration._term_pattern"),
         ("quivers.dsl.patterns.resolution", "_type_name"),
+        ("quivers.dsl.program_elaboration", "_codomain_text"),
         ("quivers.dsl.program_elaboration", "_zero_of"),
         ("quivers.dsl.program_elaboration", "_ProgramElaboration._axes_of_type"),
         ("quivers.dsl.program_elaboration", "_ProgramElaboration._axis"),
         ("quivers.dsl.program_elaboration", "_ProgramElaboration._observe_codomain"),
+        ("quivers.dsl.program_elaboration", "_ProgramElaboration._report_draws"),
         (
             "quivers.dsl.program_elaboration",
             "_ProgramElaboration._specialize_program_indices",
@@ -233,7 +253,7 @@ TEXT_USES = frozenset(
 """The functions of those modules that render a type as text for a purpose
 other than a refusal: a cache or pattern key, a comparison, an axis's, a
 plate's or a generated object's name, a schema constraint, a record of a
-codomain factor, or the message of an internal invariant."""
+codomain factor or a draw, or the message of an internal invariant."""
 
 
 def _text_renders(module: str) -> set[tuple[str, str]]:

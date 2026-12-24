@@ -76,6 +76,7 @@ from quivers.dsl.patterns.unification import (
 )
 from quivers.qiec.phrases import (
     Mention,
+    joined,
     mention_name,
     mention_static,
     mention_type,
@@ -838,7 +839,9 @@ class _PatternElaboration:
             self._fail(
                 authored,
                 phrase(
-                    f"constructor {constructor.name!r} builds ",
+                    "constructor ",
+                    mention_name(constructor.name, quoted=True),
+                    " builds ",
                     *_render_partial(apply(result_type, solution)),
                     ", but ",
                     mention_static(expected),
@@ -996,7 +999,9 @@ class _PatternElaboration:
                 self._fail(
                     authored,
                     phrase(
-                        f"constructor {name!r} builds ",
+                        "constructor ",
+                        mention_name(name, quoted=True),
+                        " builds ",
                         mention_name(family.name),
                         ", but ",
                         mention_type(expected),
@@ -1726,30 +1731,43 @@ class _PatternElaboration:
                     scrutinee_type,
                     given_equations(context.givens),
                 )
+            unmatched = phrase(
+                *(
+                    piece
+                    for index, witness in enumerate(report.witnesses)
+                    for piece in ((", ", witness) if index else (witness,))
+                )
+            )
             if report.hidden:
-                families = ", ".join(report.hidden)
                 verb = "is" if len(report.hidden) == 1 else "are"
-                listing = ", ".join(report.witnesses)
                 self._fail(
                     authored,
-                    f"{'the pattern of this let' if subject == 'let' else 'case'} is not "
-                    f"exhaustive: {families} {verb} abstract here, so a value built by a "
-                    "constructor no client can name reaches no branch; add a wildcard "
-                    f"or variable arm (no branch matches {listing})",
+                    phrase(
+                        f"{'the pattern of this let' if subject == 'let' else 'case'} "
+                        "is not exhaustive: ",
+                        *joined((mention_name(name) for name in report.hidden), ", "),
+                        f" {verb} abstract here, so a value built by a constructor no "
+                        "client can name reaches no branch; add a wildcard or variable "
+                        "arm (no branch matches ",
+                        unmatched,
+                        ")",
+                    ),
                     code="qiec-coverage",
                 )
             if report.witnesses:
-                listing = ", ".join(report.witnesses)
                 if subject == "let":
                     message = phrase(
                         "the pattern of this let does not match every value of ",
                         mention_static(scrutinee_type),
-                        f"; it misses {listing}. Use a case with a branch for each",
+                        "; it misses ",
+                        unmatched,
+                        ". Use a case with a branch for each",
                     )
                 else:
                     message = phrase(
-                        f"case is not exhaustive: no branch matches {listing}; add a "
-                        "branch for it"
+                        "case is not exhaustive: no branch matches ",
+                        unmatched,
+                        "; add a branch for it",
                     )
                 self._fail(authored, message, code="qiec-coverage")
         tree = compile_match(

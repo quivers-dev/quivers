@@ -243,8 +243,8 @@ module X = F(Boolean, Other)
     )
     assert error.code == "sharing-mismatch"
     message = str(error)
-    assert "`with family World = main.Boolean:World` does not hold" in message
-    assert "World of main.Other is main.Other:World" in message
+    assert "`with family World = Boolean.World` does not hold" in message
+    assert "World of Other is Other.World" in message
 
 
 def test_a_true_sharing_constraint_makes_the_types_equal() -> None:

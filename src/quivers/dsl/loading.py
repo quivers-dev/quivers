@@ -48,7 +48,7 @@ from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.modules.elaborate import (
     LawObligation,
     LawOperation,
-    written_item,
+    written_refusal,
 )
 
 from quivers.dsl.theories import (
@@ -211,8 +211,9 @@ def check_module_language(
     QiecDiagnosticError
         If QIEC elaboration of the checking program fails for another
         reason, such as a refusal relating the families of two
-        abstractions, with its own code and its message, each generated
-        item it mentions written as source writes it (`written_item`).
+        abstractions, with its own code and its message, each item it
+        mentions written as the source at the refused use writes it
+        (`located_error`).
     """
     if flat.checking is None:
         return None
@@ -226,10 +227,14 @@ def check_module_language(
     except (CompileError, QiecDiagnosticError) as error:
         if isinstance(error, QiecDiagnosticError):
             line, column = error.line, error.column
-            message = f"[{error.code}] {error.message}"
         else:
             line, column = error.line, error.col
-            message = str(error).removeprefix(f"line {line}, col {column}: ")
+        reported = located_error(error, flat)
+        message = (
+            f"[{reported.code}] {reported.message}"
+            if isinstance(reported, QiecDiagnosticError)
+            else written_refusal(error, flat.module.spellings)
+        )
         for site in flat.checks:
             if site.line == line:
                 raise ModuleError(
@@ -241,41 +246,23 @@ def check_module_language(
                 ) from error
         located = flat.source_map.locate(line, column)
         location = located or SourceLocation(file=file_path, line=line, column=column)
-        if isinstance(error, QiecDiagnosticError):
+        if isinstance(reported, QiecDiagnosticError) and reported.concrete_use:
             # The refusal says what it compared: a hidden family of a
             # parameter or a sealed module used where a concrete type is
             # required is generic code relying on what only an
             # instantiation fixes. Any other refusal, including one that
             # relates the families of two abstractions, is reported as it
-            # stands. Either way the generated items it mentions are
-            # written as source writes them.
-            written = error.written(written_item)
-            if error.concrete_use:
-                raise ModuleError(
-                    ModuleDiagnostic(
-                        code="module-abstraction",
-                        message="an abstract family of a functor parameter or a "
-                        "sealed module is used as a concrete type: "
-                        f"[{error.code}] {written}",
-                        location=location,
-                    )
-                ) from error
-            raise QiecDiagnosticError(
-                written,
-                code=error.code,
-                file=error.file,
-                line=error.line,
-                column=error.column,
-                program=error.program,
-                expected=error.expected,
-                actual=error.actual,
-                operand=error.operand,
+            # stands.
+            raise ModuleError(
+                ModuleDiagnostic(
+                    code="module-abstraction",
+                    message="an abstract family of a functor parameter or a "
+                    "sealed module is used as a concrete type: "
+                    f"[{reported.code}] {reported.message}",
+                    location=location,
+                )
             ) from error
-        if located is None or flat.source_map.module_at(line) == flat.root:
-            raise
-        raise CompileError(
-            f"{located.file}: {message}", located.line, located.column
-        ) from error
+        raise reported from error
     return compiler.qiec_module
 
 
@@ -378,11 +365,13 @@ def check_signature_laws(
         the module, the reason, and the remedy).
     """
     reports: list[LawReport] = []
-    theories: dict[str, TheoryValue] = {}
+    theories: dict[tuple[str, str], TheoryValue] = {}
     for obligation in flat.laws:
         location = obligation.location
+        # A theory's refusal names it, so each spelling has its own.
+        named = (obligation.signature, obligation.written_signature)
         try:
-            theory = theories.get(obligation.signature)
+            theory = theories.get(named)
             if theory is None:
                 theory = _obligation_theory(
                     obligation,
@@ -390,7 +379,7 @@ def check_signature_laws(
                     obligation.operations,
                     obligation.equations,
                 )
-                theories[obligation.signature] = theory
+                theories[named] = theory
             reports.extend(
                 _law_report(obligation, theory, equation, module)
                 for equation in obligation.equations
@@ -399,8 +388,9 @@ def check_signature_laws(
             raise ModuleError(
                 ModuleDiagnostic(
                     code="signature-mismatch",
-                    message=f"module {obligation.instance} does not satisfy the laws "
-                    f"of signature {obligation.signature}: {error.message}",
+                    message=f"module {obligation.written_instance} does not satisfy "
+                    f"the laws of signature {obligation.written_signature}: "
+                    f"{error.message}",
                     location=location,
                 )
             ) from error
@@ -429,7 +419,7 @@ def _obligation_theory(
     Returns
     -------
     TheoryValue
-        The theory.
+        The theory, named as the match's source writes the signature.
 
     Raises
     ------
@@ -437,7 +427,7 @@ def _obligation_theory(
         If a law is ill-sorted, or panproto refuses the composition.
     """
     return signature_theory(
-        obligation.signature,
+        obligation.written_signature,
         sorts,
         [(item.name, item.inputs, item.output) for item in operations],
         equations,
@@ -482,7 +472,7 @@ def _law_report(
         With code ``signature-mismatch`` if the law fails at a tested
         assignment, or can be neither checked nor tested.
     """
-    lhs, rhs = law_terms(theory, law_name(obligation.signature, equation.name))
+    lhs, rhs = law_terms(theory, law_name(obligation.written_signature, equation.name))
     applied = term_operations(lhs) | term_operations(rhs)
     operations = [item for item in obligation.operations if item.name in applied]
     realized = {item.symbol: item.value for item in obligation.interpretations}
@@ -497,7 +487,7 @@ def _law_report(
             operations,
             (equation,),
         ),
-        obligation.instance,
+        obligation.written_instance,
         carriers,
         {item.name: realized[item.name] for item in operations},
         module,
@@ -561,8 +551,8 @@ def _tested_report(
         raise ModuleError(
             ModuleDiagnostic(
                 code="signature-mismatch",
-                message=f"module {obligation.instance} does not satisfy the laws of "
-                f"signature {obligation.signature}: law {law!r} {failure.message}",
+                message=f"module {obligation.written_instance} does not satisfy the "
+                f"laws of signature {obligation.written_signature}: law {law!r} {failure.message}",
                 location=obligation.location,
             )
         ) from failure
@@ -682,8 +672,8 @@ def _unverifiable_law(obligation: LawObligation, law: str, reason: str) -> Modul
     return ModuleError(
         ModuleDiagnostic(
             code="signature-mismatch",
-            message=f"law {law!r} of signature {obligation.signature} cannot be "
-            f"checked in module {obligation.instance}: {reason}. A law is checked "
+            message=f"law {law!r} of signature {obligation.written_signature} "
+            f"cannot be checked in module {obligation.written_instance}: {reason}. A law is checked "
             "at every assignment of carriers whose values can be listed, and "
             "tested at generated values otherwise; state this one as a "
             "`property` over the module's computations, which `qvr test` runs "
@@ -874,7 +864,10 @@ def located_error(
 
     A diagnostic's line is a flat line; one in an imported module is moved
     to that module's file and line through the program's source map, and
-    one in the root module is kept as it is.
+    one in the root module is kept where it is. A refusal writes each
+    name it mentions as the scope of its line writes it
+    (`written_refusal`), so a refusal names an item as the source at the
+    refused use would.
 
     Parameters
     ----------
@@ -886,27 +879,31 @@ def located_error(
     Returns
     -------
     CompileError or QiecDiagnosticError
-        ``error`` itself when it is in the root module or has no line, and
-        otherwise an error of the same kind naming the imported module's
-        file, line, and column.
+        The refusal with its names written, moved to the imported
+        module's file, line, and column when it is in one.
     """
     if isinstance(error, QiecDiagnosticError):
         line, column = error.line, error.column
     else:
         line, column = error.line, error.col
     located = flat.source_map.locate(line, column)
-    if located is None or flat.source_map.module_at(line) == flat.root:
-        return error
+    moved = located is not None and flat.source_map.module_at(line) != flat.root
     if isinstance(error, QiecDiagnosticError):
         return QiecDiagnosticError(
-            error.message,
+            written_refusal(error, flat.module.spellings),
             code=error.code,
-            file=located.file,
-            line=located.line,
-            column=located.column,
+            file=located.file if located is not None and moved else error.file,
+            line=located.line if located is not None and moved else error.line,
+            column=located.column if located is not None and moved else error.column,
             program=error.program,
+            expected=error.expected,
+            actual=error.actual,
+            operand=error.operand,
+            concrete_use=error.concrete_use,
         )
-    message = str(error).removeprefix(f"line {line}, col {column}: ")
+    message = written_refusal(error, flat.module.spellings)
+    if located is None or not moved:
+        return error.with_message(message)
     return CompileError(f"{located.file}: {message}", located.line, located.column)
 
 
@@ -1155,10 +1152,7 @@ def _checked(
             compiler.check()
             program = None
     except (CompileError, QiecDiagnosticError) as error:
-        moved = located_error(error, flat)
-        if moved is error:
-            raise
-        raise moved from error
+        raise located_error(error, flat) from error
     laws = model_law_reports(compiler.theory_layer)
     if flat.laws and runtime is not None:
         laws += check_signature_laws(flat, runtime)
@@ -1409,10 +1403,7 @@ def lower_flat_to_qiec(
             families=families,
         )
     except QiecDiagnosticError as error:
-        moved = located_error(error, flat)
-        if moved is error:
-            raise
-        raise moved from error
+        raise located_error(error, flat) from error
     check_signature_laws(flat, module)
     return module
 

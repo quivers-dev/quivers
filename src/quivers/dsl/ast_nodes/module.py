@@ -85,6 +85,155 @@ class ImportedCode(dx.Model):
     modules: tuple[ImportedModule, ...] = ()
 
 
+# How each scope of a program writes the items and modules it reaches.
+#
+# A flat program names every declaration by its module's display and its
+# name, ``syntax.lambda:Term``, a name no source writes. A refusal is read
+# where its line is, and the source there writes an item through that
+# region's scope. Module elaboration records, for each region a flat line
+# can belong to, the spelling its scope gives every item and module it can
+# reach, and the reporters write the names a refusal mentions through the
+# record of the refused line (`quivers.dsl.modules.elaborate.written_item`).
+
+
+class WrittenName(dx.Model):
+    """One name of a flat program and how a scope writes it.
+
+    Attributes
+    ----------
+    flat : str
+        A flat item name, ``display:name``, or a module display.
+    written : str
+        Its spelling in the scope. For a module it is the prefix its items
+        are written with, empty for the module the scope declares the
+        items of, whose items it writes bare.
+    """
+
+    flat: str
+    written: str
+
+
+class ScopeSpelling(dx.Model):
+    """How one region's scope writes the items and modules it reaches.
+
+    Attributes
+    ----------
+    first_line, last_line : int
+        The flat lines the region spans, both included.
+    items : tuple[WrittenName, ...]
+        Each item the scope writes bare, by its flat name: its own
+        declarations and those of the regions around it that no inner
+        declaration shadows, and the items its imports list or its opens
+        bring in under one origin.
+    modules : tuple[WrittenName, ...]
+        Each module the scope reaches by a name, by its display: its own
+        module (written empty), its module declarations and bindings, the
+        modules its imports name by alias or path, and its module
+        parameters, innermost first.
+    instances : tuple[str, ...]
+        For a region of generic code, the display of its own module at
+        each application the run-time program holds. Every one is written
+        empty, so a refusal at one of them says which it is.
+    """
+
+    first_line: int
+    last_line: int
+    items: tuple[WrittenName, ...] = ()
+    modules: tuple[WrittenName, ...] = ()
+    instances: tuple[str, ...] = ()
+
+    def item(self, flat: str) -> str | None:
+        """How the scope writes an item bare.
+
+        Parameters
+        ----------
+        flat : str
+            The item's flat name.
+
+        Returns
+        -------
+        str | None
+            The bare name, or None when the scope reaches the item only
+            through its module, if at all.
+        """
+        for entry in self.items:
+            if entry.flat == flat:
+                return entry.written
+        return None
+
+    def module(self, display: str) -> str | None:
+        """How the scope writes a module.
+
+        Parameters
+        ----------
+        display : str
+            The module's display.
+
+        Returns
+        -------
+        str | None
+            The prefix its items are written with, empty for the scope's
+            own module, or None when the scope names the module nowhere.
+        """
+        for entry in self.modules:
+            if entry.flat == display:
+                return entry.written
+        return None
+
+
+class Spellings(dx.Model):
+    """The scope spellings of every region of a flat program.
+
+    Attributes
+    ----------
+    scopes : tuple[ScopeSpelling, ...]
+        One record per region, files included.
+    """
+
+    scopes: tuple[ScopeSpelling, ...] = ()
+
+    def at(self, line: int) -> ScopeSpelling | None:
+        """The record of the innermost region a flat line belongs to.
+
+        Parameters
+        ----------
+        line : int
+            A flat line.
+
+        Returns
+        -------
+        ScopeSpelling | None
+            The record of the smallest region spanning the line, or None
+            for a line no region spans (a generated witness, or no line).
+        """
+        spanning = [
+            scope
+            for scope in self.scopes
+            if scope.first_line <= line <= scope.last_line
+        ]
+        if not spanning:
+            return None
+        return min(spanning, key=lambda scope: scope.last_line - scope.first_line)
+
+    def qualified_names(self) -> frozenset[str]:
+        """The flat names no source writes: those qualified by a module.
+
+        Returns
+        -------
+        frozenset[str]
+            The flat name of every item some region reaches bare that is
+            not a root item, whose flat name is its own. A module's own
+            region reaches each of its items bare, so every item of an
+            emitted module but the root's is among them.
+        """
+        return frozenset(
+            entry.flat
+            for scope in self.scopes
+            for entry in scope.items
+            if ":" in entry.flat
+        )
+
+
 class Module(ValueModel):
     """A complete .qvr program (sequence of statements).
 
@@ -124,6 +273,11 @@ class Module(ValueModel):
         once, against the parameters' signatures, where a deduction bound
         admits constructors an instance may lack, so lowering does not
         judge their coverage or redundancy again.
+    spellings
+        In the flat program of a module graph, how each region's scope
+        writes the items and modules it reaches, which a refusal's names
+        are written through; ``None`` for a module read alone, whose
+        refusals name its items as it declares them.
     """
 
     statements: tuple[Statement, ...] = dx.field(default_factory=tuple)
@@ -133,6 +287,7 @@ class Module(ValueModel):
     checking: bool = False
     abstract: tuple[str, ...] = dx.field(default_factory=tuple)
     specialized: tuple[str, ...] = dx.field(default_factory=tuple)
+    spellings: Spellings | None = None
 
     @dx.model_validator()
     def _validate_abstract(self) -> None:

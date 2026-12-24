@@ -99,8 +99,8 @@ test "an application to a top-level module is a module argument" [numbers=float6
 """
 
 REFUSAL = (
-    "module main.Passed(main.scored#L) does not match signature "
-    "main.RecordedLatency of parameter R: it exports no computation 'record'"
+    "module Passed(L) does not match signature "
+    "RecordedLatency of parameter R: it exports no computation 'record'"
 )
 
 SCALED = """\

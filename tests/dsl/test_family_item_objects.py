@@ -60,7 +60,7 @@ REFUSED = {
 }
 
 REFUSAL = (
-    "module main.Plain does not match signature main.Joined: 'Component' is an "
+    "module Plain does not match signature Joined: 'Component' is an "
     "object that is not a type of values; a family item is matched by a type, "
     "such as a family, an index sort, or an enumerated object"
 )

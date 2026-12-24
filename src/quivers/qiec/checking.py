@@ -5856,23 +5856,35 @@ def _infer_call(
         _check_static_variable_scope(argument, context, subject="call static argument")
     if len(call.static_arguments) != len(signature.telescope):
         raise KernelError(
-            f"call to {signature.name!r} supplies {len(call.static_arguments)} "
-            f"static argument(s); the declaration binds {len(signature.telescope)}",
+            phrase(
+                "call to ",
+                mention_name(signature.name, quoted=True),
+                f" supplies {len(call.static_arguments)} static argument(s); the "
+                f"declaration binds {len(signature.telescope)}",
+            ),
             "qiec-call-arity",
         )
     substitution = instantiate_telescope(signature.telescope, call.static_arguments)
     if len(call.arguments) != len(signature.parameters):
         raise KernelError(
-            f"call to {signature.name!r} supplies {len(call.arguments)} "
-            f"argument(s); the declaration takes {len(signature.parameters)}",
+            phrase(
+                "call to ",
+                mention_name(signature.name, quoted=True),
+                f" supplies {len(call.arguments)} argument(s); the declaration "
+                f"takes {len(signature.parameters)}",
+            ),
             "qiec-call-arity",
         )
     for predicate in signature.predicates:
         instantiated = substitute_predicate(predicate, substitution)
         if not context.entails_row(instantiated):
             raise KernelError(
-                f"call to {signature.name!r} needs {render_predicate(instantiated)}, "
-                "which does not hold at its static arguments",
+                phrase(
+                    "call to ",
+                    mention_name(signature.name, quoted=True),
+                    f" needs {render_predicate(instantiated)}, which does not hold "
+                    "at its static arguments",
+                ),
                 "qiec-row",
             )
     actual_arguments = tuple(
@@ -5894,7 +5906,9 @@ def _infer_call(
         if not context.converts(actual, expected):
             raise type_mismatch(
                 phrase(
-                    f"call to {signature.name!r} argument {position}: expected ",
+                    "call to ",
+                    mention_name(signature.name, quoted=True),
+                    f" argument {position}: expected ",
                     mention_static(expected),
                     ", got ",
                     mention_static(actual),
@@ -5913,7 +5927,9 @@ def _infer_call(
     if not context.converts(call.result_type, result):
         raise type_mismatch(
             phrase(
-                f"call to {signature.name!r} records result ",
+                "call to ",
+                mention_name(signature.name, quoted=True),
+                " records result ",
                 mention_static(call.result_type),
                 " but the instantiated signature gives ",
                 mention_static(result),
@@ -5925,7 +5941,9 @@ def _infer_call(
     if not context.row_converts(call.effects, effects):
         raise KernelError(
             phrase(
-                f"call to {signature.name!r} records row ",
+                "call to ",
+                mention_name(signature.name, quoted=True),
+                " records row ",
                 mention_row(call.effects, registry.instance_names),
                 " but the instantiated signature gives ",
                 mention_row(effects, registry.instance_names),

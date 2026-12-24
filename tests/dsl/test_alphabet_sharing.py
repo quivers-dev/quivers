@@ -253,10 +253,10 @@ def test_an_application_whose_alphabets_differ_is_refused_naming_both(
         + PLAYED
     )
     message = (
-        "module main.UntilSuccess does not match signature main.Task with alphabet "
-        "Input with alphabet Response of parameter T: the sharing constraint "
-        "`with alphabet Input = main.Symbols:Input` does not hold, since Input of "
-        "main.UntilSuccess is main.UntilSuccess:Input"
+        "module UntilSuccess does not match signature Task with alphabet Input "
+        "with alphabet Response of parameter T: the sharing constraint "
+        "`with alphabet Input = Symbols.Input` does not hold, since Input of "
+        "UntilSuccess is UntilSuccess.Input"
     )
     _refused_everywhere(
         tmp_path,
@@ -279,7 +279,7 @@ def test_a_family_constraint_on_an_alphabet_is_refused_naming_its_kind(
         tmp_path,
         source,
         "signature-item",
-        "`with family Input` names no abstract family of signature main.Task; Input "
+        "`with family Input` names no abstract family of signature Task; Input "
         "is an alphabet, which `with alphabet Input = ...` shares",
         _position(source, "module Run(", "with family Input"),
     )
@@ -299,7 +299,7 @@ def test_an_alphabet_constraint_on_a_family_is_refused_naming_its_kind(
         tmp_path,
         source,
         "signature-item",
-        "`with alphabet Score` names no alphabet of signature main.Task; Score is a "
+        "`with alphabet Score` names no alphabet of signature Task; Score is a "
         "family, which `with family Score = ...` fixes",
         _position(source, "module Run(", "with alphabet Score"),
     )
@@ -348,10 +348,9 @@ def test_a_computation_module_parameter_shares_an_alphabet(tmp_path: Path) -> No
         tmp_path,
         refused,
         "sharing-mismatch",
-        "module main.Other does not match signature main.Task with alphabet Input of "
+        "module Other does not match signature Task with alphabet Input of "
         "parameter T: the sharing constraint `with alphabet Input = "
-        "main.Symbols:Input` does not hold, since Input of main.Other is "
-        "main.Other:Input",
+        "Symbols.Input` does not hold, since Input of Other is Other.Input",
         _position(refused, "tally(Other,", "tally("),
     )
 
@@ -369,9 +368,9 @@ def test_a_seal_and_an_ascription_share_an_alphabet(tmp_path: Path) -> None:
         tmp_path,
         refused,
         "sharing-mismatch",
-        "module main.Other does not match signature main.Task with alphabet Input: "
-        "the sharing constraint `with alphabet Input = main.Symbols:Input` does not "
-        "hold, since Input of main.Other is main.Other:Input",
+        "module Other does not match signature Task with alphabet Input: "
+        "the sharing constraint `with alphabet Input = Symbols.Input` does not "
+        "hold, since Input of Other is Other.Input",
         _position(refused, "module Sealed =", "Other :>"),
     )
 
@@ -387,7 +386,7 @@ def test_a_seal_without_the_constraint_keeps_its_alphabet_abstract() -> None:
     with pytest.raises(QiecDiagnosticError) as caught:
         loads(source)
     assert caught.value.code == "qiec-kind"
-    assert caught.value.message.endswith("got Real[main.Symbols:Input]")
+    assert caught.value.message.endswith("got Real[Symbols.Input]")
 
 
 def test_implicit_resolution_reads_an_alphabet_constraint(tmp_path: Path) -> None:
@@ -404,7 +403,7 @@ def test_implicit_resolution_reads_an_alphabet_constraint(tmp_path: Path) -> Non
         tmp_path,
         refused,
         "implicit-missing",
-        "no implicit module in scope matches the requirement main.Task with "
-        "alphabet Input = main.Symbols:Input",
+        "no implicit module in scope matches the requirement Task with "
+        "alphabet Input = Symbols.Input",
         _position(refused, "    tally(for s", "tally("),
     )

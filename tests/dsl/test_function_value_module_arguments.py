@@ -63,7 +63,7 @@ def test_a_module_passed_into_a_function_value_is_matched() -> None:
         loads(source)
     assert caught.value.code == "signature-mismatch"
     assert caught.value.diagnostic.message == (
-        "module main.Elsewhere does not match signature main.Step of parameter S: "
+        "module Elsewhere does not match signature Step of parameter S: "
         "it exports no computation 'step'"
     )
     line = caught.value.diagnostic.location.line
@@ -80,7 +80,7 @@ def test_a_module_used_as_a_value_in_a_function_value_is_refused() -> None:
         loads(source)
     assert caught.value.code == "module-application"
     assert caught.value.diagnostic.message == (
-        "main.Inc is a module, which only a module parameter of a computation takes"
+        "Inc is a module, which only a module parameter of a computation takes"
     )
 
 

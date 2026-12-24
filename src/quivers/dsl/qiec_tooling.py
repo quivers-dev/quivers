@@ -24,6 +24,8 @@ from quivers.dsl._string_graph_members import (
     string_graph_members,
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.ast_nodes.module import Spellings
+from quivers.dsl.modules.elaborate import written_refusal
 from quivers.qiec._relation_layout import relation_layout
 from quivers.dsl.ast_nodes import LetExprLambda, Module, ProgramDecl, Statement
 from quivers.dsl.ast_nodes.program_steps import CallStep, MarginalizeStep
@@ -455,7 +457,7 @@ def analyze_module(
     except Exception as error:
         if not has_qiec_surface(module):
             raise
-        qiec_diags.append(qiec_diagnostic(error))
+        qiec_diags.append(qiec_diagnostic(error, module.spellings))
         # Composing deductions generates QIEC declarations of its own (a
         # signature's item family, inclusions, and folds), so the ordinary
         # declarations are those of the composed program.
@@ -476,7 +478,9 @@ def analyze_module(
         if compile_categorical:
             compiler._compile_exports()
     except CompileError as error:
-        compile_error = error
+        compile_error = error.with_message(
+            written_refusal(error, module.spellings)
+        )
         env = {}
     # A program gap is one diagnostic at its step: the compile error when
     # compiling stopped at it, and a QIEC diagnostic otherwise.
@@ -488,7 +492,7 @@ def analyze_module(
         gap = compiler._qiec_gaps[qiec_module.gap]
         qiec_diags.append(
             QiecToolingDiagnostic(
-                message=gap.message,
+                message=written_refusal(gap, module.spellings),
                 code=GAP_CODE,
                 line=gap.line,
                 col=gap.col,
@@ -584,13 +588,18 @@ def target_diagnostics(
     return ()
 
 
-def qiec_diagnostic(error: Exception) -> QiecToolingDiagnostic:
+def qiec_diagnostic(
+    error: Exception, spellings: Spellings | None
+) -> QiecToolingDiagnostic:
     """Normalize lowerer/kernel exceptions into the public QIEC code set.
 
     Parameters
     ----------
     error : Exception
         The exception raised by the lowerer or the kernel.
+    spellings : Spellings | None
+        How the analyzed module's scopes write the names a refusal
+        mentions (`Module.spellings`).
 
     Returns
     -------
@@ -598,13 +607,16 @@ def qiec_diagnostic(error: Exception) -> QiecToolingDiagnostic:
         A diagnostic whose code is drawn from the published set. An
         exception carrying a recognised code keeps it; anything else is
         classified by its text, so a caller always receives a stable code
-        rather than an implementation detail.
+        rather than an implementation detail. A QIEC refusal's message
+        names each item as its line's scope writes it (`written_refusal`).
     """
 
     raw_code = str(getattr(error, "code", "") or "")
     code = raw_code if raw_code in QIEC_DIAGNOSTIC_CODES else _infer_code(error)
     return QiecToolingDiagnostic(
-        message=str(getattr(error, "message", "") or error),
+        message=written_refusal(error, spellings)
+        if isinstance(error, QiecDiagnosticError | CompileError)
+        else str(getattr(error, "message", "") or error),
         code=code,
         line=max(0, int(getattr(error, "line", 0) or 0)),
         col=max(

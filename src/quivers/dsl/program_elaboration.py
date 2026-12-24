@@ -11372,18 +11372,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 telescope,
             )
         except QiecDiagnosticError as error:
-            shown = static_argument_to_source(written)
+            reason = error.message if error.phrase is None else error.phrase
             if not isinstance(written, QiecTypeName):
                 self._fail(
                     node,
-                    f"`{shown}` names no type: {error.message}",
+                    phrase(
+                        "`", *_mention_written(written), "` names no type: ", reason
+                    ),
                     code="qiec-program",
                 )
+            offered = mention_name(written.name, quoted=True)
             self._fail(
                 node,
-                f"an object declared by {shown!r} denotes the values of a "
-                f"type, but {shown!r} names neither an object nor a type: "
-                f"{error.message}",
+                phrase(
+                    "an object declared by ",
+                    offered,
+                    " denotes the values of a type, but ",
+                    offered,
+                    " names neither an object nor a type: ",
+                    reason,
+                ),
                 code="qiec-program",
             )
 
@@ -18514,6 +18522,35 @@ def _is_builtin_type(type_: TypeExpr) -> bool:
     )
 
 
+def _mention_written(
+    written: QiecStaticArgument,
+) -> tuple[str | Mention, ...]:
+    """A static argument as the source writes it, each name a mention.
+
+    Parameters
+    ----------
+    written : QiecStaticArgument
+        The argument: a type, an index literal, or an effect written as a
+        type.
+
+    Returns
+    -------
+    tuple[str | Mention, ...]
+        The pieces of its source form. The name of a type and of an
+        applied constructor is mentioned, so a refusal spells it as its
+        scope reaches it; any other form is its text.
+    """
+    if isinstance(written, QiecTypeName):
+        return (mention_name(written.name),)
+    if isinstance(written, QiecTypeApplication) and not written.indices:
+        pieces: list[str | Mention] = [mention_name(written.constructor)]
+        for position, argument in enumerate(written.static_arguments):
+            pieces.append(", " if position else "[")
+            pieces.extend(_mention_written(argument))
+        return (*pieces, "]")
+    return (static_argument_to_source(written),)
+
+
 def _codomain_text(expr: ObjectExpr, value: TypeExpr) -> tuple[str | Mention, ...]:
     """How a diagnostic names a compared codomain factor.
 
@@ -18534,9 +18571,14 @@ def _codomain_text(expr: ObjectExpr, value: TypeExpr) -> tuple[str | Mention, ..
     if isinstance(expr, TypeName):
         return ("`", mention_name(expr.name), "` (`", mention_type(value), "`)")
     if isinstance(expr, ObjectOfType):
-        written = static_argument_to_source(expr.type_expr)
-        if written != render_static(value):
-            return (f"`{written}` (`", mention_type(value), "`)")
+        if static_argument_to_source(expr.type_expr) != render_static(value):
+            return (
+                "`",
+                *_mention_written(expr.type_expr),
+                "` (`",
+                mention_type(value),
+                "`)",
+            )
     return ("`", mention_type(value), "`")
 
 

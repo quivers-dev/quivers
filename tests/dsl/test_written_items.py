@@ -5,7 +5,9 @@ The elaborator names an abstract item of a functor parameter
 binder of a computation template ``template#T:type``. `written_item`
 reads each form back to the spelling a client writes (``W.item``,
 ``P.item`` for ``module P = M :> S``, ``(M :> S).item`` for a sealing
-inside a larger expression, ``T``) and leaves every other name as it is.
+inside a larger expression, ``T``); a concrete item is spelled through
+its module's parts (``M.T``), or as a scope reaches it when the scope is
+given; and a name with no module part is left as it is.
 The names are generated here by the elaborator's own rendering, so the
 reading and the generating cannot drift apart.
 """
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import pytest
 
+from quivers.dsl.ast_nodes.module import ScopeSpelling, WrittenName
 from quivers.dsl.modules import interpret_source
 from quivers.dsl.modules.elaborate import (
     BINDER_ITEM,
@@ -132,18 +135,27 @@ FORMS: list[tuple[str, ModuleIdentity, str, str]] = [
     ),
 ]
 
-UNCHANGED: list[tuple[str, str]] = [
-    ("source module item", flat_name(M, "T")),
-    ("application item", flat_name(_applied(F, M), "T")),
-    ("generative application item", flat_name(_applied(F, M, site=WHOLE), "T")),
+CONCRETE: list[tuple[str, str, str]] = [
+    ("source module item", flat_name(M, "T"), "M.T"),
+    ("application item", flat_name(_applied(F, M), "T"), "F(M).T"),
+    (
+        "generative application item",
+        flat_name(_applied(F, M, site=WHOLE), "T"),
+        "F(M).T",
+    ),
     (
         "nested module of an application",
         flat_name(NestedModule(parent=_applied(F, M), name="Inner"), "T"),
+        "F(M).Inner.T",
     ),
     (
         "nested module of a generative application",
         flat_name(NestedModule(parent=_applied(F, M, site=WHOLE), name="Inner"), "T"),
+        "F(M).Inner.T",
     ),
+]
+
+UNCHANGED: list[tuple[str, str]] = [
     ("plain name", "Int"),
     ("member name", "Tree.Node"),
     ("marker", "@type3"),
@@ -166,6 +178,50 @@ def test_each_generated_form_is_spelled_as_written(
 )
 def test_every_other_name_is_unchanged(name: str) -> None:
     assert written_item(name) == name
+
+
+@pytest.mark.parametrize(
+    ("name", "written"),
+    [form[1:] for form in CONCRETE],
+    ids=[form[0] for form in CONCRETE],
+)
+def test_a_concrete_item_no_scope_names_is_spelled_from_its_module(
+    name: str, written: str
+) -> None:
+    assert written_item(name) == written
+
+
+SCOPE = ScopeSpelling(
+    first_line=1,
+    last_line=9,
+    items=(
+        WrittenName(flat="main.Numbers:Item", written="Item"),
+        WrittenName(flat="lib.syntax:G", written="G"),
+    ),
+    modules=(
+        WrittenName(flat="main.Numbers", written=""),
+        WrittenName(flat="lib.numbers", written="N"),
+        WrittenName(flat="main.F(main.M)", written="W"),
+        WrittenName(flat="main.F#X", written="Y"),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "written"),
+    [
+        ("main.Numbers:Item", "Item"),
+        ("main.Numbers:Other", "Other"),
+        ("lib.numbers:Item", "N.Item"),
+        ("lib.syntax:G.Item", "G.Item"),
+        ("main.F(main.M):Box", "W.Box"),
+        ("main.F(main.M).Inner:Box", "W.Inner.Box"),
+        ("main.F#X:T", "Y.T"),
+        ("main.Elsewhere:T", "Elsewhere.T"),
+    ],
+)
+def test_a_scope_writes_each_item_as_it_reaches_it(name: str, written: str) -> None:
+    assert written_item(name, SCOPE) == written
 
 
 def test_a_module_spelling_names_its_parts() -> None:

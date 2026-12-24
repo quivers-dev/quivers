@@ -28,6 +28,11 @@ Flags:
   the project cache when the program, every module it imports, and the tables it reads are
   unchanged ([Execution and tooling](../reference/qvr/execution-and-tooling.md)).
 
+A diagnostic writes each name as the source at its line would write it: bare where the item is
+declared, listed by an import, or opened, and otherwise through the shortest path the scope has to
+its module (an import's alias or path, a module binding, or a module parameter). A refusal in a
+functor's body that arises only at one application names that application.
+
 Diagnostic codes:
 
 - `parse`: tree-sitter rejected the source.

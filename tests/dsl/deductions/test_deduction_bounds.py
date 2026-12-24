@@ -378,7 +378,7 @@ def test_a_bound_passes_its_deduction_on():
             "    boolean_two(K)\n"
             '\ntest "x" =\n    expect passed_on(B)\n',
             "Deduction[W = std.semiring.Boolean] extends Steps takes a deduction "
-            "that runs in std.semiring.Boolean, and main.passed_on#K is known only by "
+            "that runs in std.semiring.Boolean, and K is known only by "
             "Deduction extends Steps",
         ),
         (

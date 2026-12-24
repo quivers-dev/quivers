@@ -395,8 +395,8 @@ A module matches a signature when it exports every item with the specified kind 
 A mismatch is refused with the missing or mismatched item named (`signature-mismatch`):
 
 ```text
-main.qvr:28:13: error[signature-mismatch]: module main.Partial does not match signature main.WorldModel: it exports no computation 'holds'
-main.qvr:31:13: error[signature-mismatch]: module main.Wrong does not match signature main.WorldModel: computation 'holds' does not have the specified type and effect row: [qiec-call] call to 'main.Wrong:holds' argument 0: expected Real, got Int
+main.qvr:28:13: error[signature-mismatch]: module Partial does not match signature WorldModel: it exports no computation 'holds'
+main.qvr:31:13: error[signature-mismatch]: module Wrong does not match signature WorldModel: computation 'holds' does not have the specified type and effect row: [qiec-call] call to 'Wrong.holds' argument 0: expected Real, got Int
 ```
 
 ## Functors

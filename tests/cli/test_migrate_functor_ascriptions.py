@@ -63,7 +63,7 @@ def test_a_mismatch_off_the_ascription_line_is_not_the_rows(tmp_path: Path) -> N
     with pytest.raises(MigrationError) as caught:
         _migrate(tmp_path / "elsewhere.qvr", source)
     message = str(caught.value)
-    assert "module main.Bad does not match signature main.Indexed" in message
+    assert "module Bad does not match signature Indexed" in message
     assert "a functor's body is now matched" not in message
 
 

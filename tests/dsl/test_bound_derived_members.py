@@ -146,7 +146,7 @@ define main() : String !{} =
 """
 
 ORDINARY_REFUSAL = (
-    "K.Item.show is not a member of the signature main.Sig: the signature states "
+    "K.Item.show is not a member of the signature Sig: the signature states "
     "Item abstract, and a member derived for it is declared with each module that "
     "gives the family; generic code reaches only what the signature states"
 )

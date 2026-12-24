@@ -84,7 +84,7 @@ def test_a_failing_law_is_refused_with_its_assignment() -> None:
         loads(MONOID + broken)
     assert caught.value.code == "signature-mismatch"
     message = str(caught.value)
-    assert "does not satisfy the laws of signature main.Monoid" in message
+    assert "does not satisfy the laws of signature Monoid" in message
     assert "violates the law 'left_unit' at x = Zero" in message
     assert "the left side is One and the right side is Zero" in message
 
@@ -365,28 +365,28 @@ laws, the assignments each is evaluated at, and the instantiations."""
 FALSE = [
     pytest.param(
         SUM_ONE,
-        "module main.Sum does not satisfy the laws of signature main.Monoid: law "
+        "module Sum does not satisfy the laws of signature Monoid: law "
         "'left_unit' fails at x = 0 (seed 0): the left side is 1 and the right side "
         "is 0",
         id="integer-carrier",
     ),
     pytest.param(
         SHIFT,
-        "module main.Off does not satisfy the laws of signature main.Shift: law "
+        "module Off does not satisfy the laws of signature Shift: law "
         "'fixed' fails at x = 0 (seed 0): the left side is 1 and the right side is 0",
         id="false-law-over-reals",
     ),
     pytest.param(
         FALSE_NESTED,
-        "module main.LinearInBilinear does not satisfy the laws of signature "
-        "main.Nesting: law 'restricted_rate' fails at State=1, Input=1; p = {drive "
+        "module LinearInBilinear does not satisfy the laws of signature "
+        "Nesting: law 'restricted_rate' fails at State=1, Input=1; p = {drive "
         "= ((0)), dynamics = ((0))}, x = (1), u = (1) (seed 0): the left side is (1) "
         "and the right side is (0)",
         id="false-nesting-law",
     ),
     pytest.param(
         PARTIAL,
-        "module main.Div does not satisfy the laws of signature main.Inv: law "
+        "module Div does not satisfy the laws of signature Inv: law "
         "'involutive' fails at x = 0 (seed 0): the left side fails: computation "
         "'main.Div:inv' failed: primitive 'div_real' failed: div_real divides by zero",
         id="side-undefined-at-a-value",
@@ -398,8 +398,8 @@ UNVERIFIABLE = [
     pytest.param(
         TWO_TYPES,
         "same",
-        "main.Mix",
-        "main.Keep",
+        "Mix",
+        "Keep",
         "it is not well typed at the instance: its variable 'v' stands for both "
         "Real and Real[Fin 2]",
         id="variable-of-two-types",
@@ -407,8 +407,8 @@ UNVERIFIABLE = [
     pytest.param(
         TYPE_BINDER,
         "fixed",
-        "main.Ident",
-        "main.Same",
+        "Ident",
+        "Same",
         "it applies 'ident', whose static binder A the law's types leave open, and "
         "which is not a natural number, so no size instantiates it",
         id="open-type-binder",
@@ -416,8 +416,8 @@ UNVERIFIABLE = [
     pytest.param(
         ILL_TYPED,
         "fixed",
-        "main.Grow",
-        "main.Pad",
+        "Grow",
+        "Pad",
         "it is not well typed at the instance: its left side has type Real[Fin 3] "
         "and its right side Real[Fin 2]",
         id="sides-of-two-types",
@@ -425,8 +425,8 @@ UNVERIFIABLE = [
     pytest.param(
         FUNCTION_ARGUMENT,
         "fixed",
-        "main.Apply",
-        "main.Run",
+        "Apply",
+        "Run",
         "its variable 'f' has type Real -> Real, whose values are not generated (no "
         "values are generated for the type Real -> Real)",
         id="function-variable",
@@ -434,8 +434,8 @@ UNVERIFIABLE = [
     pytest.param(
         INEXACT,
         "fixed",
-        "main.Grow",
-        "main.Exp",
+        "Grow",
+        "Exp",
         "its left side has no exact value: computation 'main.Exp:grow' failed: "
         "primitive 'exp' failed: exact rational arithmetic refuses 'exp': the "
         "rational numbers are not closed under it",
@@ -444,8 +444,8 @@ UNVERIFIABLE = [
     pytest.param(
         EFFECTFUL,
         "fixed",
-        "main.Noisy",
-        "main.Bump",
+        "Noisy",
+        "Bump",
         "it applies 'bump', which performs effects, and a law relates pure "
         "computations",
         id="effectful-operation",
@@ -536,8 +536,8 @@ def test_a_failing_law_over_a_finite_argument_that_is_no_family_is_refused() -> 
         loads(BROKEN_TOGGLE)
     assert caught.value.code == "signature-mismatch"
     assert caught.value.diagnostic.message == (
-        "module main.Xor does not satisfy the laws of signature main.Toggle: "
-        "model 'main.Xor' of 'main.Toggle' violates the law 'involutive' at "
+        "module Xor does not satisfy the laws of signature Toggle: "
+        "model 'Xor' of 'Toggle' violates the law 'involutive' at "
         "b = true, x = Zero: the left side is One and the right side is Zero"
     )
 
@@ -551,8 +551,8 @@ def test_an_ill_sorted_law_over_an_argument_that_is_no_family_is_refused() -> No
         )
     assert caught.value.code == "signature-mismatch"
     assert caught.value.diagnostic.message == (
-        "module main.Xor does not satisfy the laws of signature main.Toggle: "
-        "theory 'main.Toggle', law 'involutive': equation 'involutive': x has "
+        "module Xor does not satisfy the laws of signature Toggle: "
+        "theory 'Toggle', law 'involutive': equation 'involutive': x has "
         "sort 'T' where 'Bool' is required"
     )
 
@@ -609,8 +609,8 @@ def test_check_refuses_the_failing_law_loading_refuses(tmp_path: Path) -> None:
     assert _check_errors(BROKEN_TOGGLE, tmp_path) == [
         (
             "signature-mismatch",
-            "module main.Xor does not satisfy the laws of signature main.Toggle: "
-            "model 'main.Xor' of 'main.Toggle' violates the law 'involutive' at "
+            "module Xor does not satisfy the laws of signature Toggle: "
+            "model 'Xor' of 'Toggle' violates the law 'involutive' at "
             "b = true, x = Zero: the left side is One and the right side is Zero",
         )
     ]

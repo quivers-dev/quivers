@@ -515,20 +515,27 @@ def check_file(
                 message=e.diagnostic.message,
             )
         ]
-    except (CompileError, QiecDiagnosticError) as e:
-        line = e.line
-        col = e.column if isinstance(e, QiecDiagnosticError) else e.col
+    except QiecDiagnosticError as e:
+        # The check has already moved the refusal to its module's file.
         return [
-            _located(
-                flat,
-                CheckDiagnostic(
-                    file=str(path),
-                    line=line,
-                    col=col,
-                    severity="error",
-                    code="compile" if isinstance(e, CompileError) else e.code,
-                    message=e.message,
-                ),
+            CheckDiagnostic(
+                file=e.file,
+                line=e.line,
+                col=e.column,
+                severity="error",
+                code=e.code,
+                message=e.message,
+            )
+        ]
+    except CompileError as e:
+        return [
+            CheckDiagnostic(
+                file=str(path),
+                line=e.line,
+                col=e.col,
+                severity="error",
+                code=compile_error_code(e),
+                message=e.message,
             )
         ]
     module = flat.module
