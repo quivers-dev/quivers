@@ -45,12 +45,13 @@ import std.grammar.ccg.semantics
 open std.grammar.ccg.semantics
 import std.data as D
 import std.syntax.lambda as L
+import std.grammar as G
 import std.grammar.ccg as C
 ```
 
 The rules of its deduction signatures are pinned by the [specification module](https://github.com/quivers-dev/quivers/blob/main/tests/stdlib/specs/semantics.qvr), which declares grammars over them and tests the sentences each derives.
 
-Imports: [`std.data`](../../data.qvr.md), [`std.syntax.lambda`](../../syntax/lambda.qvr.md), [`std.grammar.ccg`](../../grammar/ccg.qvr.md)
+Imports: [`std.data`](../../data.qvr.md), [`std.syntax.lambda`](../../syntax/lambda.qvr.md), [`std.grammar`](../../grammar.qvr.md), [`std.grammar.ccg`](../../grammar/ccg.qvr.md)
 
 ## `Application` (deduction signature)
 

@@ -43,11 +43,13 @@ def _reasons(reason: str, spec: str, *names: str) -> dict[str, str]:
     return {name: reason.format(spec=spec) for name in names}
 
 
+_CHART = "tests/stdlib/specs/chart.qvr"
 _CCG = "tests/stdlib/specs/ccg.qvr"
 _LAMBEK = "tests/stdlib/specs/lambek.qvr"
 _SEMANTICS = "tests/stdlib/specs/semantics.qvr"
 
 WITHOUT_EXAMPLES: dict[str, dict[str, str]] = {
+    "std.grammar": _reasons(_SIGNATURE, _CHART, "Chart"),
     "std.grammar.ccg": _reasons(
         _SIGNATURE,
         _CCG,

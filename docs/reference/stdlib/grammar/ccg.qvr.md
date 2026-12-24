@@ -9,7 +9,8 @@ J derive category X. The grammar builds categories from its own atoms.
 The slash `Fwd(X, Y)` (X/Y) takes a Y to its right. The slash `Bwd(X, Y)`
 (X\Y) takes a Y to its left.
 
-Start with `Categorial` to declare the slashes, the chart item, and S.
+Start with `Categorial`, which adds the slashes to the S and the chart
+item of std.grammar's `Chart`.
 `Application` adds the two application rules. `HarmonicComposition`
 and `CrossedComposition` give Steedman's rule schemata of degrees one
 through three, and `Composition` includes both. Extend the signatures
@@ -80,14 +81,17 @@ the categories and the application rules that `ccg` shares with other
 categorial formalisms. Add either with `qvr add` from the
 [package index](https://quivers.dev/packages/).
 
-The examples on this page run in this module, which opens `std.grammar.ccg`:
+The examples on this page run in this module, which opens `std.grammar.ccg` with the imports and opens the module itself makes:
 
 ```qvr
 import std.grammar.ccg
 open std.grammar.ccg
+import std.grammar as G
 ```
 
 The rules of its deduction signatures are pinned by the [specification module](https://github.com/quivers-dev/quivers/blob/main/tests/stdlib/specs/ccg.qvr), which declares grammars over them and tests the sentences each derives.
+
+Imports: [`std.grammar`](../grammar.qvr.md)
 
 ## `Application` (deduction signature)
 

@@ -368,8 +368,9 @@ contract. Unreachable items have the algebra's zero weight.
 Each is callable: `view = Datalog(axiom_list)` returns a `ChartView`.
 
 These systems are Python values. In QVR, the bundled
-[`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md) declares the categorial
-core as deduction signatures, and [the grammar packages](../reference/qvr/packages.md#grammar-and-language-model-packages)
+[`std.grammar`](../reference/stdlib/grammar.qvr.md) declares the chart items every
+grammar shares, [`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md) declares the
+categorial core over them as deduction signatures, and [the grammar packages](../reference/qvr/packages.md#grammar-and-language-model-packages)
 declare combinatory categorial, type-logical, and minimalist grammars.
 
 ### Normal-form CCG on a finite inventory

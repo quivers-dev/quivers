@@ -12,6 +12,7 @@ The `std.grammar` modules hold the categorial core that grammars share. The gram
 | [`std.clusters`](clusters.qvr.md) | Cluster statistics over graphs, for cluster-based permutation tests. |
 | [`std.data`](data.qvr.md) | Data families for lists, options, results, and finite maps and sets. |
 | [`std.fn`](fn.qvr.md) | Identity, constant functions, composition, and function combinators. |
+| [`std.grammar`](grammar.qvr.md) | The items of a chart, which grammars of every formalism share. |
 | [`std.grammar.ccg`](grammar/ccg.qvr.md) | Deduction signatures for the combinators of [combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar). |
 | [`std.grammar.ccg.semantics`](grammar/ccg/semantics.qvr.md) | In this extension of [combinatory categorial grammar](https://en.wikipedia.org/wiki/Combinatory_categorial_grammar), each chart item carries a meaning. |
 | [`std.grammar.lambek`](grammar/lambek.qvr.md) | Chart rules for the associative [Lambek calculus](https://ncatlab.org/nlab/show/Lambek+calculus) L under the categorial interface of std.grammar.ccg. |

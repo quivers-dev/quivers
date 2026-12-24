@@ -419,6 +419,7 @@ nav:
       - std.syntax.typed_lambda.derive: reference/stdlib/syntax/typed_lambda/derive.qvr.md
       - std.syntax.typed_lambda.named: reference/stdlib/syntax/typed_lambda/named.qvr.md
       - std.syntax.types: reference/stdlib/syntax/types.qvr.md
+      - std.grammar: reference/stdlib/grammar.qvr.md
       - std.grammar.ccg: reference/stdlib/grammar/ccg.qvr.md
       - std.grammar.ccg.semantics: reference/stdlib/grammar/ccg/semantics.qvr.md
       - std.grammar.lambek: reference/stdlib/grammar/lambek.qvr.md

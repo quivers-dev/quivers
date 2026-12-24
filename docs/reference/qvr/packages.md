@@ -306,7 +306,11 @@ qvr add lm
 
 ### Bundled and packaged grammar modules { #bundled-and-packaged-grammar-modules }
 
-The bundled modules [`std.grammar.ccg`](../stdlib/grammar/ccg.qvr.md),
+The bundled module [`std.grammar`](../stdlib/grammar.qvr.md) declares `Chart`, the signature
+of the sentence symbol `S` and the chart item `span`. A chart vocabulary of a package's own
+extends `std.grammar.Chart`, so that a deduction can extend it together with the signatures
+below, all of which extend `Chart` too. The modules
+[`std.grammar.ccg`](../stdlib/grammar/ccg.qvr.md),
 [`std.grammar.ccg.semantics`](../stdlib/grammar/ccg/semantics.qvr.md), and
 [`std.grammar.lambek`](../stdlib/grammar/lambek.qvr.md) hold the categorial core: the
 slash categories, application, harmonic and crossed composition of degree one to
