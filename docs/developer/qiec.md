@@ -1158,10 +1158,13 @@ derivation.
 **Charts.** A system without a lexicon takes an axiom tensor and a weight tensor.
 A lexical system without search bounds takes the sentence. At each position,
 `<name>.chart_lexicon` adds the span of each entry for that token at the entry's weight. Its `<name>.Chart`
-family stores one weight and one count of derivations per item. Each round computes the sum of the
-axiom weights and all rule contributions from the preceding chart, using semiring multiplication
-for the premise and rule weights. Agreement between two rounds in every count certifies the
-value. In exact arithmetic, equality in every weight also certifies the value. In rounded
+family stores one weight and one count of derivations per item. `<name>.chart_first` holds the
+axioms and the conclusions of the premise-free rules. Each later round, `<name>.chart_step`, adds
+the derivations one higher than the last round's: at each premise position of each rule, it reads
+that premise from what the last round added, the premises before it from the chart before that
+round, and those after it from the chart after it, so each derivation is found once. The weights
+are the semiring products of the premise and rule weights. A round that adds nothing certifies
+the value. In exact arithmetic, a round that changes no weight also certifies the value. In rounded
 arithmetic, weight agreement, within `tolerance` when one is declared, stops the iteration only
 once more rounds have passed than the chart has items, which shows a cycle. The settlement handler
 applies the policy described for unary chains. `<name>.run` then sums the goal entries, which for a

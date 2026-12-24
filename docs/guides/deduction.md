@@ -634,12 +634,13 @@ and scores `chart.goal_weight()`. The single-sentence form also accepts a progra
 [`run_deduction`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.run_deduction)
 runs a deduction alone on the reference machine, and
 [`deduction_item`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.deduction_item)
-builds the axioms of a system without a lexicon. Such a system computes a weighted chart by
-repeatedly adding the axiom weights to rule contributions from the preceding chart; so does a
-lexical system whose derivations no search bounds, with the axioms its lexicon reads off the
-sentence. The chart counts each item's derivations as well as accumulating their weights. It
-stops when two rounds have equal counts or when all weights agree exactly or within `tolerance`.
-Equal counts certify that enumeration is complete, so the weights are exact up to rounding.
+builds the axioms of a system without a lexicon. Such a system computes a weighted chart in
+rounds. The first round holds the axioms, and round $k$ adds the derivations of height $k$, each
+from premises of which one was first derived at height $k - 1$. A lexical system whose
+derivations no search bounds does the same, with the axioms its lexicon reads off the sentence.
+The chart stops when a round adds nothing or when no weight changes, exactly or within
+`tolerance`. A round that adds nothing certifies that enumeration is complete, so the weights are
+exact up to rounding.
 Equal weights prove the same only when the arithmetic is exact, as it is for `Boolean` and
 `Counting`, since a fixed point reached from below is the least one; in rounded arithmetic they
 stop the chart only once a cycle is shown. A `LogProb` or `Viterbi` cycle whose weights stop
@@ -678,7 +679,7 @@ from its head symbol and its positions alone, so unary rules whose heads form a 
 as `span(I, J, np) |- cat(I, J)` and `cat(I, J) |- span(I, J, S)` do, keep the yield
 around the cycle, and the chart computes the deduction. In rounded arithmetic the chart
 stops on agreeing weights only once a cycle is shown, so an acyclic
-deduction always settles with equal counts. A cycle of unary rules raises the number of
+deduction always settles with a round that adds nothing. A cycle of unary rules raises the number of
 times a chain may repeat an item until two weights agree or the number of derivations stops
 growing, and its stop is judged as the chart's is. A deduction `D` declares three handlers,
 `D.search`, `D.collect`, and `D.settle`, whose

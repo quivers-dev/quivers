@@ -54,6 +54,8 @@ from quivers.stochastic.indexed import IndexedChart
 _SPAN = "span"
 _TERM = "_term"
 
+type StructuralPlace = int | tuple[StructuralPlace, ...]
+
 
 class BooleanInference(QiecModel):
     """One admitted rule instance, with the premises in source order.
@@ -395,6 +397,9 @@ def boolean_chart_handler(
     span = families[_SPAN]
     term_count = len(slots[by_name[_SPAN]]) - 2
     output = definition.output_type
+    positions = {
+        label: position for position, (label, _) in enumerate(adapter.item_constructors)
+    }
 
     def read(value: object) -> Ground:
         """Read one nominal item as a ground term.
@@ -464,6 +469,25 @@ def boolean_chart_handler(
             ),
             result_type=adapter.item_type,
         )
+
+    def place(value: Ground) -> StructuralPlace:
+        """The place of a term in the structural order of items.
+
+        Parameters
+        ----------
+        value
+            A ground term.
+
+        Returns
+        -------
+        StructuralPlace
+            An integer itself, and an application its constructor's position
+            in the family followed by the places of its fields.
+        """
+        if isinstance(value, int):
+            return value
+        label, fields = ground_application(value)
+        return (positions[label], *(place(field) for field in fields))
 
     def query(
         request: RuntimeRequest, _resume: Resumption, context: ClauseContext
@@ -556,17 +580,20 @@ def boolean_chart_handler(
                 "indexed Boolean chart expected its nominal fact list"
             )
 
-        seen = [
-            item
-            for item, _ in boolean_discoveries(
-                chart,
-                inputs,
-                lambda item: (
-                    adapter.depth is None or chart_depth(term_of(item)) <= adapter.depth
-                ),
-                context.spend_step,
-            )
-        ]
+        # The agenda is first in, first out, so an item is discovered from
+        # premises of the earliest round that concludes it.
+        rounds: dict[Item, int] = {}
+        for item, source in boolean_discoveries(
+            chart,
+            inputs,
+            lambda item: (
+                adapter.depth is None or chart_depth(term_of(item)) <= adapter.depth
+            ),
+            context.spend_step,
+        ):
+            premises = () if source is None else source.premises
+            rounds[item] = 1 + max((rounds[premise] for premise in premises), default=0)
+        seen = sorted(rounds, key=lambda item: (rounds[item], place(term_of(item))))
 
         result = RuntimeConstructor(
             constructor=adapter.empty,

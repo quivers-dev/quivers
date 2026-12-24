@@ -4385,6 +4385,7 @@ class _DeductionElaboration:
 
         if weighted and not system.searched:
             for suffix in (
+                "chart_first",
                 "chart_step",
                 *(("chart_lexicon",) if system.entries else ()),
                 *(
@@ -4503,6 +4504,35 @@ class _DeductionElaboration:
             for position, layout in enumerate(system.field_layouts(type_))
         )
         show = declare(system.name("show"), (), (item,), STRING, pure)
+        ordered = (
+            (item, *(data.type for data in system.data.values()))
+            if not system.searched and system.chart_refusal() is None
+            else ()
+        )
+        orders = tuple(
+            (
+                type_,
+                declare(
+                    system.term_names(type_, "order"), (), (type_, type_), INT, pure
+                ),
+            )
+            for type_ in ordered
+        )
+        layout_orders = tuple(
+            (
+                type_,
+                layout,
+                declare(
+                    system.term_names(type_, f"order{position}"),
+                    (),
+                    (INT, *layout, type_),
+                    INT,
+                    pure,
+                ),
+            )
+            for type_ in ordered
+            for position, layout in enumerate(system.field_layouts(type_))
+        )
         data_eqs = tuple(
             (
                 data,
@@ -4616,18 +4646,31 @@ class _DeductionElaboration:
                 constructor=self.families[system.name("Chart")].type_constructor,
                 arguments=(),
             )
+            # The first round reads the lexicon's weights and those of the
+            # premise-free rules, and every later round the other rules'.
+            first_row = (
+                outer
+                if lexical_learned
+                or any(not system.rules[index].premises for index in rule_reads)
+                else pure
+            )
+            round_row = (
+                outer
+                if any(system.rules[index].premises for index in rule_reads)
+                else pure
+            )
             derive = declare(
                 system.name("derive"),
                 (extent,),
-                (chart, INT, *inputs),
+                (chart, chart, chart, INT),
                 carrier,
-                stopping,
+                EffectRow(entries=(*round_row.entries, system.settle_cell[0].entry)),
             )
             for suffix, parameters, result, effects in (
                 ("chart_add", (chart, item, carrier, INT), chart, pure),
-                ("chart_zero", (chart,), chart, pure),
+                ("chart_join", (chart, item, carrier, INT), chart, pure),
+                ("chart_extend", (chart, chart), chart, pure),
                 ("chart_equal", (chart, chart), BOOL, pure),
-                ("chart_settled", (chart, chart), BOOL, pure),
                 ("chart_residual", (chart, chart), REAL, pure),
                 ("chart_size", (chart,), INT, pure),
                 ("chart_goal", (chart,), carrier, pure),
@@ -4636,7 +4679,8 @@ class _DeductionElaboration:
                     if system.entries
                     else ("chart_axioms", (INT, chart, *inputs), chart, pure)
                 ),
-                ("chart_step", (chart, *inputs), chart, outer),
+                ("chart_first", inputs, chart, first_row),
+                ("chart_step", (chart, chart, chart), chart, round_row),
                 ("chart_plus", (carrier, carrier), carrier, pure),
                 ("chart_times", (carrier, carrier), carrier, pure),
             ):
@@ -4657,11 +4701,11 @@ class _DeductionElaboration:
                 for suffix, telescope, parameters, result, effects in (
                     ("chart_with_facts", (extent,), (chart, items), chart, pure),
                     (
-                        "chart_step_with_facts",
+                        "chart_first_with_facts",
                         (extent,),
-                        (chart, *inputs, items),
+                        (*inputs, items),
                         chart,
-                        outer,
+                        first_row,
                     ),
                     *(
                         signature
@@ -4678,9 +4722,9 @@ class _DeductionElaboration:
                             (
                                 f"derive_{listing}",
                                 (extent,),
-                                (chart, INT, *inputs, items),
+                                (chart, chart, chart, INT),
                                 items,
-                                outer,
+                                round_row,
                             ),
                             (query, public_extent, (*public, items), items, outer),
                         )
@@ -4693,7 +4737,11 @@ class _DeductionElaboration:
                     declare(
                         system.name(f"chart_rule{rule_index}_{position}"),
                         (extent,),
-                        (chart, chart, chart, carrier, INT, *((item,) * position)),
+                        (
+                            *(chart, chart, chart, INT),
+                            *(chart, chart, carrier, INT),
+                            *((item,) * position),
+                        ),
                         chart,
                         outer if rule_index in rule_reads else pure,
                     )
@@ -4702,7 +4750,7 @@ class _DeductionElaboration:
                             system.name(f"chart_members{rule_index}_{position}"),
                             (extent,),
                             (
-                                chart,
+                                *(chart, chart, chart, INT),
                                 quotient.members_type,
                                 chart,
                                 carrier,
@@ -4854,6 +4902,13 @@ class _DeductionElaboration:
             computations.extend(
                 context.layout_equality(signature, type_, layout)
                 for type_, layout, signature in layout_eqs
+            )
+            computations.extend(
+                context.order(signature, type_) for type_, signature in orders
+            )
+            computations.extend(
+                context.layout_order(signature, type_, layout)
+                for type_, layout, signature in layout_orders
             )
             computations.extend(
                 context.rendering(signature, data.type)
@@ -5863,6 +5918,222 @@ class _Context:
             },
             false,
             *self.term_path("eq", compared),
+            system.field_layouts(compared).index(layout),
+            of=compared,
+        )
+        return self.computation(signature, (wanted, *ours, value), body)
+
+    def order(
+        self, signature: ComputationSignature, compared: TypeExpr
+    ) -> NamedComputation:
+        """The structural order of two items, or of two data values.
+
+        Constructors compare by their position in the family, and values of
+        one constructor by their fields from left to right: integers by
+        value, strings by code point, and items and data values by their own
+        structural order. Two values are at the same place exactly when they
+        are equal (`equality`). The code is shared between constructors as
+        the equality's is.
+
+        Parameters
+        ----------
+        signature : ComputationSignature
+            The computation's registered signature.
+        compared : TypeExpr
+            The item type or a data type.
+
+        Returns
+        -------
+        NamedComputation
+            The computation, ``-1``, ``0`` or ``1`` as the first value
+            precedes, equals or follows the second.
+        """
+        system = self.system
+        left = Local(name="left", type=compared)
+        right = Local(name="right", type=compared)
+        layouts = system.field_layouts(compared)
+
+        def compare(
+            position: int, symbol: str
+        ) -> Callable[[tuple[Local, ...]], Computation]:
+            """The branch of one constructor of the left value.
+
+            Parameters
+            ----------
+            position : int
+                The constructor's position in the family.
+            symbol : str
+                The constructor's symbol or label.
+
+            Returns
+            -------
+            Callable[[tuple[Local, ...]], Computation]
+                The branch body builder.
+            """
+            layout = layouts.index(tuple(system.field_types(symbol)))
+            return lambda fields: self.call(
+                system.term_names(compared, f"order{layout}"),
+                (
+                    _int(position),
+                    *(Var(local=field) for field in fields),
+                    Var(local=right),
+                ),
+            )
+
+        body = self.case(
+            Var(local=left),
+            INT,
+            {
+                symbol: compare(position, symbol)
+                for position, symbol in enumerate(system.term_constructors(compared))
+            },
+            lambda: Return(value=_int(0)),
+            *self.term_path("order", compared),
+            of=compared,
+        )
+        return self.computation(signature, (left, right), body)
+
+    def layout_order(
+        self,
+        signature: ComputationSignature,
+        compared: TypeExpr,
+        layout: tuple[TypeExpr, ...],
+    ) -> NamedComputation:
+        """How a constructor's application to given fields compares with a value.
+
+        Parameters
+        ----------
+        signature : ComputationSignature
+            The computation's registered signature.
+        compared : TypeExpr
+            The item type or a data type.
+        layout : tuple of TypeExpr
+            The field types of the given constructor.
+
+        Returns
+        -------
+        NamedComputation
+            The computation over the constructor's position in its family,
+            its fields, and the value.
+        """
+        system = self.system
+        wanted = Local(name="position", type=INT)
+        ours = tuple(
+            Local(name=f"field{index}", type=type_)
+            for index, type_ in enumerate(layout)
+        )
+        value = Local(name="value", type=compared)
+
+        def integers(left: Value, right: Value) -> Computation:
+            """Compare two integers.
+
+            Parameters
+            ----------
+            left, right : Value
+                The integers.
+
+            Returns
+            -------
+            Computation
+                ``-1``, ``0`` or ``1``.
+            """
+            return If(
+                condition=self.primitive("lt_int", left, right),
+                then=Return(value=_int(-1)),
+                otherwise=If(
+                    condition=self.primitive("gt_int", left, right),
+                    then=Return(value=_int(1)),
+                    otherwise=Return(value=_int(0)),
+                ),
+            )
+
+        def field_order(index: int, theirs: Local) -> Computation:
+            """Compare one field.
+
+            Parameters
+            ----------
+            index : int
+                The field.
+            theirs : Local
+                The value's field.
+
+            Returns
+            -------
+            Computation
+                ``-1``, ``0`` or ``1``.
+            """
+            left, right = Var(local=ours[index]), Var(local=theirs)
+            if layout[index] == INT:
+                return integers(left, right)
+            if layout[index] == STRING:
+                return Return(value=self.primitive("string_compare", left, right))
+            return self.call(system.term_names(layout[index], "order"), (left, right))
+
+        def fields_order(theirs: tuple[Local, ...], index: int) -> Computation:
+            """Compare the fields from an index on.
+
+            Parameters
+            ----------
+            theirs : tuple[Local, ...]
+                The value's fields.
+            index : int
+                The next field.
+
+            Returns
+            -------
+            Computation
+                The order of the first fields that differ, or ``0``.
+            """
+            if index == len(ours):
+                return Return(value=_int(0))
+            if index == len(ours) - 1:
+                return field_order(index, theirs[index])
+            return self.bind(
+                "first",
+                INT,
+                field_order(index, theirs[index]),
+                lambda first: If(
+                    condition=self.primitive("eq_int", Var(local=first), _int(0)),
+                    then=fields_order(theirs, index + 1),
+                    otherwise=Return(value=Var(local=first)),
+                ),
+            )
+
+        def against(
+            position: int, alike: bool
+        ) -> Callable[[tuple[Local, ...]], Computation]:
+            """The branch of one constructor of the value.
+
+            Parameters
+            ----------
+            position : int
+                The constructor's position in the family.
+            alike : bool
+                Whether it has the given field types.
+
+            Returns
+            -------
+            Callable[[tuple[Local, ...]], Computation]
+                The branch body builder.
+            """
+            by_position = integers(Var(local=wanted), _int(position))
+            if not alike:
+                return lambda _theirs: by_position
+            return lambda theirs: If(
+                condition=self.primitive("eq_int", Var(local=wanted), _int(position)),
+                then=fields_order(theirs, 0),
+                otherwise=by_position,
+            )
+
+        body = self.case(
+            Var(local=value),
+            INT,
+            {
+                symbol: against(position, tuple(system.field_types(symbol)) == layout)
+                for position, symbol in enumerate(system.term_constructors(compared))
+            },
+            lambda: Return(value=_int(0)),
+            *self.term_path("order", compared),
             system.field_layouts(compared).index(layout),
             of=compared,
         )

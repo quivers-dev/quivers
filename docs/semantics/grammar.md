@@ -309,11 +309,11 @@ weights of the recursive rules. With $\varepsilon = 0$, the default, any change 
 counts as an update. The checked QIEC search bounds how often a chain of unary rules may revisit an
 item and raises that bound until two successive goal weights agree or the number of derivations
 stops growing. The weights are compared within the declared tolerance in rounded arithmetic.
-A deduction evaluated by its chart compares successive rounds over every item. In
-rounded arithmetic, weight agreement stops that chart only once more rounds have passed than the
-chart has items, which shows a cycle. The stop is handled by the deduction's settlement handler,
-`<D>.settle`. It certifies the value when the number of
-derivations stopped growing, so the value sums every derivation, or when the semiring's arithmetic
+A deduction evaluated by its chart sums the derivations of height $k$ in round $k$ and compares
+the weights of every item before and after the round. In rounded arithmetic, weight agreement
+stops that chart only once more rounds have passed than the chart has items, which shows a cycle.
+The stop is handled by the deduction's settlement handler, `<D>.settle`. It certifies the value
+when a round added no derivation, so the value sums every derivation, or when the semiring's arithmetic
 is exact and the two weights agree, since a [fixed point](https://en.wikipedia.org/wiki/Fixed_point_(mathematics)) reached from below is the least one. A
 stop by the tolerance in rounded arithmetic, such as under `LogProb`, certifies nothing: the run
 raises [`ContractNotMet`](../api/qiec/contracts.md#quivers.qiec.contracts.ContractNotMet), or, with

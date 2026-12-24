@@ -639,6 +639,15 @@ deduction takes the tokens first, as `String[Fin n]`, and then the facts as
 `G.WeightedItems`; a deduction without a lexicon takes the facts alone, so
 `G.goals(facts)` and `G.closure(facts)` settle its rules over the facts.
 
+Both list items in one order. An item comes by the height of its shortest
+derivation, with the axioms, the facts and the conclusions of premise-free
+rules first. Items of one height follow their structure: constructors in the
+order the deduction declares them, atoms before declared item constructors, and
+two items of one constructor by their fields from left to right, a number by
+its value, a string by its code points, a value of a declared family by its
+constructors in the order of their declaration, and an item by this same order.
+The order of the facts and of the rules does not matter.
+
 ```qvr
 import std.semiring
 
