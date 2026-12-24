@@ -335,7 +335,24 @@ def _compact_cpu_library(image: bytes, work: Path) -> bytes:
     # Keep all exported operators and the original floating point semantics.
     # Bound Binaryen's parallelism on the hosted builder.
     subprocess.run(
-        [optimizer, original, "--all-features", "-Oz", "-o", compact],
+        # The stripped DSO has no target_features section. Restrict the
+        # encoder to the worker ABI. In particular, enabling every proposal
+        # emits compact imports which the pinned Node runtime cannot read.
+        [
+            optimizer,
+            original,
+            "--enable-mutable-globals",
+            "--enable-nontrapping-float-to-int",
+            "--enable-sign-ext",
+            "--enable-simd",
+            "--enable-bulk-memory",
+            "--enable-reference-types",
+            "--enable-multivalue",
+            "--enable-exception-handling",
+            "-Oz",
+            "-o",
+            compact,
+        ],
         env={**os.environ, "BINARYEN_CORES": "2"},
         check=True,
     )
