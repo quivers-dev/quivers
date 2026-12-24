@@ -598,48 +598,116 @@
     "type": "bracket_index_arg",
     "named": true,
     "fields": {
-      "index": {
-        "multiple": false,
+      "indices": {
+        "multiple": true,
         "required": true,
         "types": [
           {
-            "type": "continuous_constructor",
+            "type": "arrow_compose_expr",
             "named": true
           },
           {
-            "type": "discrete_constructor",
+            "type": "let_binop",
             "named": true
           },
           {
-            "type": "object_atom",
+            "type": "let_bool",
             "named": true
           },
           {
-            "type": "object_coproduct",
+            "type": "let_call",
             "named": true
           },
           {
-            "type": "object_effect_apply",
+            "type": "let_case_value",
             "named": true
           },
           {
-            "type": "object_features",
+            "type": "let_factor",
             "named": true
           },
           {
-            "type": "object_paren",
+            "type": "let_hole",
             "named": true
           },
           {
-            "type": "object_product",
+            "type": "let_imaginary",
             "named": true
           },
           {
-            "type": "object_slash",
+            "type": "let_index",
             "named": true
           },
           {
-            "type": "object_spine",
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_reduction",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
+            "type": "let_tabulation",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]

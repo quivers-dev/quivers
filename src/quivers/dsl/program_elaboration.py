@@ -366,7 +366,11 @@ from quivers.dsl.pure_builtins import (
     SHAPE_BUILTINS,
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.dsl.draw_value_calls import argument_expression, is_value_call
+from quivers.dsl.draw_value_calls import (
+    argument_expression,
+    is_value_call,
+    plain_indices,
+)
 from quivers.dsl.markov_chains import (
     MarkovCell,
     affine_functions,
@@ -4143,7 +4147,10 @@ def _argument_names(argument: DrawArg) -> list[str]:
     if isinstance(argument, DrawArgName):
         return [argument.text]
     if isinstance(argument, DrawArgIndex):
-        return [argument.name, *argument.indices]
+        return [
+            argument.name,
+            *(name for index in argument.indices for name in free_let_names(index)),
+        ]
     if isinstance(argument, DrawArgList):
         return [name for item in argument.items for name in _argument_names(item)]
     if isinstance(argument, DrawArgDist):
@@ -11165,7 +11172,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if not any(isinstance(binder, QiecTypeBinder) for binder in template.binders):
             return
         for paired in self._returned_factors(
-            template, instantiate_header(template.codomain, statics), binders, objects, scope, node
+            template,
+            instantiate_header(template.codomain, statics),
+            binders,
+            objects,
+            scope,
+            node,
         ):
             info = _object_expr_info(paired.factor, objects)
             if info is None:
@@ -14455,8 +14467,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 extents,
             )
         if isinstance(argument, DrawArgIndex):
+            if is_value_call(argument):
+                return self._let_value(
+                    argument_expression(argument), scope, state, node
+                )
             return self._indexed_argument(
-                argument.name, argument.indices, element, scope, state, node
+                argument.name, plain_indices(argument), element, scope, state, node
             )
         if isinstance(argument, DrawArgList) and constraint == "sampleable":
             return self._distribution_list(argument, scope, state, node)
@@ -18444,7 +18460,8 @@ def _draw_dependencies(step: SampleStep) -> set[str]:
                 names.add(argument.text)
         elif isinstance(argument, DrawArgIndex):
             names.add(argument.name)
-            names.update(argument.indices)
+            for index in argument.indices:
+                names.update(free_let_names(index))
         elif isinstance(argument, DrawArgDist | DrawArgList):
             for item in (
                 argument.args if isinstance(argument, DrawArgDist) else argument.items

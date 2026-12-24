@@ -131,7 +131,7 @@ program draws : A -> B
       (identifier)
       (bracket_index_arg
         (identifier)
-        (object_atom
+        (let_var
           (identifier)))
       (signed_number
         (float))
@@ -539,6 +539,91 @@ program out(a) : Row -> Out
       (identifier)
       (let_var
         (identifier)))
+    (return_step
+      (let_var
+        (identifier)))))
+
+================================================================================
+An index of a draw argument is an expression, a list, or a name
+================================================================================
+
+morphism f : A -> B ~ g(x[Real](h))
+morphism k : A -> B ~ Normal(loc=x[i], scale=1.0)
+program p : A -> B
+    let z <- sample Categorical(probs=transition[int(previous)])
+    let w <- sample Normal(mu[z, 0], sigma[z - 1])
+    return w
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (morphism_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (morphism_call
+      (identifier)
+      (morphism_call
+        (identifier)
+        (qiec_static_argument
+          (qiec_type_name
+            (identifier)))
+        (identifier))))
+  (morphism_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (morphism_init_family
+      (identifier)
+      (named_draw_arg
+        (identifier)
+        (bracket_index_arg
+          (identifier)
+          (let_var
+            (identifier))))
+      (named_draw_arg
+        (identifier)
+        (signed_number
+          (float)))))
+  (program_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (sample_step
+      (identifier)
+      (identifier)
+      (identifier)
+      (named_draw_arg
+        (identifier)
+        (bracket_index_arg
+          (identifier)
+          (let_call
+            (identifier)
+            (let_var
+              (identifier))))))
+    (sample_step
+      (identifier)
+      (identifier)
+      (identifier)
+      (bracket_index_arg
+        (identifier)
+        (let_var
+          (identifier))
+        (let_literal
+          (integer)))
+      (bracket_index_arg
+        (identifier)
+        (let_binop
+          (let_var
+            (identifier))
+          (let_literal
+            (integer)))))
     (return_step
       (let_var
         (identifier)))))

@@ -47,8 +47,52 @@ class NotAValue(ValueError):
     """
 
 
+def plain_index(index: LetExprNode) -> str | None:
+    """The name a step gathers at, when an index is one.
+
+    Parameters
+    ----------
+    index : LetExprNode
+        The index.
+
+    Returns
+    -------
+    str | None
+        The name; ``None`` for any other expression, an integer and a
+        record's field included, whose value a let computes before the step.
+    """
+    if isinstance(index, LetExprVar) and "." not in index.name:
+        return index.name
+    return None
+
+
+def plain_indices(argument: DrawArgIndex) -> tuple[str, ...]:
+    """The indices of an argument whose computed indices are already bound.
+
+    Parameters
+    ----------
+    argument : DrawArgIndex
+        The argument.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each index's name.
+
+    Raises
+    ------
+    TypeError
+        If an index is an expression, which `hoist_value_calls` binds to
+        a let before the draw.
+    """
+    texts = tuple(plain_index(index) for index in argument.indices)
+    if any(text is None for text in texts):
+        raise TypeError(f"an index of {argument.name!r} is an expression, not a name")
+    return tuple(text for text in texts if text is not None)
+
+
 def is_value_call(argument: DrawArg) -> bool:
-    """Whether a draw argument is the call of a pure builtin.
+    """Whether a draw argument is a value a let computes before the draw.
 
     Parameters
     ----------
@@ -58,8 +102,11 @@ def is_value_call(argument: DrawArg) -> bool:
     Returns
     -------
     bool
-        ``True`` for a call-shaped argument whose callee is a pure builtin.
+        ``True`` for a call-shaped argument whose callee is a pure builtin,
+        and for an indexed name one of whose indices is no name.
     """
+    if isinstance(argument, DrawArgIndex):
+        return any(plain_index(index) is None for index in argument.indices)
     return isinstance(argument, DrawArgDist) and argument.family in BUILTIN_REGISTRY
 
 
@@ -166,7 +213,7 @@ def argument_expression(argument: DrawArg) -> LetExprNode:
     if isinstance(argument, DrawArgIndex):
         return LetExprIndex(
             array=LetExprVar(name=argument.name),
-            indices=tuple(_index_expression(index) for index in argument.indices),
+            indices=argument.indices,
             line=argument.line,
             col=argument.col,
         )
@@ -197,7 +244,7 @@ def argument_expression(argument: DrawArg) -> LetExprNode:
     )
 
 
-def hoist_value_calls[Step: (SampleStep, ObserveStep, MarginalizeStep)](
+def hoist_value_calls[Step: SampleStep | ObserveStep | MarginalizeStep](
     step: Step, prefix: str
 ) -> tuple[tuple[LetStep, ...], Step]:
     """Bind each draw argument holding a value call to a let before the draw.

@@ -192,20 +192,19 @@ def test_a_refused_draw_argument_is_refused_at_its_step(tmp_path: Path) -> None:
     )
 
 
-def test_a_refused_subscript_argument_is_refused_at_its_step(tmp_path: Path) -> None:
+def test_a_refused_subscript_argument_is_written_int(tmp_path: Path) -> None:
     text = _text("    observe y : Out <- Normal(loc=v[x], scale=1.0)\n")
-    with pytest.raises(MigrationError, match="hold no call"):
-        _run(tmp_path, text, _checked(text, "observe y", code="qiec-program"))
+    checked = _checked(text, "observe y", code="qiec-program")
+    assert _run(tmp_path, text, checked) == _text(
+        "    observe y : Out <- Normal(loc=v[int(x)], scale=1.0)\n"
+    )
 
 
-def test_a_subscript_argument_at_another_axis_is_refused(tmp_path: Path) -> None:
+def test_a_subscript_argument_at_another_axis_is_written_int(tmp_path: Path) -> None:
     text = _text("    observe y : Out <- Normal(loc=v[x], scale=1.0)\n")
     checked = _checked(text, observations=(_selection(text, 1),))
-    with pytest.raises(MigrationError) as caught:
-        _run(tmp_path, text, checked)
-    line, column = _place(text, "v[x]")
-    assert str(caught.value).startswith(
-        f"line {line}, column {column + 1}: this draw argument selects the axis"
+    assert _run(tmp_path, text, checked) == _text(
+        "    observe y : Out <- Normal(loc=v[int(x)], scale=1.0)\n"
     )
 
 

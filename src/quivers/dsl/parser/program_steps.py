@@ -7,6 +7,13 @@ from typing import Literal, cast
 from quivers.dsl.ast_nodes import (
     AxisSpec,
     CallStep,
+    DrawArg,
+    DrawArgDist,
+    DrawArgIndex,
+    DrawArgList,
+    DrawArgName,
+    DrawArgNamed,
+    DrawArgScalar,
     LetExprLiteral,
     LetExprNode,
     LetExprTuple,
@@ -28,7 +35,7 @@ from quivers.dsl.ast_nodes import (
     ScoreStep,
 )
 from quivers.dsl.ast_nodes.program_steps import MODEL_BIND_OPERATIONS, ApplyBinding
-from quivers.dsl.parser._helpers import _required_field, _walk_draw_arg
+from quivers.dsl.parser._helpers import _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_let_arith, _walk_type
 from quivers.dsl.parser.options import _walk_option_block
@@ -43,6 +50,79 @@ from quivers.dsl.parser.qiec import _walk_type as _walk_qiec_type
 # ---------------------------------------------------------------------------
 # program step dispatch
 # ---------------------------------------------------------------------------
+
+
+def _walk_draw_arg(t: _Tree, vid: str) -> DrawArg:
+    """Walk a family argument into a `DrawArg`.
+
+    An identifier walks to a `DrawArgName`, a numeric literal to a
+    `DrawArgScalar`, a list literal to a `DrawArgList` and a nested
+    ``Family(...)`` to a `DrawArgDist`, each over its walked parts. An
+    indexed name walks to a `DrawArgIndex` over the let expressions of its
+    indices, and a named argument to a `DrawArgNamed` around its value.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse.
+    vid : str
+        The argument's vertex.
+
+    Returns
+    -------
+    DrawArg
+        The argument.
+
+    Raises
+    ------
+    ParseError
+        If the vertex is no argument, or lacks a field the grammar requires.
+    """
+    k = t.kind(vid)
+    if k == "named_draw_arg":
+        pv = t.field(vid, "parameter")
+        vv = t.field(vid, "value")
+        if pv is None or vv is None:
+            raise ParseError(f"named_draw_arg malformed at {vid}")
+        line, col = t.line_col(vid)
+        return DrawArgNamed(
+            parameter=t.text(pv),
+            value=_walk_draw_arg(t, vv),
+            line=line,
+            col=col,
+        )
+    if k == "identifier":
+        return DrawArgName(text=t.text(vid))
+    if k in ("signed_number", "integer", "float"):
+        text = t.text(vid)
+        value = float(text) if any(char in text for char in ".eE") else int(text)
+        return DrawArgScalar(value=value)
+    if k == "bracket_index_arg":
+        nv = t.field(vid, "name")
+        if nv is None:
+            raise ParseError(f"bracket_index_arg malformed at {vid}")
+        line, col = t.line_col(vid)
+        return DrawArgIndex(
+            name=t.text(nv),
+            indices=tuple(_walk_let_arith(t, iv) for iv in t.fields(vid, "indices")),
+            line=line,
+            col=col,
+        )
+    if k == "family_call_arg":
+        fv = t.field(vid, "family")
+        if fv is None:
+            raise ParseError(f"family_call_arg malformed at {vid}")
+        family = t.text(fv)
+        args = tuple(_walk_draw_arg(t, av) for av in t.fields(vid, "args"))
+        return DrawArgDist(family=family, args=args)
+    if k == "list_arg":
+        items = tuple(
+            _walk_draw_arg(t, cv)
+            for cv in t.positional(vid)
+            if t.kind(cv) not in ("[", "]", ",")
+        )
+        return DrawArgList(items=items)
+    raise ParseError(f"unexpected draw arg kind: {k}")
 
 
 def _walk_program_step(t: _Tree, vid: str) -> ProgramStep:

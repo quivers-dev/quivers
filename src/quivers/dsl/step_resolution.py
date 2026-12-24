@@ -457,7 +457,9 @@ def _draw_arg_value_names(arg: DrawArg) -> frozenset[str]:
     if isinstance(arg, DrawArgName):
         return frozenset({arg.text})
     if isinstance(arg, DrawArgIndex):
-        return frozenset({arg.name})
+        return frozenset({arg.name}).union(
+            *(free_let_names(index) for index in arg.indices)
+        )
     if isinstance(arg, DrawArgScalar):
         return frozenset()
     if isinstance(arg, DrawArgDist):

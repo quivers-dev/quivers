@@ -78,15 +78,29 @@ class DrawArgName(DrawArg):
 
 
 class DrawArgIndex(DrawArg):
-    """Bracket-indexed reference in a draw step. `name` is the base
-    tensor identifier; `indices` is the tuple of index-tensor
-    identifiers referenced inside the brackets (typically length
-    one, e.g. ``theta[N]``). Both the base name and every index
-    identifier count as dependencies for plate-graph edge emission.
+    """Bracket-indexed reference in a draw step, such as ``theta[n]``.
+
+    An index is any expression a let-bound index may be, so
+    ``transition[int(previous)]`` and ``w[i, 0]`` are arguments. The base
+    name and every name an index reads count as dependencies for
+    plate-graph edge emission.
+
+    Parameters
+    ----------
+    name : str
+        The tensor indexed.
+    indices : tuple[LetExprNode, ...]
+        One expression per axis selected, at least one.
+    line : int
+        The one-based source line, or 0 for a synthesized argument.
+    col : int
+        The source column.
+    kind : str
+        The variant's discriminator; always ``"index"``.
     """
 
     name: str
-    indices: tuple[str, ...] = ()
+    indices: tuple[LetExprNode, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["index"] = "index"

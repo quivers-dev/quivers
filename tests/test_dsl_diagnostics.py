@@ -323,20 +323,6 @@ def test_object_slash_direction_ignores_intervening_comment() -> None:
     assert slash.direction == "/"
 
 
-def test_compound_bracket_index_is_rejected() -> None:
-    """A bracket index that is not a bare identifier is rejected at
-    parse time rather than silently dropped to an empty index tuple."""
-    source = (
-        "object P : FinSet 2\n"
-        "program q : P -> P [n=1]\n"
-        "    let x <- sample f(theta[i * j])\n"
-        "    return x\n"
-    )
-    with pytest.raises(ParseError) as excinfo:
-        parse(source)
-    assert "bare identifier" in str(excinfo.value)
-
-
 def test_escaped_string_round_trips_as_a_fixed_point() -> None:
     """A lexicon word containing an escaped quote survives
     parse -> emit -> parse -> emit without growing."""

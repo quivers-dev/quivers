@@ -1282,11 +1282,15 @@ def _rename_args(
                     argument.with_(text=rename.get(argument.text, argument.text))
                 )
         elif isinstance(argument, DrawArgIndex):
+            replaced = {
+                **{old: LetExprVar(name=new) for old, new in rename.items()},
+                **values,
+            }
             out.append(
                 argument.with_(
                     name=_argument_name(argument.name, values, rename),
                     indices=tuple(
-                        _argument_name(index, values, rename, index=True)
+                        substitute_let_expr(index, replaced)
                         for index in argument.indices
                     ),
                 )
@@ -1300,19 +1304,33 @@ def _argument_name(
     name: str,
     values: Mapping[str, LetExprNode],
     rename: Mapping[str, str],
-    *,
-    index: bool = False,
 ) -> str:
-    """Substitute an index or array name in the restricted draw syntax."""
+    """The name of an indexed argument's tensor after substitution.
+
+    Parameters
+    ----------
+    name : str
+        The name written.
+    values : Mapping[str, LetExprNode]
+        The expression each parameter takes.
+    rename : Mapping[str, str]
+        The new name of each binder.
+
+    Returns
+    -------
+    str
+        The name.
+
+    Raises
+    ------
+    TemplateError
+        If the parameter takes an expression that is no name.
+    """
     replacement = values.get(name)
     if replacement is None:
         return rename.get(name, name)
     if isinstance(replacement, LetExprVar):
         return replacement.name
-    if index and isinstance(replacement, LetExprLiteral):
-        numeric = replacement.value
-        if isinstance(numeric, int) or numeric.is_integer():
-            return str(int(numeric))
     raise TemplateError(f"indexed parameter {name!r} requires a named value")
 
 

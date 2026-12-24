@@ -24,6 +24,8 @@ index regex consumes, via `encode_index`.
 from __future__ import annotations
 
 from quivers._family_schemas import _select_parameterization
+from quivers.dsl.draw_value_calls import plain_indices
+from quivers.dsl.emit import let_expr_to_source
 from quivers.dsl.ast_nodes import (
     DrawArg,
     DrawArgDist,
@@ -114,7 +116,7 @@ def encode_index(arg: DrawArgIndex) -> str:
     surface form: ``theta[i]`` for a single index, ``w[i][j]`` for
     several. This is the wire form the backends' index parser reads.
     """
-    return arg.name + "".join(f"[{index}]" for index in arg.indices)
+    return arg.name + "".join(f"[{index}]" for index in plain_indices(arg))
 
 
 def is_atom(arg: DrawArg) -> bool:
@@ -232,7 +234,7 @@ def argument_text(arg: DrawArg) -> str:
     if isinstance(arg, DrawArgName):
         return arg.text
     if isinstance(arg, DrawArgIndex):
-        return f"{arg.name}[{', '.join(arg.indices)}]"
+        return f"{arg.name}[{', '.join(let_expr_to_source(i) for i in arg.indices)}]"
     if isinstance(arg, DrawArgList):
         return "[" + ", ".join(argument_text(item) for item in arg.items) + "]"
     if isinstance(arg, DrawArgDist):

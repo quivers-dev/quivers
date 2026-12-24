@@ -51,6 +51,7 @@ from quivers._positions import (
     rsample_distribution,
 )
 from quivers.core.objects import ProductSet, Unit
+from quivers.dsl.draw_value_calls import plain_indices
 from quivers.continuous._closed_densities import normal_log_density
 from quivers.continuous._closed_probability import _check_trial_count_source
 from quivers.continuous._zero_inflated_count import BetaBinomial as _BetaBinomial
@@ -3003,7 +3004,7 @@ def _unwrap_draw_arg(arg):
     if isinstance(arg, DrawArgScalar):
         return arg.value
     if isinstance(arg, DrawArgIndex):
-        return Indexed(name=arg.name, indices=arg.indices)
+        return Indexed(name=arg.name, indices=plain_indices(arg))
     return arg
 
 
@@ -3081,7 +3082,7 @@ def _inline_argument(
     if isinstance(arg, DrawArgName):
         return "var", arg.text
     if isinstance(arg, DrawArgIndex):
-        return "var", Indexed(name=arg.name, indices=arg.indices)
+        return "var", Indexed(name=arg.name, indices=plain_indices(arg))
     if isinstance(arg, str | Indexed):
         return "var", arg
     if isinstance(arg, DrawArgDist):

@@ -1331,6 +1331,22 @@ _OPERATOR_PRECEDENCE: dict[str, int] = {
 }
 
 
+def let_expr_to_source(expression: LetExprNode) -> str:
+    """The surface text of a let expression.
+
+    Parameters
+    ----------
+    expression : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    str
+        Its text.
+    """
+    return _emit_let_expr(expression)
+
+
 def _emit_let_operand(e: LetExprNode, precedence: int, *, right_side: bool) -> str:
     """Emit a binary-operator operand with the parentheses it needs.
 
@@ -1419,9 +1435,9 @@ def _emit_draw_arg(arg: DrawArg) -> str:
         if not arg.indices:
             raise EmitError(
                 f"emit: bracket index {arg.name!r} has no indices; "
-                f"a DrawArgIndex must carry at least one index name",
+                f"a DrawArgIndex must carry at least one index",
             )
-        rendered = f"{arg.name}[" + ", ".join(arg.indices) + "]"
+        rendered = f"{arg.name}[" + ", ".join(map(_emit_let_expr, arg.indices)) + "]"
     elif isinstance(arg, DrawArgScalar):
         rendered = _emit_number(arg.value)
     elif isinstance(arg, DrawArgDist):
@@ -1631,8 +1647,12 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
     if isinstance(step, LetStep):
         keyword = "report" if isinstance(step, ReportStep) else "let"
         if not step.annotated:
-            return [f"{_pad(indent)}{keyword} {step.name} = {_emit_let_expr(step.value)}"]
-        if isinstance(step, ReportStep) or not isinstance(step.value, QiecAnnotatedValue):
+            return [
+                f"{_pad(indent)}{keyword} {step.name} = {_emit_let_expr(step.value)}"
+            ]
+        if isinstance(step, ReportStep) or not isinstance(
+            step.value, QiecAnnotatedValue
+        ):
             raise EmitError(
                 f"emit: {keyword} {step.name!r} states its type, which only a let "
                 "step whose value is an annotated value does"

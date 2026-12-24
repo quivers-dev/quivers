@@ -29174,20 +29174,8 @@
             }
           },
           {
-            "type": "STRING",
-            "value": "["
-          },
-          {
-            "type": "FIELD",
-            "name": "index",
-            "content": {
-              "type": "SYMBOL",
-              "name": "_object_expr"
-            }
-          },
-          {
-            "type": "STRING",
-            "value": "]"
+            "type": "SYMBOL",
+            "name": "_let_indices"
           }
         ]
       }
@@ -34148,6 +34136,50 @@
   ],
   "conflicts": [
     [
+      "let_var",
+      "qiec_type_name"
+    ],
+    [
+      "qiec_type_application",
+      "qiec_constructor_value"
+    ],
+    [
+      "qiec_shape_index",
+      "let_list"
+    ],
+    [
+      "_let_atom",
+      "let_injection"
+    ],
+    [
+      "qiec_row_field",
+      "let_record_field"
+    ],
+    [
+      "qiec_index_name",
+      "let_var"
+    ],
+    [
+      "let_hole",
+      "qiec_type_hole"
+    ],
+    [
+      "qiec_row_field",
+      "let_injection"
+    ],
+    [
+      "qiec_record_type",
+      "let_record"
+    ],
+    [
+      "qiec_index_literal",
+      "_numeric_literal"
+    ],
+    [
+      "qiec_type_name",
+      "let_lambda"
+    ],
+    [
       "module_spec",
       "_module_ascription"
     ],
@@ -34185,23 +34217,7 @@
     ],
     [
       "qiec_type_name",
-      "object_atom"
-    ],
-    [
-      "qiec_type_name",
       "option_entry"
-    ],
-    [
-      "qiec_index_name",
-      "object_atom"
-    ],
-    [
-      "_effect_apply_args",
-      "qiec_index_literal"
-    ],
-    [
-      "_object_feature",
-      "qiec_index_literal"
     ],
     [
       "let_step",

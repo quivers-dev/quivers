@@ -230,6 +230,7 @@ from quivers.dsl.compiler._deduction_terms import (
     substitute,
 )
 from quivers.dsl.compiler._call_lowering import (
+    _value_type,
     builds_data_values,
     draws_a_law,
     draws_a_parameter_law,
@@ -251,7 +252,7 @@ from quivers.transpile._pure_calls import (
     data_operands,
 )
 from quivers.dsl.compiler.sugar import desugar_step
-from quivers.dsl.draw_value_calls import hoist_value_calls
+from quivers.dsl.draw_value_calls import hoist_value_calls, plain_indices
 from quivers.dsl.composite_lets import (
     expand_program_scans,
     ScanCall,
@@ -330,8 +331,16 @@ from quivers.qiec import (
     substitute_type,
 )
 from quivers.qiec._models import QiecModel
+from quivers.qiec.elimination import nodes
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.terms import Call as CheckedCall, Computation, Local
+from quivers.qiec.terms import (
+    DistributionValue,
+    EffectRequest,
+    LogDensity,
+    SiteValue,
+    Var,
+)
 from quivers.qiec.terms import ConstructorValue as CheckedConstructor
 from quivers._values import HeldValue
 from quivers.qiec.evaluator import RuntimeConstructor, RuntimeInjection
@@ -392,9 +401,13 @@ def _arg_names(args: tuple) -> tuple[str, ...]:
             names.extend(_arg_names(arg.items))
         elif isinstance(arg, str):
             names.append(arg)
-        elif isinstance(arg, DrawArgIndex | Indexed):
+        elif isinstance(arg, Indexed):
             names.append(arg.name)
             names.extend(arg.indices)
+        elif isinstance(arg, DrawArgIndex):
+            names.append(arg.name)
+            for index in arg.indices:
+                names.extend(free_let_names(index))
         elif isinstance(arg, DrawArgName):
             names.append(arg.text)
     return tuple(names)
@@ -471,6 +484,76 @@ def _hoist_value_calls(steps: tuple[ProgramStep, ...]) -> tuple[ProgramStep, ...
             out.extend(lets)
         out.append(step)
     return tuple(out)
+
+
+def _hoisted_arguments(
+    steps: tuple[ProgramStep, ...],
+) -> Iterator[tuple[str, str, str]]:
+    """The family argument each generated let holds.
+
+    Parameters
+    ----------
+    steps : tuple[ProgramStep, ...]
+        The program's surface steps, whose marginalization scopes are read
+        too.
+
+    Yields
+    ------
+    tuple[str, str, str]
+        The let's name, the name the draw binds, and the parameter the
+        argument fills. A positional argument, which a morphism or a
+        program takes and a family does not, fills none.
+    """
+    for step in steps:
+        if not isinstance(step, SampleStep | ObserveStep | MarginalizeStep):
+            continue
+        lets, drawn = hoist_value_calls(
+            step, f"__draw_argument_{step.line}_{step.col}_"
+        )
+        names = {item.name for item in lets}
+        bound = step.var if isinstance(step, MarginalizeStep) else step.vars[0]
+        for argument in drawn.args or ():
+            if not isinstance(argument, DrawArgNamed):
+                continue
+            value = argument.value
+            if isinstance(value, DrawArgName) and value.text in names:
+                yield value.text, bound, argument.parameter
+        if isinstance(step, MarginalizeStep):
+            yield from _hoisted_arguments(step.scope)
+
+
+def _checked_argument_types(
+    parts: tuple[tuple[Local, ...] | Computation, ...],
+) -> dict[str, tuple[tuple[str, TypeExpr], ...]]:
+    """The type of each argument of each draw's family, by the draw's name.
+
+    Parameters
+    ----------
+    parts : tuple[tuple[Local, ...] | Computation, ...]
+        Parameter lists and bodies, trees of checked terms.
+
+    Returns
+    -------
+    dict[str, tuple[tuple[str, TypeExpr], ...]]
+        Each site's or observed datum's arguments, by parameter and in
+        order. A name drawn at two different argument types is left out.
+    """
+    found: dict[str, set[tuple[tuple[str, TypeExpr], ...]]] = {}
+    for node in nodes(parts):
+        if isinstance(node, LogDensity):
+            law, drawn = node.sampleable, node.value
+            name = drawn.local.name if isinstance(drawn, Var) else None
+        elif isinstance(node, EffectRequest) and len(node.arguments) >= 2:
+            site, law = node.arguments[:2]
+            name = site.label if isinstance(site, SiteValue) else None
+        else:
+            continue
+        if name is None or not isinstance(law, DistributionValue):
+            continue
+        found.setdefault(name, set()).add(
+            tuple((parameter, _value_type(value)) for parameter, value in law.arguments)
+        )
+    return {name: next(iter(types)) for name, types in found.items() if len(types) == 1}
 
 
 def _per_row_parameters(
@@ -3350,7 +3433,7 @@ class _ProgramsMixin:
                         probs_var = first.text
                     elif isinstance(first, DrawArgIndex):
                         probs_var = first.name
-                        probs_indices = tuple(first.indices)
+                        probs_indices = plain_indices(first)
                     elif isinstance(first, str):
                         probs_var = first
                     else:
@@ -4493,16 +4576,17 @@ class _ProgramsMixin:
                     )
                 elif new_name in rename:
                     new_name = rename[new_name]
-                new_indices: list[str] = []
-                for ix in a.indices:
-                    if ix in value_subst:
-                        sub_ix = value_subst[ix]
-                        new_indices.append(str(sub_ix))
-                    elif ix in rename:
-                        new_indices.append(rename[ix])
-                    else:
-                        new_indices.append(ix)
-                out.append(a.with_(name=new_name, indices=tuple(new_indices)))
+                out.append(
+                    a.with_(
+                        name=new_name,
+                        indices=tuple(
+                            self._rename_let_expr(
+                                index, {}, value_subst, rename, a.line, a.col
+                            )
+                            for index in a.indices
+                        ),
+                    )
+                )
             elif isinstance(a, str):
                 if a in value_subst:
                     out.append(value_subst[a])
@@ -5292,9 +5376,7 @@ class _ProgramsMixin:
                     name,
                     IndexLiteral(
                         value=(
-                            space.size
-                            if isinstance(space, SetObject)
-                            else space.dim
+                            space.size if isinstance(space, SetObject) else space.dim
                         ),
                         sort=NAT,
                     ),
@@ -5702,7 +5784,7 @@ class _ProgramsMixin:
         self._sampleable_context_stack.append(sampleable_contexts)
         self._value_extents_stack.append(
             {
-                **self._checked_value_extents(decl.name),
+                **self._checked_value_extents(decl.name, decl.draws),
                 **self._lowered_value_extents.get(decl.name, {}),
             }
         )
@@ -8933,7 +9015,7 @@ class _ProgramsMixin:
                     if isinstance(a, DrawArgName):
                         converted.append(a.text)
                     elif isinstance(a, DrawArgIndex):
-                        converted.append(Indexed(name=a.name, indices=a.indices))
+                        converted.append(Indexed(name=a.name, indices=plain_indices(a)))
                     else:
                         converted.append(str(a))
                 step_args = tuple(converted)
@@ -9223,7 +9305,9 @@ class _ProgramsMixin:
                 spaces[parameter.name] = space
         return spaces
 
-    def _checked_value_extents(self, program: str) -> dict[str, tuple[int, ...]]:
+    def _checked_value_extents(
+        self, program: str, steps: tuple[ProgramStep, ...] = ()
+    ) -> dict[str, tuple[int, ...]]:
         """The extents of the values a program binds, as its checked body types them.
 
         A gather ``mu[z]`` passed to a family reads, per index, the
@@ -9235,6 +9319,10 @@ class _ProgramsMixin:
         ----------
         program : str
             The program's name.
+        steps : tuple[ProgramStep, ...]
+            The surface steps compiled from it. A draw argument one of them
+            computes is held by a generated let, whose extents are those of
+            the checked draw's argument.
 
         Returns
         -------
@@ -9269,9 +9357,16 @@ class _ProgramsMixin:
                 for local in parameters
             )
             body = substitute_computation(body, substitution)
-        return _checked_local_extents(
-            (parameters, body, *_program_helpers(module, body))
-        )
+        parts = (parameters, body, *_program_helpers(module, body))
+        extents = _checked_local_extents(parts)
+        hoisted = tuple(_hoisted_arguments(steps))
+        drawn = _checked_argument_types(parts) if hoisted else {}
+        for name, bound, parameter in hoisted:
+            type_ = dict(drawn.get(bound, ())).get(parameter)
+            static = None if type_ is None else _static_extents(type_)
+            if static is not None:
+                extents[name] = static
+        return extents
 
     def _checked_site_plate(
         self, plates: Mapping[str, PlateShape], name: str, line: int, col: int

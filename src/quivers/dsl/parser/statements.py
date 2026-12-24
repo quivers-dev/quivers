@@ -76,7 +76,6 @@ from quivers.dsl.parser._helpers import (
     _field_text,
     _required_field,
     _required_text,
-    _walk_draw_arg,
     opened_names,
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
@@ -107,6 +106,7 @@ from quivers.dsl.parser.semirings import (
     walk_semiring_decl,
 )
 from quivers.dsl.parser.program_steps import (
+    _walk_draw_arg,
     _walk_program_param,
     _walk_program_step,
     _walk_return_step,

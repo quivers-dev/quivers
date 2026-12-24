@@ -60,6 +60,7 @@ from quivers._family_schemas import PARAMETER_ALIASES, family_parameterizations
 from quivers.continuous.inline import OPERATOR_FAMILIES
 from quivers.dsl.compiler._prelude import CompileError, _get_family_registry
 from quivers.dsl.let_expr_traversal import (
+    free_let_names,
     map_let_expr,
     substitute_let_expr,
     walk_let_expr,
@@ -1506,14 +1507,18 @@ def _draw_names(argument: DrawArg) -> tuple[str, ...]:
     Returns
     -------
     tuple[str, ...]
-        Each name read, an indexed name's base included.
+        Each name read, an indexed name's base and the names its indices
+        read included.
     """
     if isinstance(argument, DrawArgNamed):
         return _draw_names(argument.value)
     if isinstance(argument, DrawArgName):
         return (argument.text,)
     if isinstance(argument, DrawArgIndex):
-        return (argument.name,)
+        return (
+            argument.name,
+            *(name for index in argument.indices for name in free_let_names(index)),
+        )
     if isinstance(argument, DrawArgDist):
         return tuple(name for item in argument.args for name in _draw_names(item))
     if isinstance(argument, DrawArgList):
@@ -2520,6 +2525,23 @@ class CallLowering:
                 bound[name] = fresh
             return bound[name]
 
+        def rewrite_index(node: LetExprNode) -> LetExprNode:
+            """A node of an index reading a field through its let.
+
+            Parameters
+            ----------
+            node : LetExprNode
+                The node.
+
+            Returns
+            -------
+            LetExprNode
+                The let's name for a path of fields, else the node.
+            """
+            if isinstance(node, LetExprVar):
+                return node.with_(name=bind(node.name, node.line, node.col))
+            return node
+
         def rewrite(argument: DrawArg) -> DrawArg:
             """An argument reading each field through its let.
 
@@ -2541,7 +2563,10 @@ class CallLowering:
                 )
             if isinstance(argument, DrawArgIndex):
                 return argument.with_(
-                    name=bind(argument.name, argument.line, argument.col)
+                    name=bind(argument.name, argument.line, argument.col),
+                    indices=tuple(
+                        map_let_expr(index, rewrite_index) for index in argument.indices
+                    ),
                 )
             if isinstance(argument, DrawArgDist):
                 return argument.with_(args=tuple(map(rewrite, argument.args)))

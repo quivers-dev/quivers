@@ -20,7 +20,7 @@ from quivers.continuous.program_steps import Indexed, StepArgument
 from quivers.continuous.programs import MonadicProgram
 from quivers.continuous.spaces import Euclidean
 from quivers.dsl import loads
-from quivers.dsl.ast_nodes import DrawArgIndex, DrawArgNamed, DrawArgScalar
+from quivers.dsl.ast_nodes import DrawArgIndex, DrawArgNamed, DrawArgScalar, LetExprVar
 from quivers.qiec.entries import HostValue
 
 _HEAD = (
@@ -160,7 +160,12 @@ def _gathered_normal(
     args = (
         DrawArgNamed(
             parameter="loc",
-            value=DrawArgIndex(name="mu", indices=indices, line=0, col=0),
+            value=DrawArgIndex(
+                name="mu",
+                indices=tuple(LetExprVar(name=index) for index in indices),
+                line=0,
+                col=0,
+            ),
             line=0,
             col=0,
         ),

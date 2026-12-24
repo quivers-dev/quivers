@@ -81,6 +81,20 @@ module.exports = grammar({
   word: $ => $.identifier,
 
   conflicts: $ => [
+    // ``morphism f : A -> B ~ g(x[y``: the index of an initializer's
+    // argument, or a static argument of a morphism called inside it, as in
+    // ``g(x[Real](h))``. The token after ``]`` decides.
+    [$.let_var, $.qiec_type_name],
+    [$.qiec_type_application, $.qiec_constructor_value],
+    [$.qiec_shape_index, $.let_list],
+    [$._let_atom, $.let_injection],
+    [$.qiec_row_field, $.let_record_field],
+    [$.qiec_index_name, $.let_var],
+    [$.let_hole, $.qiec_type_hole],
+    [$.qiec_row_field, $.let_injection],
+    [$.qiec_record_type, $.let_record],
+    [$.qiec_index_literal, $._numeric_literal],
+    [$.qiec_type_name, $.let_lambda],
     // ``module M : S`` then a newline: a module specification, unless an
     // indented body follows.
     [$.module_spec, $._module_ascription],
@@ -97,14 +111,9 @@ module.exports = grammar({
     // ``return (a : x`` opens a labeled return tuple or a value checked
     // against a type; the token after ``x`` decides
     [$.return_label_entry, $.let_var],
-    // ``p[n`` in a draw opens a program's static arguments, an indexed
-    // draw argument over an object, or an option block; the ``(`` that
-    // must follow static arguments decides
-    [$.qiec_type_name, $.object_atom],
+    // ``p[n`` in a draw opens a program's static arguments or an option
+    // block; the ``(`` that must follow static arguments decides
     [$.qiec_type_name, $.option_entry],
-    [$.qiec_index_name, $.object_atom],
-    [$._effect_apply_args, $.qiec_index_literal],
-    [$._object_feature, $.qiec_index_literal],
     // ``let x :`` opens a let step stating its type or a draw over a plate
     // index; the ``=`` or ``<-`` after the type or index decides
     [$.let_step, $._var_pattern],
@@ -4034,11 +4043,11 @@ module.exports = grammar({
       ']',
     ),
 
+    /* ``probs=transition[int(previous)]`` reads a table at any index a
+     * let expression takes. */
     bracket_index_arg: $ => prec(1, seq(
       field('name', $.identifier),
-      '[',
-      field('index', $._object_expr),
-      ']',
+      $._let_indices,
     )),
 
     /* Variable patterns share the parenthesized-tuple shape with

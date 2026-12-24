@@ -22,11 +22,11 @@ the selection matches ``x`` to another axis than that, or a check that
 succeeds elaborates it in no program. A selection the check did not reach
 before its refusal is decided in a later round.
 
-A draw argument holds no call. A use inside one the target refuses
-(``loc=x``) is refused at its step, and a subscript ``v[x]`` among a draw's
-arguments, which selects as the let expression does, is refused where a
-program matches ``x`` to another axis than v0.97.0 did. Any other refusal
-located at a use of the binder is refused there.
+A subscript ``v[x]`` among a draw's arguments selects as the let expression
+does and is rewritten by the same rule. A whole argument ``loc=x`` the
+target refuses is refused at its step, since the argument itself holds no
+call of ``int``. Any other refusal located at a use of the binder is refused
+there.
 """
 
 from __future__ import annotations
@@ -43,7 +43,6 @@ from quivers.cli.migrations._features import (
     line_column,
 )
 from quivers.cli.migrations._unit import CheckedFile, FileContext
-from quivers.dsl._axis_elaboration import SelectionObservation
 from quivers.cli.migrations.v0_97_0_to_v0_98_0._axis_reads import (
     released_selection,
     selections,
@@ -53,6 +52,9 @@ __all__: list[str] = []
 
 _DRAWS = frozenset({"sample_step", "observe_step"})
 """The steps that draw from a kernel and bind the draw."""
+
+_SELECTIONS = frozenset({"let_index", "bracket_index_arg"})
+"""The selections ``v[x]``: in a let expression, and among a draw's arguments."""
 
 _BINDING_FIELDS: dict[str, tuple[str, ...]] = {
     "let_step": ("name",),
@@ -261,10 +263,6 @@ def _draw_read(view: SchemaView, parents: dict[str, str], vid: str) -> bool:
         return vid == view.field(parent, "value")
     if kind == "list_arg":
         return True
-    if kind == "bracket_index_arg":
-        return vid != view.field(parent, "name")
-    if kind == "object_atom":
-        return view.kind(parents[parent]) == "bracket_index_arg"
     return False
 
 
@@ -339,10 +337,9 @@ def element_positions(view: SchemaView, context: FileContext) -> list[Edit]:
     for use in reads:
         var = parents[use]
         if view.kind(var) != "let_var":
-            _guard_argument_index(view, parents, use, observed)
             continue
         selection = parents.get(var)
-        if selection is None or view.kind(selection) != "let_index":
+        if selection is None or view.kind(selection) not in _SELECTIONS:
             continue
         indices = view.fields(selection, "indices")
         if var not in indices:
@@ -367,62 +364,6 @@ def element_positions(view: SchemaView, context: FileContext) -> list[Edit]:
         edits.append(insert_at(start, "int("))
         edits.append(insert_at(end, ")"))
     return edits
-
-
-def _guard_argument_index(
-    view: SchemaView,
-    parents: dict[str, str],
-    use: str,
-    observed: dict[int, list[SelectionObservation]],
-) -> None:
-    """Refuse a draw argument's subscript a class draw selects another axis of.
-
-    A subscript among a draw's arguments selects as the let expression
-    does, and holds no call, so where a program elaborating it matches the
-    draw to another axis than v0.97.0's rule, the file is refused there.
-
-    Parameters
-    ----------
-    view : SchemaView
-        The parse of the file.
-    parents : dict[str, str]
-        Each vertex's parent.
-    use : str
-        A read of a class draw that is not in a let expression.
-    observed : dict[int, list[SelectionObservation]]
-        The file's observed selections, by offset.
-
-    Raises
-    ------
-    MigrationError
-        If the read indexes a draw argument's subscript that some program
-        matches to another axis than v0.97.0 did.
-    """
-    subscript = parents[use]
-    if view.kind(subscript) == "object_atom":
-        subscript = parents[subscript]
-    if view.kind(subscript) != "bracket_index_arg":
-        return
-    index = view.field(subscript, "index")
-    if index is None:
-        return
-    names = [item.strip() for item in view.text(index).split(",")]
-    position = names.index(view.text(use))
-    start = view.span(subscript)[0]
-    for reading in observed.get(start, []):
-        if (
-            position >= len(reading.indices)
-            or reading.indices[position].position
-            != released_selection(reading)[position]
-        ):
-            line, column = line_column(view.source, start)
-            raise MigrationError(
-                f"line {line}, column {column}: this draw argument selects the "
-                f"axis of `{view.text(use)}`'s finite codomain, where v0.97.0 "
-                "selected the first positional axis by its integer position, and "
-                "a draw's arguments hold no call; bind the selection with "
-                f"`int({view.text(use)})` in a let step before and pass its name"
-            )
 
 
 def _refused_reads(
@@ -513,6 +454,14 @@ def _refused_reads(
                 f"hold no call, so bind `let p = int({binder})` in a step before "
                 "and pass `p`"
             )
+        subscripts = [
+            var
+            for var in read_vars - wrapped
+            if low <= view.span(var)[0] < high
+            and view.kind(parents[var]) == "bracket_index_arg"
+        ]
+        if subscripts:
+            return subscripts
     for use in reads:
         if line_column(view.source, view.span(use)[0]) == place:
             _refuse(place, view.text(use), checked)

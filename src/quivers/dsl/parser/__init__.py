@@ -9,10 +9,10 @@ This package's submodules group the walker logic by topic:
 * `._registry` for the panproto registry singleton, ``ParseError``,
   and the ``_Tree`` view that every walker reads from.
 * `._helpers` for the low-level helpers ``_required_text``,
-  ``_required_field``, ``_field_text``, and ``_walk_draw_arg``.
+  ``_required_field`` and ``_field_text``.
 * `.options` for the ``[k=v, ...]`` option-block walkers.
 * `.expressions` for type / space / morphism-expression / let-arith walkers.
-* `.program_steps` for program-block step walkers.
+* `.program_steps` for program-block step walkers and ``_walk_draw_arg``.
 * `.rule_patterns` for the premises and conclusions of rules.
 * `.statements` for the top-level ``_walk_statement`` dispatcher and
   every per-declaration walker (object, morphism, deduction,
