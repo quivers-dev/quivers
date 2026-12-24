@@ -266,7 +266,7 @@ def open_atoms(decl: DeductionDecl) -> frozenset[str]:
     """The atoms a deduction signature's rules never mention.
 
     Nothing in the signature fixes such an atom's arity or the sorts of
-    its slots: each extension fixes them (`_instantiation`), and generic
+    its slots: each extension fixes them (`core_instantiation`), and generic
     code over the signature requires what its own uses fix.
 
     Parameters
@@ -714,7 +714,7 @@ def _paths(
     return tuple(dict.fromkeys((*origins, site, *reaching)))
 
 
-def _instantiation(
+def core_instantiation(
     core: DeductionCore,
     deduction: DeductionDecl,
     sorts: Mapping[str, tuple[str, ...]],
@@ -1342,7 +1342,7 @@ def reify_cores(module: Module) -> Module:
         for core in reversed(deduction.cores):
             if not core.deriving:
                 continue
-            prefix = _instantiation(core, deduction, sorts)
+            prefix = core_instantiation(core, deduction, sorts)
             prefixes[core.name] = prefix
             family = _family(core, sorts, deduction, prefix)
             known = families.get(prefix)
@@ -1502,6 +1502,7 @@ def reify_cores(module: Module) -> Module:
 
 __all__ = [
     "ReificationError",
+    "core_instantiation",
     "open_atoms",
     "reify_cores",
     "slot_classes",
