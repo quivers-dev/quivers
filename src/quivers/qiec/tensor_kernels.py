@@ -91,13 +91,32 @@ class KernelTypeError(Exception):
         The refusal, naming the operand and the property it lacks: text,
         or a phrase that keeps the types and sizes it mentions so that the
         reporter writes them as its user spells them.
+    expected : TypeExpr or None
+        For a rule that requires one type and is given another, the type
+        it requires.
+    actual : TypeExpr or None
+        For such a rule, the type it is given.
+    operand : TypeExpr or None
+        For a rule that admits some types only, the operand's type it
+        refuses.
     """
 
-    def __init__(self, code: str, message: str | Phrase) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str | Phrase,
+        *,
+        expected: TypeExpr | None = None,
+        actual: TypeExpr | None = None,
+        operand: TypeExpr | None = None,
+    ) -> None:
         self.phrase = message if isinstance(message, Phrase) else None
         self.message = message if isinstance(message, str) else message.render()
         super().__init__(self.message)
         self.code = code
+        self.expected = expected
+        self.actual = actual
+        self.operand = operand
 
 
 class KernelAbort(ValueError):
@@ -578,6 +597,7 @@ def split_tensor(
                 f"{kernel} takes a tensor as {operand}, not ",
                 *("nothing",) if type_ is None else (mention_static(type_),),
             ),
+            operand=type_,
         )
     element, axes = split
     if len(axes) < rank:
@@ -621,6 +641,7 @@ def field_of(kernel: str, operand: str, element: TypeExpr) -> TypeExpr:
                 f"({admitted}), not ",
                 mention_static(element),
             ),
+            operand=element,
         )
     return element
 
@@ -656,6 +677,8 @@ def same_field(kernel: str, *elements: TypeExpr) -> TypeExpr:
                     " and ",
                     mention_static(element),
                 ),
+                expected=first,
+                actual=element,
             )
     return first
 

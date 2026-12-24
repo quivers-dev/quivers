@@ -256,6 +256,7 @@ from quivers.qiec.module import (
     _first_handled_call,
 )
 from quivers.qiec.checking import ComputationSignature, KernelError
+from quivers.qiec.phrases import mention_static, phrase
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -6224,8 +6225,11 @@ class _Context:
                 ):
                     return operations, sort
         raise KernelError(
-            f"deduction {self.system.decl.name!r} instantiates a term of "
-            f"{type_!r}, which no syntax with binders declares"
+            phrase(
+                f"deduction {self.system.decl.name!r} instantiates a term of ",
+                mention_static(type_),
+                ", which no syntax with binders declares",
+            )
         )
 
     def operation(self, name: str, *arguments: Value) -> Call:

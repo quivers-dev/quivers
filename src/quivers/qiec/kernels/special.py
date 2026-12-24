@@ -106,6 +106,8 @@ def _real(
                 f"{kernel} takes {operand} with Real entries, not ",
                 mention_static(element),
             ),
+            expected=REAL,
+            actual=element,
         )
     return axes
 

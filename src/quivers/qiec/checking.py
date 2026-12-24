@@ -1156,8 +1156,12 @@ class KernelRegistry(QiecModel):
             )
             if not context.converts(actual.result, output):
                 raise type_mismatch(
-                    f"return clause of handler {handler.name!r} answers "
-                    f"{actual.result!r}, not the declared {output!r}",
+                    phrase(
+                        f"return clause of handler {handler.name!r} answers ",
+                        mention_static(actual.result),
+                        ", not the declared ",
+                        mention_static(output),
+                    ),
                     "qiec-handler-body",
                     expected=output,
                     actual=actual.result,
@@ -1206,8 +1210,13 @@ class KernelRegistry(QiecModel):
             actual = infer_computation(clause.body, self, context)
             if not context.converts(actual.result, output):
                 raise type_mismatch(
-                    f"clause {operation.name!r} of handler {handler.name!r} "
-                    f"answers {actual.result!r}, not the declared {output!r}",
+                    phrase(
+                        f"clause {operation.name!r} of handler {handler.name!r} "
+                        "answers ",
+                        mention_static(actual.result),
+                        ", not the declared ",
+                        mention_static(output),
+                    ),
                     "qiec-handler-body",
                     expected=output,
                     actual=actual.result,
@@ -3579,8 +3588,9 @@ def infer_value(
             shape is None or not context.converts(shape[0], LOG_WEIGHT)
         ):
             raise KernelError(
-                f"a weight sum totals log weights, not {actual!r}",
+                phrase("a weight sum totals log weights, not ", mention_static(actual)),
                 "qiec-distribution",
+                operand=actual,
             )
         return LOG_WEIGHT
     if isinstance(value, SegmentSum):
@@ -3590,8 +3600,12 @@ def infer_value(
         shape = tensor_shape(actual)
         if shape is None or not context.converts(shape[0], REAL) or len(shape[1]) != 1:
             raise KernelError(
-                f"a kernel matrix takes a Real tensor of rank 1, not {actual!r}",
+                phrase(
+                    "a kernel matrix takes a Real tensor of rank 1, not ",
+                    mention_static(actual),
+                ),
                 "qiec-distribution",
+                operand=actual,
             )
         if value.kernel != "rbf":
             raise KernelError(
@@ -3729,8 +3743,12 @@ def infer_value(
         shape = tensor_shape(actual)
         if shape is None or not context.converts(shape[0], REAL):
             raise KernelError(
-                f"a {value.operator} takes a Real tensor, not {actual!r}",
+                phrase(
+                    f"a {value.operator} takes a Real tensor, not ",
+                    mention_static(actual),
+                ),
                 "qiec-primitive",
+                operand=actual,
             )
         if not context.converts(value.result_type, actual):
             raise KernelError(
@@ -3757,7 +3775,11 @@ def infer_value(
             derived = kernel_result_type(value.kernel, operands, value.options)
         except KernelTypeError as error:
             raise KernelError(
-                error.message if error.phrase is None else error.phrase, error.code
+                error.message if error.phrase is None else error.phrase,
+                error.code,
+                expected=error.expected,
+                actual=error.actual,
+                operand=error.operand,
             ) from error
         registry.validate_type(value.result_type)
         # An axis-erased module is checked in the erased type system, whose
@@ -4452,10 +4474,16 @@ def _infer_primitive_application(
         shape = tensor_shape(actual)
         if shape is None or not context.converts(shape[0], expected):
             raise KernelError(
-                f"argument {position} of primitive {value.name!r} has type "
-                f"{actual!r}; the primitive takes {expected!r} or a Tensor "
-                "of it",
+                phrase(
+                    f"argument {position} of primitive {value.name!r} has type ",
+                    mention_static(actual),
+                    "; the primitive takes ",
+                    mention_static(expected),
+                    " or a Tensor of it",
+                ),
                 "qiec-primitive",
+                expected=expected,
+                actual=actual,
             )
         if broadcast is not None and not context.converts_each(
             tuple(shape[1]), broadcast
@@ -5523,9 +5551,15 @@ def _infer_resume(
     actual = infer_value(resumption.value, registry, context)
     if not context.converts(actual, available.result):
         raise KernelError(
-            f"resume carries {actual!r} but the operation it resumes supplies "
-            f"{available.result!r}",
+            phrase(
+                "resume carries ",
+                mention_static(actual),
+                " but the operation it resumes supplies ",
+                mention_static(available.result),
+            ),
             "qiec-resumption",
+            expected=available.result,
+            actual=actual,
         )
     _check_handler_arguments(
         tuple(
@@ -5747,8 +5781,12 @@ def _infer_call(
     # error rather than a silently wrong type flowing onward.
     if not context.converts(call.result_type, result):
         raise type_mismatch(
-            f"call to {signature.name!r} records result {call.result_type!r} "
-            f"but the instantiated signature gives {result!r}",
+            phrase(
+                f"call to {signature.name!r} records result ",
+                mention_static(call.result_type),
+                " but the instantiated signature gives ",
+                mention_static(result),
+            ),
             "qiec-call",
             expected=result,
             actual=call.result_type,

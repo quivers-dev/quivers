@@ -120,6 +120,7 @@ def _elements(
                 f"{kernel} takes {operand} with {names} entries, not ",
                 mention_static(element),
             ),
+            operand=element,
         )
     return element
 
@@ -1305,6 +1306,8 @@ def _scatter_rule(typing: KernelTyping) -> TypeExpr:
                 mention_static(element),
                 " target",
             ),
+            expected=element,
+            actual=value_element,
         )
     if index_axes != value_axes:
         raise KernelTypeError(
@@ -1530,6 +1533,8 @@ def _concat_rule(typing: KernelTyping) -> TypeExpr:
                     " and ",
                     mention_static(part_element),
                 ),
+                expected=element,
+                actual=part_element,
             )
         _same_frame("concat", axes, part_axes, position, "the parts")
         dimensions.append(part_axes[position])

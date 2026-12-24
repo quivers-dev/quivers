@@ -30,6 +30,7 @@ from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.kinds import NAT, TEXT, IndexBinder
 from quivers.qiec.names import member_name
 from quivers.qiec.numbers import NumberDomain, host_index
+from quivers.qiec.phrases import mention_static, phrase
 from quivers.qiec.rules import (
     Ground,
     Rule,
@@ -248,7 +249,10 @@ class DeductionTerms:
             )
             if identities != set(family.constructors):
                 raise KernelError(
-                    f"the deduction's data labels omit a constructor of {type_!r}"
+                    phrase(
+                        "the deduction's data labels omit a constructor of ",
+                        mention_static(type_),
+                    )
                 )
 
     def check_presentation(self, presentation: RulePresentation) -> None:

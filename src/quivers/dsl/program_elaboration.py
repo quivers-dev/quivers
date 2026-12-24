@@ -5103,8 +5103,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if actual.result != result_type:
             self._fail(
                 declaration,
-                f"program body returns {actual.result!r}, expected {result_type!r}",
+                phrase(
+                    "program body returns ",
+                    mention_type(actual.result),
+                    ", expected ",
+                    mention_type(result_type),
+                ),
                 code="qiec-program",
+                expected=result_type,
+                actual=actual.result,
             )
         self.entries.append(
             ProgramEntry(

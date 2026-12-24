@@ -135,6 +135,7 @@ def _require_state(kernel: str, type_: TypeExpr | None) -> TypeExpr:
             "product of them), not ",
             mention_static(type_),
         ),
+        operand=type_,
     )
 
 
@@ -229,6 +230,8 @@ def _require_function(
                 ", not ",
                 *shown_pieces,
             ),
+            expected=expected,
+            actual=actual,
         )
 
 
@@ -260,6 +263,8 @@ def _times(kernel: str, type_: TypeExpr | None) -> IndexTerm:
                 f"{kernel}'s times are one axis of reals, not ",
                 *("nothing",) if type_ is None else (mention_static(type_),),
             ),
+            expected=REAL,
+            actual=element,
         )
     return axes[0]
 
@@ -313,6 +318,8 @@ def _ode_rule(typing: KernelTyping) -> TypeExpr:
                     "odeint's delays are a square matrix of reals, not ",
                     mention_static(delays),
                 ),
+                expected=REAL,
+                actual=element,
             )
     _check_ode_options(typing.options)
     return _rows(state, count)
@@ -719,6 +726,8 @@ def _sde_rule(typing: KernelTyping) -> TypeExpr:
                 if innovations is None
                 else (mention_static(innovations),),
             ),
+            expected=REAL,
+            actual=element,
         )
     if rank == 3 and literal_extent(axes[1]) not in (2, None):
         raise KernelTypeError(

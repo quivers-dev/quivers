@@ -85,6 +85,8 @@ def _components_rule(typing: KernelTyping) -> TypeExpr:
                 "connected_components takes a Bool mask, not ",
                 mention_static(mask_element),
             ),
+            expected=BOOL,
+            actual=mask_element,
         )
     ends: list[tuple[IndexTerm, ...]] = []
     for position, name in ((1, "source"), (2, "target")):
@@ -98,6 +100,8 @@ def _components_rule(typing: KernelTyping) -> TypeExpr:
                     f"connected_components takes Int node indices as {name}, not ",
                     mention_static(element),
                 ),
+                expected=INT,
+                actual=element,
             )
         ends.append(axes)
     if ends[0][-1] != ends[1][-1]:

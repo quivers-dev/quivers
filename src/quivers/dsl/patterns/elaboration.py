@@ -2008,8 +2008,15 @@ class _PatternElaboration:
             if annotated != type_:
                 self._fail(
                     binding,
-                    f"branch field has type {annotated!r}, expected {type_!r}",
+                    phrase(
+                        "branch field has type ",
+                        mention_type(annotated),
+                        ", expected ",
+                        mention_type(type_),
+                    ),
                     code="qiec-index",
+                    expected=type_,
+                    actual=annotated,
                 )
         return values, statics, binders
 

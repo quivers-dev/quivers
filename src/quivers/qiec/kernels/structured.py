@@ -149,6 +149,8 @@ def _real(
                 f"{kernel} takes a real {operand}, not entries of ",
                 mention_static(element),
             ),
+            expected=REAL,
+            actual=element,
         )
     cut = len(axes) - rank
     return axes[:cut], axes[cut:]
@@ -189,6 +191,8 @@ def _static_vector(
                 mention_static(found),
                 f" over {len(axes)}",
             ),
+            expected=element,
+            actual=found,
         )
     return axes[0]
 

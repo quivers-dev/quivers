@@ -9,21 +9,25 @@ relates, so the reporter can tell a use of a hidden family as a concrete
 type (``module-abstraction``) from any other refusal.
 
 The behavioural tests drive one refusal through each elaborator family:
-lowering, axes, rows, patterns, programs and sequence functions. Program
-theories have no refusal that mentions a type; their text renders are the
-schema constraints they write. The lint test keeps a new refusal from
-rendering a type as text in those modules.
+lowering, axes, rows, patterns, programs, sequence functions and the
+tensor kernels' rules. Program theories have no refusal that mentions a
+type; their text renders are the schema constraints they write. The lint
+tests keep a new refusal from rendering a type as text in those modules,
+and a kernel rule's refusal that names a type from leaving out the types
+it refuses.
 """
 
 from __future__ import annotations
 
 import ast
 import importlib.util
+import pkgutil
 import re
 from pathlib import Path
 
 import pytest
 
+import quivers.qiec.kernels
 from quivers.dsl import loads
 from quivers.dsl.modules.errors import ModuleError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -100,6 +104,12 @@ FAMILIES = {
         "reads a sequence of 4-wide real rows, Real[Fin T, Fin 4], but its "
         "argument has type S.T",
     ),
+    "tensor kernels": (
+        "    export define f(m : S.T[Fin 2, Fin 2]) : Real !{} =\n"
+        "        return det(m)\n",
+        "det takes its operands with entries in a scalar field (Complex, Real), "
+        "not S.T",
+    ),
 }
 
 
@@ -135,6 +145,12 @@ CONCRETE = {
         "            return 0\n",
         "qiec-pattern",
         "a tuple pattern of 2 components cannot match a value of type Int",
+    ),
+    "tensor kernels": (
+        "define f(m : Bool[Fin 2, Fin 2]) : Real !{} =\n    return det(m)\n",
+        "kernel:det:field",
+        "det takes its operands with entries in a scalar field (Complex, Real), "
+        "not Bool",
     ),
 }
 
@@ -263,4 +279,168 @@ def test_an_elaborator_renders_no_type_as_text_for_a_refusal(module: str) -> Non
     assert not unlisted, (
         "a refusal mentions a type through a phrase (mention_static, "
         f"mention_type, mention_axis, mention_dimension); text renders in {unlisted}"
+    )
+
+
+KERNEL_MODULES = (
+    "quivers.qiec.tensor_kernels",
+    "quivers.qiec.kernel_application",
+    *(
+        f"quivers.qiec.kernels.{module.name}"
+        for module in pkgutil.iter_modules(quivers.qiec.kernels.__path__)
+    ),
+)
+"""The modules that state the tensor kernels' rules."""
+
+MENTIONS = frozenset({"mention_static", "mention_type"})
+"""The phrase pieces that name a static argument, a type among them."""
+
+CARRIED = frozenset({"expected", "actual", "operand"})
+"""The keywords by which a kernel rule's refusal carries the types it refuses."""
+
+UNTYPED_MENTIONS = frozenset(
+    {
+        ("quivers.qiec.tensor_kernels", "split_tensor", ("element",)),
+        ("quivers.qiec.tensor_kernels", "require_axis", ("actual", "expected")),
+        ("quivers.qiec.tensor_kernels", "smaller_axis", ("first", "second")),
+        ("quivers.qiec.tensor_kernels", "dimension_type", ("dimension",)),
+        ("quivers.qiec.kernel_application", "_option_value", ("value",)),
+        ("quivers.qiec.kernel_application", "kernel_result_type", ("result",)),
+        ("quivers.qiec.kernels.axis", "_glu_rule", ("axes[position]",)),
+        ("quivers.qiec.kernels.axis", "_summand", ("dimension",)),
+        ("quivers.qiec.kernels.axis", "_interpolate_rule", ("point_axes[-1]",)),
+        (
+            "quivers.qiec.kernels.clusters",
+            "_components_rule",
+            ("ends[0][-1]", "ends[1][-1]"),
+        ),
+        ("quivers.qiec.kernels.ode", "_sde_rule", ("axes[-1]",)),
+        (
+            "quivers.qiec.kernels.reshape",
+            "_unflatten_rule",
+            ("split", "outer", "inner"),
+        ),
+        ("quivers.qiec.kernels.special", "_knot_columns", ("knots",)),
+        ("quivers.qiec.kernels.spectral", "_known", ("axis",)),
+        ("quivers.qiec.kernels.spectral", "_aligned", ("theirs", "mine")),
+    }
+)
+"""The kernel refusals that name a static argument which is no refused type:
+an axis, an extent or an option value, the rank of an operand (whose element
+it shows), or the result a rule assigns."""
+
+
+def _untyped_kernel_refusals(module: str) -> set[tuple[str, str, tuple[str, ...]]]:
+    """The kernel refusals of a module that name a static but carry no type.
+
+    Parameters
+    ----------
+    module : str
+        The module's dotted name, read from the file it is imported from.
+
+    Returns
+    -------
+    set[tuple[str, str, tuple[str, ...]]]
+        ``(module, function, mentioned)`` for each ``raise KernelTypeError``
+        whose phrase names a static argument and which passes none of
+        `CARRIED`, with the source of each argument it names.
+    """
+    spec = importlib.util.find_spec(module)
+    assert spec is not None and spec.origin is not None, module
+    source = Path(spec.origin).read_text()
+    found: set[tuple[str, str, tuple[str, ...]]] = set()
+
+    def visit(node: ast.AST, scope: tuple[str, ...]) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            scope = (*scope, node.name)
+        if (
+            isinstance(node, ast.Raise)
+            and isinstance(node.exc, ast.Call)
+            and isinstance(node.exc.func, ast.Name)
+            and node.exc.func.id == "KernelTypeError"
+        ):
+            mentioned = tuple(
+                ast.get_source_segment(source, call.args[0]) or ""
+                for call in ast.walk(node.exc)
+                if isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id in MENTIONS
+            )
+            carried = {keyword.arg for keyword in node.exc.keywords} & CARRIED
+            if mentioned and not carried:
+                found.add((module, ".".join(scope) or "<module>", mentioned))
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope)
+
+    visit(ast.parse(source), ())
+    return found
+
+
+@pytest.mark.parametrize("module", KERNEL_MODULES)
+def test_a_kernel_refusal_naming_a_type_carries_the_types_it_refuses(
+    module: str,
+) -> None:
+    unlisted = _untyped_kernel_refusals(module) - UNTYPED_MENTIONS
+    assert not unlisted, (
+        "a kernel rule that refuses an operand's type passes it as expected and "
+        f"actual, or as operand; these name a static and carry none: {unlisted}"
+    )
+
+
+TYPE_NAMED = re.compile(
+    r"(^|\.)(type_?|types|actual|expected|annotated|output|result|declared|"
+    r"claimed|inferred|element|operand|\w+_type)$"
+)
+"""The spellings under which these modules hold a type: a repr of one in an
+f-string writes the kernel's model of the type into the message."""
+
+REPR_MODULES = (*ELABORATORS, "quivers.qiec.checking")
+"""The elaborator families' modules and the checker whose refusals they report."""
+
+REPR_USES = frozenset(
+    {("quivers.dsl.qiec_lowering", "_DidacticGadtProjection._type_term", "type_")}
+)
+"""The reprs of a type in those modules that are no refusal: the message of
+an internal invariant."""
+
+
+def _type_reprs(module: str) -> set[tuple[str, str, str]]:
+    """The f-string reprs of a value held under a type's spelling in a module.
+
+    Parameters
+    ----------
+    module : str
+        The module's dotted name, read from the file it is imported from.
+
+    Returns
+    -------
+    set[tuple[str, str, str]]
+        ``(module, function, expression)`` for each ``{expression!r}`` whose
+        expression matches `TYPE_NAMED`.
+    """
+    spec = importlib.util.find_spec(module)
+    assert spec is not None and spec.origin is not None, module
+    source = Path(spec.origin).read_text()
+    found: set[tuple[str, str, str]] = set()
+
+    def visit(node: ast.AST, scope: tuple[str, ...]) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            scope = (*scope, node.name)
+        if isinstance(node, ast.FormattedValue) and node.conversion == ord("r"):
+            expression = ast.get_source_segment(source, node.value) or ""
+            if TYPE_NAMED.search(expression):
+                found.add((module, ".".join(scope) or "<module>", expression))
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope)
+
+    visit(ast.parse(source), ())
+    return found
+
+
+@pytest.mark.parametrize("module", REPR_MODULES)
+def test_a_refusal_writes_no_type_as_its_repr(module: str) -> None:
+    unlisted = _type_reprs(module) - REPR_USES
+    assert not unlisted, (
+        "a refusal names a type through a phrase (mention_static, mention_type); "
+        f"these write a type's repr into a message: {unlisted}"
     )

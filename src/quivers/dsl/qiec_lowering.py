@@ -3464,8 +3464,8 @@ class _Elaborator(
                     if actual != current:
                         self._fail(
                             constructor,
-                            "QIEC index constructors must be self-recursive; "
-                            f"expected {current.name!r}, got {actual!r}",
+                            "QIEC index constructors must be self-recursive: "
+                            f"each argument is of sort {current.name!r}",
                             code="qiec-index",
                         )
 
@@ -8693,11 +8693,7 @@ class _Elaborator(
         try:
             check_kernel_arity(spec, len(operands))
         except KernelTypeError as error:
-            self._fail(
-                authored,
-                error.message if error.phrase is None else error.phrase,
-                code=error.code,
-            )
+            self._fail_kernel(authored, error)
         # Every other operand is lowered first: a function operand is then
         # elaborated at the type its declaration derives from their types.
         lowered: dict[int, Value] = {}
@@ -8727,11 +8723,7 @@ class _Elaborator(
                         )
                     )
                 except KernelTypeError as error:
-                    self._fail(
-                        authored,
-                        error.message if error.phrase is None else error.phrase,
-                        code=error.code,
-                    )
+                    self._fail_kernel(authored, error)
             function = self._lower_value(
                 operands[index],
                 scope,
@@ -8754,11 +8746,7 @@ class _Elaborator(
             options = checked_options(applied, types, given)
             result = kernel_result_type(applied, types, options)
         except KernelTypeError as error:
-            self._fail(
-                authored,
-                error.message if error.phrase is None else error.phrase,
-                code=error.code,
-            )
+            self._fail_kernel(authored, error)
         if applied in OBSERVED_KERNELS:
             observe_kernel_call(authored, applied, types, given)
         call = TensorKernel(
@@ -9120,11 +9108,7 @@ class _Elaborator(
             try:
                 width = joined_dimension("concat", tuple(lasts))
             except KernelTypeError as error:
-                self._fail(
-                    authored,
-                    error.message if error.phrase is None else error.phrase,
-                    code=error.code,
-                )
+                self._fail_kernel(authored, error)
         else:
             start = self._static_slice_bound(authored, 1, "start")
             length = self._static_slice_bound(authored, 2, "length")
@@ -9245,11 +9229,7 @@ class _Elaborator(
             options = checked_options("concat_axis", types, {"axis": -1})
             result = kernel_result_type("concat_axis", types, options)
         except KernelTypeError as error:
-            self._fail(
-                authored,
-                error.message if error.phrase is None else error.phrase,
-                code=error.code,
-            )
+            self._fail_kernel(authored, error)
         return TensorKernel(
             kernel="concat_axis",
             arguments=arguments,
@@ -9460,7 +9440,7 @@ class _Elaborator(
         try:
             batch = broadcast_batch("matmul", left_batch, right_batch)
         except KernelTypeError as error:
-            self._fail(authored, str(error), code="qiec-primitive")
+            self._fail_kernel(authored, error)
         return self._finite_contraction(
             authored, arguments, left, right, context, path, field=field, batch=batch
         )
@@ -12753,7 +12733,9 @@ class _Elaborator(
         node : object
             The source node to blame.
         error : Exception
-            The rejection to report.
+            The rejection to report: a checker's `KernelError` or a tensor
+            kernel rule's `KernelTypeError`, whose phrase and refused types
+            are reported with it, or a plain `TypeError` or `ValueError`.
         fallback : str
             The code to use when the error carries none, as a plain
             `TypeError` or `ValueError` does.
@@ -12763,7 +12745,7 @@ class _Elaborator(
         QiecDiagnosticError
             Always.
         """
-        if isinstance(error, KernelError):
+        if isinstance(error, KernelError | KernelTypeError):
             self._fail(
                 node,
                 error.message if error.phrase is None else error.phrase,

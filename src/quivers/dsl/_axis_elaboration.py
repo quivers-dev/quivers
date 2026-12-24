@@ -2028,11 +2028,7 @@ class _AxisElaboration:
             options = checked_options("unflatten", (operand_type,), given)
             result = kernel_result_type("unflatten", (operand_type,), options)
         except KernelTypeError as error:
-            self._fail(
-                authored,
-                error.message if error.phrase is None else error.phrase,
-                code=error.code,
-            )
+            self._fail_kernel(authored, error)
         return TensorKernel(
             kernel="unflatten",
             arguments=(operand,),

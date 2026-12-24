@@ -192,6 +192,8 @@ def _real_parameter(
             phrase(
                 f"{kernel} takes {operand} as a Real, not ", mention_static(element)
             ),
+            expected=REAL,
+            actual=element,
         )
     return broadcast_batch(kernel, batch, axes)
 

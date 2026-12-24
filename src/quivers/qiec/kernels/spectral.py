@@ -107,6 +107,7 @@ def _number(
                 f"{kernel} takes {operand} with {names} entries, not ",
                 mention_static(element),
             ),
+            operand=element,
         )
     return element
 
