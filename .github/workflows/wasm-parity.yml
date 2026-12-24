@@ -126,6 +126,8 @@ jobs:
             tests/qiec/test_wasm_text.py::test_quote_string \
             tests/qiec/test_tabulation.py::test_squared_table_mean_preserves_warm_scores_and_derivatives \
             tests/qiec/test_axis_kernels.py::test_worker_product_keeps_fusible_means_visible \
+            tests/qiec/test_tabulation.py::test_paired_product_tiles_can_start_between_channels \
+            tests/test_forward_plan.py::test_sampling_and_full_traces_share_a_guarded_draw \
             tests/dsl/deductions/test_binder_slots.py \
             tests/dsl/deductions/test_text_slots.py \
             tests/test_docs_bibliography.py \

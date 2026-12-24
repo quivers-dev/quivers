@@ -51,6 +51,24 @@ void square_product_row(const double* samples, const double* weights,
     }
 }
 
+#if defined(__wasm_simd128__)
+// Two complete planes use the same samples. Keep each pair of samples in
+// registers for both factors, writing the same row-major layout for ATen.
+// Input views can overlap. Only the two output rows are disjoint.
+void square_product_pair(const double* samples, const double* weights,
+                         double* __restrict first, double* __restrict second,
+                         std::size_t width) {
+#pragma clang loop vectorize_width(2) interleave_count(2)
+    for (std::size_t point = 0; point < width; ++point) {
+        const double value = samples[point];
+        const double a = value * weights[point];
+        const double b = value * weights[point + width];
+        first[point] = a * a;
+        second[point] = b * b;
+    }
+}
+#endif
+
 Tensor squared_product_mean(const Tensor& rows, const Tensor& weights, Index entries) {
     const auto x = rows.sizes();
     const auto w = weights.sizes();
@@ -73,7 +91,23 @@ Tensor squared_product_mean(const Tensor& rows, const Tensor& weights, Index ent
     for (Index start = 0; start < count - 1; start += block) {
         Index stop = std::min(start + block, count);
         stop += count - stop == 1;
-        for (Index row = start; row < stop; ++row) {
+        Index row = start;
+#if defined(__wasm_simd128__)
+        // A tile may start partway through a plane. Rows exactly one
+        // plane apart still have the same sample offset.
+        const auto plane = static_cast<std::size_t>(channels * width);
+        while (stop - row >= 2 * channels) {
+            const Index end = row + channels;
+            for (; row < end; ++row) {
+                const auto* x_row = samples + (row % channels) * width;
+                const auto* w_row = coefficients + (row / channels) * width;
+                auto* out_row = squares + (row - start) * width;
+                square_product_pair(x_row, w_row, out_row, out_row + plane, width);
+            }
+            row += channels;
+        }
+#endif
+        for (; row < stop; ++row) {
             const auto* x_row = samples + (row % channels) * width;
             const auto* w_row = coefficients + (row / channels) * width;
             auto* out_row = squares + (row - start) * width;

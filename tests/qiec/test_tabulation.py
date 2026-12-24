@@ -705,6 +705,19 @@ def test_native_squared_product_preserves_partial_rows_and_tiles(width: int) -> 
     torch.testing.assert_close(actual, expected, rtol=0, atol=0, equal_nan=True)
 
 
+@pytest.mark.parametrize("width", [1, 7, 16, 1000])
+def test_paired_product_tiles_can_start_between_channels(width: int) -> None:
+    native = signal._native_squared_product_operator()
+    assert native is not None
+    samples = torch.linspace(-2.0, 3.0, 7 * width, dtype=torch.float64).view(7, width)
+    # Two complete planes plus one row per tile. Both inputs alias.
+    rows, weights = samples[None, :5, :], samples[:, None, :]
+    actual = native(rows, weights, 11 * width)
+    product = rows * weights
+    expected = (product * product).mean(-1)
+    assert torch.equal(actual.view(torch.int64), expected.view(torch.int64))
+
+
 def test_squared_product_can_read_two_views_of_the_same_storage() -> None:
     samples = torch.linspace(-2.0, 3.0, 7 * 101, dtype=torch.float64).view(7, 101)
     rows, weights = samples[None, :, :], samples[:, None, :]
