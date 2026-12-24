@@ -73,6 +73,7 @@ from quivers.dsl.tensor_sites import TensorSite, tensor_sites
 from quivers.qiec.types import IndexTerm
 from quivers.packages.lockfile import LockfileError
 from quivers.packages.manifest import ManifestError, find_package_root
+from quivers.packages.projects import sibling_directories
 from quivers.packages.resolve import ResolutionError
 from quivers.packages.workspace import (
     PackageError,
@@ -739,10 +740,29 @@ class MigrationUnit(ValueModel):
         return found
 
     def _build(self, workspace: Workspace) -> WorkspaceResolution:
-        """The build a package's files are read in (`package_build`), once per unit."""
+        """The build a package's files are read in, once per unit.
+
+        It is the build every command reads (`package_build`), except that
+        without a lockfile the other members of the package's workspace
+        supply the dependencies they satisfy. A migration rewrites sources,
+        so it reads the members' sources beside the package, which need no
+        release yet.
+
+        Parameters
+        ----------
+        workspace : Workspace
+            The package's workspace.
+
+        Returns
+        -------
+        WorkspaceResolution
+            The build.
+        """
         resolution = self.builds.get(workspace.root)
         if resolution is None:
-            resolution = package_build(workspace)
+            resolution = package_build(
+                workspace, members=sibling_directories(workspace.root)
+            )
             self.builds[workspace.root] = resolution
         return resolution
 

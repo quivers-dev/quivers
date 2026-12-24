@@ -112,6 +112,7 @@ from quivers.packages.lockfile import (
     Lockfile,
 )
 from quivers.packages.manifest import (
+    Dependency,
     GitSource,
     IndexSource,
     Manifest,
@@ -684,6 +685,12 @@ class Resolver:
     prior : Lockfile | None
         The lockfile a fresh lock replaces (``locked`` when omitted): of a
         within-version pair, the release it pins is kept.
+    members : Mapping[str, Path] | None
+        Package directories, by name, that supply a published dependency of
+        that name when the package there satisfies its requirement: the
+        other members of the root's workspace, read from their sources
+        instead of their releases. None when every published dependency is
+        read from its release.
     standard_library_root : Path
         Where the standard library's modules are.
     """
@@ -705,9 +712,11 @@ class Resolver:
         cached_successions: Mapping[str, Succession] | None = None,
         prior: Lockfile | None = None,
         features: tuple[str, ...] | None = None,
+        members: Mapping[str, Path] | None = None,
         standard_library_root: Path = STANDARD_LIBRARY_ROOT,
     ) -> None:
         self.sources = sources
+        self.members = dict(members or {})
         self.cache: GitCache = sources.cache
         self.locked = locked
         self.refresh = refresh
@@ -1090,7 +1099,10 @@ class Resolver:
         for dependency in manifest.dependencies:
             source = dependency.source
             minimum: Version | None = None
-            if isinstance(source, PathSource):
+            member = self._member_origin(dependency)
+            if member is not None:
+                origin = member
+            elif isinstance(source, PathSource):
                 if directory is None:
                     raise ResolutionError(
                         f"{_who_text(dependent, manifest)} depends on {dependency.name} "
@@ -1164,6 +1176,38 @@ class Resolver:
                     )
                 )
         return found
+
+    def _member_origin(self, dependency: Dependency) -> Origin | None:
+        """The member directory that supplies a published dependency.
+
+        Parameters
+        ----------
+        dependency : Dependency
+            A dependency a manifest states.
+
+        Returns
+        -------
+        Origin | None
+            The directory of the member of that name, when the dependency is
+            a published one and the member's version satisfies its minimum;
+            otherwise None, and the dependency keeps its own source.
+
+        Raises
+        ------
+        ManifestError
+            If the member's manifest is malformed.
+        """
+        directory = self.members.get(dependency.name)
+        source = dependency.source
+        if directory is None or not isinstance(source, IndexSource | PackageSource):
+            return None
+        version = self.sources.directory(directory).version
+        if (
+            not source.minimum.compatible(version)
+            or version.key() < source.minimum.key()
+        ):
+            return None
+        return Origin(kind="path", location=str(directory.resolve()))
 
     def _workspace_requirement(
         self, dependent: Node | None, name: str, uri: str, minimum: Version

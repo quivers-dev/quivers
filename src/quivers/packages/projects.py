@@ -56,4 +56,42 @@ def workspace_members(root: Path) -> tuple[Workspace, ...]:
     return tuple(projects[name] for name in sorted(projects))
 
 
-__all__ = ["WORKSPACE_NAME", "find_workspace_root", "workspace_members"]
+def sibling_directories(directory: Path) -> dict[str, Path]:
+    """The other members of a package's workspace.
+
+    Parameters
+    ----------
+    directory : Path
+        The package's directory.
+
+    Returns
+    -------
+    dict[str, Path]
+        Each other member's directory by its package name, in the nearest
+        workspace manifest at or above the package; empty when there is none
+        or it does not list the package.
+
+    Raises
+    ------
+    ManifestError
+        If the workspace manifest or a member's manifest is malformed.
+    """
+    root = find_workspace_root(directory)
+    if root is None:
+        return {}
+    resolved = directory.resolve()
+    members = {
+        read_manifest(member.root).name: member.root
+        for member in workspace_members(root)
+    }
+    if resolved not in members.values():
+        return {}
+    return {name: found for name, found in members.items() if found != resolved}
+
+
+__all__ = [
+    "WORKSPACE_NAME",
+    "find_workspace_root",
+    "sibling_directories",
+    "workspace_members",
+]

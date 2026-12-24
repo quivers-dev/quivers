@@ -367,6 +367,7 @@ class Workspace:
         locked: Lockfile | None = None,
         features: tuple[str, ...] | None = None,
         prior: Lockfile | None = None,
+        members: Mapping[str, Path] | None = None,
     ) -> Resolution:
         """Resolve the root manifest.
 
@@ -380,6 +381,9 @@ class Workspace:
         prior : Lockfile | None
             The lockfile being replaced, whose release of a within-version
             pair a fresh resolution keeps.
+        members : Mapping[str, Path] | None
+            Package directories, by name, that supply a published dependency
+            they satisfy in place of its release (`Resolver`).
 
         Returns
         -------
@@ -396,6 +400,7 @@ class Workspace:
             locked=locked,
             prior=prior,
             features=features,
+            members=members,
             standard_library_root=self.standard_library_root,
         ).resolve()
 
@@ -1806,13 +1811,19 @@ def _offline_resolution(
     return resolution
 
 
-def package_build(workspace: Workspace) -> Resolution:
+def package_build(
+    workspace: Workspace, *, members: Mapping[str, Path] | None = None
+) -> Resolution:
     """The build a package's modules are read in.
 
     Parameters
     ----------
     workspace : Workspace
         The package's workspace.
+    members : Mapping[str, Path] | None
+        Package directories, by name, that supply a published dependency
+        they satisfy when the manifest is resolved. A lockfile already
+        records where each package comes from, so it is read as written.
 
     Returns
     -------
@@ -1831,7 +1842,7 @@ def package_build(workspace: Workspace) -> Resolution:
     """
     locked = read_lockfile(workspace.root)
     if locked is None:
-        return workspace.resolve()
+        return workspace.resolve(members=members)
     if any(package.source == "atproto" for package in locked.packages):
         versions = load_cached_versions(workspace.cache.directory, locked)
         if versions:
