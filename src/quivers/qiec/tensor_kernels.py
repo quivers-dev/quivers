@@ -39,7 +39,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.axes import dimension_size, named_extent
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.kernel_functions import KernelFunction, StructureValue
-from quivers.qiec.kinds import NAT, UserIndexSort
+from quivers.qiec.kinds import NAT
 from quivers.qiec.phrases import Phrase, mention_static, phrase
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import (
@@ -914,23 +914,10 @@ def dimension_type(
     Raises
     ------
     KernelTypeError
-        If the dimension ranges over an index sort, whose terms are the
-        elements of no type, or is a positional extent that is not a size.
+        If the dimension is a positional extent that is not a size.
     """
     if isinstance(dimension, AxisExtent | AbstractAxisExtent):
-        axis = dimension.axis
-        if isinstance(axis, UserIndexSort):
-            raise KernelTypeError(
-                f"kernel:{kernel}:{reason}",
-                phrase(
-                    f"{kernel} {use}, and ",
-                    mention_static(dimension),
-                    " ranges over the "
-                    f"index sort {axis.name}: no type has the terms of an index sort "
-                    "as its elements",
-                ),
-            )
-        return axis
+        return dimension.axis
     if not _positional(dimension):
         raise KernelTypeError(
             f"kernel:{kernel}:{reason}",

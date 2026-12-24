@@ -1359,8 +1359,12 @@ type TypeExpr = (
 """A type: a variable, an application, a function, an equality, a record, or a variant."""
 
 
-type AxisType = TypeExpr | UserIndexSort
-"""What a named tensor axis ranges over: a finite type or a finite index sort."""
+type AxisType = TypeExpr
+"""What a named tensor axis ranges over: a finite type.
+
+A finite index sort is no axis type of its own: in a type position it
+denotes the type of its elements, the closed family of its nullary
+constructors, and an axis written with its name ranges over that type."""
 
 
 def is_type(argument: StaticArgument) -> TypeIs[TypeExpr]:
@@ -1409,7 +1413,7 @@ class AxisExtent(IndexLiteral):
     Parameters
     ----------
     axis
-        The finite type or index sort the axis ranges over.
+        The finite type the axis ranges over.
     label
         The name the axis is written with where it is used, or ``None``
         for an axis written as a type expression.
@@ -1791,13 +1795,13 @@ def fin_type(extent: IndexTerm) -> TypeApplication:
     return TypeApplication(constructor=FIN_CONSTRUCTOR, arguments=(extent,))
 
 
-def fin_extent(type_: TypeExpr | UserIndexSort) -> IndexTerm | None:
+def fin_extent(type_: TypeExpr) -> IndexTerm | None:
     """The extent of a ``Fin`` type.
 
     Parameters
     ----------
-    type_ : TypeExpr or UserIndexSort
-        A type, or an index sort.
+    type_ : TypeExpr
+        A type.
 
     Returns
     -------
@@ -2271,18 +2275,16 @@ def render_axis(axis: AxisType, spell: Callable[[str], str] = as_stored) -> str:
     Parameters
     ----------
     axis : AxisType
-        A finite type or a finite index sort.
+        A finite type.
     spell : Callable[[str], str]
         How a name is written (see `render_static`).
 
     Returns
     -------
     str
-        The sort's name, or the type's rendering; a product renders with
+        The type's rendering; a product renders with
         ``*`` and a sum with ``+`` between its parts, parenthesized.
     """
-    if isinstance(axis, UserIndexSort):
-        return spell(axis.name)
     if (
         isinstance(axis, TypeApplication)
         and axis.constructor.id
@@ -2310,7 +2312,7 @@ def _render_part(part: StaticArgument, spell: Callable[[str], str]) -> str:
     str
         A compound part as an axis, anything else as a static term.
     """
-    if isinstance(part, TypeApplication | UserIndexSort):
+    if isinstance(part, TypeApplication):
         return render_axis(part, spell)
     return render_static(part, spell)
 

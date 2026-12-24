@@ -28,7 +28,10 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import ast_nodes as surface
-from quivers.dsl._symbol_families import symbol_family
+from quivers.dsl._symbol_families import (
+    declare_index_constructor_families,
+    symbol_family,
+)
 from quivers.dsl.pure_builtins import HOST_ONLY_BUILTINS, PURE_BUILTINS
 from quivers.dsl.patterns.coverage import Clause, Redundancy, check_coverage
 from quivers.dsl.patterns.decision import (
@@ -578,6 +581,7 @@ class _PatternElaboration:
             family-qualified ``F.c``: the constructor of family ``F`` named
             ``c`` in ``F``'s module.
         """
+        declare_index_constructor_families(self, name)
         found: list[ConstructorDecl] = []
         for constructor in self.constructors.values():
             if constructor.name == name and constructor not in found:

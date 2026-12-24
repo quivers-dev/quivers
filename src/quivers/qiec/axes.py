@@ -34,7 +34,6 @@ The canonical order of a finite type's elements:
 | ``Bool`` | ``false``, ``true`` |
 | ``Unit`` | ``unit`` |
 | ``Fin n`` | ``0`` to ``n - 1`` |
-| an index sort of nullary constructors | its constructors, in declaration order |
 | a closed family | its constructors in declaration order, each with its fields varying lexicographically, the first field slowest |
 | a product ``A * B`` | lexicographic, ``A`` slowest |
 | a record ``{a : A, b : B}`` | lexicographic over the fields in label order |
@@ -67,7 +66,7 @@ from quivers.qiec.abstract_families import enumerable, hides_constructors
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId, TypeId
-from quivers.qiec.kinds import NAT, IndexBinder, TypeBinder, UserIndexSort
+from quivers.qiec.kinds import NAT, IndexBinder, TypeBinder
 from quivers.qiec.substitution import StaticSubstitution, substitute_type
 from quivers.qiec.terms import (
     Comprehension,
@@ -163,10 +162,9 @@ class ElementTree(QiecModel):
     Parameters
     ----------
     kind
-        ``"bool"``, ``"unit"``, ``"index"`` (an index sort's constructor),
-        ``"position"`` (an element of ``Fin n``), ``"constructor"`` (a
-        family constructor), ``"tuple"``, ``"record"``, ``"variant"``, or
-        ``"injection"`` (an element of a positional sum).
+        ``"bool"``, ``"unit"``, ``"position"`` (an element of ``Fin n``),
+        ``"constructor"`` (a family constructor), ``"tuple"``, ``"record"``,
+        ``"variant"``, or ``"injection"`` (an element of a positional sum).
     head
         The Boolean's spelling, the constructor's name, the variant's
         label, the position in decimal, or the summand's position in
@@ -405,8 +403,6 @@ def _summand_types(axis: AxisType) -> tuple[TypeExpr, ...] | None:
     TypeError
         If a summand is not a type, which no well-formed sum has.
     """
-    if isinstance(axis, UserIndexSort):
-        return None
     summands = sum_summands(axis)
     if summands is None:
         return None
@@ -433,7 +429,7 @@ def axis_size(axis: AxisType, registry: Declarations) -> IndexTerm:
     Parameters
     ----------
     axis : AxisType
-        A finite type or index sort, or a type built from abstract
+        A finite type, or a type built from abstract
         alphabets.
     registry : Declarations
         The declarations in scope.
@@ -477,8 +473,6 @@ def _size(
     """
     if is_abstract_alphabet(axis, registry):
         return size_atom(cast(TypeApplication, axis))
-    if isinstance(axis, UserIndexSort):
-        return IndexLiteral(value=_cardinality(axis, registry, visiting), sort=NAT)
     extent = fin_extent(axis)
     if extent is not None:
         return extent
@@ -552,15 +546,6 @@ def _trees(
     FiniteAxisError
         If the type is not finite.
     """
-    if isinstance(axis, UserIndexSort):
-        if any(arity for arity in axis.arities):
-            raise _not_finite(
-                axis,
-                "an index sort with a constructor that takes arguments is recursive",
-            )
-        for name in axis.constructors:
-            yield ElementTree(kind="index", head=name)
-        return
     if axis == BOOL:
         yield ElementTree(kind="bool", head="false")
         yield ElementTree(kind="bool", head="true")
@@ -658,7 +643,7 @@ def element_label(tree: ElementTree) -> str:
         ``inj[1](Red)``.
     """
     parts = [element_label(part) for part in tree.parts]
-    if tree.kind in {"bool", "index", "position"}:
+    if tree.kind in {"bool", "position"}:
         return tree.head
     if tree.kind == "injection":
         return f"inj[{tree.head}]({parts[0]})"
@@ -685,7 +670,7 @@ def axis_elements(axis: AxisType, registry: Declarations) -> tuple[AxisElement, 
     Parameters
     ----------
     axis : AxisType
-        A finite type or index sort.
+        A finite type.
     registry : KernelRegistry
         The declarations in scope.
 
@@ -711,7 +696,7 @@ def axis_cardinality(axis: AxisType, registry: Declarations) -> int:
     Parameters
     ----------
     axis : AxisType
-        A finite type or index sort.
+        A finite type.
     registry : KernelRegistry
         The declarations in scope.
 
@@ -758,7 +743,7 @@ def _cardinality(
     summands = _summand_types(axis)
     if summands is not None:
         return sum(_cardinality(item, registry, visiting) for item in summands)
-    if isinstance(axis, UserIndexSort | VariantType) or axis in (BOOL, UNIT):
+    if isinstance(axis, VariantType) or axis in (BOOL, UNIT):
         if isinstance(axis, VariantType) and axis.row.closed:
             return sum(
                 _cardinality(field.type, registry, visiting)
@@ -820,7 +805,7 @@ def element_ordinal(axis: AxisType, tree: ElementTree, registry: Declarations) -
     Parameters
     ----------
     axis : AxisType
-        A finite type or index sort.
+        A finite type.
     tree : ElementTree
         An element of it.
 
@@ -870,10 +855,6 @@ def _ordinal(
     FiniteAxisError
         If the tree is not an element of the type.
     """
-    if isinstance(axis, UserIndexSort):
-        if tree.kind != "index" or tree.head not in axis.constructors:
-            raise _not_element(axis, tree)
-        return axis.constructors.index(tree.head)
     if axis == BOOL and tree.kind == "bool":
         return 1 if tree.head == "true" else 0
     if axis == UNIT and tree.kind == "unit":
@@ -984,7 +965,7 @@ def element_at(axis: AxisType, position: int, registry: Declarations) -> Element
     Parameters
     ----------
     axis : AxisType
-        A finite type or index sort.
+        A finite type.
     position : int
         A position, from ``0`` to the type's cardinality less one.
     registry : Declarations
@@ -1041,8 +1022,6 @@ def _element_at(
     FiniteAxisError
         If the type is not finite.
     """
-    if isinstance(axis, UserIndexSort):
-        return ElementTree(kind="index", head=axis.constructors[position])
     if axis == BOOL:
         return ElementTree(kind="bool", head="true" if position else "false")
     if axis == UNIT:
@@ -1172,7 +1151,7 @@ def is_abstract_alphabet(axis: AxisType, registry: Declarations) -> bool:
     Parameters
     ----------
     axis : AxisType
-        A type or index sort.
+        A type.
     registry : Declarations
         The declarations in scope.
 
@@ -1205,7 +1184,7 @@ def abstract_alphabets(
     Parameters
     ----------
     axis : AxisType
-        A type or index sort.
+        A type.
     registry : Declarations
         The declarations in scope.
 
@@ -1252,9 +1231,6 @@ def _reach_alphabets(
     """
     if is_abstract_alphabet(axis, registry):
         found[cast(TypeApplication, axis)] = None
-        return
-    if isinstance(axis, UserIndexSort):
-        _cardinality(axis, registry, visiting)
         return
     if fin_extent(axis) is not None:
         return
@@ -1304,7 +1280,7 @@ def axis_dimension(axis: AxisType, registry: Declarations) -> IndexTerm:
     Parameters
     ----------
     axis : AxisType
-        A finite type or index sort, or a type built from abstract
+        A finite type, or a type built from abstract
         alphabets.
     registry : Declarations
         The declarations in scope.
@@ -1341,7 +1317,7 @@ def axis_extent(
     Parameters
     ----------
     axis : AxisType
-        A finite type or index sort other than ``Fin e``, or a type built
+        A finite type other than ``Fin e``, or a type built
         from abstract alphabets.
     registry : Declarations
         The declarations in scope.
@@ -1368,7 +1344,7 @@ def named_extent(axis: AxisType, size: IndexTerm) -> AxisExtent | AbstractAxisEx
     Parameters
     ----------
     axis : AxisType
-        A finite type or index sort other than ``Fin e``, or a type built
+        A finite type other than ``Fin e``, or a type built
         from abstract alphabets.
     size : IndexTerm
         Its size polynomial, as `axis_size` gives it. A rule that forms
@@ -1473,12 +1449,10 @@ def registration_order(
         Parameters
         ----------
         type_ : AxisType
-            The type or index sort being enumerated.
+            The type being enumerated.
         seen : dict[FamilyId, None]
             Receives each family once, including those in its fields.
         """
-        if isinstance(type_, UserIndexSort):
-            return
         components = product_components(type_)
         if components is not None:
             for component in components:

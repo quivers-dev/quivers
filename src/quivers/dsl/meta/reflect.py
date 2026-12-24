@@ -782,12 +782,7 @@ def _syn_tensor_of_kernel(
     axes: list[RuntimeConstructor] = []
     for dimension in shape.dimensions:
         if isinstance(dimension, AxisExtent):
-            axis = dimension.axis
-            axes.append(
-                universe.make("TypeName", (axis.name,))
-                if isinstance(axis, UserIndexSort)
-                else syn_type_of_kernel(universe, axis)
-            )
+            axes.append(syn_type_of_kernel(universe, dimension.axis))
         else:
             axes.append(
                 universe.make("TypeFin", (_syn_index_of_kernel(universe, dimension),))

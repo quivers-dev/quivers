@@ -53,12 +53,14 @@ from quivers.dsl.ast_nodes.axes import (
 from quivers.dsl._symbol_families import (
     enumerated_object,
     expected_symbol,
+    index_sort_named,
     symbol_family,
 )
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl.let_expr_traversal import free_let_names, substitute_let_expr
 from quivers.qiec._models import QiecModel
 from quivers.qiec.abstract_families import enumerable
+from quivers.qiec.index_sort_types import finite_index_sort
 from quivers.qiec.axes import (
     ElementTree,
     FiniteAxisError,
@@ -79,7 +81,7 @@ from quivers.qiec.canonical import BUILTIN_TYPE_CONSTRUCTORS, tensor_shape, tens
 from quivers.qiec.checking import CheckContext
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId
-from quivers.qiec.kinds import NAT, IndexBinder, Telescope, TypeBinder, UserIndexSort
+from quivers.qiec.kinds import NAT, IndexBinder, Telescope, TypeBinder
 from quivers.qiec.terms import (
     Comprehension,
     ConditionalValue,
@@ -445,26 +447,6 @@ class _AxisBinding(QiecModel):
         return fin_type(self.dimension)
 
 
-def _over_index_sort(dimension: IndexTerm) -> bool:
-    """Whether an axis ranges over an index sort.
-
-    Parameters
-    ----------
-    dimension : IndexTerm
-        The axis.
-
-    Returns
-    -------
-    bool
-        True for the axis over an index sort, whose constructors are
-        static: a binder over it selects and compares positions and is
-        not a value.
-    """
-    return isinstance(dimension, AxisExtent) and isinstance(
-        dimension.axis, UserIndexSort
-    )
-
-
 def _free_var_names(value: object) -> set[str]:
     """The names of the locals a lowered term reads.
 
@@ -595,10 +577,7 @@ def _named_axis_remedy(
         mention_axis(dimension.axis),
         "](k)` at the position k",
     ]
-    if (
-        not isinstance(dimension.axis, UserIndexSort)
-        and product_components(dimension.axis) is not None
-    ):
+    if product_components(dimension.axis) is not None:
         pieces.append(" or a tuple of elements of its factors")
     pieces.extend(
         (
@@ -841,43 +820,6 @@ class _AxisElaboration:
             if not isinstance(binding.dimension, AxisExtent | AbstractAxisExtent)
         }
 
-    def _refuse_binder_value(self: _Elaborator, authored: surface.LetExprVar) -> None:
-        """Refuse a binder over an index sort read as a value.
-
-        A binder over an index sort selects along the sort's axis and
-        compares positions, but the sort's constructors are static, so it
-        has no value type and the binder is not a value. The refusal
-        spells the binder as written, not the name it is read through.
-
-        Parameters
-        ----------
-        authored : surface.LetExprVar
-            The read, through the binder's renamed local.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            With code ``qiec-axis`` when ``authored`` reads a binder over an
-            index sort; nothing is raised for any other name.
-        """
-        binding = self._axis_binders.get(authored.name)
-        if binding is None or not _over_index_sort(binding.dimension):
-            return
-        assert isinstance(binding.dimension, AxisExtent)
-        sort = binding.dimension.axis
-        assert isinstance(sort, UserIndexSort)
-        written = binding.written
-        assert written is not None, "a binder over an index sort is written"
-        self._fail(
-            authored,
-            f"{written} ranges over the index sort {sort.name}, which has no "
-            f"value type, so {written} is not a value; take its position with "
-            f"int({written}), select along {sort.name} with it, as in "
-            f"xs[{written}], or compare it with another binder over {sort.name} "
-            f"or with one of its constructors {', '.join(sort.constructors)}",
-            code="qiec-axis",
-        )
-
     def _refuse_selection(
         self: _Elaborator,
         index: object,
@@ -1007,8 +949,9 @@ class _AxisElaboration:
         -------
         bool
             True for a primitive type, a type binder, a family or record
-            declared without binders, which makes ``name[...]`` a tensor of
-            it; False for a constructor that takes arguments.
+            declared without binders, an enumerated object, or a finite
+            index sort, which makes ``name[...]`` a tensor of it; False for
+            a constructor that takes arguments.
         """
         bound = (static_bindings or {}).get(name)
         if bound is not None:
@@ -1020,6 +963,11 @@ class _AxisElaboration:
         if name in self.families:
             family = self.families[name]
             return not (*family.parameters, *family.indices)
+        if enumerated_object(self, name) is not None:
+            return True
+        sort = index_sort_named(self, name)
+        if sort is not None:
+            return finite_index_sort(sort)
         record = self._record_named(name)
         if record is not None:
             return not record[0]
@@ -1095,7 +1043,7 @@ class _AxisElaboration:
             binders, and ``Bool`` and ``Unit``; whether it is finite is
             checked when the axis is formed.
         """
-        if name in self.index_sorts or name in {"Bool", "Unit"}:
+        if name in {"Bool", "Unit"} or index_sort_named(self, name) is not None:
             return True
         if enumerated_object(self, name) is not None:
             return True
@@ -1199,11 +1147,6 @@ class _AxisElaboration:
                     f"is written `Fin {name}`",
                     code="qiec-axis",
                 )
-            sort = self.index_sorts.get(name)
-            if sort is not None and not self._saturated_type_name(
-                name, scope, static_bindings
-            ):
-                axis = sort
         if isinstance(authored, surface.QiecSumType | surface.QiecProductType):
             axis = self._compound_axis_type(authored, scope, static_bindings)
         if axis is None:
@@ -1254,8 +1197,8 @@ class _AxisElaboration:
         Raises
         ------
         QiecDiagnosticError
-            If a part is a size, an extent, or an index sort, none of
-            which is a type.
+            If a part is a size or an extent, neither of which is a
+            type.
         """
         if isinstance(authored, surface.QiecSumType):
             return sum_type(
@@ -1295,17 +1238,6 @@ class _AxisElaboration:
                     authored,
                     f"{name!r} is an extent; a part of {name} positions is "
                     f"written `Fin {name}`",
-                    code="qiec-axis",
-                )
-            if name in self.index_sorts and not self._saturated_type_name(
-                name, scope, static_bindings
-            ):
-                self._fail(
-                    authored,
-                    f"the index sort {name!r} cannot be a part of a sum or "
-                    "product: a sum or product is formed from types, and no "
-                    f"type has the terms of an index sort as its elements; "
-                    f"an axis over {name} alone is written `{name}`",
                     code="qiec-axis",
                 )
         return self._lower_type(authored, scope, static_bindings)
@@ -1357,8 +1289,6 @@ class _AxisElaboration:
         QiecDiagnosticError
             If a constructor's declaration is refused.
         """
-        if isinstance(axis, UserIndexSort):
-            return
         components = product_components(axis)
         if components is not None:
             for component in components:
@@ -2228,8 +2158,7 @@ class _AxisElaboration:
         Raises
         ------
         QiecDiagnosticError
-            If an axis is not finite, or a binder of an index sort is read
-            as a value.
+            If an axis is not finite.
         """
         names = [binder.name for binder in binders]
         repeated = sorted({name for name in names if names.count(name) > 1})
@@ -2260,23 +2189,18 @@ class _AxisElaboration:
                 dimension=dimension, ordinal=Var(local=index), written=binder.name
             )
             renamed = f"axis_{binder.name}"
-            # A binder over an index sort selects and compares positions
-            # only: the sort's constructors are static, so it has no value
-            # type. Every other binder is also a value of its type.
-            if _over_index_sort(dimension):
-                fresh = self._shared_local(renamed, INT, inner)
-            else:
-                fresh = self._shared_local(renamed, binding.element, inner)
-                inner = inner.extend(fresh)
-                values.append(
-                    (
-                        fresh.name,
-                        binding.element,
-                        index,
-                        binder,
-                        isinstance(dimension, AbstractAxisExtent),
-                    )
+            # Every binder is also a value of its axis's type.
+            fresh = self._shared_local(renamed, binding.element, inner)
+            inner = inner.extend(fresh)
+            values.append(
+                (
+                    fresh.name,
+                    binding.element,
+                    index,
+                    binder,
+                    isinstance(dimension, AbstractAxisExtent),
                 )
+            )
             renames[binder.name] = surface.LetExprVar(
                 name=fresh.name, line=binder.line, col=binder.col
             )
@@ -2695,11 +2619,8 @@ class _AxisElaboration:
         if branch.binder is None:
             return self._lower_value(branch.body, scope, context, static_bindings, path)
         dimension = self._type_dimension(payload, branch)
-        static = _over_index_sort(dimension)
-        fresh = self._shared_local(
-            f"axis_{branch.binder}", INT if static else payload, context
-        )
-        inner = context if static else context.extend(fresh)
+        fresh = self._shared_local(f"axis_{branch.binder}", payload, context)
+        inner = context.extend(fresh)
         self._axis_binders[fresh.name] = _AxisBinding(
             dimension=dimension, ordinal=ordinal, written=branch.binder
         )
@@ -2724,11 +2645,9 @@ class _AxisElaboration:
         self._refuse_varying_inspections(
             body,
             positional,
-            {}
-            if static or self._uniform_element(payload)
-            else {fresh.name: branch.binder},
+            {} if self._uniform_element(payload) else {fresh.name: branch.binder},
         )
-        if static or not _contains_var(body, fresh.name):
+        if not _contains_var(body, fresh.name):
             return body
         element = LetBinding(
             binder=fresh,
@@ -2941,8 +2860,7 @@ class _AxisElaboration:
         dimension : AxisExtent or AbstractAxisExtent
             The axis.
         authored : surface.LetExprNode
-            An element: an index sort's constructor, or a value of the
-            axis's type.
+            A value of the axis's type.
         scope : Telescope
             Static binders in scope.
         context : CheckContext
@@ -2973,19 +2891,6 @@ class _AxisElaboration:
                 ),
                 code="qiec-axis",
                 operand=dimension.axis,
-            )
-        if isinstance(dimension.axis, UserIndexSort):
-            if (
-                isinstance(authored, surface.LetExprVar)
-                and context.local_type(authored.name) is None
-                and authored.name in dimension.axis.constructors
-            ):
-                return self._int(dimension.axis.constructors.index(authored.name))
-            self._fail(
-                authored,
-                f"an element of the index sort {dimension.axis.name} is one of its "
-                f"constructors {', '.join(dimension.axis.constructors)}",
-                code="qiec-axis",
             )
         value = self._lower_value(
             authored,
@@ -3519,21 +3424,6 @@ class _AxisElaboration:
                     ),
                 )
             if context.local_type(index.name) is None:
-                for position in free:
-                    dimension = dimensions[position]
-                    if (
-                        isinstance(dimension, AxisExtent)
-                        and isinstance(dimension.axis, UserIndexSort)
-                        and index.name in dimension.axis.constructors
-                    ):
-                        return (
-                            position,
-                            LiteralValue(
-                                value=dimension.axis.constructors.index(index.name),
-                                type=INT,
-                            ),
-                            True,
-                        )
                 symbols = [
                     position
                     for position in free

@@ -38,6 +38,7 @@ from quivers.dsl.spaces import SPACES, SpaceSpec, space_spec
 from quivers.qiec.axes import FiniteAxisError, axis_elements
 from quivers.qiec.axis_data import ModuleDeclarations
 from quivers.qiec.canonical import LOG_WEIGHT
+from quivers.qiec.index_sort_types import finite_index_sort, index_sort_family
 from quivers.qiec.types import BOOL, INT, STRING, UNIT, AxisType, TypeApplication
 
 if TYPE_CHECKING:
@@ -286,17 +287,19 @@ class _ResolutionMixin:
         Returns
         -------
         AxisType or None
-            The index sort, or the application of the family without
-            parameters or indices, the name declares; None otherwise.
+            The type of a finite index sort's elements (`index_sort_family`),
+            or the application of the family without parameters or
+            indices, the name declares; None otherwise.
         """
         module = self.qiec_module if self._qiec_source is not None else None
         if module is None:
             return None
-        axis: AxisType | None = next(
-            (sort for sort in module.index_sorts if sort.name == name), None
-        )
-        if axis is not None:
-            return axis
+        sort = next((item for item in module.index_sorts if item.name == name), None)
+        if sort is not None:
+            if not finite_index_sort(sort):
+                return None
+            built = index_sort_family(sort).family
+            return TypeApplication(constructor=built.type_constructor)
         family = next(
             (
                 item

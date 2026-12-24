@@ -3,10 +3,9 @@
 A binder over an abstract alphabet is an element of the alphabet, as a
 binder over ``Fin e`` or a closed named type is an element of its type:
 ``for c : A. c`` is the identity tabulation at ``A[A]``, and the element
-can be selected by, taken the position of, or passed on. A binder over an
-index sort selects and compares positions, but the sort's constructors are
-static, so it has no value type: reading it as a value is refused where it
-is written, the binder spelled as written. ``qvr check``, ``qvr test`` and
+can be selected by, taken the position of, or passed on. A binder over a
+finite index sort is a value of the type the sort names, by the same rule
+(``tests/dsl/test_index_sort_values.py``). ``qvr check``, ``qvr test`` and
 a build agree, and no generated name reaches a diagnostic.
 """
 
@@ -133,12 +132,6 @@ define main() : Real !{} =
     return real(length(all)) * 10.0 + real(p[Color.blue])
 """
 
-INDEX_SORT = """index Dir = Fwd | Bwd
-
-define directions() : Int !{} =
-    return length(for d : Dir. d)
-"""
-
 INDEX_SORT_REDUCED = """index Dir = Fwd | Bwd
 
 define directions() : Int !{} =
@@ -146,10 +139,8 @@ define directions() : Int !{} =
 
 define held() : Int !{} =
     let xs = for e : Dir. 3
-    return sum over d : Dir. xs[d] + int(d) + d
+    return sum over d : Dir. xs[d] + int(d)
 """
-
-INDEX_SORT_LINE_COL = (4, 22)
 
 
 def _main(source: str) -> float:
@@ -168,31 +159,6 @@ def _main(source: str) -> float:
     value = loads(source).run("main").value
     assert isinstance(value, torch.Tensor)
     return float(value)
-
-
-def _unread(binder: str, sort: str = "Dir", constructors: str = "Fwd, Bwd") -> str:
-    """The refusal of a binder over an index sort read as a value.
-
-    Parameters
-    ----------
-    binder : str
-        The binder as written.
-    sort : str
-        The index sort.
-    constructors : str
-        Its constructors, in order.
-
-    Returns
-    -------
-    str
-        The diagnostic's message.
-    """
-    return (
-        f"{binder} ranges over the index sort {sort}, which has no value type, so "
-        f"{binder} is not a value; take its position with int({binder}), select "
-        f"along {sort} with it, as in xs[{binder}], or compare it with another "
-        f"binder over {sort} or with one of its constructors {constructors}"
-    )
 
 
 def test_a_binder_over_an_abstract_alphabet_is_an_element_of_it_in_a_functor() -> None:
@@ -222,41 +188,10 @@ def test_check_and_test_agree_on_a_binder_over_an_abstract_alphabet(
     assert main(["test", str(module), "--no-cache"]) == 0
 
 
-def test_a_binder_over_an_index_sort_read_as_a_value_is_refused_where_written() -> None:
-    with pytest.raises(QiecDiagnosticError) as raised:
-        loads(INDEX_SORT)
-    diagnostic = raised.value
-    assert diagnostic.code == "qiec-axis"
-    assert (diagnostic.line, diagnostic.column) == INDEX_SORT_LINE_COL
-    assert diagnostic.message == _unread("d")
-
-
-def test_check_and_test_agree_on_a_binder_over_an_index_sort(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    module = tmp_path / "directions.qvr"
-    module.write_text(INDEX_SORT)
-    assert main(["check", str(module)]) == 1
-    checked = capsys.readouterr()
-    assert main(["test", str(module), "--no-cache"]) == 1
-    tested = capsys.readouterr()
-    for output in (checked, tested):
-        text = output.out + output.err
-        assert _unread("d") in text
-        assert "__axis_" not in text
-
-
 def test_a_binder_over_an_index_sort_still_selects_compares_and_has_a_position() -> (
     None
 ):
-    with pytest.raises(QiecDiagnosticError) as raised:
-        loads(INDEX_SORT_REDUCED)
-    # the last summand reads ``d`` as a value; everything before it is a
-    # selection, a position, or a comparison
-    assert raised.value.message == _unread("d")
-    assert raised.value.line == 8
-    allowed = INDEX_SORT_REDUCED.replace(" + d\n", "\n")
-    program = loads(allowed)
+    program = loads(INDEX_SORT_REDUCED)
     assert int(program.run("directions").value) == 1  # type: ignore[arg-type]
     assert int(program.run("held").value) == 3 + 3 + 0 + 1  # type: ignore[arg-type]
 

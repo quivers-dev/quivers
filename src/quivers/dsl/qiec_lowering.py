@@ -60,6 +60,8 @@ from quivers.dsl._effect_law_declarations import (
 from quivers.dsl._symbol_families import (
     enumerated_object,
     expected_symbol,
+    index_sort_named,
+    infinite_index_sort,
     symbol_family,
     unknown_symbol,
 )
@@ -374,6 +376,7 @@ from quivers.qiec import (
 )
 from quivers.qiec.names import (
     source_spelling,
+    split_member,
     split_module,
     value_reading,
 )
@@ -5012,6 +5015,9 @@ class _Elaborator(
                     f"builtin type {authored.name!r} takes arguments",
                     code="qiec-kind",
                 )
+            infinite = infinite_index_sort(self, authored.name)
+            if infinite is not None:
+                self._fail(authored, infinite, code="qiec-kind")
             self._fail(authored, f"unknown or unsaturated type {authored.name!r}")
         if isinstance(authored, surface.QiecTypeApplication):
             builtin = BUILTIN_TYPE_CONSTRUCTORS.get(authored.constructor)
@@ -5454,9 +5460,15 @@ class _Elaborator(
                     )
                 return IndexVariable(name=authored.name, sort=expected)
             if isinstance(expected, UserIndexSort):
+                # a nullary constructor is written bare, or qualified by its
+                # sort as the value it is in the sort's type is written
+                member = split_member(authored.name)
+                spelled = authored.name
+                if member is not None and index_sort_named(self, member[0]) == expected:
+                    spelled = member[1]
                 try:
-                    if expected.constructor_arity(authored.name) == 0:
-                        return IndexLiteral(value=authored.name, sort=expected)
+                    if expected.constructor_arity(spelled) == 0:
+                        return IndexLiteral(value=spelled, sort=expected)
                 except ValueError:
                     pass
             info = self._declared_objects().get(authored.name)
@@ -5857,7 +5869,6 @@ class _Elaborator(
                         path,
                         expected,
                     )
-                self._refuse_binder_value(authored)
                 missing = unknown_symbol(self, authored.name)
                 if missing is not None:
                     self._fail(authored, missing, code="qiec-kind")

@@ -194,38 +194,27 @@ module Join(S : Sizes)
     assert "Real[(S.Words + S.Slots)], expected Real[(S.Slots + S.Words)]" in message
 
 
-def test_an_index_sort_is_no_summand_of_an_authored_sum() -> None:
-    with pytest.raises(
-        QiecDiagnosticError,
-        match=(
-            r"^<source>:2:25: \[qiec-axis\] the index sort 'Item' cannot be a part "
-            r"of a sum or product: a sum or product is formed from types, and no "
-            r"type has the terms of an index sort as its elements"
-        ),
-    ):
-        loads(
-            "index Item = Easy | Hard\n"
-            "define f(x : Real[Bool + Item]) : Real !{} =\n"
-            "    return sum(x)\n"
-        )
+def test_an_index_sort_is_a_summand_of_an_authored_sum() -> None:
+    program = loads(
+        "index Item = Easy | Hard\n"
+        "define f(x : Real[Bool + Item]) : Real !{} =\n"
+        "    return sum(x)\n"
+        "define g() : Real !{} =\n"
+        "    return sum(for s : Bool + Item. 1.0)\n"
+    )
+    assert float(program.run("g").value) == 4.0  # type: ignore[arg-type]
 
 
-def test_an_index_sort_axis_is_no_part_of_a_join() -> None:
-    with pytest.raises(
-        QiecDiagnosticError,
-        match=(
-            r"\[kernel:concat:extent\] concat joins axes into the axis over the sum "
-            r"of their types, and .* ranges over the index sort Item: no type has "
-            r"the terms of an index sort as its elements, so an index sort is no "
-            r"summand"
-        ),
-    ):
-        loads(
-            "index Item = Easy | Hard\n"
-            "define f(x : Real[Item], y : Real[Bool]) : Real !{} =\n"
-            "    let v = concat(x, y)\n"
-            "    return sum(v)\n"
-        )
+def test_an_index_sort_axis_is_a_part_of_a_join() -> None:
+    program = loads(
+        "index Item = Easy | Hard\n"
+        "define f(x : Real[Item], y : Real[Bool]) : Real[Item + Bool] !{} =\n"
+        "    return concat(x, y)\n"
+        "define g() : Real !{} =\n"
+        "    let v <- f(for i : Item. 1.0, for b : Bool. 2.0)\n"
+        "    return sum(v)\n"
+    )
+    assert float(program.run("g").value) == 6.0  # type: ignore[arg-type]
 
 
 def test_a_family_declared_after_a_sum_over_it_is_enumerated(tmp_path: Path) -> None:

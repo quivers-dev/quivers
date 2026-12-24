@@ -90,15 +90,17 @@ def test_a_product_of_three_factors_splits_into_its_first_and_the_rest() -> None
     assert _tensor(_run(source, "f")).tolist() == expected.tolist()
 
 
-def test_an_axis_over_an_index_sort_has_no_product() -> None:
+def test_an_axis_over_an_index_sort_flattens_to_the_product_of_its_type() -> None:
     source = (
         "index Side = Left | Right\n\n"
-        "define f(x : Real[Side, Fin 2]) : Real[Fin 4] !{} =\n    return flatten(x)\n"
+        "define f(x : Real[Side, Fin 2]) : Real[Side * Fin 2] !{} =\n"
+        "    return flatten(x)\n\n"
+        "define g() : Real[Side * Fin 2] !{} =\n"
+        "    let x = for s : Side, j : Fin 2. real(2 * int(s) + int(j))\n"
+        "    let y <- f(x)\n"
+        "    return y\n"
     )
-    with pytest.raises(QiecDiagnosticError) as caught:
-        Compiler(parse(source)).qiec_module
-    assert caught.value.code == "kernel:flatten:axis-product"
-    assert "no type has the terms of an index sort as its elements" in str(caught.value)
+    assert _tensor(_run(source, "g")).tolist() == [0.0, 1.0, 2.0, 3.0]
 
 
 KRON = """\

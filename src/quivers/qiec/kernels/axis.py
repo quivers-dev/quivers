@@ -37,7 +37,7 @@ import torch
 
 from quivers.qiec import axis_kernels as K
 from quivers.qiec.axes import dimension_size, named_extent
-from quivers.qiec.kinds import NAT, UserIndexSort
+from quivers.qiec.kinds import NAT
 from quivers.qiec.tensor_kernels import (
     HostOption,
     KernelCall,
@@ -1595,25 +1595,10 @@ def _summand(kernel: str, dimension: IndexTerm) -> TypeExpr:
     Raises
     ------
     KernelTypeError
-        If the dimension ranges over an index sort, whose values are
-        indices and so no summand of a type; or it is a positional extent
-        that is not a size.
+        If the dimension is a positional extent that is not a size.
     """
     if isinstance(dimension, AxisExtent | AbstractAxisExtent):
-        axis = dimension.axis
-        if isinstance(axis, UserIndexSort):
-            raise KernelTypeError(
-                f"kernel:{kernel}:extent",
-                phrase(
-                    f"{kernel} joins axes into the axis over the sum of their types, "
-                    "and ",
-                    mention_static(dimension),
-                    " ranges over the index sort "
-                    f"{axis.name}: no type has the terms of an index sort as its "
-                    "elements, so an index sort is no summand",
-                ),
-            )
-        return axis
+        return dimension.axis
     try:
         add_indices(dimension)
     except TypeError:

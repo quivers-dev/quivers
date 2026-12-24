@@ -48,6 +48,7 @@ from quivers.qiec.axes import (
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId
+from quivers.qiec.index_sort_types import index_sort_families
 from quivers.qiec.module import QiecModule
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import (
@@ -125,6 +126,9 @@ class ColumnarTable(Protocol):
 class ModuleDeclarations:
     """The family and constructor declarations of a checked module.
 
+    They include the family of each finite index sort's elements
+    (`index_sort_family`).
+
     Parameters
     ----------
     module : QiecModule
@@ -136,6 +140,12 @@ class ModuleDeclarations:
         self._constructors = {
             constructor.id: constructor for constructor in module.constructors
         }
+        # a finite index sort is the type of its elements wherever the
+        # module names it, whether or not its code has used it as one
+        for item in index_sort_families(module.index_sorts):
+            self._families.setdefault(item.family.id, item.family)
+            for constructor in item.constructors:
+                self._constructors.setdefault(constructor.id, constructor)
 
     @property
     def families(self) -> Mapping[FamilyId, FamilyDecl]:
