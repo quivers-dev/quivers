@@ -389,10 +389,10 @@ class DocumentState:
             error = analysis.compile_error
             self.diagnostics.append(
                 Diagnostic(
-                    message=str(error),
+                    message=error.message,
                     severity="error",
-                    line=getattr(error, "line", 0),
-                    col=getattr(error, "col", 0),
+                    line=error.line,
+                    col=error.col,
                     code=compile_error_code(error),
                 )
             )
