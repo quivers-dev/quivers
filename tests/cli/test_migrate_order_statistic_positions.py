@@ -6,8 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from quivers.cli.migrations._features import migrate_unit_with
-from quivers.cli.migrations._unit import MigrationUnit
+from quivers.cli.migrations._common import (
+    MigrationError,
+    SchemaView,
+    parse_validated_source,
+)
+from quivers.cli.migrations._features import Edit, migrate_unit_with
+from quivers.cli.migrations._unit import CheckedFile, FileContext, MigrationUnit
 from tests.cli._release_0_98_support import feature
 
 FEATURE = feature("order_statistic_positions")
@@ -68,3 +73,62 @@ def test_migrating_twice_wraps_once(tmp_path: Path) -> None:
     text = "define pick(x : Real[Fin 3]) : Int !{} =\n    return argmax(x)\n"
     once = _migrate(tmp_path / "pick.qvr", text)
     assert _migrate(tmp_path / "pick.qvr", once) == once
+
+
+_INDEX_SORT = """index Side = Left | Right
+
+define f(x : Real[Side]) : Int !{{}} =
+    return {call} + g(x)
+"""
+
+
+def _refusal_of(path: Path, text: str, code: str, column: int) -> list[Edit]:
+    """Run the row's refusal over a file the compiler refuses at line 4."""
+    path.write_text(text, encoding="utf-8")
+    source = text.encode("utf-8")
+    unit = MigrationUnit.of(((str(path), source),))
+    unit.reads[str(path)] = CheckedFile(
+        observations=(),
+        failure=f"{path.name}:4:{column}: [{code}] no type has the terms of an "
+        "index sort as its elements",
+        failure_code=code,
+        failure_file=str(path),
+        failure_line=4,
+        failure_column=column,
+    )
+    view = SchemaView(parse_validated_source("HEAD", source), source)
+    (_, refuse) = FEATURE.unit_collectors
+    return list(refuse(view, FileContext(unit=unit, path=str(path), notes=[])))
+
+
+@pytest.mark.parametrize(
+    ("kernel", "call"),
+    [
+        ("argmax", "int(argmax(x))"),
+        ("argmin", "int(argmin(x))"),
+        ("argsort", "int(argsort(x))"),
+        ("topk", "int(topk(x, k=1).indices)"),
+    ],
+)
+def test_an_order_statistic_over_an_index_sort_is_refused_at_the_call(
+    tmp_path: Path, kernel: str, call: str
+) -> None:
+    text = _INDEX_SORT.format(call=call)
+    column = text.split("\n")[3].index(f"{kernel}(")
+    with pytest.raises(MigrationError) as caught:
+        _refusal_of(tmp_path / "side.qvr", text, f"kernel:{kernel}:positions", column)
+    message = str(caught.value)
+    assert message.startswith(
+        f"line 4, column {column + 1}: an order statistic along an axis over an "
+        "index sort is refused"
+    )
+    assert message.endswith("compute the positions over a positional axis")
+
+
+def test_a_refusal_where_no_call_starts_is_not_the_rows(tmp_path: Path) -> None:
+    text = _INDEX_SORT.format(call="int(argmax(x))")
+    column = text.split("\n")[3].index("return")
+    assert (
+        _refusal_of(tmp_path / "side.qvr", text, "kernel:argmax:positions", column)
+        == []
+    )

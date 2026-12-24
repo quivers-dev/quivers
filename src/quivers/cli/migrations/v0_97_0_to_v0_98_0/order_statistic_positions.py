@@ -11,6 +11,12 @@ an element is its position, so the hop wraps every use in ``int(...)``:
 type. A use already inside ``int(...)`` read ``int`` of an ``Int`` at
 v0.97.0, the identity, and is left as written.
 
+Along an axis over a declared ``index`` sort an order statistic is now
+refused where the call is written, since no type has the terms of an
+index sort as its elements. At v0.97.0 such a call gave ``Int`` positions,
+and no rewrite keeps that meaning, so the hop refuses the file at the call
+the compiler refuses, with the compiler's reason.
+
 The built-in is found by resolution: a name the module system resolves to
 a module's own declaration (a computation the author called ``argmax``) is
 not the built-in and is left alone.
@@ -28,6 +34,10 @@ from quivers.cli.migrations._features import (
     insert_at,
 )
 from quivers.cli.migrations._unit import FileContext
+from quivers.cli.migrations.v0_97_0_to_v0_98_0._refusals import (
+    NewRefusal,
+    refused_at,
+)
 
 __all__: list[str] = []
 
@@ -137,10 +147,26 @@ def positions(view: SchemaView, context: FileContext) -> list[Edit]:
     return edits
 
 
+_INDEX_SORT_AXES = NewRefusal(
+    kinds=("let_call",),
+    codes=tuple(
+        f"kernel:{name}:positions" for name in (*sorted(_POSITIONS), _SELECTION)
+    ),
+    exact=True,
+    change=(
+        "an order statistic along an axis over an index sort is refused, and "
+        "at v0.97.0 it gave Int positions, which no rewrite keeps"
+    ),
+    remedy=(
+        "declare the axis as a finite type, or compute the positions over a "
+        "positional axis"
+    ),
+)
+
 FEATURE = Feature(
     name="order_statistic_positions",
     emits=("int",),
-    unit_collectors=(positions,),
+    unit_collectors=(positions, refused_at(_INDEX_SORT_AXES)),
     site_bound=site_bound,
     semantic=(
         "the order statistics give elements at the target, and the rewrite "

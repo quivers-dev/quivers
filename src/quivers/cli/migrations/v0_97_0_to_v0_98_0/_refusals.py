@@ -46,6 +46,10 @@ class NewRefusal(dx.Model):
     at : tuple[str, ...]
         Fields of the construct the diagnostic must start on the line of,
         any one of them; when empty, any line the construct spans.
+    exact : bool
+        Whether the diagnostic must be located at the construct's first
+        character, line and column, as a diagnostic the compiler places at
+        a call is; ``at`` is then not read.
     """
 
     kinds: tuple[str, ...]
@@ -54,6 +58,7 @@ class NewRefusal(dx.Model):
     remedy: str
     requires: tuple[str, ...] = ()
     at: tuple[str, ...] = ()
+    exact: bool = False
 
 
 def _lines(view: SchemaView, vid: str) -> tuple[int, int]:
@@ -155,9 +160,19 @@ def refused_at(
         here = Path(context.path).resolve(strict=False)
         if Path(checked.failure_file).resolve(strict=False) != here:
             return []
-        holding = [
-            vid for vid in sites if _holds(view, vid, refusal.at, checked.failure_line)
-        ]
+        if refusal.exact:
+            place = (checked.failure_line, checked.failure_column + 1)
+            holding = [
+                vid
+                for vid in sites
+                if line_column(view.source, view.span(vid)[0]) == place
+            ]
+        else:
+            holding = [
+                vid
+                for vid in sites
+                if _holds(view, vid, refusal.at, checked.failure_line)
+            ]
         if not holding:
             return []
         site = max(holding, key=lambda vid: view.span(vid)[0])
