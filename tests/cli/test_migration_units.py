@@ -156,6 +156,40 @@ def test_a_feature_that_rewrites_past_its_bound_is_refused_in_the_first_round() 
         _migrate((("a.qvr", _program(1)), ("b.qvr", _program(2))), unbounded)
 
 
+def _refuse_unequal_levels(view: SchemaView, context: FileContext) -> list[Edit]:
+    """Refuse the file while the unit returns more than one level."""
+    del view
+    levels = set(_unit_levels(context))
+    if len(levels) > 1:
+        raise MigrationError(f"line 2, column 12: the unit returns {sorted(levels)}")
+    return []
+
+
+_REFUSE_UNEQUAL = Feature(
+    name="refuse_unequal",
+    unit_collectors=(_refuse_unequal_levels,),
+    site_bound=lambda view: 0,
+)
+
+
+@pytest.mark.parametrize(
+    "features", [(RAISE, _REFUSE_UNEQUAL), (_REFUSE_UNEQUAL, RAISE)]
+)
+def test_a_refusal_waits_for_the_edits_pending_in_its_round(
+    features: tuple[Feature, ...],
+) -> None:
+    """A refusal of a state another feature is still rewriting is not final."""
+    result = _migrate((("a.qvr", _program(1)), ("b.qvr", _program(3))), *features)
+    assert [item.source for item in result.files] == [_program(3), _program(3)]
+
+
+def test_a_refusal_in_a_settled_round_refuses_the_unit_at_its_file() -> None:
+    with pytest.raises(FileMigrationError) as raised:
+        _migrate((("a.qvr", _program(1)), ("b.qvr", _program(3))), _REFUSE_UNEQUAL)
+    assert raised.value.path == "a.qvr"
+    assert "line 2, column 12: the unit returns [1, 3]" in str(raised.value)
+
+
 def test_a_feature_that_reads_the_unit_must_bound_its_sites() -> None:
     with pytest.raises(dx.ValidationError, match="must bound the sites"):
         Feature(name="unbounded", unit_collectors=(_toggle,))

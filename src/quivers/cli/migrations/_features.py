@@ -801,8 +801,12 @@ def _check_trailing_whitespace(source: bytes, output: bytes) -> None:
 
 def collect_unit_edits(
     features: tuple[Feature, ...], view: SchemaView, context: FileContext
-) -> tuple[TaggedEdit, ...]:
+) -> tuple[tuple[TaggedEdit, ...], MigrationError | None]:
     """Run every feature's unit collectors over one file of a unit.
+
+    A collector that refuses the file is set aside, so that the edits of
+    the others are still collected: a refusal may read a state of the unit
+    that another feature's pending edit changes.
 
     Parameters
     ----------
@@ -815,20 +819,28 @@ def collect_unit_edits(
 
     Returns
     -------
-    tuple[TaggedEdit, ...]
-        Every edit with its feature, in collection order.
+    tuple[tuple[TaggedEdit, ...], MigrationError | None]
+        Every edit with its feature, in collection order, from the
+        collectors that did not refuse; and the first refusal, if any
+        collector refused the file as the unit holds it.
 
     Raises
     ------
     MigrationError
-        If a collector refuses the source or returns an edit outside it.
+        If a collector returns an edit outside the source.
     """
-    collected = tuple(
-        TaggedEdit(feature=feature.name, edit=edit)
-        for feature in features
-        for collector in feature.unit_collectors
-        for edit in collector(view, context)
-    )
+    collected: list[TaggedEdit] = []
+    refusal: MigrationError | None = None
+    for feature in features:
+        for collector in feature.unit_collectors:
+            try:
+                edits = collector(view, context)
+            except MigrationError as error:
+                refusal = refusal or error
+                continue
+            collected.extend(
+                TaggedEdit(feature=feature.name, edit=edit) for edit in edits
+            )
     size = len(view.source)
     for tagged in collected:
         if tagged.edit.end > size:
@@ -836,7 +848,7 @@ def collect_unit_edits(
                 f"feature {tagged.feature!r} returned an edit ending at byte "
                 f"{tagged.edit.end}, past the end of the {size}-byte source"
             )
-    return collected
+    return tuple(collected), refusal
 
 
 def rewrite_syntax(
@@ -899,7 +911,10 @@ def _settle(
     the order the unit lists its files or a collector finds its sites. A
     round with an edit rewrites at least one site, and the features bound
     the sites they can rewrite, so a unit needing more rounds than that
-    bound is refused with the sites still being rewritten.
+    bound is refused with the sites still being rewritten. A collector's
+    refusal is final only in a round with no edit anywhere in the unit,
+    since an edit still pending may be what it reads; the first such
+    refusal, in the unit's order, refuses the unit.
     """
     bound = 0
     for item in unit.files:
@@ -916,18 +931,24 @@ def _settle(
     while True:
         pending: dict[str, tuple[TaggedEdit, ...]] = {}
         notes: list[MigrationNote] = []
+        refused: list[tuple[str, MigrationError]] = []
         for item in unit.files:
             try:
                 view = _target_view(item.source, target_revision)
                 context = FileContext(unit=unit, path=item.path, notes=[])
-                edits = collect_unit_edits(readers, view, context)
+                edits, refusal = collect_unit_edits(readers, view, context)
                 check_overlaps(item.source, edits)
             except MigrationError as error:
                 raise FileMigrationError.located(item.path, error) from error
+            if refusal is not None:
+                refused.append((item.path, refusal))
             if edits:
                 pending[item.path] = edits
             notes.extend(context.notes)
         if not pending:
+            if refused:
+                path, error = refused[0]
+                raise FileMigrationError.located(path, error) from error
             return unit, tuple(notes)
         if rounds == bound:
             raise FileMigrationError(
