@@ -1,26 +1,26 @@
-"""A program's codomain types its return.
+"""A program's coordinate or declared codomain types its return.
 
-A program codomain factor is now the object its return value lies in: a
-finite set ``FinSet K`` holds class codes (``Int`` over leading plates), a
-coordinate space ``Real N`` or ``Complex N`` holds numbers, and an object
-``object P : M.T`` holds the values of a declared type. At v0.97.0 the
-codomain constrained nothing: a program returned whatever its body
-returned, a ``Real`` table over its plate, a ``Bool``, a ``LogWeight``, a
-value of a declared type, and that value was its run output.
+A program codomain factor that is a coordinate space ``Real N`` or
+``Complex N``, or an object ``object P : M.T`` of a declared type, is now
+the object its return value lies in. At v0.97.0 the codomain constrained
+nothing: a program returned whatever its body returned, a ``Real`` table
+over its plate, a ``Bool``, a ``LogWeight``, a value of a declared type, and
+that value was its run output.
 
-The meaning is kept by retargeting each factor the return does not fit to
-an object whose values are the returned element type, plates leading as
+The meaning is kept by retargeting each such factor the return does not fit
+to an object whose values are the returned element type, plates leading as
 before. Width-one identification makes ``Real 1`` hold any real table over
 plates, so a ``Real`` return gets ``Real 1``, a ``Complex`` one
 ``Complex 1``, a ``Bool`` one ``Bool``, a ``LogWeight`` one ``LogWeight``,
-and a value of a declared type ``T`` the object ``T`` itself. An ``Int``
-return fits a finite set and is left alone. The factor is retargeted to the
-first object the module declares with exactly that space, in source order;
-otherwise ``object <Local> : <space>`` is written before the program, with
-``<Local>`` ``Values``, ``ComplexValues``, ``Flags``, ``Weights``, or the
-last segment of ``T``'s written path. A ``<Local>`` that already names a
-declaration of another kind or space is refused at the factor. A product
-return gets a product codomain, one retargeted factor per component.
+and a value of a declared type ``T`` the object ``T`` itself. The factor is
+retargeted to the first object the module declares with exactly that space,
+in source order; otherwise ``object <Local> : <space>`` is written before
+the program, with ``<Local>`` ``Values``, ``ComplexValues``, ``Flags``,
+``Weights``, or the last segment of ``T``'s written path. A ``<Local>`` that
+already names a declaration of another kind or space is refused at the
+factor, and so is an ``Int`` return, which no coordinate or declared space
+holds. A product return gets a product codomain, one retargeted factor per
+component.
 
 Whether a return fits its factor is the compiler's comparison, so the hop
 reads it from the target check of the migrated file
@@ -123,7 +123,7 @@ def _declared_names(view: SchemaView) -> set[str]:
     return names
 
 
-def _space(factor: LocatedCodomain, element: str) -> tuple[str, str] | None:
+def _space(factor: LocatedCodomain, element: str) -> tuple[str, str]:
     """The space and local name one returned component is retargeted to.
 
     Parameters
@@ -135,18 +135,23 @@ def _space(factor: LocatedCodomain, element: str) -> tuple[str, str] | None:
 
     Returns
     -------
-    tuple[str, str] or None
-        The object space and the name of the object declared for it, or
-        None for an ``Int`` component, which fits.
+    tuple[str, str]
+        The object space and the name of the object declared for it.
 
     Raises
     ------
     MigrationError
-        If the compiler reports an element kind the rule does not know, or
-        a declared type without its written path.
+        If the component is an ``Int``, which no coordinate or declared
+        space holds, if the compiler reports an element kind the rule does
+        not know, or if it reports a declared type without its written path.
     """
     if element == "Int":
-        return None
+        raise MigrationError(
+            f"line {factor.factor_line}, column {factor.factor_column + 1}: the "
+            "program returns integers at a codomain factor that does not hold "
+            "them, and no coordinate or declared space holds integers; declare "
+            "the object the returned values lie in and write it as the codomain"
+        )
     if element == "declared":
         if factor.returned_written is None:
             raise MigrationError(
@@ -185,18 +190,15 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
     Raises
     ------
     MigrationError
-        If a local name the rewrite would declare already names another
-        declaration, or the compiler's report does not match the source.
+        If a returned component is an ``Int``, a local name the rewrite
+        would declare already names another declaration, or the compiler's
+        report does not match the source.
     """
     programs = _programs(view)
     if not programs:
         return []
     checked = context.unit.checked(context.path)
-    pending = [
-        factor
-        for factor in checked.codomains
-        if not factor.fits and (factor.finite or factor.coordinate)
-    ]
+    pending = [factor for factor in checked.codomains if not factor.fits]
     if not pending:
         return []
     declared = _object_spaces(view)
@@ -205,19 +207,9 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
     insertions: dict[int, list[tuple[str, str]]] = {}
     edits: list[Edit] = []
     for factor in sorted(pending, key=lambda item: (item.factor_line, item.position)):
-        components = [_space(factor, element) for element in factor.elements]
-        if all(component is None for component in components):
-            continue
         targets: list[str] = []
-        for component in components:
-            if component is None:
-                raise MigrationError(
-                    f"line {factor.factor_line}, column {factor.factor_column + 1}: a "
-                    "product return mixes an Int component, which fits a finite "
-                    "set, with components that do not; write the codomain as a "
-                    "product of the objects each component lies in"
-                )
-            space, local = component
+        for element in factor.elements:
+            space, local = _space(factor, element)
             reuse = next((name for name, held in declared if held == space), None)
             if reuse is not None:
                 targets.append(reuse)
@@ -282,11 +274,12 @@ FEATURE = Feature(
     ),
     probes=(
         IdentityProbe(
-            name="int-return-at-a-finite-codomain",
-            source=b"""object Row : FinSet 3
+            name="real-return-at-a-coordinate-codomain",
+            source=b"""object Obs : Real 1
 
-program pick(i : Int) : Row -> Row
-    return i
+program shift(x : Real) : Obs -> Obs
+    let y = x + 1.0
+    return y
 """,
         ),
     ),

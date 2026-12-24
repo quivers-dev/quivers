@@ -1,4 +1,4 @@
-"""A codomain factor a program's return does not fit is retargeted."""
+"""A coordinate or declared codomain factor the return does not fit is retargeted."""
 
 from __future__ import annotations
 
@@ -6,12 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
 from quivers.cli.migrations._common import (
     MigrationError,
     SchemaView,
     parse_validated_source,
 )
-from quivers.cli.migrations._features import apply_edits
+from quivers.cli.migrations._features import IdentityProbe, apply_edits, migrate_unit_with
 from quivers.cli.migrations._unit import (
     CheckedFile,
     FileContext,
@@ -23,13 +24,13 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0.codomain_objects import (
     retargeted_codomains,
 )
 
-REGRESSION = """object Row : FinSet 8
+REGRESSION = """object Obs : Real 3
 
-program regression(offset : Real, y : Real[Fin Row]) : Row -> Row
+program regression(offset : Real, y : Real[Fin 8]) : Obs -> Obs
     let location <- sample Normal(loc=0.0, scale=2.0)
     let scale <- sample HalfNormal(scale=1.0)
     let mean = location + offset
-    observe y : Row <- Normal(loc=mean, scale=scale)
+    observe y <- Normal(loc=mean, scale=scale)
     return y
 """
 
@@ -39,7 +40,7 @@ def _factor(
     program: str,
     *elements: str,
     written: str | None = None,
-    finite: bool = True,
+    coordinate: bool = True,
     fits: bool = False,
 ) -> LocatedCodomain:
     """The report of a program's last codomain factor, located in the text."""
@@ -59,8 +60,7 @@ def _factor(
         object_name=name,
         returned_written=written,
         elements=elements,
-        coordinate=not finite,
-        finite=finite,
+        coordinate=coordinate,
         fits=fits,
     )
 
@@ -76,14 +76,16 @@ def _retargeted(path: Path, text: str, *factors: LocatedCodomain) -> str:
     return apply_edits(source, edits).decode("utf-8")
 
 
-def test_a_real_return_at_a_finite_codomain_gets_a_real_object(tmp_path: Path) -> None:
+def test_a_real_table_at_a_wider_coordinate_space_gets_a_width_one_object(
+    tmp_path: Path,
+) -> None:
     migrated = _retargeted(
         tmp_path / "typing.qvr", REGRESSION, _factor(REGRESSION, "regression", "Real")
     )
     assert migrated == REGRESSION.replace(
-        "program regression(offset : Real, y : Real[Fin Row]) : Row -> Row",
+        "program regression(offset : Real, y : Real[Fin 8]) : Obs -> Obs",
         "object Values : Real 1\n\n"
-        "program regression(offset : Real, y : Real[Fin Row]) : Row -> Values",
+        "program regression(offset : Real, y : Real[Fin 8]) : Obs -> Values",
     )
 
 
@@ -92,9 +94,7 @@ def test_a_retargeted_program_reports_a_fit_and_is_left_alone(tmp_path: Path) ->
         tmp_path / "typing.qvr", REGRESSION, _factor(REGRESSION, "regression", "Real")
     )
     twice = _retargeted(
-        tmp_path / "typing.qvr",
-        once,
-        _factor(once, "regression", "Real", fits=True, finite=False),
+        tmp_path / "typing.qvr", once, _factor(once, "regression", "Real", fits=True)
     )
     assert twice == once
 
@@ -104,7 +104,7 @@ def test_an_object_of_the_space_already_declared_is_reused(tmp_path: Path) -> No
     migrated = _retargeted(
         tmp_path / "typing.qvr", text, _factor(text, "regression", "Real")
     )
-    assert migrated == text.replace(": Row -> Row", ": Row -> Out")
+    assert migrated == text.replace(": Obs -> Obs", ": Obs -> Out")
 
 
 @pytest.mark.parametrize(
@@ -124,7 +124,7 @@ def test_each_element_kind_gets_its_object(
     local = declaration.split()[1]
     assert migrated == REGRESSION.replace(
         "program regression", f"{declaration}\n\nprogram regression"
-    ).replace(": Row -> Row", f": Row -> {local}")
+    ).replace(": Obs -> Obs", f": Obs -> {local}")
 
 
 def test_a_declared_type_at_a_coordinate_codomain_is_its_own_object(
@@ -139,17 +139,29 @@ export program proof_rows : Token -> Result
     migrated = _retargeted(
         tmp_path / "noisy.qvr",
         text,
-        _factor(
-            text,
-            "proof_rows",
-            "declared",
-            written="Meaning.Proofs",
-            finite=False,
-        ),
+        _factor(text, "proof_rows", "declared", written="Meaning.Proofs"),
     )
     assert migrated == text.replace(
         "export program proof_rows : Token -> Result",
         "object Proofs : Meaning.Proofs\n\nexport program proof_rows : Token -> Proofs",
+    )
+
+
+def test_a_real_return_at_a_declared_object_gets_a_real_object(tmp_path: Path) -> None:
+    text = """object Parse : Meaning.Proofs
+
+program score(x : Real) : Parse -> Parse
+    let y = x + 1.0
+    return y
+"""
+    migrated = _retargeted(
+        tmp_path / "declared.qvr",
+        text,
+        _factor(text, "score", "Real", coordinate=False),
+    )
+    assert migrated == text.replace(
+        "program score(x : Real) : Parse -> Parse",
+        "object Values : Real 1\n\nprogram score(x : Real) : Parse -> Values",
     )
 
 
@@ -162,7 +174,7 @@ def test_a_product_return_gets_a_product_codomain(tmp_path: Path) -> None:
     assert migrated == REGRESSION.replace(
         "program regression",
         "object Values : Real 1\n\nobject Flags : Bool\n\nprogram regression",
-    ).replace(": Row -> Row", ": Row -> Values * Flags")
+    ).replace(": Obs -> Obs", ": Obs -> Values * Flags")
 
 
 def test_two_programs_share_one_inserted_object(tmp_path: Path) -> None:
@@ -182,12 +194,33 @@ def test_two_programs_share_one_inserted_object(tmp_path: Path) -> None:
     assert migrated.count("-> Values") == 2
 
 
-def test_an_int_return_fits_and_is_left_alone(tmp_path: Path) -> None:
+def test_an_export_keeps_its_place_after_the_inserted_object(tmp_path: Path) -> None:
+    text = REGRESSION.replace("program regression", "export program regression")
+    migrated = _retargeted(
+        tmp_path / "typing.qvr", text, _factor(text, "regression", "Real")
+    )
+    assert "object Values : Real 1\n\nexport program regression" in migrated
+
+
+@pytest.mark.parametrize("elements", [("Int",), ("Real", "Int")])
+def test_an_int_return_is_refused_at_the_factor(
+    tmp_path: Path, elements: tuple[str, ...]
+) -> None:
+    factor = _factor(REGRESSION, "regression", *elements)
+    with pytest.raises(MigrationError) as caught:
+        _retargeted(tmp_path / "typing.qvr", REGRESSION, factor)
+    assert str(caught.value).startswith(
+        f"line {factor.factor_line}, column {factor.factor_column + 1}: the program "
+        "returns integers at a codomain factor that does not hold them"
+    )
+
+
+def test_a_fitting_factor_is_left_alone(tmp_path: Path) -> None:
     assert (
         _retargeted(
             tmp_path / "typing.qvr",
             REGRESSION,
-            _factor(REGRESSION, "regression", "Int"),
+            _factor(REGRESSION, "regression", "Int", fits=True),
         )
         == REGRESSION
     )
@@ -210,12 +243,26 @@ def test_a_report_that_does_not_match_the_source_is_refused(tmp_path: Path) -> N
         _retargeted(tmp_path / "typing.qvr", REGRESSION, factor)
 
 
+def test_a_space_written_in_the_arrow_is_refused_at_it(tmp_path: Path) -> None:
+    factor = _factor(REGRESSION, "regression", "Real").with_(object_name=None)
+    with pytest.raises(MigrationError, match="write the codomain as a declared object"):
+        _retargeted(tmp_path / "typing.qvr", REGRESSION, factor)
+
+
 def test_the_row_declares_its_meaning_change() -> None:
     assert FEATURE.semantic
     assert not FEATURE.keywords
 
 
-def test_a_space_written_in_the_arrow_is_refused_at_it(tmp_path: Path) -> None:
-    factor = _factor(REGRESSION, "regression", "Real").with_(object_name=None)
-    with pytest.raises(MigrationError, match="write the codomain as a declared object"):
-        _retargeted(tmp_path / "typing.qvr", REGRESSION, factor)
+@pytest.mark.parametrize("probe", FEATURE.probes, ids=lambda probe: probe.name)
+def test_a_fitting_return_migrates_unchanged(tmp_path: Path, probe: IdentityProbe) -> None:
+    """Each probe checks under v0.97.0's ``qvr check`` and at HEAD."""
+    path = tmp_path / "fit.qvr"
+    path.write_bytes(probe.source)
+    result = migrate_unit_with(
+        hop.FEATURES,
+        MigrationUnit.of(((str(path), probe.source),)),
+        source_revision="v0.97.0",
+        target_revision="HEAD",
+    )
+    assert result.files[0].source == probe.source

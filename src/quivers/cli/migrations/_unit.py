@@ -271,9 +271,8 @@ class LocatedCodomain(dx.Model):
         ``Real``, ``Int``, ``Bool``, ``LogWeight``, ``Complex``, or
         ``declared`` for a declared type.
     coordinate : bool
-        Whether the factor is a coordinate space (``Real N``, ``Complex N``).
-    finite : bool
-        Whether the factor is a finite set.
+        Whether the factor is a coordinate space (``Real N``, ``Complex N``)
+        rather than an object of a declared type.
     fits : bool
         Whether the comparison accepts the return at the factor.
     """
@@ -286,7 +285,6 @@ class LocatedCodomain(dx.Model):
     returned_written: str | None
     elements: tuple[str, ...]
     coordinate: bool
-    finite: bool
     fits: bool
 
 
