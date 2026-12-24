@@ -233,12 +233,10 @@ TEXT_USES = frozenset(
         ("quivers.dsl._row_elaboration", "_RowElaboration._generic_instance"),
         ("quivers.dsl.deduction_elaboration", "_DeductionElaboration._term_pattern"),
         ("quivers.dsl.patterns.resolution", "_type_name"),
-        ("quivers.dsl.program_elaboration", "_codomain_text"),
         ("quivers.dsl.program_elaboration", "_zero_of"),
         ("quivers.dsl.program_elaboration", "_ProgramElaboration._axes_of_type"),
         ("quivers.dsl.program_elaboration", "_ProgramElaboration._axis"),
         ("quivers.dsl.program_elaboration", "_ProgramElaboration._observe_codomain"),
-        ("quivers.dsl.program_elaboration", "_ProgramElaboration._report_draws"),
         (
             "quivers.dsl.program_elaboration",
             "_ProgramElaboration._specialize_program_indices",
@@ -253,7 +251,7 @@ TEXT_USES = frozenset(
 """The functions of those modules that render a type as text for a purpose
 other than a refusal: a cache or pattern key, a comparison, an axis's, a
 plate's or a generated object's name, a schema constraint, a record of a
-codomain factor or a draw, or the message of an internal invariant."""
+codomain factor, or the message of an internal invariant."""
 
 
 def _text_renders(module: str) -> set[tuple[str, str]]:

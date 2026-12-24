@@ -790,7 +790,7 @@ class ClassDraw(dx.Model):
     extent: int | None
 
 
-class ReportedDraw(dx.Model):
+class ReportedDraw(ValueModel):
     """One draw, observation or marginalization of an elaborated program.
 
     Parameters
@@ -809,10 +809,9 @@ class ReportedDraw(dx.Model):
     step_col
         Its column, from zero.
     element
-        The element type of the value, as a refusal names it.
+        The element type of the value.
     extents
-        The value's axes, outermost first, plates before the event: a
-        number, or the open extent's name.
+        The value's axes, outermost first, plates before the event.
     event_rank
         How many of the axes, from the last, are one event's.
     codomain_length
@@ -826,8 +825,8 @@ class ReportedDraw(dx.Model):
     family: str
     step_line: int
     step_col: int
-    element: str
-    extents: tuple[str, ...]
+    element: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extents: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     event_rank: int
     codomain_length: int | None
 
@@ -10884,8 +10883,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     family=draw.family,
                     step_line=draw.line,
                     step_col=draw.col,
-                    element=render_static(element),
-                    extents=tuple(render_static(extent) for extent in extents),
+                    element=element,
+                    extents=extents,
                     event_rank=draw.event_rank,
                     codomain_length=state.codomain_lengths.get((draw.line, draw.col)),
                 )
@@ -18571,10 +18570,15 @@ def _codomain_text(expr: ObjectExpr, value: TypeExpr) -> tuple[str | Mention, ..
     if isinstance(expr, TypeName):
         return ("`", mention_name(expr.name), "` (`", mention_type(value), "`)")
     if isinstance(expr, ObjectOfType):
-        if static_argument_to_source(expr.type_expr) != render_static(value):
+        written = expr.type_expr
+        if not (
+            isinstance(written, QiecTypeApplication)
+            and isinstance(value, TypeApplication)
+            and value.constructor.name == written.constructor
+        ):
             return (
                 "`",
-                *_mention_written(expr.type_expr),
+                *_mention_written(written),
                 "` (`",
                 mention_type(value),
                 "`)",

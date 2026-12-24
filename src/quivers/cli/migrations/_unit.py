@@ -76,7 +76,7 @@ from quivers.dsl.step_resolution import StepResolutionError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
 from quivers.qiec.abstract_families import representative_name
 from quivers.qiec.axes import FAMILY_ITEM_AXIS_OBSERVER
-from quivers.qiec.types import IndexTerm
+from quivers.qiec.types import IndexTerm, render_static
 from quivers.packages.lockfile import LockfileError
 from quivers.packages.manifest import ManifestError, find_package_root
 from quivers.packages.projects import sibling_directories
@@ -1401,8 +1401,8 @@ def _located_draws(
                 site=draw.site,
                 kind=draw.kind,
                 family=draw.family,
-                element=draw.element,
-                extents=draw.extents,
+                element=render_static(draw.element),
+                extents=tuple(render_static(extent) for extent in draw.extents),
                 event_rank=draw.event_rank,
                 codomain_length=draw.codomain_length,
                 line=place.line if place is not None and here else 0,

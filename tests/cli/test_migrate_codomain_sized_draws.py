@@ -18,6 +18,7 @@ from quivers.cli.migrations._features import Feature, migrate_with, replace_span
 from quivers.cli.migrations._unit import MigrationUnit, single_file_context
 from quivers.dsl.program_elaboration import DRAW_OBSERVER, ReportedDraw
 from quivers.dsl import lower_qvr_to_qiec, parse
+from quivers.qiec.types import render_static
 
 HEAD = (
     b"object Cat : FinSet 3\nobject Two : FinSet 2\n"
@@ -247,6 +248,13 @@ def test_a_program_reports_each_site_at_its_final_type() -> None:
         )
     finally:
         DRAW_OBSERVER.reset(token)
-    reports = [(draw.extents, draw.event_rank, draw.codomain_length) for draw in seen]
+    reports = [
+        (
+            tuple(render_static(extent) for extent in draw.extents),
+            draw.event_rank,
+            draw.codomain_length,
+        )
+        for draw in seen
+    ]
     assert reports[0] == (("alpha_extent",), 1, None)
     assert reports[-1] == (("3",), 1, None)
