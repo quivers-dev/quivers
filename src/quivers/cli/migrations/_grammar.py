@@ -26,7 +26,11 @@ from quivers._grammar_manifest import (
     verify_snapshot,
 )
 from quivers.cli.migrations._assets import candidate_vcs_roots, is_packaged_vcs_path
-from quivers._grammar_build import _validate_native_manifest
+from quivers._grammar_build import (
+    _architecture_flags,
+    _require_target_architectures,
+    _validate_native_manifest,
+)
 
 _LIB_KEEPALIVE: dict[str, ctypes.CDLL] = {}
 _REGISTRIES: dict[str, AstParserRegistry] = {}
@@ -127,7 +131,9 @@ def _compile_command(
     On macOS the system compiler is a universal binary that builds for
     the architecture of the process that runs it, which need not be the
     interpreter's own (a build started under Rosetta, say); the command
-    names the interpreter's architecture so the library always loads.
+    names the architecture so the library always loads: ``machine`` when
+    it is given, else ``ARCHFLAGS`` or the interpreter's architecture, as
+    the current parser's build names it.
 
     Parameters
     ----------
@@ -142,8 +148,8 @@ def _compile_command(
     platform_name : str | None
         The platform, ``sys.platform`` by default.
     machine : str | None
-        The architecture the library is loaded on,
-        ``platform.machine()`` by default.
+        The architecture the library is loaded on; by default the current
+        parser build's (``ARCHFLAGS``, else ``platform.machine()``).
 
     Returns
     -------
@@ -151,7 +157,6 @@ def _compile_command(
         The command.
     """
     platform_name = platform_name or sys.platform
-    machine = machine or platform.machine()
     compiler_name = Path(compiler).name.lower()
     if platform_name == "win32" and compiler_name in {"cl", "cl.exe"}:
         return [
@@ -168,7 +173,7 @@ def _compile_command(
     if platform_name != "win32":
         flags.append("-fPIC")
     if platform_name == "darwin":
-        flags.extend(["-arch", machine])
+        flags.extend(["-arch", machine] if machine is not None else _architecture_flags())
     return [
         compiler,
         *flags,
@@ -178,6 +183,35 @@ def _compile_command(
         "-o",
         str(output),
     ]
+
+
+def _loadable(library: Path, revision: str) -> Path:
+    """A cached historical parser, refused if it cannot load in this process.
+
+    Parameters
+    ----------
+    library : Path
+        The cached library.
+    revision : str
+        The grammar revision it parses.
+
+    Returns
+    -------
+    Path
+        The library.
+
+    Raises
+    ------
+    HistoricalGrammarUnavailable
+        If the library lacks an architecture this process needs.
+    """
+    try:
+        _require_target_architectures(library)
+    except OSError as error:
+        raise HistoricalGrammarUnavailable(
+            f"cached QVR parser {revision} cannot load here: {error}"
+        ) from error
+    return library
 
 
 def _compile_parser(snapshot_dir: Path, revision: str) -> Path:
@@ -200,7 +234,7 @@ def _compile_parser(snapshot_dir: Path, revision: str) -> Path:
     cache_dir.mkdir(parents=True, exist_ok=True)
     output = cache_dir / f"qvr{_shared_lib_extension()}"
     if output.is_file():
-        return output
+        return _loadable(output, revision)
 
     sources = [src_dir / "parser.c"]
     scanner = src_dir / "scanner.c"
@@ -208,7 +242,7 @@ def _compile_parser(snapshot_dir: Path, revision: str) -> Path:
         sources.append(scanner)
     with exclusive_file_lock(cache_dir / "build.lock"):
         if output.is_file():
-            return output
+            return _loadable(output, revision)
         build_dir = Path(tempfile.mkdtemp(prefix="build-", dir=cache_dir))
         temporary = build_dir / f"qvr{_shared_lib_extension()}"
         command = _compile_command(
@@ -227,6 +261,7 @@ def _compile_parser(snapshot_dir: Path, revision: str) -> Path:
             )
             if not temporary.is_file():
                 raise OSError(f"compiler did not create {temporary}")
+            _require_target_architectures(temporary)
             os.replace(temporary, output)
         except (OSError, subprocess.CalledProcessError) as exc:
             detail = (

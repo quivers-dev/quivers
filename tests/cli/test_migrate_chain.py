@@ -1139,3 +1139,36 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert compose_migration("v0.84.0", "HEAD")(source) == source
     assert compose_migration("v0.85.0", "HEAD")(source) == source
     assert compose_migration("v0.86.0", "HEAD")(source) == source
+
+
+def test_macos_compile_command_takes_archflags_when_no_machine_is_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ARCHFLAGS", "-arch x86_64 -arch arm64")
+    src = Path("/qvr/src")
+    command = _grammar._compile_command(
+        "cc",
+        src,
+        (src / "parser.c",),
+        Path("/cache/build/qvr.dylib"),
+        platform_name="darwin",
+    )
+    flags = command[: command.index("-I")]
+    assert flags[-4:] == ["-arch", "x86_64", "-arch", "arm64"]
+
+
+def test_a_cached_parser_for_another_architecture_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    library = tmp_path / "qvr.dylib"
+    library.write_bytes(b"")
+
+    def refuse(path: Path) -> None:
+        raise OSError(f"{path} was built for x86_64, but this process needs arm64")
+
+    monkeypatch.setattr(_grammar, "_require_target_architectures", refuse)
+    with pytest.raises(
+        _grammar.HistoricalGrammarUnavailable,
+        match=r"cached QVR parser v0\.97\.0 cannot load here: .* built for x86_64",
+    ):
+        _grammar._loadable(library, "v0.97.0")
