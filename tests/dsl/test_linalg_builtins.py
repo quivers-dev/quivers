@@ -281,7 +281,10 @@ _CALLS = {
     "diagonal": ("diagonal(covariance)", _VECTOR),
     "trace": ("trace(covariance)", _SCALAR),
     "outer": ("outer(v, v)", _MATRIX),
-    "kron": ("kron(covariance, covariance)", "r[0, 0] * v"),
+    "kron": (
+        "reindex_axis[Fin 9](reindex_axis[Fin 9](kron(covariance, covariance)), axis=0)",
+        "r[0, 0] * v",
+    ),
     "cholesky": ("cholesky(covariance)", _MATRIX),
     "solve": ("solve(covariance, v)", _VECTOR),
     "triangular_solve": ("triangular_solve(covariance, v, lower=true)", _VECTOR),
