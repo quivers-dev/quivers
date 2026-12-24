@@ -203,7 +203,18 @@ missing.
 1. Merge the release commit to `main` and wait for its CI run to pass. To certify a
    commit that a push did not, run `gh workflow run ci.yml --ref BRANCH`.
 2. Tag that commit `vMAJOR.MINOR.PATCH` and push the tag. If the tag was pushed before the run
-   passed, rerun the release workflow when it has.
+   passed, publish it from `main` when it has:
+   `gh workflow run release.yml --ref main -f tag=vMAJOR.MINOR.PATCH`.
+
+The source distribution and the Linux and Windows wheels must all build before
+any is published. No CI job runs on macOS, since GitHub's hosted macOS runners
+are often unavailable. The release workflow builds the macOS wheel in a job of
+its own and publishes it once it builds, after the other distributions. A
+release whose macOS job failed or found no runner is published without that
+wheel. To add it later, once a runner is available, run
+`gh workflow run release.yml --ref main -f tag=vMAJOR.MINOR.PATCH -f macos-wheel-only=true`,
+which builds the macOS wheel of the tagged commit and adds it to the release on
+PyPI and GitHub.
 
 ### Caching probe measurements
 

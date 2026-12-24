@@ -506,7 +506,8 @@ path, including a deleted source file or either side of a rename, enables
 them. Filenames are read with NUL delimiters, and manual runs always enable
 probes. A failed fetch or diff fails detection rather than skipping tests.
 
-Wheel CI also installs the built artifact and runs
+Wheel CI on Linux and Windows, and the release build of every platform wheel, macOS included,
+also install the built artifact and run
 `python tools/release_wheel_smoke.py <checkout-path>` with the source checkout
 excluded from `PYTHONPATH`. This check disables parser compiler fallbacks and
 exercises the installed native/reference runtimes, dependent input binding,

@@ -16,8 +16,10 @@ command. To run on a GPU, install the [PyTorch build](https://pytorch.org/get-st
 for your platform, PyTorch 2.11 or later, before installing quivers.
 
 Wheels for Linux on x86-64, macOS on ARM64, and Windows on AMD64 include the
-compiled QVR parser. On other platforms pip builds the package from the source
-distribution, which needs a C compiler (`cc`, Clang, GCC, or MSVC).
+compiled QVR parser. A release may reach PyPI before its macOS wheel, which is
+added once it builds. On other platforms, and on macOS for a release without
+that wheel, pip builds the package from the source distribution, which needs a
+C compiler (`cc`, Clang, GCC, or MSVC).
 
 Check the installation:
 
