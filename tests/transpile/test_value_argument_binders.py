@@ -53,8 +53,8 @@ define keep(h : Holder) : Real !{} =
 #: shadows the program's ``a``; ``keep`` ignores it, so ``out`` returns
 #: ``1.0 + b``.
 _ARGUMENTS = {
-    "comprehension": "sum(for i : Fin 3. a * real(i))",
-    "shadowing": "sum(for a : Fin 3. real(a)) + a",
+    "comprehension": "sum(for i : Fin 3. a * real(int(i)))",
+    "shadowing": "sum(for a : Fin 3. real(int(a))) + a",
 }
 
 
