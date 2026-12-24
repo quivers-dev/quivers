@@ -840,6 +840,15 @@ def _render_qiec_kind(backend: str, tail: str) -> str:
             f"literal, a bound name, an indexed name, a list, or a "
             f"broadcast. Bind the value with a `let` before the draw."
         )
+    if reason == "family-let":
+        binder, line, column, program = name.split(":", 3)
+        where = f" (line {line}, column {column})" if line != "0" else ""
+        return (
+            f"the let `{binder}` of program `{program}`{where} binds a value of a "
+            f"declared family, and {_language(backend)} has no expression for one "
+            f"bound by a let. Build the value in the computation that takes it "
+            f"apart, and pass that computation the fields."
+        )
     if reason == "expression":
         term, _, program = name.partition(":")
         return (

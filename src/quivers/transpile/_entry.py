@@ -10,7 +10,14 @@ from __future__ import annotations
 
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
-from quivers.dsl.ast_nodes import Module
+from quivers.dsl.ast_nodes import (
+    LetStep,
+    MarginalizeStep,
+    Module,
+    ProgramDecl,
+    ProgramStep,
+)
+from quivers.dsl.let_expr_traversal import walk_let_expr
 from quivers.dsl.qiec_lowering import _check_named_law_calls
 from quivers.qiec.families import FAMILIES
 from quivers.transpile._api import (
@@ -21,8 +28,16 @@ from quivers.transpile._api import (
 )
 from quivers.transpile._pipeline import parser_registry
 from quivers.transpile._support import unsupported_for
-from quivers.transpile.ir import IRProgram, IRReturn
+from quivers.transpile.ir import (
+    IRDeterministic,
+    IRMarginalize,
+    IRNode,
+    IRProgram,
+    IRQiecValueExpr,
+    IRReturn,
+)
 from quivers.transpile.plan import Lower, _TargetPreparation
+from quivers.transpile.qiec_ir import IRQiecConstructorValue
 from quivers.transpile.renderers._base import _ProgramReturnLayout
 from quivers.transpile.renderers._ranks import refuse_unbatched_kernel_calls
 from quivers.transpile.renderers import (
@@ -149,7 +164,79 @@ def _prepare_target_with_qiec(
     _check_named_law_calls(module, FAMILIES, "<source>")
     unsupported_for(f"qvr-{target}", module, allow=support_tier)
     plan, preparation = Lower()._forward_prepared(module, target=target, optimize=True)
+    _refuse_family_value_lets(plan, module, target)
     return plan, preparation
+
+
+def _refuse_family_value_lets(plan: IRProgram, module: Module, target: str) -> None:
+    """Refuse the first let of the plan that binds a value of a declared family.
+
+    A renderer spells a constructor value as a call's argument, through the
+    target's QIEC runtime. No target has an expression for one that a let
+    binds.
+
+    Parameters
+    ----------
+    plan : IRProgram
+        The target's plan.
+    module : Module
+        The source it is lowered from, which locates the let.
+    target : str
+        The backend key.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If a let binds a constructor value, or an expression holding one.
+    """
+    pending: list[IRNode] = list(plan.body)
+    while pending:
+        node = pending.pop(0)
+        if isinstance(node, IRMarginalize):
+            pending[:0] = node.scope
+        elif isinstance(node, IRDeterministic) and any(
+            isinstance(item, IRQiecValueExpr)
+            and isinstance(item.value, IRQiecConstructorValue)
+            for item in walk_let_expr(node.expr)
+        ):
+            line, col = _let_position(module, plan.name, node.name)
+            raise UnsupportedConstruct(
+                f"qvr-{target}",
+                [f"qiec:family-let:{node.name}:{line}:{col}:{plan.name}"],
+            )
+
+
+def _let_position(module: Module, program: str, name: str) -> tuple[int, int]:
+    """Where a program's let step binds a name.
+
+    Parameters
+    ----------
+    module : Module
+        The source module.
+    program : str
+        The program's name.
+    name : str
+        The bound name.
+
+    Returns
+    -------
+    tuple[int, int]
+        The step's line and column, or ``(0, 0)`` for a binding the
+        lowering made, which no step of the program writes.
+    """
+    pending: list[ProgramStep] = [
+        step
+        for statement in module.statements
+        if isinstance(statement, ProgramDecl) and statement.name == program
+        for step in statement.draws
+    ]
+    while pending:
+        step = pending.pop()
+        if isinstance(step, MarginalizeStep):
+            pending.extend(step.scope)
+        elif isinstance(step, LetStep) and step.name == name:
+            return step.line, step.col
+    return 0, 0
 
 
 def _emit_target(ir: IRProgram, target: str) -> bytes:
