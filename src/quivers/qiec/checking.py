@@ -3097,6 +3097,12 @@ def class_reading(
         The ``Sampleable`` type with each element ``Fin K``, or ``None``
         when the family names no class count or no supplied class
         parameter has a class axis.
+
+    Raises
+    ------
+    ValueError
+        If the family names a class count and ``sample_type`` is not a
+        ``Sampleable`` of integer positions (`read_as_classes`).
     """
     classes = next(
         (
@@ -3108,16 +3114,50 @@ def class_reading(
         ),
         None,
     )
-    if classes is None:
-        return None
+    return None if classes is None else read_as_classes(sample_type, classes)
+
+
+def read_as_classes(sample_type: TypeExpr, classes: IndexTerm) -> TypeApplication:
+    """A ``Sampleable`` of integer positions read at a finite set of classes.
+
+    Each position, alone or as an entry of a plated tensor, is read as an
+    element of ``Fin K`` for ``K`` the number of classes; the held value
+    is unchanged. The checker reads a class family's sample type at the
+    count its arguments state (`class_reading`); the elaborator reads a
+    kernel's draw at its codomain's size, and the checker then holds the
+    construction to the count its arguments state.
+
+    Parameters
+    ----------
+    sample_type : TypeExpr
+        A ``Sampleable`` type whose element is ``Int`` or a tensor of
+        ``Int``.
+    classes : IndexTerm
+        The number of classes, ``K``.
+
+    Returns
+    -------
+    TypeApplication
+        The ``Sampleable`` type with each element ``Fin K``.
+
+    Raises
+    ------
+    ValueError
+        If ``sample_type`` is not a ``Sampleable`` of integer positions.
+        The registry admits a class count only for a family that draws one
+        integer (`DistributionFamily.class_count`), so this is a defect of
+        the caller, not of a program.
+    """
     element = sampled_element(sample_type)
-    if element is None:
-        return None
-    shape = tensor_shape(element)
-    reading = fin_type(classes)
-    if shape is None:
-        return sampleable_type(reading) if element == INT else None
-    return sampleable_type(tensor_type(reading, shape[1])) if shape[0] == INT else None
+    shape = tensor_shape(element) if element is not None else None
+    if element == INT:
+        return sampleable_type(fin_type(classes))
+    if shape is not None and shape[0] == INT:
+        return sampleable_type(tensor_type(fin_type(classes), shape[1]))
+    raise ValueError(
+        f"{render_static(sample_type)} is not a Sampleable of integer positions, "
+        "so it has no reading at a finite set of classes"
+    )
 
 
 def _pushed_element(
@@ -6343,6 +6383,7 @@ __all__ = [
     "class_reading",
     "infer_computation",
     "infer_value",
+    "read_as_classes",
     "type_mismatch",
     "validate_outcome_key",
 ]

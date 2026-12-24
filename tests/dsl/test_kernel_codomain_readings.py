@@ -19,8 +19,26 @@ from quivers.dsl.parser import parse
 from quivers.dsl.program_elaboration import CLASS_DRAW_OBSERVER, ClassDraw
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+from quivers.qiec import (
+    INT,
+    REAL,
+    CheckContext,
+    DistributionValue,
+    KernelError,
+    KernelRegistry,
+    Local,
+    Var,
+    family,
+    infer_value,
+    sampleable_type,
+    tensor_type,
+)
+from quivers.qiec.checking import read_as_classes
 from quivers.qiec.families import FAMILIES
+from quivers.qiec.identifiers import SourceOrigin
+from quivers.qiec.kinds import NAT
 from quivers.qiec.program_runtime import run_program
+from quivers.qiec.types import IndexLiteral, TypeExpr, fin_type
 
 _HEAD = (
     "object In : Real 2\n"
@@ -113,6 +131,88 @@ def test_a_literal_class_vector_has_one_entry_per_element() -> None:
         "codomain 'Out' has 4 elements; give one entry per element"
     )
     assert (error.line, error.column) == (7, 42)
+
+
+_QUARTER = "[0.25, 0.25, 0.25, 0.25]"
+
+
+@pytest.mark.parametrize(
+    "nested",
+    [
+        f"[{_QUARTER}, {_QUARTER}]",
+        "[[0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]]",
+        f"[{_QUARTER}, {_QUARTER}, {_QUARTER}, {_QUARTER}]",
+    ],
+    ids=["fewer-rows", "rows-as-many-as-elements", "square"],
+)
+def test_a_literal_class_argument_is_one_vector(nested: str) -> None:
+    """A nested list is refused as nested, not counted by its rows.
+
+    The second case has as many rows as `Out` has elements, so counting
+    rows would accept it while each row holds two classes.
+    """
+    kernel = "morphism kernel : In -> Out ~ Categorical(probs={})\n"
+    loads(_program(kernel.format(_QUARTER), "Out"))
+    error = _refused(_program(kernel.format(nested), "Out"))
+    assert error.message == (
+        "morphism 'kernel' gives Categorical probs a nested list; a kernel's "
+        "probs is one vector, with an entry per element of its codomain 'Out'"
+    )
+    assert (error.line, error.column) == (7, 42)
+
+
+_ORIGIN = SourceOrigin(
+    module="readings",
+    structural_path=("test",),
+    role="distribution",
+    source_protocol="test",
+)
+_PROBS = Local(name="probs", type=tensor_type(REAL, (IndexLiteral(value=2, sort=NAT),)))
+
+
+def _two_classes(claim: TypeExpr) -> DistributionValue:
+    return DistributionValue(
+        family=family("Categorical").id,
+        name="Categorical",
+        arguments=(("probs", Var(local=_PROBS)),),
+        result_type=sampleable_type(claim),
+        origin=_ORIGIN,
+    )
+
+
+def test_the_checker_holds_a_class_claim_to_its_arguments_count() -> None:
+    """A draw claims `Fin K` from its codomain; the checker reads `K` from `probs`."""
+    context = CheckContext().extend(_PROBS)
+    two = fin_type(IndexLiteral(value=2, sort=NAT))
+    assert infer_value(_two_classes(INT), KernelRegistry(), context) == sampleable_type(
+        INT
+    )
+    assert infer_value(_two_classes(two), KernelRegistry(), context) == sampleable_type(
+        two
+    )
+    with pytest.raises(KernelError) as raised:
+        infer_value(
+            _two_classes(fin_type(IndexLiteral(value=3, sort=NAT))),
+            KernelRegistry(),
+            context,
+        )
+    assert str(raised.value) == (
+        "family 'Categorical' produces Sampleable[Int], not the claimed "
+        "Sampleable[Fin 3]"
+    )
+
+
+def test_integer_positions_are_read_as_classes() -> None:
+    three = IndexLiteral(value=3, sort=NAT)
+    rows = IndexLiteral(value=2, sort=NAT)
+    assert read_as_classes(sampleable_type(INT), three) == sampleable_type(
+        fin_type(three)
+    )
+    assert read_as_classes(
+        sampleable_type(tensor_type(INT, (rows,))), three
+    ) == sampleable_type(tensor_type(fin_type(three), (rows,)))
+    with pytest.raises(ValueError, match="is not a Sampleable of integer positions"):
+        read_as_classes(sampleable_type(REAL), three)
 
 
 def test_a_finite_family_has_no_reading_at_a_finite_set() -> None:

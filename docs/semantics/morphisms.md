@@ -219,7 +219,9 @@ declaration is checked against them once:
 | a position among `K` classes (the record's `class_count`, as for `Categorical`) | `FinSet K` | an element of `Fin K`, held as the same position |
 | reals or complex numbers | a finite set | a draw over the set as a plate, as for a finite program codomain |
 
-A literal class vector has one entry per element of the codomain. Any other declaration is
+A literal class argument is one vector, with one entry per element of the codomain; a nested list
+is refused. The draw claims `Fin K` at the codomain's size, and the checker holds the construction
+to the number of classes its arguments state. Any other declaration is
 refused at the declaration, naming the reading it would need: `Bernoulli` at `FinSet 2` would need
 the order of `Bool` on its two values, and `Poisson` at `Real 1` the embedding of the counts into
 the reals. A kernel has neither reading, so such a family is drawn from in a program step.

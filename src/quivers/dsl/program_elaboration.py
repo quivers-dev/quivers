@@ -147,7 +147,7 @@ from quivers.qiec.checking import (
     CheckContext,
     ComputationSignature,
     KernelError,
-    class_reading,
+    read_as_classes,
     infer_computation,
 )
 from quivers.core.algebras import LOG_PROB
@@ -4497,8 +4497,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         ------
         QiecDiagnosticError
             At the first kernel declaration, in declaration order, whose
-            family has no reading at its codomain, or whose literal class
-            vector has as many entries as its finite codomain has not.
+            family has no reading at its codomain, whose literal class
+            argument is a nested list, or whose literal class vector has
+            as many entries as its finite codomain has not.
         """
         for name, morphism in self._program_morphisms.items():
             record = self._kernel_family(morphism)
@@ -4526,18 +4527,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     value, DrawArgList
                 ):
                     continue
+                written = next(
+                    (
+                        item
+                        for item in (init.args if init is not None else ())
+                        if isinstance(item, DrawArgNamed)
+                        and item.parameter == parameter
+                    ),
+                    morphism,
+                )
+                if any(isinstance(item, DrawArgList) for item in value.items):
+                    self._fail(
+                        written,
+                        f"morphism {name!r} gives {record.name} {parameter} a nested "
+                        f"list; a kernel's {parameter} is one vector, with an entry "
+                        f"per element of its codomain {codomain.name!r}",
+                        code="qiec-program",
+                    )
                 if _extent(info.extent) != IndexLiteral(
                     value=len(value.items), sort=NAT
                 ):
-                    written = next(
-                        (
-                            item
-                            for item in (init.args if init is not None else ())
-                            if isinstance(item, DrawArgNamed)
-                            and item.parameter == parameter
-                        ),
-                        morphism,
-                    )
                     self._fail(
                         written,
                         f"morphism {name!r} draws among {len(value.items)} classes "
@@ -11694,12 +11703,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             name=record.name,
             arguments=tuple(arguments),
             result_type=self._read_at_codomain(
-                value,
-                self._plated_type(value, scope, step),
-                morphism,
-                scope,
-                step,
-                site,
+                self._plated_type(value, scope, step), morphism, step, site
             ),
             origin=value.origin,
             plate=plate,
@@ -11709,10 +11713,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
     def _read_at_codomain(
         self: _Elaborator,
-        value: DistributionValue,
         sample_type: TypeExpr,
         morphism: MorphismDecl | None,
-        scope: _Scope,
         node: SampleStep | ObserveStep | MarginalizeStep,
         site: str,
     ) -> TypeExpr:
@@ -11720,20 +11722,21 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         A kernel whose family names a class count and whose codomain is a
         finite set of ``K`` elements draws elements of ``Fin K``
-        (`class_reading`); the declaration was checked to have that
-        reading (`_refuse_unread_kernel_supports`). Every other draw keeps
-        its family's own sample type.
+        (`read_as_classes`). The draw claims that reading, and the checker
+        holds the construction to the count of classes its arguments state
+        (`class_reading`), so a claim at a codomain of another size is
+        refused there. The declaration was checked to have the reading
+        (`_refuse_unread_kernel_supports`): a literal class vector has one
+        entry per element, and a learned head has one logit per element.
+        Every other draw keeps its family's own sample type.
 
         Parameters
         ----------
-        value : DistributionValue
-            The construction, with its arguments.
         sample_type : TypeExpr
-            Its ``Sampleable`` type in the family's own element.
+            The construction's ``Sampleable`` type in the family's own
+            element.
         morphism : MorphismDecl | None
             The declared morphism the step draws through, if any.
-        scope : _Scope
-            The scope.
         node : SampleStep | ObserveStep | MarginalizeStep
             The step.
         site : str
@@ -11747,8 +11750,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Raises
         ------
-        QiecDiagnosticError
-            If the kernel's classes are not its codomain's elements.
+        ValueError
+            If a family whose record names a class count draws no integer
+            position, which the registry's validation refuses.
         """
         if morphism is None or not isinstance(morphism.codomain, TypeName):
             return sample_type
@@ -11763,24 +11767,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             or info.extent is None
         ):
             return sample_type
-        context = scope.context()
-        argument_types = {
-            name: self._value_type(argument, context, node)
-            for name, argument in value.arguments
-        }
-        reading = class_reading(record, argument_types, sample_type)
-        element = sampled_element(reading) if reading is not None else None
-        shape = tensor_shape(element) if element is not None else None
-        if reading is None or (shape[0] if shape is not None else element) != fin_type(
-            _extent(info.extent)
-        ):
-            self._fail(
-                node,
-                f"kernel {value.name!r} draws among classes that are not the "
-                f"{render_static(_extent(info.extent))} elements of its codomain "
-                f"{morphism.codomain.name!r}",
-                code="qiec-program",
-            )
+        reading = read_as_classes(sample_type, _extent(info.extent))
         observer = CLASS_DRAW_OBSERVER.get()
         state = self._program_state
         if observer is not None and state is not None:
