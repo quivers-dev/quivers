@@ -60,6 +60,7 @@ from quivers.dsl.modules.interpret import FlatProgram, interpret
 from quivers.dsl.modules.resolve import Resolution
 from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.step_resolution import StepResolutionError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
 from quivers.qiec.types import IndexTerm
 from quivers.packages.lockfile import LockfileError
@@ -72,6 +73,19 @@ from quivers.packages.workspace import (
     package_module_of,
 )
 from quivers.packages.workspace import Resolution as WorkspaceResolution
+
+
+_COMPILER_REFUSALS: tuple[type[Exception], ...] = (
+    CompileError,
+    ModuleError,
+    PackageError,
+    ParseError,
+    QiecDiagnosticError,
+    StepResolutionError,
+)
+"""The errors by which the target compiler refuses a program it loads,
+interprets, elaborates or checks: a program that raises one does not
+check, and the hop reports the compiler's message."""
 
 
 def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int, int]:
@@ -557,12 +571,7 @@ class MigrationUnit(ValueModel):
                         checking=checking,
                     )
                 )
-            except (
-                ModuleError,
-                PackageError,
-                ParseError,
-                QiecDiagnosticError,
-            ) as error:
+            except _COMPILER_REFUSALS as error:
                 raise MigrationError(
                     f"{path}: the hop reads what the source's types denote, and the "
                     f"source does not resolve: {error}"
@@ -759,7 +768,7 @@ class MigrationUnit(ValueModel):
             return found
         try:
             flat = self._flat_program(path)
-        except (ModuleError, PackageError, ParseError) as error:
+        except _COMPILER_REFUSALS as error:
             code, failed_in, failed_at, failed_column = _diagnostic(error)
             found = CheckedFile(
                 observations=(),
@@ -789,13 +798,7 @@ class MigrationUnit(ValueModel):
         try:
             with using_checked_verdicts(DirectVerdicts()):
                 check_flat_program(flat, module_name=module_stem(path), file_path=path)
-        except (
-            ModuleError,
-            PackageError,
-            ParseError,
-            CompileError,
-            QiecDiagnosticError,
-        ) as error:
+        except _COMPILER_REFUSALS as error:
             failure = str(error)
             code, failed_in, failed_at, failed_column = _diagnostic(error)
         finally:
@@ -911,7 +914,7 @@ class MigrationUnit(ValueModel):
             for region in names.regions:
                 try:
                     checked = system.checked(RegionRef(file=graph.root, vid=region.vid))
-                except ModuleError as error:
+                except _COMPILER_REFUSALS as error:
                     raise MigrationError(
                         f"{path}: a module body does not resolve: {error}"
                     ) from error

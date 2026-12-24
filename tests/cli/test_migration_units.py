@@ -837,3 +837,42 @@ def test_a_dependency_that_does_not_migrate_is_named(
     )
     assert durations.read_text() == broken
     assert widths.read_text() == importer
+
+
+# ---------------------------------------------------------------------------
+# Every compiler refusal is a refusal of the migration
+# ---------------------------------------------------------------------------
+
+
+def test_a_notation_that_does_not_resolve_refuses_the_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The notation scope is read while the program is interpreted."""
+    source = "object X : FinSet 2\nopen notation Missing\n"
+    path = tmp_path / "scoped.qvr"
+    path.write_text(source)
+    assert migrate_cli.main(_args(path)) == 2
+    assert capsys.readouterr().err == (
+        f"qvr migrate: {path}: {path}: the hop reads what the source's types denote, and "
+        f"the source does not resolve: {path}:2:0: [qiec-notation] `Missing` "
+        "names no notation and no imported module\n"
+    )
+    assert path.read_text() == source
+
+
+def test_a_step_the_checker_refuses_is_a_program_that_does_not_check(
+    tmp_path: Path,
+) -> None:
+    """A step refusal raised by the check leaves a file no rewrite reads as written."""
+    source = (
+        "object Obs : Real 1\n"
+        "morphism prior : Obs -> Obs [role=kernel] ~ Normal\n"
+        "morphism likelihood : Obs -> Obs [role=kernel] ~ Normal\n"
+        "define chain = prior >> likelihood\n"
+        "program prog : Obs -> Obs\n    let x <- apply chain [q]\n    return x\n"
+        "export prog\n"
+    )
+    path = tmp_path / "steps.qvr"
+    path.write_text(source)
+    assert migrate_cli.main(_args(path)) == 0
+    assert path.read_text() == source
