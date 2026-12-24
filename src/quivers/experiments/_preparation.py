@@ -26,7 +26,7 @@ from quivers.dsl.ast_nodes.experiments import (
 )
 from quivers.dsl._row_elaboration import match_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
+from quivers.dsl.term_elaboration import checked_elaborator
 from quivers.dsl.row_inference import InferenceError, _Inference
 from quivers.experiments._dependencies import content_path
 from quivers.experiments.data import checked_data_reader
@@ -56,7 +56,6 @@ from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
     reached_handlers,
-    validate_module,
 )
 from quivers.qiec.numbers import NumberDomain, machine_value
 from quivers.qiec.program_runtime import foreign_handler_configuration
@@ -109,26 +108,7 @@ class _Bindings:
     """Elaborate experiment expressions against the checked module."""
 
     def __init__(self, source: Module, module: QiecModule, file: str) -> None:
-        self.lowerer = _Elaborator(
-            QvrQiecSource(
-                syntax=source,
-                module_name=module.module,
-                file_path=file,
-                distribution_families=module.distribution_families,
-            )
-        )
-        lowerer = self.lowerer
-        lowerer.registry = validate_module(module)
-        lowerer.index_sorts.update((item.name, item) for item in module.index_sorts)
-        lowerer.families.update((item.name, item) for item in module.families)
-        lowerer.constructors.update((item.name, item) for item in module.constructors)
-        lowerer.effects.update((item.ref.name, item) for item in module.effects)
-        lowerer.instances.update((item.name, item) for item in module.instances)
-        lowerer.handlers.update((item.name, item) for item in module.handlers)
-        lowerer.computation_signatures.update(
-            (item.name, lowerer.registry.computation(item.id))
-            for item in module.computations
-        )
+        self.lowerer = checked_elaborator(module, source, file)
         self.file = file
 
     def input_types(

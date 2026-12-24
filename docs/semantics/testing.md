@@ -75,7 +75,12 @@ expressions evaluated on the host:
   $f$ is a computation or program of the module, where each $v_i$ is the value of $a_i$ checked
   against $f$'s $i$-th parameter type, and the data value $f(v_1, \ldots, v_n)$ when $f$ is a
   constructor, its fields checked against the constructor's field types at the expected instance
-  of its family.
+  of its family;
+- any other pure form $e$, such as a projection $r.\ell$ or a builtin call, denotes
+  $\llbracket e \rrbracket_D$ as a definition body's $e$ does: it is checked in the context
+  $x_1 : \tau_1, \ldots, x_m : \tau_m$ of the names it reads, each $\tau_i$ the type the binding
+  of $x_i$ states, and run on the reference machine at $\sigma(x_1), \ldots, \sigma(x_m)$. A name
+  whose binding states no type cannot be read this way, and the term errs.
 
 Name resolution is by scope: a binding shadows a constructor of the same name. Checking an argument
 against its parameter type is what gives a type to the terms that carry none: an integer passed to

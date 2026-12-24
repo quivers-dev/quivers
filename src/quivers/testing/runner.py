@@ -675,7 +675,7 @@ class _Body:
         results: list[ExpectationResult] = []
         for step in self.test.steps:
             if isinstance(step, TestLet):
-                scope[step.name] = self.evaluator.evaluate(step.value, scope)
+                scope[step.name] = self.evaluator.bind(step.name, step.value, scope)
                 continue
             if not isinstance(step, TestExpect):
                 raise TermError(f"unknown test step {step.kind!r}")
@@ -1167,6 +1167,8 @@ def run_test(
         RunSettings(
             numbers=_DOMAINS[settings.numbers], fuel=settings.fuel, seed=settings.seed
         ),
+        syntax=module.parsed,
+        file_path=module.path,
     )
     names = {item.id: item.name for item in module.checked.constructors}
     body = _Body(test, evaluator, names)
@@ -1235,6 +1237,7 @@ def _evaluate(
     names = [binder.name for binder in test.binders]
     try:
         types = module.binder_types(test)
+        evaluator.declare(dict(zip(names, types, strict=True)))
         generators: list[Generator] = []
         for binder, type_ in zip(test.binders, types, strict=True):
             if binder.domain:

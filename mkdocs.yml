@@ -561,6 +561,7 @@ nav:
       - Sequence functions: api/dsl/sequence_functions.md
       - Pure builtins: api/dsl/pure_builtins.md
       - QIEC lowering: api/dsl/qiec_lowering.md
+      - Term elaboration: api/dsl/term_elaboration.md
       - Program elaboration: api/dsl/program_elaboration.md
       - Deduction elaboration: api/dsl/deduction_elaboration.md
       - QIEC diagnostics: api/dsl/qiec_diagnostics.md

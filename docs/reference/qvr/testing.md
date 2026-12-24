@@ -50,6 +50,9 @@ test runner:
 | `name` | a `let` binding or a property's variable, else a constructor without fields |
 | `f(args)` | a run of the computation or program `f`, or the constructor `f` applied to its fields |
 | `f[S, ...](args)` | the same, with `f`'s static binders instantiated in order: a computation's or program's, or for a constructor its family's parameters and then its own binders |
+| `r.field`, `sum(xs)`, any other pure form | the value a definition body gives it: the module's checker types it and the reference machine runs it in the test's number domain |
+
+A form the table does not list, such as a record projection `r.left` or `r.inner.left`, or a builtin call `sum(q)`, is read as a definition body reads it. The module's checker types it, reading each name in scope at the type its binding states, and the reference machine runs it in the test's number domain, so `sum` over exact rationals is exact. A property's variable has its declared type. A `let` bound to a call of a computation has that computation's result type, a data value has its family's type, and a literal, a list or a tuple of typed parts has the type it writes. A wrong field or a wrong arity is refused with the checker's own message. A form that reads a name whose binding states no type, such as `let t = 1 + 2`, is refused as not supported in a property, and the message names the form.
 
 A call runs the named computation of the module on the reference machine. Arguments are positional
 or named by the parameter (`prior=1/4`); a named argument whose name is a static binder of the
