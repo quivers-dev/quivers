@@ -34,6 +34,13 @@ from typing import TYPE_CHECKING, Literal, NoReturn, cast
 from quivers._independent import reserved_parameter_axes
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
+from quivers.dsl._grouping_plates import (
+    grouping_factors,
+    identity_refusal,
+    nominal_factors,
+    object_text,
+    reads_by_identity,
+)
 from quivers.dsl._deduction_outcomes import (
     LINEAR_CODE,
     LINEAR_PARSE,
@@ -749,6 +756,12 @@ class _Scope(QiecModel):
     factors
         The axes a product grouping axis flattens, in order; the group
         itself for a single axis.
+    grouping
+        The grouping object's nominal factors, which an observation with
+        no index map has to be plated over; ``None`` when the grouping
+        axis names no object.
+    grouping_text
+        The grouping object as written.
     weight_instance_cell
         Owned one-element cell.
         The local ``Weight`` instance a marginalization scope adds its
@@ -781,6 +794,8 @@ class _Scope(QiecModel):
     factors: tuple[PlateAxis, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    grouping: tuple[str, ...] | None = None
+    grouping_text: str = ""
     weight_instance_cell: list[NamedEffectInstance | None] = dx.field(
         default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -6371,16 +6386,27 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     groups=weight_scope.group.size,
                     result_type=tensor_type(LOG_WEIGHT, (weight_scope.group.size,)),
                 )
-            elif len(batch) == 1 and batch[0].size == weight_scope.group.size:
-                weight = density
             elif not batch:
+                weight = density
+            elif (
+                len(batch) == 1
+                and step.index is not None
+                and weight_scope.grouping is not None
+                and reads_by_identity(
+                    step.index, weight_scope.grouping, self._nominal_factors_of
+                )
+            ):
                 weight = density
             else:
                 self._fail(
                     step,
-                    f"observation {name!r} inside the marginalization over "
-                    f"{weight_scope.group.name!r} is plated over neither that "
-                    "axis nor an index map into it",
+                    identity_refusal(
+                        name,
+                        object_text(step.index)
+                        if step.index is not None
+                        else " * ".join(axis.name for axis in batch),
+                        weight_scope.grouping_text,
+                    ),
                     code="qiec-program",
                 )
         assert weight_scope.weight_instance_cell[0] is not None
@@ -10368,12 +10394,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         collect_handler = handlers[COLLECT_HANDLER]
         group: PlateAxis | None = None
         factors: tuple[PlateAxis, ...] = ()
+        grouping: tuple[str, ...] | None = None
+        grouping_text = ""
         support: PlateAxis | None = None
         if step.over is not None:
             group = self._axis(step.over, step)
             factors = (group,)
+            grouping = grouping_factors((step.over,), self._nominal_factors_of)
+            grouping_text = step.over
         elif step.over_objs:
             factors = tuple(self._axis(name, step) for name in step.over_objs)
+            grouping = grouping_factors(step.over_objs, self._nominal_factors_of)
+            grouping_text = " * ".join(step.over_objs)
             group = factors[0] if len(factors) == 1 else _product_axis(factors)
             if len(factors) > 1:
                 assert isinstance(group.size, IndexLiteral)
@@ -10395,7 +10427,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             elif record is not None and record.event_rank == 0 and _enumerable(record):
                 group = axis
                 factors = (axis,)
-        inner = _Scope(outer=scope, group=group, factors=factors)
+                grouping = nominal_factors(step.index, self._nominal_factors_of)
+                grouping_text = object_text(step.index)
+        inner = _Scope(
+            outer=scope,
+            group=group,
+            factors=factors,
+            grouping=grouping,
+            grouping_text=grouping_text,
+        )
         remaining = self._hoist_draws(step, scope, state)
         latent_name = step.var
         weight_scope = _weight_scope(scope)
@@ -12400,6 +12440,25 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 node, "an index annotation needs a static extent", code="qiec-program"
             )
         return PlateAxis(name=_axis_name(expr), size=_extent(info.extent))
+
+    def _nominal_factors_of(self: _Elaborator, name: str) -> tuple[str, ...]:
+        """The named objects a declared object is the product of.
+
+        Parameters
+        ----------
+        name : str
+            The object.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The factors of an object declared as a product of declared
+            finite sets, in order, and the object's own name for any other.
+        """
+        info = self._program_objects.get(name)
+        if info is None or info.arrow_factors is None:
+            return (name,)
+        return tuple(factor.name for factor in info.arrow_factors)
 
     def _object_info(self: _Elaborator, expr: ObjectExpr, node: object) -> ObjectInfo:
         """The shape an object expression denotes.

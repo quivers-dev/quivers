@@ -425,10 +425,12 @@ class GroupedObserveEntry(dx.Model):
 
     Pairs an env slot (where the captured observe writes its
     ``(N_m, K)`` log-likelihood) with the index map that carries
-    those rows into the shared grouping plate. An entry with no
-    index map is a nested grouped block: the slot holds the inner
+    those rows into the shared grouping plate. An entry with
+    ``inner_groups`` is a nested grouped block: the slot holds the inner
     block's per-position aggregates over ``inner_groups``, which the
-    enclosing block projects onto its own grouping plate.
+    enclosing block projects onto its own grouping plate. An entry with
+    neither an index map nor ``inner_groups`` is an observe plated over
+    the grouping object itself, whose rows the identity carries onto it.
     """
 
     ll_slot: str

@@ -950,11 +950,18 @@ An observation with `[via=item_idx]` gathers `center` at each row's item
 before scoring that row. For instance, the map
 `item_idx = [2, 0, 2, 1, 0, 1]` uses centers
 `[center[2], center[0], center[2], center[1], center[0], center[1]]`.
-Each observation uses its own map.
+Each observation uses its own map. An observation plated over the grouping
+object itself, `observe y : Item <- ...`, needs no `via`: each row is its
+own item, so the map is the identity. For `[over=[School, Subject]]` the
+plate is written `School * Subject`, or is an object declared as that
+product, and its rows are read in the same row-major order.
 
 `Row`, `Item`, and `Component` remain distinct even if two have the same
-number of elements. A `let` that combines unrelated row-indexed and
-item-indexed values requires an explicit index map. The `via` option applies
+number of elements. An observation plated over `Row` without `via` is
+refused even when `Row` has as many elements as `Item`, and so is one
+plated over `Subject * School` in a block over `[School, Subject]`. A `let`
+that combines unrelated row-indexed and item-indexed values requires an
+explicit index map. The `via` option applies
 at its observation; it does not implicitly reindex other expressions in the
 block ([grouped semantics](../../semantics/programs.md#27-grouped-marginalize-with-multi-observe-fibration)).
 

@@ -417,7 +417,9 @@ class GroupedObservation(ValueModel):
     group_sizes : tuple[int, ...]
         The extent of each axis of the grouping plate.
     index_maps : tuple[str, ...]
-        The name of each axis's index map.
+        The name of each axis's index map; empty when the observation is
+        plated over the grouping object itself, whose rows the identity
+        maps to the units.
     weights : str or float or None
         The likelihood powers of the rows.
     event : ObservationEvent or None
@@ -549,6 +551,11 @@ class GroupedObservation(ValueModel):
         CompileError
             If an index map has no value.
         """
+        if not self.index_maps:
+            # The identity of the grouping object: row ``r`` is unit ``r``,
+            # whose position on each axis is read row-major.
+            rows = torch.arange(self.rows, dtype=torch.long)
+            return tuple(torch.unravel_index(rows, self.group_sizes))
         maps: list[torch.Tensor] = []
         for name in self.index_maps:
             index = _index_map_tensor(env, name)

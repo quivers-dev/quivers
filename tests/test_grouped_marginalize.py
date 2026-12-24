@@ -242,7 +242,7 @@ class TestGroupedMarginalizeSurface:
         """
         with pytest.raises(
             QiecDiagnosticError,
-            match="plated over neither that axis nor an index map into it",
+            match="is plated over 'Resp', which is not the grouping object",
         ) as raised:
             _compile(src)
         assert (raised.value.code, raised.value.line, raised.value.column) == (

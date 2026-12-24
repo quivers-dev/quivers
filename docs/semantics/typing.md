@@ -311,7 +311,9 @@ The step options `[over=Category, iid_over=Group]` separate the event axes of a 
 and records the result as a `PlateShape`, which a transpilation target receives as a typed value.
 
 Inside a grouped `marginalize`, `via=group_idx` requires one index map for each factor of the group set
-([Programs as kernels §2.7](programs.md#27-grouped-marginalize-with-multi-observe-fibration)). For a product of
+([Programs as kernels §2.7](programs.md#27-grouped-marginalize-with-multi-observe-fibration)). An
+observation without `via` is checked to be plated over the group set itself, the same factors in the
+same order, and its index map is the identity. For a product of
 groups the positions are flattened in row major order, the last factor varying fastest. The values of an
 index map are data inputs and must be valid integer indices when the program runs.
 

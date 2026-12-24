@@ -52,6 +52,13 @@ from quivers.core.algebras import CompositionRule
 from quivers.core.morphisms import Morphism, ObservedMorphism
 from quivers.core.signal import _tiled_squared_row_sum
 from quivers.dsl._deduction_outcomes import NATIVE_DEDUCTION_CALLS
+from quivers.dsl._grouping_plates import (
+    grouping_factors,
+    identity_refusal,
+    nominal_factors,
+    object_text,
+    reads_by_identity,
+)
 from quivers.dsl.latent_weights import latent_kernel_draw_refusal, latent_weight_layout
 from quivers.dsl.program_elaboration import (
     LEARNED_KERNEL_FAMILIES,
@@ -3327,15 +3334,14 @@ class _ProgramsMixin:
                             scoped_step.index_map_var is None
                             and scoped_step.index_map_axes is None
                         ):
-                            raise CompileError(
-                                "grouped marginalize: every observe "
-                                "inside the body must carry its own "
-                                "via option, as in `observe r : N <- "
-                                "Normal(loc=mu[c], scale=1.0) [via=idx]`; "
-                                f"observe {scoped_step.response_var!r} "
-                                "has none",
-                                scoped_step.line,
-                                scoped_step.col,
+                            # An observe with no index map reads its rows
+                            # by the identity, which exists only when its
+                            # plate is the grouping object itself.
+                            assert over_names is not None
+                            self._check_identity_plate(
+                                scoped_step,
+                                grouping_factors(over_names, self._nominal_factors_of),
+                                " * ".join(over_names),
                             )
                         ll_slot = f"_grouped_ll_{latent_name}_{len(body_observes)}"
                         expanded_scope[j] = GroupedBodyObserveStep(
@@ -5926,7 +5932,9 @@ class _ProgramsMixin:
                     index_maps=(
                         step.index_map_axes
                         if step.index_map_axes is not None
-                        else cast("tuple[str, ...]", (step.index_map_var,))
+                        else (step.index_map_var,)
+                        if step.index_map_var is not None
+                        else ()
                     ),
                     weights=step.weights,
                     event=step.event,
@@ -6110,11 +6118,16 @@ class _ProgramsMixin:
                     is_product = len(over_tuple) > 1
                     # Verify each observe's index map: one name for a single
                     # plate, one per factor for a product plate. A name may be
-                    # a bound latent or host data the run gives.
+                    # a bound latent or host data the run gives. An observe
+                    # with neither reads its rows by the identity, its plate
+                    # checked to be the grouping object where the body was
+                    # read.
                     for entry in step.body_observes:
                         if entry.inner_groups is not None:
                             continue
                         map_axes = entry.index_map_axes
+                        if entry.index_map_var is None and map_axes is None:
+                            continue
                         if is_product and (
                             map_axes is None or len(map_axes) != len(over_tuple)
                         ):
@@ -8395,6 +8408,15 @@ class _ProgramsMixin:
                         observe_step.line,
                         observe_step.col,
                     )
+                if unit_axes and observe_step.index_map_var is None:
+                    # One latent per element of the annotated object groups
+                    # the rows by that object.
+                    assert index is not None
+                    self._check_identity_plate(
+                        observe_step,
+                        nominal_factors(index, self._nominal_factors_of),
+                        object_text(index),
+                    )
                 index_map = observe_step.index_map_var if unit_axes else None
             extents = self._value_extents_stack[-1] if self._value_extents_stack else {}
             unit_indexed = {
@@ -9584,6 +9606,77 @@ class _ProgramsMixin:
         if isinstance(arg, DrawArgScalar):
             return float(arg.value)
         return None
+
+    def _check_identity_plate(
+        self,
+        step: VectorisedObserveStep,
+        grouping: tuple[str, ...] | None,
+        grouping_text: str,
+    ) -> None:
+        """Check that an observe with no index map is plated over the grouping object.
+
+        The rule is [reads_by_identity][quivers.dsl._grouping_plates.reads_by_identity],
+        which the checked program's lowering applies as well.
+
+        Parameters
+        ----------
+        step : VectorisedObserveStep
+            The observation, which names no index map.
+        grouping : tuple[str, ...] or None
+            The grouping object's nominal factors; ``None`` when it names
+            no object, so that no plate is it.
+        grouping_text : str
+            The grouping object as written.
+
+        Raises
+        ------
+        CompileError
+            If the observation's plate is not the grouping object.
+        """
+        self._resolve_plate_index(
+            step.index_set,
+            f"grouped observe {step.response_var!r}",
+            step.line,
+            step.col,
+        )
+        if grouping is not None and reads_by_identity(
+            step.index_set, grouping, self._nominal_factors_of
+        ):
+            return
+        raise CompileError(
+            identity_refusal(
+                step.response_var, object_text(step.index_set), grouping_text
+            ),
+            step.line,
+            step.col,
+        )
+
+    def _nominal_factors_of(self, name: str) -> tuple[str, ...]:
+        """The named objects a declared object is the product of.
+
+        Parameters
+        ----------
+        name : str
+            The object.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The factors of an object declared as a product of declared
+            finite sets, in order, and the object's own name for any other.
+        """
+        declared = self._objects.get(name)
+        if not isinstance(declared, ProductSet):
+            return (name,)
+        factors: list[str] = []
+        for component in declared.components:
+            if (
+                not isinstance(component, FinSet)
+                or self._objects.get(component.name) != component
+            ):
+                return (name,)
+            factors.append(component.name)
+        return tuple(factors)
 
     def _resolve_plate_index(
         self,
