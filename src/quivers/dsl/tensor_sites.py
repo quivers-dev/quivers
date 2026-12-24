@@ -1,9 +1,11 @@
 """Where a program writes tensor axes, and which types those axes are.
 
 A tensor's layout is the order of its axes, and source fixes that order in
-two forms: a written tensor type (``Real[Subject, Item]``, ``(E)[A, B]``),
-whose axes are in the order written, and a tabulation (``for s : Subject,
-i : Item. e``), whose axes are its binders' in the order written. A tool
+three forms: a written tensor type (``Real[Subject, Item]``, ``(E)[A, B]``),
+whose axes are in the order written, a tabulation (``for s : Subject,
+i : Item. e``), whose axes are its binders' in the order written, and an
+indexed weight of a relation (``weight=emit[x, y]``), whose field is laid
+out over its indices' domains in the order written. A tool
 that reasons about layouts, such as a migration between releases whose
 layout rules differ, needs the type each written axis denotes: a name may
 be an object, an index sort, a record, an alias of ``Fin n``, or an
@@ -14,7 +16,8 @@ denotes different axes at each of its instances.
 checking any computation body. It declares the program's data layer
 (families, index sorts, records, effects), then elaborates each written
 axis of every tensor type and tabulation in the scope of its declaration's
-static binders. Each site is located in the file that wrote it through the
+static binders, and reads the domain of each index of a relation's
+weights as the relation's check reads it. Each site is located in the file that wrote it through the
 graph's source map, so a functor body's site is reported once per instance
 of the functor in the run-time program, and once, at its parameters'
 abstract types, in the checking program.
@@ -39,14 +42,26 @@ from quivers.dsl.ast_nodes.axes import (
     QiecFinType,
     QiecTensorType,
 )
+from quivers.dsl.ast_nodes.qiec import (
+    QiecRelationArc,
+    QiecRelationBinder,
+    QiecRelationDecl,
+    QiecRelationItem,
+    QiecRelationMark,
+    QiecRelationSchema,
+)
 from quivers.dsl.modules.interpret import FlatProgram
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import _Elaborator, prepared_source
+from quivers.dsl._abstract_relation_primitives import _Domain, _SchemaChecker
+from quivers.dsl._relation_expansion import RelationExpansionError
 from quivers.dsl._scoped_interpretations import declare_scoped_types
 from quivers.qiec.kinds import Telescope
 from quivers.qiec.types import IndexTerm
 
-SiteForm = Literal["type", "tabulation"]
-"""A written tensor type, or a tabulation's binders."""
+SiteForm = Literal["type", "tabulation", "weight"]
+"""A written tensor type, a tabulation's binders, or a relation weight's
+indices."""
 
 
 class TensorSite(dx.Model):
@@ -58,16 +73,18 @@ class TensorSite(dx.Model):
         The label of the file that writes the site, as the module graph's
         source map records it.
     line : int
-        The site's 1-based line in that file.
+        The site's 1-based line in that file; for a weight, the line of
+        the arc or boundary entry whose weight it is.
     column : int
-        The site's 0-based column.
-    form : {"type", "tabulation"}
-        A written tensor type, or a tabulation.
+        The site's 0-based column; for a weight, its entry's.
+    form : {"type", "tabulation", "weight"}
+        A written tensor type, a tabulation, or a relation weight.
     declaration : str
         The name, in the interpreted program, of the declaration holding
         the site; a functor body's site has one declaration per instance.
     written : tuple[bool, ...]
-        For each axis in written order, whether it is written ``Fin n``.
+        For each axis in written order, whether it is written ``Fin n``,
+        or for a weight, whether its index ranges over integers.
     dimensions : tuple[IndexTerm, ...]
         The axes the site denotes, in written order.
     """
@@ -78,9 +95,7 @@ class TensorSite(dx.Model):
     form: SiteForm
     declaration: str
     written: tuple[bool, ...]
-    dimensions: tuple[IndexTerm, ...] = dx.field(
-        opaque=True, extras=OPAQUE_BY_VALUE
-    )
+    dimensions: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 def _axes_of(
@@ -141,6 +156,97 @@ def _telescope(elaborator: _Elaborator, statement: surface.Statement) -> Telesco
     return ()
 
 
+def _weight_dimensions(
+    checker: _SchemaChecker,
+    item: QiecRelationArc | QiecRelationMark,
+    env: dict[str, _Domain],
+) -> tuple[tuple[bool, ...], tuple[IndexTerm, ...]] | None:
+    """The axes an entry's indexed weight is laid out over, in written order.
+
+    Parameters
+    ----------
+    checker : _SchemaChecker
+        The relation's checker, which reads each domain.
+    item : QiecRelationArc or QiecRelationMark
+        An entry of the relation.
+    env : dict[str, _Domain]
+        The schema variables in scope, by name.
+
+    Returns
+    -------
+    tuple of (tuple[bool, ...], tuple[IndexTerm, ...]) or None
+        Whether each index ranges over integers, and its dimension; None
+        for a constant weight, a weight with fewer than two indices, or an
+        index that is not a schema variable in scope, which the relation's
+        check refuses.
+    """
+    weight = item.weight
+    if weight.constant is not None or len(weight.indices) < 2:
+        return None
+    domains: list[_Domain] = []
+    for term in weight.indices:
+        if term.form != "name" or term.value or term.name not in env:
+            return None
+        domains.append(env[term.name])
+    return (
+        tuple(isinstance(domain, range) for domain in domains),
+        tuple(checker.dimension(domain) for domain in domains),
+    )
+
+
+def _relation_weights(
+    elaborator: _Elaborator, declaration: QiecRelationDecl
+) -> Iterator[
+    tuple[QiecRelationArc | QiecRelationMark, tuple[bool, ...], tuple[IndexTerm, ...]]
+]:
+    """Each entry of a relation whose weight has two or more indices.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, its data layer declared.
+    declaration : QiecRelationDecl
+        The relation.
+
+    Yields
+    ------
+    tuple
+        The entry, whether each index of its weight ranges over integers,
+        and the dimension of each, in written order.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a tape's alphabet or a binder's domain does not resolve, as the
+        relation's check refuses it.
+    """
+    try:
+        checker = _SchemaChecker(elaborator, declaration)
+        pending: list[tuple[QiecRelationItem, dict[str, _Domain]]] = [
+            (item, {}) for item in declaration.body
+        ]
+        while pending:
+            item, env = pending.pop(0)
+            if isinstance(item, QiecRelationSchema):
+                local = dict(env)
+                binder: QiecRelationBinder
+                for binder in item.binders:
+                    local[binder.name] = checker.domain(binder)
+                pending[:0] = [(child, local) for child in item.body]
+            elif isinstance(item, QiecRelationArc | QiecRelationMark):
+                read = _weight_dimensions(checker, item, env)
+                if read is not None:
+                    yield item, read[0], read[1]
+    except RelationExpansionError as error:
+        raise QiecDiagnosticError(
+            str(error),
+            code="qiec-relation-declaration",
+            file=elaborator.source.file_path,
+            line=error.line or declaration.line,
+            column=error.col if error.line else declaration.col,
+        ) from error
+
+
 def tensor_sites(
     flat: FlatProgram,
     *,
@@ -175,8 +281,8 @@ def tensor_sites(
     Raises
     ------
     QiecDiagnosticError
-        If a declaration of the data layer, or a written axis, is
-        rejected.
+        If a declaration of the data layer, a written axis, or a domain a
+        relation's schema variable ranges over is rejected.
     """
     module = flat.checking if checking and flat.checking is not None else flat.module
     source, _expansion = prepared_source(
@@ -217,6 +323,23 @@ def tensor_sites(
         )
 
     for statement in elaborator.statements:
+        if isinstance(statement, QiecRelationDecl):
+            for item, integers, dimensions in _relation_weights(elaborator, statement):
+                location = flat.source_map.locate(item.line, item.col)
+                if location is None:
+                    continue
+                found.append(
+                    TensorSite(
+                        file=location.file,
+                        line=location.line,
+                        column=item.col,
+                        form="weight",
+                        declaration=statement.name,
+                        written=integers,
+                        dimensions=dimensions,
+                    )
+                )
+            continue
         scope = _telescope(elaborator, statement)
         pending: list[dx.Model] = [statement]
         while pending:

@@ -10,12 +10,18 @@ laid it out in, so every program keeps its layout and its values:
 ``Real[Subject, Item]`` over two index sorts becomes ``Real[Item,
 Subject]``, ``Real[World, Bool]`` becomes ``Real[Bool, World]``, and
 ``for w : World, b : Bool. e`` becomes ``for b : Bool, w : World. e``.
+A relation's indexed weight laid its field out the same way, its indices'
+domains sorted, and now lays it out in the order of its indices, so each
+reference to such a weight writes its indices in v0.97.0's layout order:
+over ``x : Sigma`` and ``y : Alpha``, ``weight=emit[x, y]`` becomes
+``weight=emit[y, x]``, and the field keeps its type ``Real[Alpha, Sigma]``.
 Each axis keeps its own text, so only the order of the written slots
 changes, and a binder moves with its name.
 
 The axes a site denotes are read from the target compiler, never from
-text: a type's axes from `quivers.dsl.tensor_sites.tensor_sites`, in the
-checking program and in the run-time program, and a tabulation's value
+text: a type's axes and a weight's indices' domains from
+`quivers.dsl.tensor_sites.tensor_sites`, in the checking program and in the
+run-time program, and a tabulation's value
 from the target compiler's check of the file (its tabulation observer).
 A functor body is read at its parameters' abstract types and once per
 instance. A site whose v0.97.0 layout depended on the instance (an axis
@@ -54,6 +60,7 @@ _SLOTS = {
     "qiec_type_application": "arguments",
     "qiec_tensor_type": "axes",
     "let_tabulation": "binders",
+    "relation_indexed_weight": "indices",
 }
 """The field holding each site kind's written axes."""
 
@@ -122,6 +129,48 @@ def _site_vertex(
     raise MigrationError(
         f"line {line}, column {column}: the compiler reads a list of {width} axes "
         "here, and the hop finds no written list of that many"
+    )
+
+
+_ENTRIES = ("relation_arc_decl", "relation_boundary_decl")
+"""The relation entries that carry a weight."""
+
+
+def _weight_vertex(view: SchemaView, offset: int, width: int) -> str:
+    """The indexed weight of the relation entry that starts at an offset.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The target revision's parse of the file.
+    offset : int
+        The byte offset the compiler located the entry at.
+    width : int
+        The number of indices the compiler read for its weight.
+
+    Returns
+    -------
+    str
+        The ``relation_indexed_weight`` vertex.
+
+    Raises
+    ------
+    MigrationError
+        If no entry starts there whose weight has that many indices.
+    """
+    for vertex in view.schema.vertices:
+        if view.kind(vertex.id) not in _ENTRIES or view.span(vertex.id)[0] != offset:
+            continue
+        for weight in view.fields(vertex.id, "weight"):
+            if (
+                view.kind(weight) == "relation_indexed_weight"
+                and len(_slots(view, weight)) == width
+            ):
+                return weight
+    line, column = line_column(view.source, offset)
+    raise MigrationError(
+        f"line {line}, column {column}: the compiler reads a weight of {width} "
+        "indices here, and the hop finds no written weight with that many"
     )
 
 
@@ -208,8 +257,8 @@ def site_bound(view: SchemaView) -> int:
     Returns
     -------
     int
-        The written types and tabulations with two or more axes; each is
-        rewritten at most once.
+        The written types, tabulations and indexed weights with two or
+        more axes; each is rewritten at most once.
     """
     return sum(
         1
@@ -219,7 +268,7 @@ def site_bound(view: SchemaView) -> int:
 
 
 def released_layouts(view: SchemaView, context: FileContext) -> list[Edit]:
-    """Write each type and tabulation of a file in v0.97.0's layout.
+    """Write each type, tabulation and weight of a file in v0.97.0's layout.
 
     Parameters
     ----------
@@ -242,11 +291,13 @@ def released_layouts(view: SchemaView, context: FileContext) -> list[Edit]:
     """
     edits: list[Edit] = []
     types: dict[tuple[int, int], list[Layout]] = defaultdict(list)
+    weights: dict[tuple[int, int], list[Layout]] = defaultdict(list)
     widths: dict[tuple[int, int], int] = {}
     for site in context.tensor_sites():
-        if site.form != "type":
+        if site.form == "tabulation":
             continue
-        types[(site.line, site.column)].append(_layout(site.dimensions))
+        readings = types if site.form == "type" else weights
+        readings[(site.line, site.column)].append(_layout(site.dimensions))
         widths[(site.line, site.column)] = len(site.dimensions)
     for (line, column), layouts in sorted(types.items()):
         offset = offset_of(view.source, line, column)
@@ -256,6 +307,10 @@ def released_layouts(view: SchemaView, context: FileContext) -> list[Edit]:
             ("qiec_type_application", "qiec_tensor_type"),
             widths[(line, column)],
         )
+        edits.extend(_decided(view, context, vid, layouts))
+    for (line, column), layouts in sorted(weights.items()):
+        offset = offset_of(view.source, line, column)
+        vid = _weight_vertex(view, offset, widths[(line, column)])
         edits.extend(_decided(view, context, vid, layouts))
     if any(view.kind(vertex.id) == "let_tabulation" for vertex in view.schema.vertices):
         edits.extend(_tabulations(view, context))
@@ -377,6 +432,7 @@ _INDEX_SORTS = b"""index Subject = Ann | Bo | Cy
 index Item = Easy | Hard
 
 """
+
 
 FEATURE = Feature(
     name="written_axis_order",
