@@ -110,7 +110,7 @@ from quivers.testing.terms import (
     _structure_mismatch,
     values_equal,
 )
-from quivers.testing.values import TestValue, canonical, render
+from quivers.testing.values import TestValue, canonical, read_value, render
 
 type Numbers = Literal["exact", "float64", "float32"]
 """The number domain a test runs in."""
@@ -1243,8 +1243,10 @@ def _evaluate(
                 generators.append(
                     ListedGenerator(
                         [
-                            evaluator.machine_argument(
-                                evaluator.evaluate(item, {}, type_), type_, item
+                            read_value(
+                                evaluator.machine_argument(
+                                    evaluator.evaluate(item, {}, type_), type_, item
+                                )
                             )
                             for item in binder.domain
                         ]

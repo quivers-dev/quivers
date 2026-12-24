@@ -1423,7 +1423,7 @@ class TermEvaluator:
                 failure.diagnostic.message, term.line, term.col
             ) from failure
         substitution = instantiate_telescope(computation.telescope, static_arguments)
-        arguments: list[TestValue | RuntimeClosure] = []
+        arguments: list[MachineValue | RuntimeClosure] = []
         for local in computation.parameters:
             parameter_type = substitute_type(local.type, substitution)
             if isinstance(parameter_type, FunctionType):
@@ -1838,7 +1838,7 @@ class TermEvaluator:
 
     def machine_argument(
         self, value: TestValue, type_: TypeExpr, term: LetExprNode | None
-    ) -> TestValue:
+    ) -> MachineValue:
         """A test value as a run of the test's domain takes it at a type.
 
         Parameters
@@ -1853,9 +1853,10 @@ class TermEvaluator:
 
         Returns
         -------
-        TestValue
+        MachineValue
             The value: an integer for an ``Int``, a fraction for a real of
-            an exact run, a float for a real of a floating one.
+            an exact run, a float for a real of a floating one, and the
+            machine's unit for each part of type ``Unit``.
 
         Raises
         ------
@@ -1873,7 +1874,7 @@ class TermEvaluator:
             return int(value)
         if kind == "real" and not self.settings.numbers.is_exact:
             return self._host_argument(value)
-        return value
+        return _machine_units(value, type_)
 
     # ------------------------------------------------------------------
     # data values
@@ -2185,6 +2186,45 @@ def _static_text(term: LetExprNode) -> str:
         getattr(term, "line", 0),
         getattr(term, "col", 0),
     )
+
+
+def _machine_units(value: TestValue, type_: TypeExpr) -> MachineValue:
+    """A test value with each part of type ``Unit`` in the machine's form.
+
+    A test holds the unit value as the empty tuple, which is also a tensor
+    with no entries, so only the type tells the two apart. A data value or a
+    record already holds its fields in the machine's form
+    (`TermEvaluator.machine_field`).
+
+    Parameters
+    ----------
+    value : TestValue
+        The value.
+    type_ : TypeExpr
+        Its type.
+
+    Returns
+    -------
+    MachineValue
+        ``None`` at ``Unit``, a product's components and a tensor's entries
+        converted at their own types, and any other value itself.
+    """
+    if type_ == UNIT:
+        return None if value == () else value
+    if not isinstance(value, tuple):
+        return value
+    shape = tensor_shape(type_)
+    if shape is not None and shape[1]:
+        element, axes = shape
+        inner = tensor_type(element, axes[1:]) if len(axes) > 1 else element
+        return tuple(_machine_units(item, inner) for item in value)
+    if isinstance(type_, TypeApplication) and len(type_.arguments) == len(value):
+        parts = [type_argument(argument) for argument in type_.arguments]
+        return tuple(
+            item if part is None else _machine_units(item, part)
+            for item, part in zip(value, parts, strict=True)
+        )
+    return value
 
 
 def values_equal(left: TestValue, right: TestValue) -> bool:

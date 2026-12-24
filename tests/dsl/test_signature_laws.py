@@ -25,7 +25,12 @@ from quivers.cli.check import check_file
 from quivers.dsl import check_signature_laws, loads
 from quivers.dsl.modules import interpret_source
 from quivers.dsl.modules import ModuleError
+from quivers.qiec.canonical import tensor_type
+from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.types import BOOL, INT, NAT, IndexLiteral, product_type
 from quivers.testing import check_module, load_program, run_module
+from quivers.testing.generators import generator_for
+from quivers.testing.terms import RunSettings, TermEvaluator
 
 MONOID = """\
 signature Monoid
@@ -771,3 +776,135 @@ def test_a_tested_law_reports_the_same_cases_at_every_load() -> None:
         assert program.qiec is not None
         reports.append(check_signature_laws(interpret_source(SUM), program.qiec))
     assert reports[0] == reports[1]
+
+
+UNIT_FAMILY = """\
+signature Constant
+    family Params : Type
+    define value(p : Params) : Int !{}
+    define same(p : Params) : Params !{}
+    equations
+        stable : value(same(p)) = value(p)
+        fixed : same(p) = p
+
+module One : Constant
+    export family Params : Type = PARAMS
+    export define value(p : Params) : Int !{} =
+        return 1
+    export define same(p : Params) : Params !{} =
+        return p
+"""
+
+
+@pytest.mark.parametrize(
+    "carrier",
+    [
+        "Unit",
+        "Unit * Bool",
+        "(Unit * Bool) * Unit",
+        "Unit[Fin 2]",
+        "Unit[Fin 2, Fin 2]",
+        "(Bool * Unit)[Fin 2, Fin 1]",
+        "{left : Unit, right : Bool * Unit}",
+        "Option[Unit]",
+        "Seq[Unit]",
+        "Cell",
+    ],
+)
+def test_a_law_ranges_over_a_carrier_with_unit_parts(carrier: str) -> None:
+    """Every value drawn for a carrier is one the module's computations accept."""
+    source = UNIT_FAMILY.replace("PARAMS", carrier)
+    if carrier.startswith("Option"):
+        source = source.replace(
+            "module One",
+            "family Option[A : Type] : Type\n"
+            "    constructor None : Option[A]\n"
+            "    constructor Some : A -> Option[A]\n\n"
+            "module One",
+        )
+    if carrier == "Cell":
+        source = source.replace(
+            "module One",
+            "family Cell : Type\n"
+            "    constructor Full : Unit, Bool -> Cell\n\n"
+            "module One",
+        )
+    if carrier.startswith("Seq"):
+        source = source.replace(
+            "module One",
+            "family Seq[A : Type] : Type\n"
+            "    constructor Nil : Seq[A]\n"
+            "    constructor Cons : A, Seq[A] -> Seq[A]\n\n"
+            "module One",
+        )
+    program = loads(source)
+    assert program.qiec is not None
+    reports = check_signature_laws(interpret_source(source), program.qiec)
+    assert [report.law for report in reports] == ["stable", "fixed"]
+
+
+def test_a_false_law_at_the_unit_value_is_refused() -> None:
+    """The unit value is compared by the law, not only passed."""
+    source = """\
+signature Fixed
+    family Params : Type
+    define value(p : Params) : Int !{}
+    define zero() : Int !{}
+    equations
+        nothing : value(p) = zero
+
+module One : Fixed
+    export family Params : Type = Unit
+    export define value(p : Params) : Int !{} =
+        return 1
+    export define zero() : Int !{} =
+        return 0
+"""
+    with pytest.raises(ModuleError, match=r"'nothing' fails at p = unit .*side is 1"):
+        loads(source)
+
+
+def test_a_property_ranges_over_and_returns_the_unit_value(tmp_path: Path) -> None:
+    """A test passes the unit value to a computation and reads one back."""
+    path = tmp_path / "unit.qvr"
+    path.write_text(
+        """\
+define echo(p : Unit, b : Bool) : Unit * Bool !{} =
+    return (p, b)
+
+define same(p : Unit) : Unit !{} =
+    return p
+
+property "returned" forall (p : Unit, b : Bool) =
+    expect same(p) == p
+    expect echo(p, b) == (unit, b)
+
+property "listed" forall (p : Unit in [unit]) =
+    expect same(p) == unit
+    expect p == unit
+"""
+    )
+    report = run_module(path)
+    assert report.error == ""
+    assert [(r.status, r.message) for r in report.results] == [("passed", "")] * 2
+
+
+def test_a_tensor_of_pairs_shrinks_entry_by_entry() -> None:
+    """Shrinking keeps a tensor's shape when its entries are themselves tuples."""
+    module = loads(MONOID + XOR).qiec
+    assert module is not None
+    evaluator = TermEvaluator(
+        module, RunSettings(numbers=NumberDomain.exact(), fuel=1_000, seed=0)
+    )
+    pairs = tensor_type(
+        product_type(INT, BOOL),
+        tuple(IndexLiteral(value=2, sort=NAT) for _ in range(2)),
+    )
+    generator = generator_for(pairs, evaluator)
+    zero = (0, False)
+    candidates = list(generator.shrink((((1, False), zero), (zero, (0, True)))))
+    assert ((zero, zero), (zero, (0, True))) in candidates
+    assert (((1, False), zero), (zero, zero)) in candidates
+    for rows in candidates:
+        assert isinstance(rows, tuple)
+        assert [len(row) for row in rows if isinstance(row, tuple)] == [2, 2]
