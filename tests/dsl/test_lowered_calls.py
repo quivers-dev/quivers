@@ -1109,7 +1109,7 @@ def test_ordinary_and_static_program_tuple_returns_inline_at_source_binders(
     static = "[Row]" if header else ""
     source = f"""object Row : FinSet 3
 object Out : Real 1
-program pair{header} : Row -> Out
+program pair{header} : Row -> Out * Out
     let left <- sample Normal(loc=0.0, scale=1.0)
     let right <- sample Normal(loc=left, scale=0.5)
     return (left, right)

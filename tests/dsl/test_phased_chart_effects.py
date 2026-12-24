@@ -22,7 +22,6 @@ from quivers.qiec.evaluator import RuntimeConstructor
 
 _SOURCE = """\
 object Token : {context_false, context_true, seed}
-object Result : Real 1
 
 deduction Phased : Token -> Token [start=S]
     atoms span, Env, A, Eta, Closed, Joined, Dia, S, lex
@@ -35,6 +34,8 @@ deduction Phased : Token -> Token [start=S]
         "context_false" : Env = lex
         "context_true" : Env = lex
         "seed" : A = lex
+
+object Proofs : Phased.Proofs
 
 effect Cell
     read : Unit -> Bool
@@ -129,7 +130,7 @@ define fit(rows : Phased.Proofs, p : Real) : __VALUE__ !{random} =
         handle cell with thread((false, false, false, false, false, false, false)) in
             response(rows)
 
-program judge(p : Real) : Token -> Result
+program judge(p : Real) : Token -> Bool
     let rows = parse_proofs(Phased, sentence, 1)
     let returned <- fit(rows, p)
     let observed = returned[0]
@@ -137,7 +138,7 @@ program judge(p : Real) : Token -> Result
 
 export judge
 
-program attest : Token -> Result
+program attest : Token -> Proofs
     let rows = parse_proofs(Phased, sentence, 1)
     return rows
 """.replace("__VALUE__", "(Bool * Bool * Bool * Bool * Bool * Bool * Bool)")

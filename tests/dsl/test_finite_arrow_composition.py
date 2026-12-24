@@ -47,12 +47,12 @@ object B : FinSet 2
 object C : FinSet 2
 object D : FinSet 2
 object Input : FinSet 1
-object Value : Real 1
+object Table : Real 2
 
 define middle_table(values : Real[Fin 2, Fin 2]) : Real[Fin 2, Fin 2] !{} =
     return values
 
-program matrices(a : Mor[A, B], c : Mor[C, D]) : Input -> Value
+program matrices(a : Mor[A, B], c : Mor[C, D]) : Input -> Table * Table
     let b <- middle_table([[0.15, 0.35], [0.72, 0.6]])
     let b_arrow = (b : Mor[B, C])
     let b_alias = b_arrow
