@@ -245,6 +245,7 @@ from quivers.qiec.terms import (
 from quivers.qiec.index_arithmetic import infer_index_extents, solve_extent
 from quivers.qiec.types import (
     axis_name,
+    AbstractAxisExtent,
     BOOL,
     add_indices,
     multiply_indices,
@@ -9016,6 +9017,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if split is not None and name not in state.tables:
                 state.batch_shapes[name] = tuple(split[1])
         for base, indices in free_gathers(scanned):
+            named = self._position_reads_named_axis(base, indices, scope, state)
+            if named is not None:
+                self._fail(node, named, code="qiec-axis")
             mismatch = self._read_by_alphabets(base, indices, scope, state)
             if mismatch is not None:
                 self._fail(node, mismatch, code="qiec-program")
@@ -14404,6 +14408,110 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     current.locals[name] = Local(name=local.name, type=fixed)
             current = current.outer
 
+    def _position_reads_named_axis(
+        self: _Elaborator,
+        base: str,
+        indices: tuple[str | None, ...],
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> Phrase | None:
+        """Refuse a class-valued name's position where no positional axis is left.
+
+        A class-valued name (a finite domain parameter, a class-valued
+        draw, a marginalized latent) holds its element as a position, an
+        ``Int``, which selects the first free positional axis, as every
+        ``Int`` index does; an index of another type selects the first
+        free axis over its type. When the axes left to such a name are all
+        named by finite types, as declared or as the program that scans
+        this one binds the tensor, the name selects none of them.
+
+        Parameters
+        ----------
+        base : str
+            The name read.
+        indices : tuple[str | None, ...]
+            The name of each index, outermost first, or ``None`` for an
+            index that is not a name in scope.
+        scope : _Scope
+            The scope.
+        state : _ProgramState
+            The program's accumulating state, holding each class-valued
+            name's object.
+
+        Returns
+        -------
+        Phrase | None
+            The refusal at the first class-valued name left no positional
+            axis, for the caller to locate at its node; ``None`` when every
+            such name selects an axis, or an index's selection is not known
+            here (the selection itself then decides it).
+        """
+        local = scope.lookup(base)
+        shape = tensor_shape(local.type) if local is not None else None
+        if local is None or shape is None:
+            return None
+        dimensions = tuple(shape[1])
+        named = (AxisExtent, AbstractAxisExtent)
+        free = list(range(len(dimensions)))
+        for index in indices:
+            reader = scope.lookup(index) if index is not None else None
+            if reader is None:
+                return None
+            extent = fin_extent(reader.type)
+            if reader.type == INT:
+                chosen = next(
+                    (
+                        place
+                        for place in free
+                        if not isinstance(dimensions[place], named)
+                    ),
+                    None,
+                )
+            elif extent is not None:
+                chosen = next(
+                    (
+                        place
+                        for place in free
+                        if not isinstance(dimensions[place], named)
+                        and dimensions[place] == extent
+                    ),
+                    None,
+                )
+            else:
+                chosen = next(
+                    (
+                        place
+                        for place in free
+                        if isinstance(dimension := dimensions[place], named)
+                        and dimension.axis == reader.type
+                    ),
+                    None,
+                )
+            if chosen is not None:
+                free.remove(chosen)
+                continue
+            if reader.type != INT or index not in state.alphabets or not free:
+                return None
+            bound = base in self._pinned_types
+            return phrase(
+                f"{index!r} holds its element as a position, an Int, which "
+                f"selects a positional axis only, and the axes of {base!r} left "
+                f"for it are named: {base!r} is ",
+                mention_type(local.type),
+                *((", as the program that scans this one binds it",) if bound else ()),
+                f". A program reads {base!r} by position when {base!r} is a datum "
+                "of that program itself, written undeclared, so the axis "
+                f"{index!r} reads is positional, sized by the object {index!r} "
+                f"ranges over: run this program on its own and give it {base!r} "
+                "as its data",
+                *(
+                    (", rather than reading it through the program that scans it",)
+                    if bound
+                    else ()
+                ),
+            )
+        return None
+
     def _read_by_alphabets(
         self: _Elaborator,
         base: str,
@@ -14613,6 +14721,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             source = self._declare_parameter(
                 base, tensor_type(element, (alphabet.size,)), "data", scope, state, node
             )
+        named = self._position_reads_named_axis(base, tuple(indices), scope, state)
+        if named is not None:
+            self._fail(node, named, code="qiec-axis")
         mismatch = self._read_by_alphabets(base, tuple(indices), scope, state)
         if mismatch is not None:
             self._fail(node, mismatch, code="qiec-program")

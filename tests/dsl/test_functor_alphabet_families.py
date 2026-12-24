@@ -2,7 +2,11 @@
 
 The alphabet's extent is hidden in the functor's body, so the family's
 extent equations meet a term outside Nat arithmetic. Elaboration refuses
-what it cannot check with a located diagnostic at the drawing step.
+what it cannot check with a located diagnostic at the drawing step. A
+scanned cell that reads a table by its state meets the table at the type
+the scanning program binds it at, whose axes are named; the state, held
+as a position, selects positional axes only, so the cell is refused at
+the drawing step with the cause and the form that reads by position.
 """
 
 from __future__ import annotations
@@ -59,12 +63,12 @@ module Twos = Chain(Two)
 
 
 @pytest.mark.parametrize(
-    ("source", "line"),
-    [(_DRAW, 6), (_CHAIN, 16)],
+    ("source", "line", "code"),
+    [(_DRAW, 6, "qiec-program"), (_CHAIN, 9, "qiec-axis")],
     ids=["draw", "marginalized-chain"],
 )
 def test_a_family_over_a_functor_alphabet_is_refused_where_it_is_drawn(
-    tmp_path: Path, source: str, line: int
+    tmp_path: Path, source: str, line: int, code: str
 ) -> None:
     path = tmp_path / "alphabet_family.qvr"
     path.write_text(source)
@@ -72,5 +76,23 @@ def test_a_family_over_a_functor_alphabet_is_refused_where_it_is_drawn(
         load(path)
     message = str(refused.value)
     assert f"alphabet_family.qvr:{line}:8:" in message
-    assert "[qiec-program]" in message
+    assert f"[{code}]" in message
     assert "Nat indices" not in message
+
+
+def test_a_scanned_cell_reading_a_named_table_by_its_state_names_the_cause(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "alphabet_family.qvr"
+    path.write_text(_CHAIN)
+    with pytest.raises((QiecDiagnosticError, ModuleError)) as refused:
+        load(path)
+    message = str(refused.value)
+    assert (
+        "'previous' holds its element as a position, an Int, which selects a "
+        "positional axis only, and the axes of 'transition' left for it are named: "
+        "'transition' is Real[K.State, K.State], as the program that scans "
+        "this one binds it."
+    ) in message
+    assert "run this program on its own and give it 'transition' as its data" in message
+    assert "#" not in message.split("[qiec-axis]", 1)[1]
