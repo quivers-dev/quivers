@@ -3129,6 +3129,10 @@
         {
           "type": "rule_instantiations",
           "named": true
+        },
+        {
+          "type": "static_assert_decl",
+          "named": true
         }
       ]
     }
@@ -3763,6 +3767,10 @@
         },
         {
           "type": "rule_instantiations",
+          "named": true
+        },
+        {
+          "type": "static_assert_decl",
           "named": true
         }
       ]

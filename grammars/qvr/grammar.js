@@ -2818,6 +2818,9 @@ module.exports = grammar({
       $.deduction_template,
       $.deduction_lexical_rule,
       $.deduction_refines,
+      /* An obligation of the rules of the deduction, or of every deduction
+       * that extends the signature. */
+      $.static_assert_decl,
     ),
 
     _signature_word: _ => 'signature',

@@ -21916,6 +21916,10 @@
         {
           "type": "SYMBOL",
           "name": "deduction_refines"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "static_assert_decl"
         }
       ]
     },

@@ -620,3 +620,53 @@ deduction signature Checking
       (deduction_item_slot
         (qiec_type_name
           (identifier))))))
+
+================================================================================
+Static assertions about a deduction's rules
+================================================================================
+
+deduction signature Core
+    atoms a, b
+    rule go : a |- b
+    static assert fine(rules)
+
+deduction G : D -> D
+    extends Core
+    #! Why it holds.
+    static assert fine(rules)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deduction_atoms
+      (identifier)
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))
+    (static_assert_decl
+      (let_call
+        (identifier)
+        (let_var
+          (identifier)))))
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_extends
+      (deduction_extension
+        (identifier)))
+    (static_assert_decl
+      (doc_comment_group
+        (doc_comment))
+      (let_call
+        (identifier)
+        (let_var
+          (identifier))))))
