@@ -71,8 +71,8 @@ view pairs : Pairs -> Base
 
 _DEDUCTION = """
 deduction ND[W = std.semiring.Boolean] : Domain -> Domain
-{extends}    constructor infer : Int, FO.Derivation -> Item
-    constructor has : Int, FO.Derivation, FO.Formula -> Item
+{extends}    constructor infer : Nat, FO.Derivation -> Item
+    constructor has : Nat, FO.Derivation, FO.Formula -> Item
     constructor holds : FO.Derivation, FO.Formula -> Item
     rule named : infer(N, P), holds(P, A) |- has(N, P, A)
     rule truth : infer(N, TruthIntro) |- has(N, TruthIntro, Top)

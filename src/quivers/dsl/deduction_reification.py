@@ -71,11 +71,12 @@ import didactic.api as dx
 from quivers.dsl.ast_nodes import (
     DeductionCore,
     LABEL_SEPARATOR,
+    INT_FIELD,
     TEXT_FIELD,
     DeductionDecl,
     DerivingClass,
     DerivingDecl,
-    IntSlot,
+    NatSlot,
     LetExprCall,
     LetExprNode,
     LexiconCategoryFixed,
@@ -193,7 +194,12 @@ def _data_slots(decl: DeductionDecl) -> dict[tuple[str, int], str]:
     dict[tuple[str, int], str]
         The data sort (`data_sort`) by symbol and slot index.
     """
-    return {(slot.symbol, slot.slot): data_sort(slot.key) for slot in decl.data_slots}
+    return {
+        (slot.symbol, slot.slot): "int"
+        if slot.key == INT_FIELD
+        else data_sort(slot.key)
+        for slot in decl.data_slots
+    }
 
 
 class ReificationError(ValueError):
@@ -295,9 +301,10 @@ def open_atoms(decl: DeductionDecl) -> frozenset[str]:
 def slot_sorts(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     """Each symbol of a deduction and the sorts of its slots.
 
-    A slot is ``Int`` where it holds a chart position (`position_slots`)
-    or a bound variable's number, the data sort of its type (`data_sort`)
-    where it holds data, and an item otherwise. This is the item family
+    A slot is ``Int`` where it holds a chart position (`position_slots`),
+    a bound variable's number or an integer, the data sort of its type
+    (`data_sort`) where it holds other data, and an item otherwise. This is
+    the item family
     the deduction's elaboration declares.
 
     Parameters
@@ -345,7 +352,7 @@ def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
       which a declared item constructor's slot or the typing of the
       signature's patterns decides (`DeductionDecl.data_slots`);
     * ``"int"`` or ``"item"`` when a declared item constructor's slot is
-      written ``Int`` or ``Item``;
+      written ``Nat``, ``Int`` or ``Item``;
     * ``"item"`` when they fill it with an atom or an application (which
       no position slot holds), when it is a binder's bound variable, or
       when a variable connects it with such a slot;
@@ -382,7 +389,7 @@ def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     forced: dict[tuple[str, int], str] = dict(_data_slots(decl))
     for constructor in decl.item_constructors:
         for position, slot in enumerate(constructor.slots):
-            if isinstance(slot, IntSlot):
+            if isinstance(slot, NatSlot):
                 forced[(constructor.name, position)] = "int"
             elif isinstance(slot, SubItemSlot):
                 forced[(constructor.name, position)] = "item"

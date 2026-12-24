@@ -1065,8 +1065,8 @@ class _TermGuard(NamedComputation):
             If the value is not one of that type.
         """
         if type_ == INT:
-            if type(value) is not int or value < 0:
-                raise RuleError("a matched position must be a natural number")
+            if type(value) is not int:
+                raise RuleError("a matched position or integer must be a number")
             return value
         try:
             held = self.terms.write_value(value, type_, NumberDomain())

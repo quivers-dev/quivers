@@ -2,13 +2,15 @@
 
 A deduction's items mix two kinds of argument: chart positions, which
 say where in the input an item sits, and everything else (categories,
-logical forms, arbitrary structured terms). The kinds are not marked
-in the surface syntax; they are inferred from how the rules use each
-constructor slot. A slot holds a position when
+logical forms, integers, arbitrary structured terms). An item constructor
+marks a position slot by writing it ``Nat``; the slots of an atom are
+inferred from how the rules use them. A slot holds a position when
 
+* an item constructor declares it ``Nat``;
 * it is one of the first two slots of ``span`` and the deduction has a
   lexicon, whose axioms are ``span(i, i + 1, category)`` items;
-* an integer literal fills it in some rule; or
+* an offset ``N + 1`` fills it in some rule, or an integer literal does
+  and it holds no data; or
 * a variable that fills a position slot somewhere in the same rule
   fills it.
 
@@ -24,10 +26,11 @@ from __future__ import annotations
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
-    INT_FIELD,
+    NAT_FIELD,
+    DataSlot,
     LABEL_SEPARATOR,
     DeductionDecl,
-    IntSlot,
+    NatSlot,
     ObjectEffectApply,
     ObjectExpr,
     ObjectInstantiation,
@@ -140,6 +143,11 @@ def is_pattern_variable(expr: ObjectExpr, atoms: frozenset[str]) -> bool:
 def position_slots(decl: DeductionDecl) -> PositionSlots:
     """Infer which slot of each applied symbol holds a chart position.
 
+    A slot declared ``Nat`` holds one, as do the first two slots of
+    ``span`` in a deduction with a lexicon, a slot an offset fills, a slot
+    that an integer literal fills and that holds no data, and a slot a
+    variable shared with a position slot fills.
+
     Parameters
     ----------
     decl : DeductionDecl
@@ -154,14 +162,24 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
     """
     atoms = frozenset((*decl.atoms, *(item.name for item in decl.item_constructors)))
     slots: PositionSlots = {
-        item.name: [isinstance(slot, IntSlot) for slot in item.slots]
+        item.name: [isinstance(slot, NatSlot) for slot in item.slots]
         for item in decl.item_constructors
+    }
+    data_slots = {(slot.symbol, slot.slot) for slot in decl.data_slots} | {
+        (item.name, index)
+        for item in decl.item_constructors
+        for index, slot in enumerate(item.slots)
+        if isinstance(slot, DataSlot)
     }
     for data in decl.data:
         for constructor in data.constructors:
-            slots[data.label(constructor.name)] = [
-                field == INT_FIELD for field in constructor.fields
-            ]
+            label = data.label(constructor.name)
+            slots[label] = [field == NAT_FIELD for field in constructor.fields]
+            data_slots.update(
+                (label, index)
+                for index, field in enumerate(constructor.fields)
+                if field != NAT_FIELD
+            )
 
     def ensure(symbol: str, arity: int) -> list[bool]:
         """The flags of a symbol, grown to an arity.
@@ -204,7 +222,9 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
         flags = ensure(symbol, len(arguments))
         for index, argument in enumerate(arguments):
             if (
-                isinstance(argument, TypeName) and argument.name.isdigit()
+                isinstance(argument, TypeName)
+                and argument.name.isdigit()
+                and (symbol, index) not in data_slots
             ) or isinstance(argument, ObjectOffset):
                 flags[index] = True
             register(argument)

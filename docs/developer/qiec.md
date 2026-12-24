@@ -1097,8 +1097,8 @@ Learned weights carry the names under which the agenda algorithm of
 [`quivers.stochastic`](../api/stochastic/agenda.md) keys its parameters: `<name>.lex.<index>` for a
 lexicon entry and `<name>.rule.<rule>:<bindings>` for a rule. The bindings are those of the rule's
 category variables (every variable that is not a chart position), rendered in name order by the
-`<name>.show` computation and joined by `|`. A slot holds a position exactly when it is typed
-`Int`, so positions never enter a weight's name and one weight serves a rule at every position.
+`<name>.show` computation and joined by `|`. Positions never enter a weight's name, so one weight
+serves a rule at every position.
 
 **Derivation.** The recursive `<name>.derive` computation proceeds as follows:
 

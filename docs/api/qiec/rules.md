@@ -79,7 +79,10 @@ of the term.
 
 A `deduction` declaration is read once into its presentation, which the compiled
 [`DeductionSystem`][quivers.stochastic.agenda.DeductionSystem] keeps as `presentation`. A slot
-that holds a chart position is a natural number, and every other argument is a term of one closed
+that holds a chart position (one a constructor declares `Nat`, or a slot of an atom the rules make a
+position, [Grammar §2.1](../../semantics/grammar.md#21-learnable-rule-weights-learnable)) is a natural
+number, a slot declared `Int` or `String` holds an index of the integer sort or the string sort, and
+every other argument is a term of one closed
 sort, `Term`, whose constructors are the atoms and applied symbols the declaration writes. A
 deduction `T -> T` derives terms, so every item whose head holds no position, such as `X/Y` or an
 atom, is an instance of one judgment form whose argument is the term, and a variable that is an

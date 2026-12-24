@@ -35,6 +35,8 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     INT_FIELD,
+    NAT_FIELD,
+    SCALAR_FIELDS,
     TEXT_FIELD,
     DataSlot,
     DeductionDataConstructor,
@@ -892,11 +894,15 @@ class _Describer:
                 )
                 for variables in scopes.get(constructor.name, ())
             )
+            variable = syntax is not None and constructor.name == syntax.variable
+            indexing = references.get(constructor.name, ())
             constructors.append(
                 DeductionDataConstructor(
                     name=constructor.name,
                     fields=tuple(
-                        self.field_key(
+                        NAT_FIELD
+                        if variable or position - 1 in indexing
+                        else self.field_key(
                             _substituted(field, substitution),
                             f"field {position} of {owner}",
                             (constructor.line, constructor.col),
@@ -904,8 +910,8 @@ class _Describer:
                         for position, field in enumerate(constructor.arguments, 1)
                     ),
                     binds=binds if any(binds) else (),
-                    variable=syntax is not None and constructor.name == syntax.variable,
-                    references=references.get(constructor.name, ()),
+                    variable=variable,
+                    references=indexing,
                     vocabularies=vocabularies.get(constructor.name, ()),
                 )
             )
@@ -1040,8 +1046,9 @@ def rule_variable_keys(
     -------
     tuple of DeductionDecl and dict
         The deduction as `describe_data` returns it, and for each rule by
-        name, the kind of each of its pattern variables: ``"String"`` for
-        a string, a data type's key for a value of that type, and
+        name, the kind of each of its pattern variables: ``"Int"`` for an
+        integer, ``"String"`` for a string, a data type's key for a value
+        of that type, and
         ``None`` for a position or an item of the deduction.
 
     Raises
@@ -1063,13 +1070,7 @@ def rule_variable_keys(
     )
     return described, {
         rule.name: {
-            name: (
-                TEXT_FIELD
-                if kind == _TEXT
-                else kind[1]
-                if kind is not None and kind[0] == "data"
-                else None
-            )
+            name: None if kind is None or kind == _PLAIN else kind[1]
             for name, kind in scopes.get(_node_key(rule), {}).items()
         }
         for rule in deduction.rules
@@ -1166,7 +1167,7 @@ def slot_data_keys(constructor: DeductionItemConstructor) -> tuple[str | None, .
     Returns
     -------
     tuple[str | None, ...]
-        The key of each data slot's type, and ``None`` for ``Int`` and
+        The key of each data slot's type, and ``None`` for ``Nat`` and
         ``Item`` slots.
     """
     return tuple(
@@ -1179,11 +1180,14 @@ def slot_data_keys(constructor: DeductionItemConstructor) -> tuple[str | None, .
 
 type _Kind = tuple[str, ...]
 """A slot's kind in the data inference: ``("data", key)`` for a data type,
-``("text",)`` for a string, ``("plain",)`` for a position or an item."""
+``("scalar", key)`` for data without constructors, an integer or a string,
+and ``("plain",)`` for a position or an item."""
 
 _PLAIN: _Kind = ("plain",)
 
-_TEXT: _Kind = ("text",)
+_TEXT: _Kind = ("scalar", TEXT_FIELD)
+
+_INT: _Kind = ("scalar", INT_FIELD)
 
 
 def _pattern_literal(argument: ObjectExpr) -> int | str | None:
@@ -1213,17 +1217,18 @@ def _field_kind(field: str) -> _Kind:
     Parameters
     ----------
     field : str
-        ``"Int"``, ``"String"``, or a data type's key.
+        ``"Nat"``, ``"Int"``, ``"String"``, or a data type's key.
 
     Returns
     -------
     tuple[str, ...]
-        Plain for an integer, text for a string, data otherwise.
+        Plain for a variable's index, scalar for an integer or a string,
+        data otherwise.
     """
-    if field == INT_FIELD:
+    if field == NAT_FIELD:
         return _PLAIN
-    if field == TEXT_FIELD:
-        return _TEXT
+    if field in SCALAR_FIELDS:
+        return ("scalar", field)
     return _data_kind(field)
 
 
@@ -1281,10 +1286,10 @@ class _Typing:
     The inference is the least fixed point of four clauses over the slots a
     shared variable connects: a declared item constructor fixes each slot; a
     data constructor written in a slot fixes the slot to its type and its
-    arguments to its field types; an atom, a declared item constructor or a
-    numeral fixes a plain slot; a variable gives every slot it fills one
-    kind. A slot no clause fixes is plain, as every slot was before data
-    slots existed.
+    arguments to its field types; an atom, a declared item constructor or an
+    offset fixes a plain slot; a variable gives every slot it fills one
+    kind. A numeral fits a position and an integer alike, so it fixes
+    nothing. A slot no clause fixes is plain.
 
     Parameters
     ----------
@@ -1557,8 +1562,46 @@ class _Typing:
             self.changed = True
             return found
         if known != found:
-            self.fail(f"{what} holds both {_spell(known)} and {_spell(found)}", node)
+            hint = (
+                "; an item constructor's slot written `Nat` holds a position and "
+                "one written `Int` an integer, and a rule matches neither with "
+                "the other"
+                if {known, found} == {_INT, _PLAIN}
+                else ""
+            )
+            self.fail(
+                f"{what} holds both {_spell(known)} and {_spell(found)}{hint}", node
+            )
         return known
+
+    def offset(
+        self, argument: ObjectExpr, kind: _Kind | None, what: str, node: _Node
+    ) -> None:
+        """Refuse an offset written in a slot that holds an integer.
+
+        Parameters
+        ----------
+        argument : ObjectExpr
+            The argument as written.
+        kind : tuple[str, ...] | None
+            The kind of the slot it fills, when known.
+        what : str
+            The slot, for the diagnostic.
+        node : _Node
+            The rule.
+
+        Raises
+        ------
+        DataTypeError
+            If the argument is an offset and the slot holds an integer.
+        """
+        if isinstance(argument, ObjectOffset) and kind == _INT:
+            self.fail(
+                f"`{argument.variable} + {argument.offset}` is written in {what}, "
+                "which holds an integer; an offset matches a natural number, "
+                "which an item constructor's slot written `Nat` holds",
+                node,
+            )
 
     def lexical(
         self, expr: ObjectExpr, expected: _Kind | None, node: DeductionDecl
@@ -1589,7 +1632,9 @@ class _Typing:
             f"the string {_quoted(expr)}"
             if isinstance(expr, ObjectText)
             else f"{_written(expr)}, a value of {_spell(expected)},"
-            if expected is not None and expected != _PLAIN
+            if expected is not None
+            and expected != _PLAIN
+            and not (expected == _INT and _is_numeral(expr))
             else None
         )
         if written is not None:
@@ -1666,9 +1711,9 @@ class _Typing:
             and self.types[expected[1]].syntax
         )
         if isinstance(expr, ObjectFeatures):
-            if expected == _TEXT:
+            if expected is not None and expected[0] == "scalar":
                 self.fail(
-                    f"{expr.atom}[...] is written where a string is expected; "
+                    f"{expr.atom}[...] is written where {_spell(expected)} is expected; "
                     "brackets instantiate only a term of a syntax",
                     node,
                 )
@@ -1712,10 +1757,17 @@ class _Typing:
                     node,
                 )
             return _TEXT
-        if expected == _TEXT and not is_pattern_variable(expr, self.atoms):
+        if expected == _INT and _is_numeral(expr):
+            return _INT
+        if (
+            expected is not None
+            and expected[0] == "scalar"
+            and not is_pattern_variable(expr, self.atoms)
+        ):
+            scalar = _spell(expected)
             self.fail(
-                f"{_written(expr)} is written where a string is expected; a "
-                "string slot of a pattern holds a string literal or a variable",
+                f"{_written(expr)} is written where {scalar} is expected; "
+                f"{scalar} slot of a pattern holds {scalar} literal or a variable",
                 node,
             )
         if isinstance(expr, ObjectCoproduct):
@@ -1741,7 +1793,9 @@ class _Typing:
                 named = self.named(key, expr.name, node)
                 if named is not None and not named.fields:
                     return expected
-            if expr.name.isdigit() or expr.name in self.atoms:
+            if expr.name.isdigit():
+                return expected
+            if expr.name in self.atoms:
                 return _PLAIN
             if is_pattern_variable(expr, self.atoms):
                 known = variables.get(expr.name)
@@ -1801,6 +1855,7 @@ class _Typing:
         if len(kinds) < len(arguments):
             kinds.extend([None] * (len(arguments) - len(kinds)))
         for index, argument in enumerate(arguments):
+            self.offset(argument, kinds[index], f"slot {index + 1} of {symbol!r}", node)
             found = self.walk(argument, kinds[index], variables, node, bound)
             if found is not None:
                 kinds[index] = self.unify(
@@ -1905,6 +1960,9 @@ class _Typing:
                     f"[{', '.join(repr(value) for value in vocabulary)}]",
                     node,
                 )
+            self.offset(
+                argument, kind, f"argument {index} of {constructor.name!r}", node
+            )
             found = self.walk(argument, kind, variables, node, inner)
             if found is not None:
                 self.unify(
@@ -2096,13 +2154,32 @@ def _spell(kind: _Kind) -> str:
     Returns
     -------
     str
-        ``a value of KEY``, ``a string``, or ``a position or an item``.
+        ``a value of KEY``, ``a string``, ``an integer``, or ``a position
+        or an item``.
     """
     if kind[0] == "data":
         return f"a value of {kind[1]}"
     if kind == _TEXT:
         return "a string"
+    if kind == _INT:
+        return "an integer"
     return "a position or an item"
+
+
+def _is_numeral(expr: ObjectExpr) -> bool:
+    """Whether a pattern is an integer literal.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The pattern.
+
+    Returns
+    -------
+    bool
+        ``True`` for a numeral.
+    """
+    return isinstance(expr, TypeName) and expr.name.isdigit()
 
 
 def _quoted(expr: ObjectText) -> str:
@@ -2325,16 +2402,15 @@ def _resolved_slots(typing: _Typing) -> tuple[DeductionDataSlot, ...]:
     Returns
     -------
     tuple[DeductionDataSlot, ...]
-        One entry per slot that holds data or a string, in symbol then slot
-        order; a string slot's key is ``"String"``.
+        One entry per slot that holds data, in symbol then slot order; the
+        key of an integer slot is ``"Int"`` and of a string slot
+        ``"String"``.
     """
     return tuple(
-        DeductionDataSlot(
-            symbol=symbol, slot=index, key=TEXT_FIELD if kind == _TEXT else kind[1]
-        )
+        DeductionDataSlot(symbol=symbol, slot=index, key=kind[1])
         for symbol, kinds in typing.items.items()
         for index, kind in enumerate(kinds)
-        if kind is not None and kind[0] in ("data", "text")
+        if kind is not None and kind != _PLAIN
     )
 
 
@@ -2565,7 +2641,8 @@ def _check_scoped(
                 f"rule {rule.name!r} declares `{declared}`, and its patterns "
                 f"write {sort.scope!r} where "
                 f"{'nothing fixes a kind' if bound is None else _spell(bound)} is "
-                "expected; the bound is a number",
+                "expected; the bound is a natural number, which an item "
+                "constructor's slot written `Nat` holds",
                 rule,
             )
 

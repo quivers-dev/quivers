@@ -151,7 +151,12 @@ from quivers.dsl.ast_nodes import (
     TypeFreeResiduated,
     TypeName,
 )
-from quivers.dsl.ast_nodes.deduction_parts import TEXT_FIELD, DataSlot, IntSlot
+from quivers.dsl.ast_nodes.deduction_parts import (
+    INT_FIELD,
+    TEXT_FIELD,
+    DataSlot,
+    NatSlot,
+)
 from quivers.dsl.ast_nodes.lexical import SpecializedWeight
 from quivers.dsl.compiler._options import (
     find_option,
@@ -301,6 +306,7 @@ from quivers.qiec.types import (
     TypeVariable,
     product_type,
     render_static,
+    scalar_sort_type,
 )
 from quivers.qiec.axes import constructor_field_types
 from quivers.dsl._signature_operations import SignatureOperations
@@ -365,8 +371,11 @@ class _DataSort(dx.Model):
     key: str
 
 
-type Sort = Literal["int", "text", "item"] | _DataSort
-"""A slot's sort: a position or integer, a string, an item, or data."""
+type Sort = Literal["int", "integer", "text", "item"] | _DataSort
+"""A slot's sort: a position, an integer, a string, an item, or data."""
+
+_SCALAR_SORTS: Mapping[str, Sort] = {INT_FIELD: "integer", TEXT_FIELD: "text"}
+"""The sort of a slot that holds data without constructors, by its key."""
 
 
 class _DataType(QiecModel):
@@ -1513,14 +1522,15 @@ def _data_sort(key: str) -> Sort:
     Parameters
     ----------
     key : str
-        ``"String"`` or a data type's key.
+        ``"Int"``, ``"String"`` or a data type's key.
 
     Returns
     -------
     Sort
-        ``"text"`` for a string, the data sort otherwise.
+        ``"integer"`` for an integer, ``"text"`` for a string, the data
+        sort otherwise.
     """
-    return "text" if key == TEXT_FIELD else _DataSort(key=key)
+    return _SCALAR_SORTS[key] if key in _SCALAR_SORTS else _DataSort(key=key)
 
 
 def _attach_deduction_guards(elaborator: _Elaborator, system: _System) -> None:
@@ -2979,7 +2989,7 @@ class _DeductionElaboration:
         for constructor in declaration.item_constructors:
             layout: list[Sort] = [
                 "int"
-                if isinstance(slot, IntSlot)
+                if isinstance(slot, NatSlot)
                 else _data_sort(data_slots[constructor.name, index])
                 if isinstance(slot, DataSlot)
                 else "item"
@@ -3837,11 +3847,9 @@ class _DeductionElaboration:
     def _infer_sorts(self: _Elaborator, system: _System) -> None:
         """Fix each constructor slot's sort from how the system uses it.
 
-        A slot is an integer exactly when it holds a chart position, as
-        `position_slots` infers it for the agenda compiler too: a
-        position of ``span`` under a lexicon, a slot a literal fills, or
-        a slot a variable shared with a position slot fills. Every other
-        slot holds an item.
+        A slot holds a chart position where `position_slots` infers one, as
+        it does for the agenda compiler too, and data where the data
+        inference gives it a type. Every other slot holds an item.
 
         Parameters
         ----------
@@ -3915,7 +3923,7 @@ class _DeductionElaboration:
                 FieldDef(
                     name=f"arg{position}",
                     type=INT
-                    if sort == "int"
+                    if sort in ("int", "integer")
                     else STRING
                     if sort == "text"
                     else system.data[sort.key].type
@@ -4146,11 +4154,7 @@ class _DeductionElaboration:
                     code="qiec-deduction-rule-weight",
                 )
             parameters = tuple(
-                INT
-                if binder.sort == NAT
-                else STRING
-                if binder.sort == TEXT
-                else system.item
+                scalar_sort_type(binder.sort) or system.item
                 for binder in source.telescope
                 if isinstance(binder, IndexBinder)
             )

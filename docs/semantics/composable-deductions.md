@@ -100,7 +100,7 @@ so every instance that fires trains the shared weight.
 ## 5. Items of an extension
 
 The item family of a deduction has one constructor per atom, typed by the slots the rules give
-it: a chart position is `Int`, a slot a string literal fills is a string, a slot filled by an
+it: a chart position or an integer is `Int`, a slot a string literal fills is a string, a slot filled by an
 application of a constructor of a type a declared slot holds is that type, and anything else an
 item. For a signature $S$ extended by $G$, the
 constructors of $G.\mathrm{Item}$ are those of $S.\mathrm{Item}$, renamed into $G$, together with

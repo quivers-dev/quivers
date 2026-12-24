@@ -50,9 +50,9 @@ UNPACK = (
     SYNTAX
     + """
 deduction ND[W = std.semiring.Boolean] : Domain -> Domain
-    constructor infer : Int, FO.Derivation -> Item
-    constructor has : Int, FO.Derivation, FO.Formula -> Item
-    constructor assumed : Int, FO.Formula -> Item
+    constructor infer : Nat, FO.Derivation -> Item
+    constructor has : Nat, FO.Derivation, FO.Formula -> Item
+    constructor assumed : Nat, FO.Formula -> Item
     rule hypothesis : infer(N, FO.Derivation.var(I)), assumed(I, A) |- has(N, FO.Derivation.var(I), A)
     rule assumption : infer(N, Assumed(A)) |- has(N, Assumed(A), A)
     rule unpack_open : infer(N, Unpack(E, x h. P[x, h])) |- infer(N, E)
@@ -83,8 +83,8 @@ PACK = (
     SYNTAX
     + """
 deduction ND[W = std.semiring.Boolean] : Domain -> Domain
-    constructor infer : Int, FO.Derivation -> Item
-    constructor has : Int, FO.Derivation, FO.Formula -> Item
+    constructor infer : Nat, FO.Derivation -> Item
+    constructor has : Nat, FO.Derivation, FO.Formula -> Item
     rule assumption : infer(N, Assumed(A)) |- has(N, Assumed(A), A)
     rule pack_open : infer(N, Pack(x. M[x], T, P)) |- infer(N, P)
     rule pack[M : FO.Formula[N]] : infer(N, Pack(x. M[x], T, P)), has(N, P, M[T]) |- has(N, Pack(x. M[x], T, P), Exists(x. M[x]))

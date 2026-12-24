@@ -50,8 +50,8 @@ syntax Logic
         Inst : Proof, Term -> Proof
 
 deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
-    constructor infer : Int, Logic.Proof -> Item
-    constructor has : Int, Logic.Proof, Logic.Formula -> Item
+    constructor infer : Nat, Logic.Proof -> Item
+    constructor has : Nat, Logic.Proof, Logic.Formula -> Item
 """
 
 #: Natural-deduction checking with world-indexed eigenvariables: ``infer(N,
@@ -216,7 +216,7 @@ def test_the_agenda_engine_agrees():
 #: matches ``holds`` before or after ``at``, and abstracts once ``N`` is known.
 ACROSS = (
     HEADER
-    + """    constructor at : Int -> Item
+    + """    constructor at : Nat -> Item
     constructor holds : Logic.Formula -> Item
     constructor general : Logic.Formula -> Item
     constructor expect : Logic.Formula -> Item
@@ -414,7 +414,7 @@ def test_a_search_that_ignores_hidden_eigenvariables_is_caught(
     )
 
 
-REFUSALS = HEADER + "    atoms done\n    constructor ready : Int -> Item\n"
+REFUSALS = HEADER + "    atoms done\n    constructor ready : Nat -> Item\n"
 
 
 @pytest.mark.parametrize(

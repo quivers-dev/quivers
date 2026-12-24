@@ -39,7 +39,7 @@ object Score : Real 1
 
 deduction Bracketed[W = std.semiring.Counting] : Token -> Token [start=S]
     atoms S, np, w
-    constructor cat : Int, Int -> Item
+    constructor cat : Nat, Nat -> Item
     rule lift : span(I, J, np) |- cat(I, J)
     rule join : cat(I, J), cat(J, K) |- cat(I, K)
     rule finish : cat(I, J) |- span(I, J, S)

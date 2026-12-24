@@ -79,10 +79,10 @@ deduction Bridged[W = std.semiring.Counting] : Token -> Token [start=S, depth=4]
     )
 
 
-WITHOUT_DATA = _bridged("", "Int, Int -> Item", "cat(I, J)", "cat(I, J)")
+WITHOUT_DATA = _bridged("", "Nat, Nat -> Item", "cat(I, J)", "cat(I, J)")
 
 WITH_STRING = _bridged(
-    "", "Int, Int, String -> Item", 'cat(I, J, "NP")', 'cat(I, J, "NP")'
+    "", "Nat, Nat, String -> Item", 'cat(I, J, "NP")', 'cat(I, J, "NP")'
 )
 
 WITH_FAMILY = _bridged(
@@ -91,7 +91,7 @@ family Label : Type deriving (Eq, Show)
     constructor Nominal : Label
     constructor Verbal : Label
 """,
-    "Int, Int, Label -> Item",
+    "Nat, Nat, Label -> Item",
     "cat(I, J, Nominal)",
     "cat(I, J, Nominal)",
 )
@@ -105,7 +105,7 @@ syntax Labels
         Nominal : Label
         Verbal : Label
 """,
-    "Int, Int, Labels.Label -> Item",
+    "Nat, Nat, Labels.Label -> Item",
     "cat(I, J, Nominal)",
     "cat(I, J, Nominal)",
 )
@@ -115,7 +115,7 @@ ACYCLIC = (
     + """
 deduction Bridged[W = std.semiring.Counting] : Token -> Token [start=S, depth=4]
     atoms S, np, vp, w
-    constructor cat : Int, Int -> Item
+    constructor cat : Nat, Nat -> Item
     rule enter_np : span(I, J, np) |- cat(I, J)
     rule clause : cat(I, J), span(J, K, vp) |- span(I, K, S)
     lexicon

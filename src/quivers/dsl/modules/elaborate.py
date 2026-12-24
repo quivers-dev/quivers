@@ -724,7 +724,7 @@ class DeductionSymbol(dx.Model):
     name : str
         The atom it is named by.
     sorts : tuple[str, ...]
-        ``"int"`` (a chart position), ``"item"``, or an open class
+        ``"int"`` (a chart position or an integer), ``"item"``, or an open class
         (``slotN``) per slot.
     open : bool
         Whether ``S``'s rules never mention the atom, so its arity and

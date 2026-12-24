@@ -123,8 +123,8 @@ syntax S
 
 deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
     atoms done
-    constructor infer : Int, S.Proof -> Item
-    constructor has : Int, S.Proof, S.Formula -> Item
+    constructor infer : Nat, S.Proof -> Item
+    constructor has : Nat, S.Proof, S.Formula -> Item
     rule generalize : infer(N, Gen(x. P[x])), has(N + 1, P[S.Term.var(N)], M[S.Term.var(N)]) |- has(N, Gen(x. P[x]), All(x. M[x]))
 """
     + _QUERIES

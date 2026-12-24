@@ -23,6 +23,7 @@ from quivers.dsl.ast_nodes import (
     LexiconReference,
     OptionEntry,
     QiecBinder,
+    QiecTypeName,
     RuleInstantiation,
     SchemaCondition,
     SchemaConstraint,
@@ -30,9 +31,11 @@ from quivers.dsl.ast_nodes import (
     SequentRule,
 )
 from quivers.dsl.ast_nodes.deduction_parts import (
+    INT_FIELD,
+    NAT_FIELD,
     DataSlot,
-    IntSlot,
     ItemSlot,
+    NatSlot,
     SubItemSlot,
     WeightMode,
 )
@@ -167,13 +170,20 @@ def _walk_item_slot(t: _Tree, vid: str) -> ItemSlot:
     Returns
     -------
     ItemSlot
-        An `IntSlot` or a `SubItemSlot` for the two keywords, and otherwise
+        A `NatSlot` for ``Nat``, a `SubItemSlot` for ``Item``, and otherwise
         a `DataSlot` holding the slot's type.
     """
+    text = t.text(vid)
+    if text == NAT_FIELD:
+        return NatSlot()
+    if text == "Item":
+        return SubItemSlot()
     written = t.field(vid, "type")
-    if written is not None:
-        return DataSlot(type=_walk_qiec_type(t, written))
-    return IntSlot() if t.text(vid) == "Int" else SubItemSlot()
+    return DataSlot(
+        type=QiecTypeName(name=INT_FIELD)
+        if written is None
+        else _walk_qiec_type(t, written)
+    )
 
 
 def _walk_rule(t: _Tree, vid: str, pragma: PragmaWalker) -> SequentRule:

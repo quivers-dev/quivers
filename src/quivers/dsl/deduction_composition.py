@@ -103,7 +103,7 @@ from quivers.dsl.ast_nodes import (
     SequentRule,
     Statement,
     SymbolOrigin,
-    TEXT_FIELD,
+    SCALAR_FIELDS,
     TypeName,
     ViewDecl,
 )
@@ -1495,6 +1495,39 @@ def compose_deductions(module: Module) -> Module:
     """
     if not any(_needs_composition(statement) for statement in module.statements):
         return _described(module)
+    try:
+        return reify_cores(_described(assemble_deductions(module)))
+    except ReificationError as error:
+        raise CompositionError(str(error), error.line, error.col) from error
+
+
+def assemble_deductions(module: Module) -> Module:
+    """Compose every deduction from its parts, before its slots are typed.
+
+    Each deduction holds its own atoms, item constructors, rules and lexicon
+    and those of every part it extends or includes, with the declaration
+    each came from. Only a deduction whose rules have guards is typed, since
+    a guard's parameters take the types of the variables it reads.
+
+    Parameters
+    ----------
+    module : Module
+        A flat module.
+
+    Returns
+    -------
+    Module
+        The module with every deduction composed, and its deduction
+        signatures, lexicon modules, and exports of them removed.
+
+    Raises
+    ------
+    CompositionError
+        If a part is unknown, atoms or rules of different origins share a
+        name, a lexicon entry's category uses an atom its signature lacks,
+        a signature rule applies an atom the signature lacks, or a schema
+        or its instantiation is ill-formed.
+    """
     signatures = {
         statement.name: statement
         for statement in module.statements
@@ -1562,10 +1595,7 @@ def compose_deductions(module: Module) -> Module:
                 statement, guards = _lower_inline_guards(statement, kinds, computations)
                 statements.extend(guards)
         statements.append(statement)
-    try:
-        return reify_cores(_described(module.with_(statements=tuple(statements))))
-    except ReificationError as error:
-        raise CompositionError(str(error), error.line, error.col) from error
+    return module.with_(statements=tuple(statements))
 
 
 def _described(module: Module) -> Module:
@@ -1620,23 +1650,21 @@ def _slot_type(
     data_types : Mapping[str, QiecTypeExpr]
         Its data types by key.
     position : bool
-        Whether the variable fills a position or an integer field.
+        Whether the variable fills a position.
     kind : str or None
         The variable's kind from `rule_variable_keys`.
 
     Returns
     -------
     QiecTypeExpr
-        ``Int`` for a position or an integer field, ``String`` for a
-        string, the data type for a value of one, and the deduction's
+        ``Int`` for a position or an integer, ``String`` for a string,
+        the data type for a value of one, and the deduction's
         ``Item`` type for an item.
     """
     if position:
         return QiecTypeName(name="Int")
-    if kind == TEXT_FIELD:
-        return QiecTypeName(name="String")
     if kind is not None:
-        return data_types[kind]
+        return QiecTypeName(name=kind) if kind in SCALAR_FIELDS else data_types[kind]
     return QiecTypeName(name=member_name(deduction, "Item"))
 
 
@@ -2106,4 +2134,9 @@ def structural_summary(module: Module, name: str) -> tuple[str, ...]:
     return tuple(lines)
 
 
-__all__ = ["CompositionError", "compose_deductions", "structural_summary"]
+__all__ = [
+    "CompositionError",
+    "assemble_deductions",
+    "compose_deductions",
+    "structural_summary",
+]

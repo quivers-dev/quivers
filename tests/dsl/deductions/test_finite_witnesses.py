@@ -105,7 +105,7 @@ object Token : FinSet 4
 
 deduction D[W = std.semiring.Boolean] : Token -> Token [start=answer, depth=3]
     atoms span, leaf, state, answer, nil
-    constructor hold : Int, Int, Item -> Item
+    constructor hold : Nat, Nat, Item -> Item
     rule push : span(I,J,leaf) |- state(hold(I,J,nil))
     rule grow : state(hold(I,J,X)), span(J,K,leaf) |- state(hold(J,K,hold(I,J,X)))
     rule finish : state(X) |- answer(X) #[guard=two]

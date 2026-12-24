@@ -105,11 +105,33 @@ deduction signature Positions
 ```
 
 In a deduction `G` extending `Positions`, `G.silent(2, 1)` has type `G.Item`.
-The fields in a declaration can be `Int`, `Item`, `String`, or a data type
+The fields in a declaration can be `Nat`, `Int`, `Item`, `String`, or a data type
 ([Data in item slots](#data-in-item-slots)). An explicit constructor
 has a fixed arity and field types. A signature reached through several
 extensions contributes the declaration once. If two parts declare the same
 constructor name, the diagnostic names both origins.
+
+Two of these types hold numbers. An `Int` slot holds an integer, negative
+integers included, and compares it by equality, as a `String` slot does a
+string. A `Nat` slot holds a natural number that a rule may count with: a
+chart position, or a number of variables. An offset `N + 1` and the bound of
+a scoped variable ([Terms with bound variables](#terms-with-bound-variables)) are
+written in `Nat` slots only, and a slot that shares a variable with `span`'s
+positions in a deduction with a lexicon is a `Nat` slot. A rule never matches
+one kind with the other.
+
+```qvr
+deduction signature Measured
+    constructor at : Nat, Int -> Item
+    constructor height : Int -> Item
+    rule climb : at(N, H) |- at(N + 1, H)
+    rule read : at(N, H) |- height(H)
+```
+
+| Written | Diagnostic |
+| --- | --- |
+| `climb` with `at : Int, Int -> Item` | ``deduction 'G': `N + 1` is written in slot 1 of 'at', which holds an integer; an offset matches a natural number, which an item constructor's slot written `Nat` holds`` |
+| `read : at(N, H) \|- height(N)` | ``deduction 'G': variable 'N' holds both a position or an item and an integer; an item constructor's slot written `Nat` holds a position and one written `Int` an integer, and a rule matches neither with the other`` |
 
 An item can retain positions inside another item. For instance, the two
 occurrences of `K` in `join` require the left edge of one stored
@@ -118,7 +140,7 @@ interval to coincide with the right edge of the next.
 ```qvr
 deduction signature Intervals
     atoms span, state, leaf, nil, joined
-    constructor hold : Int, Int, Item -> Item
+    constructor hold : Nat, Nat, Item -> Item
     rule seed : span(I, J, leaf) |- state(hold(I, J, nil))
     rule push : state(X), span(K, J, leaf) |- state(hold(K, J, X))
     rule join : state(hold(K, J, hold(I, K, X))) |- joined(I, J, X)
@@ -127,7 +149,7 @@ deduction signature Intervals
 Each `hold` stores two positions and an item. Nesting leaves the positions
 available to guards. The depth of the item grows by one per `hold`.
 If a field inside a term holds both literal coordinates and variables,
-declare the field as `Int`. In an undeclared term a numeral such as the
+declare the field as `Nat`. In an undeclared term a numeral such as the
 degree in `Comp(2, F, G)` denotes schema data.
 
 ## Data in item slots
@@ -230,7 +252,6 @@ so two items render alike exactly when they are one.
 | --- | --- |
 | `Real` | `... has type Real, which a deduction's item cannot hold: its equality is not reflexive (NaN differs from itself), so it cannot decide which items are one; a real payload belongs in the item's weight` |
 | `Bool` | `... has type Bool, which a deduction's item cannot hold: it is a primitive value, not a constructor; declare a family with two constructors for the same data` |
-| `Nat` | `... has type Nat, which a deduction's item cannot hold: it is an index sort; use Int` |
 | a sort whose terms contain terms of a sort an equation of the syntax acts on, with no `terms` option | ``... which a slot cannot hold as it stands: its terms contain terms of Propositional.Formula, on which an equation of syntax 'Propositional' acts, so terms built differently may be equal. State how the slot tells its terms apart after the arity: `[terms=built]` tells them apart by how they are built`` |
 | a `terms` option on a constructor no equation reaches | ``item constructor 'typed' states `terms=built`, and no slot of it holds terms of a sort an equation of its syntax reaches, ...`` |
 | a string in a slot of another type | `the string "true" is written where a value of Formula is expected` |
@@ -302,8 +323,8 @@ syntax Logic
         Gen : Proof -> Proof
 
 deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
-    constructor infer : Int, Logic.Proof -> Item
-    constructor has : Int, Logic.Proof, Logic.Formula -> Item
+    constructor infer : Nat, Logic.Proof -> Item
+    constructor has : Nat, Logic.Proof, Logic.Formula -> Item
     rule axiom : infer(N, Ax(A)) |- has(N, Ax(A), A)
     rule gen_open : infer(N, Gen(P)) |- infer(N + 1, P)
     rule gen : infer(N, Gen(P)), has(N + 1, P, M[Logic.Term.var(N)]) |- has(N, Gen(P), All(x. M[x]))
@@ -349,7 +370,7 @@ A rule binder `T : Sig.S[N]` declares a variable of the rule that ranges over
 the terms of `Sig.S` whose free variables all lie below the number `N`. A
 premise fixes `N`; a premise may also fix `T`, and if none does, `T` is
 schematic and certificate search picks it by unification. A number variable
-plus a numeral, `N + 1`, is written where an `Int` slot is: a premise matches
+plus a numeral, `N + 1`, is written where a `Nat` slot is: a premise matches
 a number of at least `1` and binds `N` to the number less one, and a
 conclusion holds `N`'s number plus one.
 
@@ -377,9 +398,9 @@ syntax Logic
         Exists : (x : Term).Formula -> Formula
 
 deduction G[W = std.semiring.Boolean] : Domain -> Domain
-    constructor need : Int, Logic.Formula, Logic.Formula -> Item
-    constructor done : Int, Logic.Formula, Logic.Formula -> Item
-    constructor pick : Int, Logic.Formula, Logic.Term, Logic.Formula -> Item
+    constructor need : Nat, Logic.Formula, Logic.Formula -> Item
+    constructor done : Nat, Logic.Formula, Logic.Formula -> Item
+    constructor pick : Nat, Logic.Formula, Logic.Term, Logic.Formula -> Item
     rule identity : need(N, A, A) |- done(N, A, A)
     rule all_right : need(N, B, All(x. M[x])) |- need(N + 1, B, M[Logic.Term.var(N)])
     rule all_right_done : need(N, B, All(x. M[x])), done(N + 1, B, M[Logic.Term.var(N)]) |- done(N, B, All(x. M[x]))
@@ -453,8 +474,8 @@ syntax FO
         Pack : (x : Term).Formula, Term, Derivation -> Derivation
 
 deduction ND[W = std.semiring.Boolean] : Domain -> Domain
-    constructor infer : Int, FO.Derivation -> Item
-    constructor has : Int, FO.Derivation, FO.Formula -> Item
+    constructor infer : Nat, FO.Derivation -> Item
+    constructor has : Nat, FO.Derivation, FO.Formula -> Item
     rule assumption : infer(N, Assumed(A)) |- has(N, Assumed(A), A)
     rule pack_open : infer(N, Pack(x. M[x], T, P)) |- infer(N, P)
     rule pack[M : FO.Formula[N]] : infer(N, Pack(x. M[x], T, P)), has(N, P, M[T]) |- has(N, Pack(x. M[x], T, P), Exists(x. M[x]))
@@ -895,7 +916,7 @@ without failing. Each variable reaches the guard at the type of the slots it fil
 
 | A variable that fills | is read at |
 | --- | --- |
-| a position, or an `Int` field | `Int` |
+| a position, or an `Int` slot or field | `Int` |
 | a `String` slot or field | `String` |
 | a slot or field of a declared family | that family, applied as the slot writes it |
 | an item slot | the deduction's `Item` type |
@@ -1007,7 +1028,8 @@ and in its guard alike.
 To call a separately defined guard, use `#[guard=NAME]` in place of `when CONDITION`.
 `NAME` is a computation of the deduction's module whose parameters are the rule's
 variables in the order its telescope binds them, each at the type above. A guard all of
-whose parameters are `Int` takes the rule's positions alone, in the same order.
+whose parameters are `Int` takes the rule's positions and integers alone, in the same
+order.
 
 ## Rule schemata
 
@@ -1179,9 +1201,9 @@ a program to fold.
 A constructor's slots are typed as `S`'s own declarations and rules type them. A slot that holds
 data, such as the slot of `constructor hyp : Formula -> Item` or a slot the rules fill with a
 `Formula`, holds that type in every extension and in the skolem. A slot a declared constructor
-writes `Int` or `Item`, such as both slots of `constructor pair : Item, Item -> Item`, holds that
-sort. A slot the rules fill with a numeral (or a variable shared
-with such a slot) is `Int`; a slot they fill with an atom or an application, a
+writes `Nat`, `Int` or `Item`, such as both slots of `constructor pair : Item, Item -> Item`, holds that
+sort, a value of a `Nat` slot being read as an `Int`. A slot of an atom the rules fill with a
+numeral or an offset (or a variable shared with such a slot) is `Int`; a slot they fill with an atom or an application, a
 binder's bound variable, and any slot a variable connects to one, is an item; every other slot
 belongs to an *open class*, the slots a shared variable connects, whose sort each extension fixes.
 `span`'s first two slots are such a class in `CCGCore`: positions (`Int`) in a deduction reading a
@@ -1585,7 +1607,7 @@ cycle check compares conclusions with premises up to the laws, so such a deducti
 | no two templates unify | two operations sent to overlapping applications |
 | every law is permutative | `left_unit : fork(e, x) = x` |
 | no `assume` line, since the quotient establishes the view's equations | `assume exchange` |
-| a guard reads only `Int` coordinates | `when X != Y` with `X` an item |
+| a guard reads only numbers and strings | `when X != Y` with `X` an item |
 | a rule that derives an item equal to its premise up to the laws runs in a semiring with a fixed point | `swap` above, under exchange, in `Counting` |
 
 The quotient establishes the view's own equations, but it does not establish those of an

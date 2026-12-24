@@ -168,7 +168,7 @@ def test_a_deduction_becomes_a_checked_family_and_computations() -> None:
     module = _module(AB)
     validate_module(module)
     assert loads(dumps(module)) == module
-    assert [family.name for family in module.families] == ["AB.Item"]
+    assert [family.name for family in module.families] == ["AB.Item", "AB.SpanProof"]
     constructors = {
         constructor.name: [render_static(field.type) for field in constructor.fields]
         for constructor in module.constructors
@@ -536,7 +536,7 @@ object Word : FinSet 4
 
 deduction D[W = std.semiring.Boolean] : Word -> Word [start=g]
     atoms leaf, g, nil, a
-    constructor hold : Int, Item -> Item
+    constructor hold : Nat, Item -> Item
     rule r : span(I, J, hold(K, X)) |- g
     lexicon
         "x" : {category} = leaf
@@ -605,7 +605,10 @@ def test_schema_chart_parser_elaborates_as_a_checked_deduction() -> None:
     )
     validate_module(module)
     assert loads(dumps(module)) == module
-    assert [family.name for family in module.families] == ["lp_parser.Item"]
+    assert [family.name for family in module.families] == [
+        "lp_parser.Item",
+        "lp_parser.SpanProof",
+    ]
     assert [computation.name for computation in module.computations] == [
         "lp_parser.$eq",
         "lp_parser.show",

@@ -26,8 +26,8 @@ syntax Shapes
         Pair : Shape, Shape -> Shape
 
 deduction Counted[W = std.semiring.Boolean] : Domain -> Domain
-    constructor ins : Int, Shapes.Shape -> Item
-    constructor done : Int -> Item
+    constructor ins : Nat, Shapes.Shape -> Item
+    constructor done : Nat -> Item
     rule step : {premise} |- ins(K, X) when K >= 1
     rule stop : ins(K, Leaf(N)) |- done(K)
 

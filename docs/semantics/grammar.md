@@ -80,11 +80,14 @@ rule r : π_1, ..., π_m |- π #[learnable]
 ```
 
 has a learnable weight that depends on some of its variables. The variables of a rule are of two
-kinds. A *position variable* fills a chart position: one of the first two slots of `span` in a
-deduction with a lexicon (whose axioms are the items `span(i, i + 1, c)`), a slot that an integer
-literal fills, or a slot that a variable shared with a position slot fills in the same rule,
-closed under this last condition. Every other variable is a *category variable*, ranging over
-categories, logical forms, or other items. Write $P(r)$ for the position variables of $r$ and
+kinds. A *position variable* fills a chart position: a slot an item constructor declares `Nat`, one
+of the first two slots of `span` in a deduction with a lexicon (whose axioms are the items
+`span(i, i + 1, c)`), a slot of an atom that an offset `N + 1` or an integer literal fills, or a slot
+that a variable shared with a position slot fills in the same rule, closed under this last
+condition. The slots of an atom are not declared, so a rule that uses one both ways, matching it
+with a position in one place and with an integer, a string or a term in another, is refused where the
+second use is written. Every other variable is a *category variable*, ranging over
+categories, logical forms, integers, or other items. Write $P(r)$ for the position variables of $r$ and
 $C(r)$ for its category variables. A firing with substitution $\sigma$ gives its conclusion the
 weight
 

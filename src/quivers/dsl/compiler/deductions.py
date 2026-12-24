@@ -15,8 +15,8 @@ import torch.nn as nn
 from quivers._values import HeldValue
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl.ast_nodes import (
-    INT_FIELD,
-    TEXT_FIELD,
+    NAT_FIELD,
+    SCALAR_FIELDS,
     DeductionDecl,
     LetExprNode,
     LexiconCategoryFixed,
@@ -1390,7 +1390,7 @@ def _guard_scope(module: QiecModule, decl: DeductionDecl) -> GuardScope | None:
     types: dict[str, TypeApplication] = {}
     for slot in decl.data_slots:
         field = by_symbol[slot.symbol].fields[slot.slot].type
-        if slot.key != TEXT_FIELD and isinstance(field, TypeApplication):
+        if slot.key not in SCALAR_FIELDS and isinstance(field, TypeApplication):
             types[slot.key] = field
     labels: list[tuple[str, ConstructorId]] = [
         (symbol, constructor.id) for symbol, constructor in by_symbol.items()
@@ -1418,7 +1418,7 @@ def _guard_scope(module: QiecModule, decl: DeductionDecl) -> GuardScope | None:
                 constructor_field_types(owner, declared, applied),
                 strict=True,
             ):
-                if key not in (INT_FIELD, TEXT_FIELD) and key not in types:
+                if key not in (NAT_FIELD, *SCALAR_FIELDS) and key not in types:
                     assert isinstance(field, TypeApplication)
                     types[key] = field
                     pending.extend(item for item in decl.data if item.key == key)

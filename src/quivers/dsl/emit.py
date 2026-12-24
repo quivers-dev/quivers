@@ -108,7 +108,7 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     SchemaConstraint,
     SchemaMembership,
 )
-from quivers.dsl.ast_nodes.deduction_parts import DataSlot, IntSlot, ItemSlot
+from quivers.dsl.ast_nodes.deduction_parts import DataSlot, ItemSlot, NatSlot
 from quivers.dsl.ast_nodes.declarations import (
     RETURNED_VALUE,
     BundleDecl,
@@ -2154,17 +2154,17 @@ def _emit_item_slot(slot: ItemSlot) -> str:
     Parameters
     ----------
     slot : ItemSlot
-        An integer, item, or data slot.
+        A position, item, or data slot.
 
     Returns
     -------
     str
-        ``Int``, ``Item``, or the data type as an arity entry: a function
+        ``Nat``, ``Item``, or the data type as an arity entry: a function
         type is parenthesized, a product is one slot.
     """
     if isinstance(slot, DataSlot):
         return _emit_qiec_type_child(slot.type, _QIEC_TYPE_PREC_SUM)
-    return "Int" if isinstance(slot, IntSlot) else "Item"
+    return "Nat" if isinstance(slot, NatSlot) else "Item"
 
 
 def _emit_qiec_type(type_expr: QiecTypeExpr) -> str:

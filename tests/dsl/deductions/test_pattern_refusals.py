@@ -23,8 +23,8 @@ object Point : FinSet 1
 
 SUM = """
 deduction Sums[W = std.semiring.Boolean] : Point -> Point
-    constructor number : Int -> Item
-    constructor total : Int -> Item
+    constructor number : Nat -> Item
+    constructor total : Nat -> Item
     rule start : number(I) |- total(I)
     rule add : total(I), number(J) |- total(I + J)
 """
@@ -54,7 +54,7 @@ deduction Postulated[W = std.semiring.Boolean] : Point -> Point
 FUNCTION = """
 deduction Licensed[W = std.semiring.Boolean] : Point -> Point
     atoms S, NP, Bwd
-    constructor span : Int, Int, Item -> Item
+    constructor span : Nat, Nat, Item -> Item
     constructor permit : (String -> Bool !{}) -> Item
     rule backward : permit(P), span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
 """

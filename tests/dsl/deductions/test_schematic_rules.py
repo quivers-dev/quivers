@@ -284,7 +284,7 @@ def _source(
         ),
         (
             _source(
-                "    constructor count : Int -> Item\n"
+                "    constructor count : Nat -> Item\n"
                 "    rule loose : need(a) |- count(N)\n"
             ),
             "the conclusion of 'loose' uses the number 'N', which no premise "
@@ -340,9 +340,9 @@ def test_a_schematic_rule_outside_what_search_decides_is_refused(
 
 
 ARITHMETIC = _source(
-    "    constructor num : Int -> Item\n"
+    "    constructor num : Nat -> Item\n"
     "    constructor box : Item -> Item\n"
-    "    constructor at : Int -> Item\n"
+    "    constructor at : Nat -> Item\n"
     "    rule loose : need(a) |- box(T)\n"
     "    rule next : box(num(N)) |- at(N)\n",
     program=(
