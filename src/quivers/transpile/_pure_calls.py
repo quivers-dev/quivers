@@ -17,7 +17,7 @@ without importing the planner's elaboration machinery.
 from __future__ import annotations
 
 import re
-from collections.abc import Hashable, Mapping
+from collections.abc import Collection, Hashable, Iterator, Mapping
 from math import prod
 from functools import cached_property
 from typing import Literal, cast
@@ -109,6 +109,7 @@ from quivers.qiec.terms import (
     Return,
     Rowwise,
     StaticArgument,
+    SumCase,
     SumInjection,
     TensorKernel,
     TensorValue,
@@ -1931,7 +1932,11 @@ def inline_call(
         )
         body_term = substitute_computation(body_term, substitution)
     captured = _bound_names(body_term) | {parameter.name for parameter in parameters}
+    taken = set(captured)
+    for argument in arguments:
+        taken |= free_local_names(argument)
     replaced: dict[Local, Value] = {}
+    fields: list[LetBinding] = []
     bindings: list[LetBinding] = []
     for parameter, argument in zip(parameters, arguments, strict=True):
         if isinstance(argument, Var | LiteralValue) and not (
@@ -1949,8 +1954,13 @@ def inline_call(
                     f"`{callee.name}` rebinds"
                 )
             replaced[parameter] = argument
+        elif (held := _held_data(argument, parameter.name, fields, taken)) is not None:
+            # A data value is known by its tag where the body takes it
+            # apart; what its fields compute is bound before the parameters.
+            replaced[parameter] = held
         else:
             bindings.append(LetBinding(binder=parameter, value=argument))
+    bindings = [*fields, *bindings]
     body = computation_value(
         body_term, replaced, result_type, callee, computations, (*active, callee.name)
     )
@@ -1973,7 +1983,9 @@ def computation_value(
     ----------
     term : Computation
         A chain of binds whose steps return pure values, call pure
-        computations, or branch with ``if`` between pure computations.
+        computations, branch with ``if`` between pure computations, or
+        take apart with ``case`` a constructor or an injection into a sum
+        known where the term is analyzed.
     replaced : Mapping[Local, Value]
         The value each of the owner's locals read so far stands for.
     result_type : TypeExpr
@@ -1996,8 +2008,8 @@ def computation_value(
     CallNotLowered
         If the term makes a request (``effects`` set), reenters a
         computation, installs a handler that is not discharged, branches
-        with ``case``, or chooses between computations with unsupported
-        effects.
+        with ``case`` on a value whose tag is chosen at run time, or
+        chooses between computations with unsupported effects.
     """
     bindings: list[LetBinding] = []
     scope = dict(replaced)
@@ -2018,7 +2030,22 @@ def computation_value(
             continue
         value = _step_value(first, scope, node.binder.type, owner, computations, active)
         known = _known_function(value)
-        if known is None:
+        held = (
+            _held_data(
+                value,
+                node.binder.name,
+                bindings,
+                _bound_names(node.then) | _read_names(scope),
+            )
+            if known is None
+            else None
+        )
+        if held is not None:
+            # A step whose value is a data value is known by its tag where
+            # the rest of the body takes it apart: the binder stands for the
+            # value, after the bindings its fields read.
+            scope[node.binder] = held
+        elif known is None:
             bindings.append(LetBinding(binder=node.binder, value=value))
         else:
             # A step whose value is a function value is known where the
@@ -2193,6 +2220,177 @@ def _is_closure(value: Value) -> bool:
     return False
 
 
+def _held_data(
+    value: Value, name: str, bindings: list[LetBinding], taken: Collection[str]
+) -> Value | None:
+    """A data value held by its tag, what its fields compute bound before it.
+
+    A data value is a constructor, an injection into a sum, or a tuple
+    holding one. It is read wherever its tag is needed, so each field that
+    is not a literal or itself a data value is bound once, to a name the
+    scope that reads the value does not use.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+    name : str
+        The name it is bound to, which the names made here extend.
+    bindings : list[LetBinding]
+        The bindings made so far, to which those of the fields are added.
+    taken : Collection[str]
+        The names the reading scope uses.
+
+    Returns
+    -------
+    Value | None
+        The value reading the bound names, or ``None`` when it is not a
+        data value, or a field states no type to bind it at.
+    """
+    prefix: list[LetBinding] = []
+    inner = value
+    while not _is_data(inner):
+        if isinstance(inner, LetValue):
+            prefix.extend(inner.bindings)
+            inner = inner.body
+            continue
+        projected = _projected(inner) if isinstance(inner, Projection) else None
+        if projected is None:
+            return None
+        inner = projected
+    if any(annotated_type(field) is None for field in _data_fields(inner)):
+        return None
+    used = set(taken) | free_local_names(inner)
+    used.update(binding.binder.name for binding in bindings)
+    renames: dict[Local, Value] = {}
+    for binding in prefix:
+        used |= free_local_names(binding.value)
+    for binding in prefix:
+        fresh = Local(
+            name=_fresh_name(f"{binding.binder.name}__{name}", used),
+            type=binding.binder.type,
+        )
+        bindings.append(
+            LetBinding(binder=fresh, value=replace_locals(binding.value, renames))
+        )
+        renames[binding.binder] = Var(local=fresh)
+
+    def read(part: Value, path: str) -> Value:
+        if isinstance(part, ConstructorValue):
+            return part.with_(
+                fields=tuple(
+                    read(field, f"{path}_{position}")
+                    for position, field in enumerate(part.fields)
+                )
+            )
+        if isinstance(part, SumInjection):
+            return part.with_(payload=read(part.payload, f"{path}_{part.position}"))
+        if isinstance(part, TupleValue) and _is_data(part):
+            return part.with_(
+                items=tuple(
+                    read(item, f"{path}_{position}")
+                    for position, item in enumerate(part.items)
+                )
+            )
+        if isinstance(part, LiteralValue) or (
+            isinstance(part, Lambda) and not free_local_names(part)
+        ):
+            return part
+        stated = annotated_type(part)
+        assert stated is not None
+        binder = Local(name=_fresh_name(path, used), type=stated)
+        bindings.append(LetBinding(binder=binder, value=part))
+        return Var(local=binder)
+
+    return read(replace_locals(inner, renames), name)
+
+
+def _is_data(value: Value) -> bool:
+    """Whether a value is a constructor, an injection, or a tuple holding one.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    bool
+        Whether its tag, or an item's, is known where it is read.
+    """
+    if isinstance(value, ConstructorValue | SumInjection):
+        return True
+    return isinstance(value, TupleValue) and any(_is_data(item) for item in value.items)
+
+
+def _data_fields(value: Value) -> Iterator[Value]:
+    """The fields of a data value that are not data values themselves.
+
+    Parameters
+    ----------
+    value : Value
+        A data value, or a field of one.
+
+    Yields
+    ------
+    Value
+        Each such field, at any depth.
+    """
+    if not _is_data(value):
+        yield value
+    elif isinstance(value, ConstructorValue):
+        for field in value.fields:
+            yield from _data_fields(field)
+    elif isinstance(value, SumInjection):
+        yield from _data_fields(value.payload)
+    elif isinstance(value, TupleValue):
+        for item in value.items:
+            yield from _data_fields(item)
+
+
+def _fresh_name(base: str, used: set[str]) -> str:
+    """A name not in use, recorded as used.
+
+    Parameters
+    ----------
+    base : str
+        The name to extend.
+    used : set[str]
+        The names in use, to which the result is added.
+
+    Returns
+    -------
+    str
+        ``base``, or ``base`` with the first serial that makes it unused.
+    """
+    name = base
+    serial = 0
+    while name in used:
+        serial += 1
+        name = f"{base}_{serial}"
+    used.add(name)
+    return name
+
+
+def _read_names(scope: Mapping[Local, Value]) -> set[str]:
+    """The names the values of a scope read.
+
+    Parameters
+    ----------
+    scope : Mapping[Local, Value]
+        The value each local stands for.
+
+    Returns
+    -------
+    set[str]
+        Every free local name of a value, and every local's own name.
+    """
+    names = {local.name for local in scope}
+    for value in scope.values():
+        names |= free_local_names(value)
+    return names
+
+
 def _known_function(value: Value) -> tuple[tuple[LetBinding, ...], Value] | None:
     """A step's value as the bindings it makes around a known function.
 
@@ -2263,22 +2461,26 @@ def _carries_function(value: Value) -> bool:
 
 
 def _case_value(
-    term: Case,
+    term: Case | SumCase,
     replaced: Mapping[Local, Value],
     result_type: TypeExpr,
     owner: NamedComputation,
     computations: Callees,
     active: tuple[str, ...],
 ) -> Value:
-    """A ``case`` on a constructor known where it is analyzed, reduced.
+    """A ``case`` on a value whose tag is known where it is analyzed, reduced.
+
+    The value is a constructor of a family, or an element of a positional
+    sum at its position.
 
     Parameters
     ----------
-    term : Case
+    term : Case | SumCase
         The case analysis.
     replaced : Mapping[Local, Value]
         The value each of the owner's locals read so far stands for; the
-        scrutinee must read as a constructor through it.
+        scrutinee must read as a constructor, or as an injection into a
+        sum, through it.
     result_type : TypeExpr
         The type of the case's result.
     owner : NamedComputation
@@ -2291,14 +2493,15 @@ def _case_value(
     Returns
     -------
     Value
-        The selected branch's value, its fields read as the constructor's.
+        The selected branch's value, its fields read as the constructor's,
+        or its binder as the injection's payload.
 
     Raises
     ------
     CallNotLowered
-        If the scrutinee is not a constructor known where it is analyzed
-        (a value chosen at run time), or no branch matches it, or the
-        selected branch cannot be read as a value.
+        If the scrutinee is not a constructor or an injection known where
+        it is analyzed (a value whose tag is chosen at run time), or no
+        branch matches it, or the selected branch cannot be read as a value.
     """
     return _analyzed(
         replace_locals(term.scrutinee, replaced),
@@ -2313,7 +2516,7 @@ def _case_value(
 
 def _analyzed(
     scrutinee: Value,
-    term: Case,
+    term: Case | SumCase,
     replaced: Mapping[Local, Value],
     result_type: TypeExpr,
     owner: NamedComputation,
@@ -2331,7 +2534,7 @@ def _analyzed(
     ----------
     scrutinee : Value
         The value analyzed, its locals read through ``replaced``.
-    term : Case
+    term : Case | SumCase
         The case analysis.
     replaced : Mapping[Local, Value]
         The value each of the owner's locals read so far stands for.
@@ -2385,6 +2588,10 @@ def _analyzed(
             return _analyzed(
                 projected, term, replaced, result_type, owner, computations, active
             )
+    if isinstance(term, SumCase):
+        return _summand_value(
+            scrutinee, term, replaced, result_type, owner, computations, active
+        )
     if not isinstance(scrutinee, ConstructorValue):
         raise CallNotLowered(
             f"branches on a family value with `case` in `{owner.name}`"
@@ -2409,19 +2616,120 @@ def _analyzed(
             f"constructor whose static arguments the branch rebinds"
         )
     scope = dict(replaced)
-    captured = _bound_names(branch.body)
     bindings: list[LetBinding] = []
-    for local, field in zip(branch.fields, scrutinee.fields, strict=True):
-        if _is_static(field) and not (free_local_names(field) & captured):
-            scope[local] = field
-        else:
-            bindings.append(LetBinding(binder=local, value=field))
+    _read_fields(
+        tuple(zip(branch.fields, scrutinee.fields, strict=True)),
+        branch.body,
+        scope,
+        bindings,
+    )
     body = computation_value(
         branch.body, scope, result_type, owner, computations, active
     )
     if not bindings:
         return body
     return LetValue(bindings=tuple(bindings), body=body, result_type=result_type)
+
+
+def _summand_value(
+    scrutinee: Value,
+    term: SumCase,
+    replaced: Mapping[Local, Value],
+    result_type: TypeExpr,
+    owner: NamedComputation,
+    computations: Callees,
+    active: tuple[str, ...],
+) -> Value:
+    """A ``case`` on an injection into a sum known where it is analyzed.
+
+    The branch at the injection's position is taken, its binder read as
+    the injection's payload.
+
+    Parameters
+    ----------
+    scrutinee : Value
+        The value analyzed, its locals read through ``replaced``.
+    term : SumCase
+        The case analysis, one branch per summand.
+    replaced : Mapping[Local, Value]
+        The value each of the owner's locals read so far stands for.
+    result_type : TypeExpr
+        The type of the case's result.
+    owner : NamedComputation
+        The computation whose body holds the case.
+    computations : Callees
+        The module's computations.
+    active : tuple[str, ...]
+        The computations whose bodies enclose the case, the owner last.
+
+    Returns
+    -------
+    Value
+        The selected branch's value.
+
+    Raises
+    ------
+    CallNotLowered
+        If the scrutinee is not an injection known where it is analyzed,
+        so its summand is chosen at run time, or the selected branch
+        cannot be read as a value.
+    """
+    if not isinstance(scrutinee, SumInjection):
+        raise CallNotLowered(
+            f"branches on an element of a positional sum with `case` in "
+            f"`{owner.name}`{origin_line(term)}, whose summand is chosen at "
+            f"run time; the compiled runtime lowers a `case` on a sum only on "
+            f"an injection known where it is analyzed, since each branch reads "
+            f"its summand's element at that summand's type and the branches "
+            f"cannot be chosen between by `select`"
+        )
+    branch = term.branches[scrutinee.position]
+    scope = dict(replaced)
+    bindings: list[LetBinding] = []
+    _read_fields(((branch.binder, scrutinee.payload),), branch.body, scope, bindings)
+    body = computation_value(
+        branch.body, scope, result_type, owner, computations, active
+    )
+    if not bindings:
+        return body
+    return LetValue(bindings=tuple(bindings), body=body, result_type=result_type)
+
+
+def _read_fields(
+    fields: tuple[tuple[Local, Value], ...],
+    body: Computation,
+    scope: dict[Local, Value],
+    bindings: list[LetBinding],
+) -> None:
+    """Read the fields a branch binds as the analyzed value's.
+
+    A field known in place is read in place, a data value by its tag, and
+    any other field is bound to its local.
+
+    Parameters
+    ----------
+    fields : tuple[tuple[Local, Value], ...]
+        Each local the branch binds and the value it stands for.
+    body : Computation
+        The branch's body.
+    scope : dict[Local, Value]
+        The value each local read so far stands for, extended in place.
+    bindings : list[LetBinding]
+        The bindings around the body, extended in place.
+    """
+    captured = _bound_names(body)
+    taken = captured | _read_names(scope) | {local.name for local, _ in fields}
+    for _, field in fields:
+        taken |= free_local_names(field)
+    stated: list[LetBinding] = []
+    for local, field in fields:
+        if _is_static(field) and not (free_local_names(field) & captured):
+            scope[local] = field
+        elif (held := _held_data(field, local.name, bindings, taken)) is not None:
+            scope[local] = held
+        else:
+            stated.append(LetBinding(binder=local, value=field))
+    bindings.extend(stated)
 
 
 def _projected(value: Projection) -> Value | None:
@@ -2582,7 +2890,7 @@ def _step_value(
             f"{computations.performer(term.request, owner)}{origin_line(term)}",
             effects=True,
         )
-    if isinstance(term, Case):
+    if isinstance(term, Case | SumCase):
         return _case_value(term, replaced, result_type, owner, computations, active)
     if isinstance(term, Handle | NewInstance | Resume):
         raise CallNotLowered(handled_reason(owner, computations))

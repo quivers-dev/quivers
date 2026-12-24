@@ -104,6 +104,7 @@ from quivers.qiec.terms import (
     Resume,
     Return,
     SiteValue,
+    SumCase,
     SumInjection,
     TensorValue,
     Traverse,
@@ -574,12 +575,21 @@ class _Lowering:
                     f"conditional and choose between values with `select`"
                 ) from error
             return self.bound(binder.name, value, binder.type)
-        if isinstance(term, Case):
-            raise CallNotLowered(
-                f"branches on a family value with `case` in `{owner.name}`"
-                f"{origin_line(term)}; the compiled runtime lowers only an "
-                f"`if` whose branches are pure, as `select`"
-            )
+        if isinstance(term, Case | SumCase):
+            try:
+                value = computation_value(
+                    term, env, binder.type, owner, self.computations, active
+                )
+            except CallNotLowered as error:
+                if not error.effects:
+                    raise
+                raise CallNotLowered(
+                    f"runs a `case` in `{owner.name}`{origin_line(term)} whose "
+                    f"branches draw or score; the compiled runtime takes a "
+                    f"branch of a `case` on a value known where it is analyzed "
+                    f"only when the branch is pure"
+                ) from error
+            return self.bound(binder.name, value, binder.type)
         if isinstance(term, Handle | NewInstance | Resume):
             raise CallNotLowered(handled_reason(owner, self.computations))
         raise CallNotLowered(
@@ -1825,6 +1835,9 @@ class CallLowering:
             if isinstance(type_, RecordType)
         )
         self.sampleables: dict[Local, Value] = {}
+        # a let that builds a data value is held as its construction, so a
+        # call passed it analyzes a case on it as on a value built in place
+        self.data_values: dict[Local, Value] = {}
         self.laws: dict[str, Value] = {}
         # a traverse of a computation returning a law binds one law per
         # iteration: the plate it runs along and the law of one iteration
@@ -1852,6 +1865,7 @@ class CallLowering:
             If checked structural-query metadata is unavailable.
         """
         outer_sampleables = dict(self.sampleables)
+        outer_data_values = dict(self.data_values)
         outer_laws = dict(self.laws)
         outer_plated_laws = dict(self.plated_laws)
         out: list[ProgramStep] = []
@@ -1949,6 +1963,8 @@ class CallLowering:
                             )
                         out.append(step)
                         continue
+                if isinstance(step, LetStep) and _builds_data_value(binding):
+                    self.data_values[binding[0]] = value
                 out.append(
                     step.with_(
                         value=_expression(
@@ -1978,9 +1994,26 @@ class CallLowering:
                     )
                 out.append(step)
         self.sampleables = outer_sampleables
+        self.data_values = outer_data_values
         self.laws = outer_laws
         self.plated_laws = outer_plated_laws
         return tuple(out)
+
+    def held(self, value: Value) -> Value:
+        """A call's argument with each law and data value the body holds read in.
+
+        Parameters
+        ----------
+        value : Value
+            The argument, reading the program's locals.
+
+        Returns
+        -------
+        Value
+            The argument with every local bound to a law or a data value
+            replaced by its construction.
+        """
+        return replace_locals(value, self.sampleables | self.data_values)
 
     def draws_law(self, step: SampleStep | ObserveStep | MarginalizeStep) -> bool:
         """Whether a draw's distribution is a law value.
@@ -2112,10 +2145,7 @@ class CallLowering:
                 families=self.families,
                 declared=self.declared,
             )
-            arguments = tuple(
-                replace_locals(argument, self.sampleables)
-                for argument in computation.arguments
-            )
+            arguments = tuple(self.held(argument) for argument in computation.arguments)
             law = lowering.call(
                 callee, arguments, computation.result_type, f"{site}$law", ()
             )
@@ -2494,10 +2524,7 @@ class CallLowering:
             result_type = specialized_call.result_type
             result = inline_call(
                 callee,
-                tuple(
-                    replace_locals(argument, self.sampleables)
-                    for argument in specialized_call.arguments
-                ),
+                tuple(self.held(argument) for argument in specialized_call.arguments),
                 result_type,
                 self.computations,
                 static_arguments=specialized_call.static_arguments,
@@ -2515,9 +2542,7 @@ class CallLowering:
                             f"passes a record or a field of one to `{callee.name}`, "
                             "and the checked call is unavailable"
                         )
-                    arguments.append(
-                        replace_locals(checked.arguments[position], self.sampleables)
-                    )
+                    arguments.append(self.held(checked.arguments[position]))
                     continue
                 if isinstance(argument, LetExprVar):
                     name = argument.name
@@ -2527,7 +2552,7 @@ class CallLowering:
                         LetStep(name=name, value=argument, line=step.line, col=step.col)
                     )
                 actual = Var(local=Local(name=name, type=parameter.type))
-                arguments.append(replace_locals(actual, self.sampleables))
+                arguments.append(self.held(actual))
             result_type = callee.type.result
             result = lowering.call(callee, tuple(arguments), result_type, step.name, ())
         if sampled_element(result_type) is not None:

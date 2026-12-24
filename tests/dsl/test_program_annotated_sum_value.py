@@ -7,9 +7,7 @@ checked, erased form: a variant is the constructor of its generated
 family, and a sum element stays one, which the compiled runtime holds as
 the checked machine does, the summand's element computed as the model
 body's value at its position. So the module loads through every entry
-point and a host run returns the program's value. A case on the sum in a
-callee has no step on the compiled runtime, which refuses the program at
-the call, located, and the reference machine returns the summand's branch.
+point and a host run returns the program's value.
 """
 
 from __future__ import annotations
@@ -25,7 +23,6 @@ from quivers.dsl import load, loads, parse
 from quivers.dsl.compiler._call_lowering import _checked_bindings
 from quivers.dsl.compiler.programs import _ProgramsMixin
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
-from quivers.effects.checked_program import CheckedProgram
 from quivers.inference.trace import trace
 from quivers.qiec.evaluator import RuntimeInjection
 from quivers.qiec.terms import Return
@@ -114,49 +111,3 @@ def test_the_compiled_runtime_holds_the_sum_element_as_the_checked_machine(
     assert isinstance(held, RuntimeInjection), held
     assert held.position == position
     assert float(torch.as_tensor(held.payload)) == pytest.approx(payload, rel=1e-12)
-
-
-#: Each summand, and the value ``out(0.5)`` returns through its branch.
-CASED = {
-    "real summand": ("inj[0](2.0 + a)", 3.0),
-    "integer summand": ("inj[1](3)", 3.5),
-}
-
-
-def _cased(injection: str) -> str:
-    return f"""\
-object Row : FinSet 1
-object Out : Real 1
-
-define pick(s : Real + Int) : Real !{{}} =
-    case s
-        inj[0](r) =>
-            return r
-        inj[1](n) =>
-            return real(n)
-
-program out(a : Real) : Row -> Out
-    let s = ({injection} : Real + Int)
-    let r <- pick(s)
-    let t = r + a
-    return t
-
-export out
-"""
-
-
-@pytest.mark.parametrize("form", sorted(CASED))
-def test_a_case_on_the_sum_runs_on_the_reference_machine(form: str) -> None:
-    injection, expected = CASED[form]
-    module = loads(_cased(injection))
-    morphism = module.morphism
-    assert isinstance(morphism, CheckedProgram)
-    assert str(morphism.refusal) == (
-        "line 13, col 4: program 'out' cannot be fit on the compiled runtime: "
-        "`let r <- pick(...)` runs a SumCase in `pick`, which the compiled "
-        "runtime has no step for. The program still runs on the reference machine"
-    )
-    torch.testing.assert_close(
-        torch.as_tensor(module.run("out", 0.5).value).double(),
-        torch.tensor(expected).double(),
-    )
