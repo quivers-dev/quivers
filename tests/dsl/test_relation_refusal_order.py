@@ -80,8 +80,10 @@ def _apart(left: str, right: str, positions: tuple[int, int] = (0, 1)) -> str:
         f"left operand is over {left!r} and tape {positions[1]} of the right operand over "
         f"{right!r}. Two alphabets are one only when they are one declaration; "
         "the abstract alphabets of two functor parameters are distinct even when "
-        "both signatures include the signature that declares them, so pass both "
-        "relations in one parameter whose signature declares the shared alphabet"
+        "both signatures include the signature that declares them, so share them "
+        "with an alphabet constraint on the later parameter (`with alphabet A = K.A`), "
+        "or pass both relations in one parameter whose signature declares the "
+        "shared alphabet"
     )
 
 

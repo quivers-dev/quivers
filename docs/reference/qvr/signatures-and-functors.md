@@ -435,6 +435,81 @@ module Discourse(G : Grammar, W : WorldModel with family Entity = G.Entity)
 An argument for `W` whose `Entity` is not the grammar's is refused (`sharing-mismatch`), naming the
 constraint and what the family is instead. Inside the body, `W.Entity` and `G.Entity` are one type.
 
+`S with alphabet A = P` shares an alphabet the same way: its alphabet item `A` must be the alphabet
+the path `P` names, an alphabet item of another parameter or an alphabet a module declares. Two
+alphabets are one only when they are one declaration, and an object declared as another object
+(`object Input : Symbols.Input`) is that object's declaration. A join of one parameter's relation
+with another's is then well typed in the functor's own check:
+
+```qvr
+import std.strings as S
+
+signature Kernel
+    alphabet Input
+    alphabet Response
+    relation answer [algebra=markov]
+        input Input
+        output Response
+        weights : {miss : Real, hit : Real}
+
+signature Task
+    alphabet Input
+    alphabet Response
+    relation task [algebra=markov]
+        input Response
+        output Input
+
+module Run(K : Kernel, T : Task with alphabet Input = K.Input with alphabet Response = K.Response)
+    relation run = join(K.answer, T.task, 0, 1, keep_shared=true)
+
+    export define probability(record : String, w : run.Weights) : Real !{} =
+        let lim <- S.limits()
+        run.weight(run.any0, run.tape1_split(record), run.tape2_split(record), w, lim)
+
+module Symbols
+    export object Input : {offer, idle}
+    export object Response : {failure, success, nothing}
+
+module Attempts : Kernel
+    export object Input : Symbols.Input
+    export object Response : Symbols.Response
+    export relation answer [algebra=markov]
+        input Input
+        output Response
+        state ready
+        initial ready [weight=1.0]
+        arc ready -> ready [labels=(offer, failure), weight=miss]
+        arc ready -> ready [labels=(offer, success), weight=hit]
+        arc ready -> ready [labels=(idle, nothing), weight=1.0]
+        final ready [weight=1.0]
+
+module UntilSuccess : Task
+    export object Input : Symbols.Input
+    export object Response : Symbols.Response
+    export relation task [algebra=markov]
+        input Response
+        output Input
+        state open, closed
+        initial open [weight=1.0]
+        arc open -> open [labels=(failure, offer), weight=1.0]
+        arc open -> closed [labels=(success, offer), weight=1.0]
+        arc closed -> closed [labels=(nothing, idle), weight=1.0]
+        final open [weight=1.0]
+        final closed [weight=1.0]
+
+module Played = Run(Attempts, UntilSuccess)
+
+export define first_failure() : Real !{} =
+    Played.probability("failure success nothing", {miss = 0.5, hit = 0.5})
+```
+
+An argument whose `Input` is another declaration is refused at the application
+(`sharing-mismatch`), naming the alphabet the constraint requires and the argument's own. The two
+forms mix in one list, `T : Task with alphabet Input = K.Input with family Score = K.Score`, and
+each names an item of its own kind: `with family` an abstract family, `with alphabet` an alphabet
+(`signature-item` otherwise, naming the kind the item has). The right side of `with alphabet` is a
+path, never a type expression.
+
 A deduction bound shares its weights the same way. `Deduction extends S` admits every deduction
 extending the deduction signature `S`, and states, besides its items, the members every deduction
 provides, over a weight sort `D.W` it holds abstract. `Deduction[W = I] extends S`, in the bracket

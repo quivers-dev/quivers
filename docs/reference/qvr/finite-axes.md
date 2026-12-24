@@ -217,7 +217,8 @@ is applied. A body may tabulate, reduce, and select along it, and may build vari
 products, and families over such alphabets; the size of each is the sum or product of its parts'
 sizes, fixed at the application. A binder over an abstract alphabet compares with other binders but
 not with a symbol, which the body cannot name. Axes over two different parameters' alphabets are
-distinct even when an application gives them equal sizes. An `alphabet` item is matched by an
+distinct even when an application gives them equal sizes, unless an alphabet constraint
+([sharing](signatures-and-functors.md#sharing)) makes them one. An `alphabet` item is matched by an
 enumerated object or by an index sort whose constructors take no arguments; generic code that forms
 values of the alphabet, such as a variant's payload, needs an enumerated object, since index
 constructors are static.

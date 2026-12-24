@@ -762,24 +762,36 @@ class _Obligation(dx.Model):
     sorts: tuple[str, ...] = ()
 
 
+SharingForm: TypeAlias = Literal["family", "alphabet"]
+"""The kind of item a sharing constraint fixes (see `SharingSpec`)."""
+
+
 class SharingSpec(dx.Model):
-    """A ``with family T = U`` constraint, with where it is written.
+    """A sharing constraint, with where it is written.
+
+    ``with family T = U`` makes a family item equal to a type;
+    ``with alphabet A = P`` makes an alphabet item the alphabet a path
+    names.
 
     Attributes
     ----------
     name : str
-        The family item it makes manifest.
-    type_vid : str
-        The type's node.
+        The item it fixes.
+    target_vid : str
+        Its right side's node: the type of a family constraint, the path
+        of an alphabet constraint.
     written_in : ModuleIdentity
-        The module instance whose scope the type is read in.
+        The module instance whose scope the right side is read in.
+    form : SharingForm
+        The kind of item it fixes, as its keyword spells it.
     line, column : int
         Its location.
     """
 
     name: str
-    type_vid: str
+    target_vid: str
     written_in: ModuleIdentity
+    form: SharingForm = "family"
     line: int = 0
     column: int = 0
 
@@ -881,7 +893,9 @@ class SignatureValue(dx.Model):
             )
             return f"Deduction{bracket} extends {core}"
         base = module_display(self.identity)
-        return base + "".join(f" with family {item.name}" for item in self.constraints)
+        return base + "".join(
+            f" with {item.form} {item.name}" for item in self.constraints
+        )
 
     def item(self, name: str) -> SignatureItem | None:
         """The item of a name.
@@ -3024,35 +3038,211 @@ class ModuleSystem:
         constraints = list(signature.constraints)
         for constraint in tree.fields(vid, "constraints"):
             name_vid = tree.field(constraint, "name")
-            type_vid = tree.field(constraint, "type")
-            if name_vid is None or type_vid is None:
+            alphabet_vid = tree.field(constraint, "alphabet")
+            form: SharingForm = "family" if alphabet_vid is None else "alphabet"
+            target_vid = (
+                tree.field(constraint, "type") if alphabet_vid is None else alphabet_vid
+            )
+            if name_vid is None or target_vid is None:
                 raise module_error(
                     "signature-item", "malformed sharing constraint", location
                 )
-            name = tree.source[
-                int(tree.consts(name_vid)["start-byte"]) : int(
-                    tree.consts(name_vid)["end-byte"]
-                )
-            ].decode("utf-8")
-            item = signature.item(name)
+            name = _raw(tree, name_vid)
             constraint_location = self.vertex_location(context.region, constraint)
-            if item is None or item.form not in ("abstract", "alias"):
-                raise module_error(
-                    "signature-item",
-                    f"`with family {name}` names no abstract family of signature "
-                    f"{signature.display}",
-                    constraint_location,
-                )
+            self._check_sharing_item(signature, name, form, constraint_location)
+            if form == "alphabet":
+                self._shared_alphabet(context, target_vid)
             constraints.append(
                 SharingSpec(
                     name=name,
-                    type_vid=type_vid,
+                    target_vid=target_vid,
                     written_in=context.identity,
+                    form=form,
                     line=constraint_location.line,
                     column=constraint_location.column,
                 )
             )
         return signature.with_(constraints=tuple(constraints))
+
+    def _check_sharing_item(
+        self,
+        signature: SignatureValue,
+        name: str,
+        form: SharingForm,
+        location: SourceLocation,
+    ) -> None:
+        """Check that a sharing constraint names an item of its form.
+
+        A family constraint fixes an abstract family (or a family alias)
+        and an alphabet constraint an alphabet; the refusal of either names
+        the form the item has, when it has one.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature the constraint refines.
+        name : str
+            The item it names.
+        form : SharingForm
+            Its keyword.
+        location : SourceLocation
+            The constraint.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item`` when the signature has no item of
+            that name and form.
+        """
+        item = signature.item(name)
+        forms = ("abstract", "alias") if form == "family" else ("alphabet",)
+        if item is not None and item.form in forms:
+            return
+        what = "abstract family" if form == "family" else "alphabet"
+        message = (
+            f"`with {form} {name}` names no {what} of signature {signature.display}"
+        )
+        if item is not None and item.form == "alphabet":
+            message += (
+                f"; {name} is an alphabet, which `with alphabet {name} = ...` shares"
+            )
+        elif item is not None and item.form in ("abstract", "alias"):
+            message += f"; {name} is a family, which `with family {name} = ...` fixes"
+        raise module_error("signature-item", message, location)
+
+    def _shared_alphabet(self, context: Context, vid: str) -> Symbol:
+        """The alphabet the right side of an alphabet constraint names.
+
+        The path names an alphabet item of a module known by its signature,
+        or an alphabet a module declares (an enumerated object, or an index
+        sort of constructors without arguments); an object declared as
+        another object names that object's declaration.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance the constraint is written in.
+        vid : str
+            The path's node.
+
+        Returns
+        -------
+        Symbol
+            The declaration of the alphabet.
+
+        Raises
+        ------
+        ModuleError
+            With code ``name-unknown`` when the path names nothing in
+            scope, or ``signature-item`` when it names no alphabet.
+        """
+        tree = self.tree(context.region)
+        location = self.vertex_location(context.region, vid)
+        written = _raw(tree, vid)
+        resolution = self.resolution(context.region, vid)
+        if resolution is None or resolution.symbol is None:
+            raise module_error(
+                "name-unknown", f"no alphabet {written!r} is in scope", location
+            )
+        symbol, path = self.dereference(
+            self._instantiate(resolution.symbol, context), resolution.path, location
+        )
+        if path or self._alphabet(symbol) is None:
+            raise module_error(
+                "signature-item",
+                f"{written} is not an alphabet; the right side of `with alphabet` "
+                "names an alphabet: an alphabet item of a module parameter, or an "
+                "enumerated object or an index sort of constructors without "
+                "arguments",
+                location,
+            )
+        return self._alphabet_declaration(symbol)
+
+    def _alphabet_declaration(self, symbol: Symbol) -> Symbol:
+        """The declaration an alphabet names, following object aliases.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            An alphabet.
+
+        Returns
+        -------
+        Symbol
+            The declaration it names: itself, unless it is an object
+            declared as another object.
+        """
+        seen: set[tuple[ModuleIdentity, str]] = set()
+        while (key := (symbol.module, symbol.name)) not in seen:
+            seen.add(key)
+            declaration = self.declaration(symbol, "checking")
+            if not (
+                isinstance(declaration, ObjectDecl)
+                and isinstance(declaration.init, TypeFromExpr)
+                and isinstance(declaration.init.expr, TypeName)
+            ):
+                return symbol
+            referenced = self._named.get(declaration.init.expr.name)
+            if referenced is None:
+                return symbol
+            symbol = referenced
+        return symbol
+
+    def constraint_realization(
+        self, constraint: SharingSpec, mode: Mode
+    ) -> Realization:
+        """What the right side of a sharing constraint realizes to.
+
+        Parameters
+        ----------
+        constraint : SharingSpec
+            The constraint.
+        mode : Mode
+            The program being built.
+
+        Returns
+        -------
+        Realization
+            The type a family constraint states, or the declaration of the
+            alphabet an alphabet constraint names.
+        """
+        if constraint.form == "family":
+            return self.realize_type(
+                constraint.target_vid, constraint.written_in, constraint, mode
+            )
+        return self.realize(
+            self._shared_alphabet(
+                self.context(constraint.written_in), constraint.target_vid
+            ),
+            mode,
+        )
+
+    def item_realization(
+        self, item: SignatureItem, symbol: Symbol, mode: Mode
+    ) -> Realization:
+        """What a module's realization of a signature item is, for sharing.
+
+        An alphabet is the declaration it names, so an object declared as
+        another object shares that object's alphabet; any other item is
+        its realization.
+
+        Parameters
+        ----------
+        item : SignatureItem
+            The item.
+        symbol : Symbol
+            The module's declaration of it.
+        mode : Mode
+            The program being built.
+
+        Returns
+        -------
+        Realization
+            The realization a sharing constraint on the item compares.
+        """
+        if item.form == "alphabet":
+            return self.realize(self._alphabet_declaration(symbol), mode)
+        return self.realize(symbol, mode)
 
     # -- deductions as modules ----------------------------------------------
 
@@ -4551,22 +4741,21 @@ class ModuleSystem:
         for item in signature.items:
             constraint = signature.constraint(item.name)
             if constraint is not None:
-                required = self.realize_type(
-                    constraint.type_vid, constraint.written_in, constraint, "checking"
-                )
+                required = self.constraint_realization(constraint, "checking")
                 names, given = binders
                 mentioned = _type_names(required) & names
                 if mentioned and given is None:
                     required = None
                 elif mentioned and given is not None:
                     required = _substitute_names(required, given)
-                actual = self.realize(realization[item.name], "checking")
+                actual = self.item_realization(item, realization[item.name], "checking")
                 if required is not None and comparable(required) != comparable(actual):
                     raise module_error(
                         "sharing-mismatch",
-                        f"{prefix}: the sharing constraint `with family {item.name} = "
-                        f"{_display_realization(required)}` does not hold, since "
-                        f"{item.name} of {subject} is {_display_realization(actual)}",
+                        f"{prefix}: the sharing constraint `with {constraint.form} "
+                        f"{item.name} = {_display_realization(required)}` does not "
+                        f"hold, since {item.name} of {subject} is "
+                        f"{_display_realization(actual)}",
                         location,
                     )
             if item.form == "member":
@@ -5603,9 +5792,7 @@ class ModuleSystem:
             )
         constraint = signature.constraint(name)
         if constraint is not None:
-            realized = self.realize_type(
-                constraint.type_vid, constraint.written_in, constraint, mode
-            )
+            realized = self.constraint_realization(constraint, mode)
             if isinstance(module, ParameterModule) and self._is_template(
                 module.functor
             ):
@@ -7253,12 +7440,7 @@ class ModuleSystem:
                 value = self.value(argument.module)
                 for constraint in signature.constraints:
                     required = _as_type(
-                        self.realize_type(
-                            constraint.type_vid,
-                            constraint.written_in,
-                            constraint,
-                            "checking",
-                        )
+                        self.constraint_realization(constraint, "checking")
                     )
                     entry = value.interface.get(constraint.name)
                     if entry is None or not (
@@ -7546,15 +7728,13 @@ class ModuleSystem:
         names, given = self._static_substitution(template_context, static_arguments)
         goal: dict[str, QiecTypeExpr] = {}
         for constraint in signature.constraints:
-            realized = self.realize_type(
-                constraint.type_vid, constraint.written_in, constraint, "checking"
-            )
+            realized = self.constraint_realization(constraint, "checking")
             mentioned = _type_names(realized) & names
             if mentioned and given is None:
                 raise module_error(
                     "implicit-missing",
                     f"the implicit module parameter {parameter} of "
-                    f"{module_display(template)} requires `with family "
+                    f"{module_display(template)} requires `with {constraint.form} "
                     f"{constraint.name} = ...` at the call's static argument(s) "
                     f"{', '.join(sorted(mentioned))}; write them in brackets",
                     location,
@@ -7598,7 +7778,7 @@ class ModuleSystem:
             If there is no solution or more than one, or the instances form
             an unbounded chain.
         """
-        rendered = _render_goal(signature, goal)
+        rendered = _render_goal(self.signature(signature), goal)
         key = rendered
         if key in self._solved:
             return self._solved[key]
@@ -7716,10 +7896,12 @@ class ModuleSystem:
             value = self.value(candidate)
             for name, required in goal.items():
                 entry = value.interface.get(name)
-                if entry is None:
+                item = offered.item(name)
+                if entry is None or item is None:
                     return None
                 actual = _as_type(
-                    self.realize(
+                    self.item_realization(
+                        item,
                         Symbol(
                             module=entry.origin,
                             name=entry.origin_name,
@@ -7744,11 +7926,7 @@ class ModuleSystem:
             constraint = offered.constraint(name)
             if constraint is None:
                 return None
-            pattern = _as_type(
-                self.realize_type(
-                    constraint.type_vid, constraint.written_in, constraint, "checking"
-                )
-            )
+            pattern = _as_type(self.constraint_realization(constraint, "checking"))
             if not _unify(pattern, required, metavariables, solution):
                 return None
         arguments: list[ModuleValue] = []
@@ -7768,7 +7946,7 @@ class ModuleSystem:
                     "signature instead, where resolution reads it",
                     self._identity_location(candidate),
                 )
-            key = _render_goal(parameter_signature.identity, subgoal)
+            key = _render_goal(parameter_signature, subgoal)
             if key in chain:
                 return None
             arguments.append(
@@ -8366,12 +8544,19 @@ def _as_type(realization: Realization) -> QiecTypeExpr:
     raise TypeError(f"unknown realization {type(realization).__name__}")
 
 
-def _render_goal(signature: ModuleIdentity, goal: Mapping[str, QiecTypeExpr]) -> str:
-    """A resolution goal as people read it."""
+def _render_goal(signature: SignatureValue, goal: Mapping[str, QiecTypeExpr]) -> str:
+    """A resolution goal as people read it, each constraint under its item's keyword."""
     constraints = "".join(
-        f" with family {name} = {_display_type(goal[name])}" for name in sorted(goal)
+        f" with {_sharing_keyword(signature.item(name))} {name} = "
+        f"{_display_type(goal[name])}"
+        for name in sorted(goal)
     )
-    return module_display(signature) + constraints
+    return module_display(signature.identity) + constraints
+
+
+def _sharing_keyword(item: SignatureItem | None) -> SharingForm:
+    """The keyword a sharing constraint on an item is written with."""
+    return "alphabet" if item is not None and item.form == "alphabet" else "family"
 
 
 def _unify(
