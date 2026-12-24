@@ -2544,13 +2544,16 @@ def _check_named_law_calls(
             pending.extend(reversed(node))
 
 
-def _authored_strings(syntax: surface.Module) -> frozenset[str]:
+def _authored_strings(
+    syntax: surface.Module | surface.QiecComputationDecl,
+) -> frozenset[str]:
     """Reserve source strings when choosing generated local names.
 
     Parameters
     ----------
-    syntax : surface.Module
-        The complete source projection, including later bindings.
+    syntax : surface.Module or surface.QiecComputationDecl
+        The complete source projection or one computation of it, including
+        later bindings.
 
     Returns
     -------
@@ -3238,8 +3241,8 @@ class _Elaborator(
         self._lambda_macro_scopes: dict[
             int, tuple[dict[str, surface.LetExprLambda], int]
         ] = {}
-        # Numbers the locals a lowering introduces to share a value, so
-        # each such binder is unique across the module.
+        # Numbers the locals a lowering introduces to share a value; each
+        # declared computation numbers its own (`_own_names`).
         self._shared_serial = 0
         # The term each binder that holds a shared value is read as.
         self._readings: dict[Local, Value] = {}
@@ -4889,7 +4892,10 @@ class _Elaborator(
         self._expected_result = result_type
         self._cases_decided = declaration.name in self.source.syntax.specialized
         try:
-            body = self._lower_computation_body(declaration, telescope, context, path)
+            with self._own_names(declaration):
+                body = self._lower_computation_body(
+                    declaration, telescope, context, path
+                )
         finally:
             self._expected_result = enclosing
             self._cases_decided = judged
@@ -6631,6 +6637,55 @@ class _Elaborator(
             name = f"{base}_{suffix}"
         return name
 
+    @contextmanager
+    def _own_readings(self) -> Iterator[None]:
+        """Read the binders of the enclosed body alone.
+
+        A binder's name and type say which binder it is within one body and
+        no further: another body may bind the same name at the same type and
+        read it as itself.
+
+        Yields
+        ------
+        None
+            Control, with no binder read as anything but itself; the
+            enclosing body's readings return on exit.
+        """
+        enclosing = self._readings
+        self._readings = {}
+        try:
+            yield
+        finally:
+            self._readings = enclosing
+
+    @contextmanager
+    def _own_names(self, declaration: surface.QiecComputationDecl) -> Iterator[None]:
+        """Name the generated locals of one computation from its own code.
+
+        The locals a lowering introduces are numbered from one in every
+        computation and avoid the names that computation writes, so they do
+        not depend on what else the program holds.
+
+        Parameters
+        ----------
+        declaration : surface.QiecComputationDecl
+            The computation about to be lowered.
+
+        Yields
+        ------
+        None
+            Control, with the computation's own numbering and readings; the
+            enclosing one's return on exit.
+        """
+        enclosing = (self._shared_serial, self._anf_serial, self._authored_names)
+        self._shared_serial = self._anf_serial = 0
+        self._authored_names = _authored_strings(declaration)
+        try:
+            with self._own_readings():
+                yield
+        finally:
+            self._shared_serial, self._anf_serial, self._authored_names = enclosing
+
     def _shared_local(self, stem: str, type_: TypeExpr, context: CheckContext) -> Local:
         """A fresh local that shares one lowered value by name.
 
@@ -6646,8 +6701,9 @@ class _Elaborator(
         Returns
         -------
         Local
-            A local named ``__<stem>_<n>``, unique across the module and
-            distinct from every authored name, including later bindings.
+            A local named ``__<stem>_<n>``, unique in the computation being
+            lowered and distinct from every name it writes, including later
+            bindings.
         """
         occupied = {local.name for local in context.locals}
         while True:

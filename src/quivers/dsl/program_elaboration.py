@@ -4477,7 +4477,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 and declaration.name not in cells
             ):
                 try:
-                    computations.extend(self._elaborate_program(declaration))
+                    with self._own_readings():
+                        computations.extend(self._elaborate_program(declaration))
                 except QiecDiagnosticError as error:
                     error.program = declaration.name
                     raise

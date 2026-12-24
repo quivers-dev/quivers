@@ -1617,7 +1617,7 @@ class _PatternElaboration:
         except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
             self._fail_kernel(authored.first, error)
         local = Local(
-            name=_fresh(f"__let_{authored.line}_{authored.col}", context),
+            name=self._fresh_anf_name("let", context),
             type=inferred.result,
         )
         inner = context.extend(local)

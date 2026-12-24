@@ -1889,7 +1889,7 @@ class _RowElaboration:
             code=ComputationId.owned(
                 self.source.module_name, declaration_of(path), "function", *path
             ),
-            name=name or f"__lambda_{authored.line}_{authored.col}",
+            name=name or self._fresh_anf_name("lambda", context),
             parameter=parameter,
             body=body,
             result_type=function_type,
@@ -3148,7 +3148,7 @@ class _RowElaboration:
             code=ComputationId.owned(
                 self.source.module_name, declaration_of(path), "function", *path
             ),
-            name=f"__case_{authored.line}_{authored.col}",
+            name=self._fresh_anf_name("case", context),
             parameter=parameter,
             body=body,
             result_type=expected
@@ -3360,7 +3360,7 @@ class _RowElaboration:
             code=ComputationId.owned(
                 self.source.module_name, declaration_of(path), "function", *path
             ),
-            name=f"__case_{authored.line}_{authored.col}",
+            name=self._fresh_anf_name("case", context),
             parameter=parameter,
             body=body,
             result_type=expected
@@ -3710,7 +3710,7 @@ class _RowElaboration:
             code=ComputationId.owned(
                 self.source.module_name, declaration_of(path), "function", *path
             ),
-            name=f"__cases_{authored.line}_{authored.col}",
+            name=self._fresh_anf_name("cases", context),
             parameter=parameter,
             body=VariantSplit(
                 scrutinee=Var(local=parameter),
