@@ -13,17 +13,17 @@ before. Width-one identification makes ``Real 1`` hold any real table over
 plates, so a ``Real`` return gets ``Real 1`` and a ``Complex`` one
 ``Complex 1``; a ``Bool``, ``LogWeight``, ``Int`` or ``String`` return gets
 an object of that builtin value type, and a value of a declared type ``T``
-the object ``T`` itself. An element that is a product, as in a table of
+the codomain ``T`` itself, which names the object of its values. An element that is a product, as in a table of
 tuples, gets an object whose space is the product of its components'
 objects, each component retargeted by the same rule. Each object is the
 first one with exactly that space which the program can name: declared
 before it, in its own module body or an enclosing one. Otherwise
 ``object <Local> : <space>`` is written, with ``<Local>`` ``Values``,
-``ComplexValues``, ``Flags``, ``Weights``, ``Integers``, ``Strings``, the
-last segment of ``T``'s written path, or for a product its components'
-object names joined by ``And``, components first. An object of builtin
+``ComplexValues``, ``Flags``, ``Weights``, ``Integers``, ``Strings``, or
+for a product its components' object names joined by ``And``, components
+first, a declared type's object there taking the last segment of its path. An object of builtin
 values goes before the first program, module or signature of the file, so
-that every one of them can name it; an object of a declared type goes
+that every one of them can name it; one that holds a declared type goes
 before the program, where the type is known to be in scope. A ``<Local>``
 that already names a declaration in one of those scopes is refused at the
 factor. A product return gets a product codomain, one retargeted factor per
@@ -335,6 +335,37 @@ class _Objects:
         self.pending.append((anchor, local, space))
         return local
 
+    def target(self, factor: LocatedCodomain, start: int) -> tuple[str, int]:
+        """What the codomain writes for one component of the return.
+
+        A type names the object of its values, so a component of a declared
+        type is written as the type unless an object of it is in scope.
+
+        Parameters
+        ----------
+        factor : LocatedCodomain
+            The factor the component is returned at.
+        start : int
+            The index of the component's first node.
+
+        Returns
+        -------
+        tuple[str, int]
+            The object or type, and the index after the component's nodes.
+
+        Raises
+        ------
+        MigrationError
+            If the component's object is refused.
+        """
+        node = factor.elements[start]
+        if node.kind != "declared" or self.shared:
+            name, index, _ = self.element(factor, factor.elements, start)
+            return name, index
+        space, _ = _leaf_space(factor, node)
+        held = next((name for name, item in self.declared if item == space), None)
+        return held or space, start + 1
+
     def element(
         self,
         factor: LocatedCodomain,
@@ -545,7 +576,7 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
         targets: list[str] = []
         index = 0
         while index < len(factor.elements):
-            name, index, _ = objects.element(factor, factor.elements, index)
+            name, index = objects.target(factor, index)
             targets.append(name)
         if factor.object_name is None:
             raise MigrationError(

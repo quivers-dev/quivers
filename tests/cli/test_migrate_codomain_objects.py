@@ -142,7 +142,7 @@ def test_each_element_kind_gets_its_object(
     ).replace(": Obs -> Obs", f": Obs -> {local}")
 
 
-def test_a_declared_type_at_a_coordinate_codomain_is_its_own_object(
+def test_a_declared_type_at_a_coordinate_codomain_is_written_itself(
     tmp_path: Path,
 ) -> None:
     text = """object Result : Real 1
@@ -158,8 +158,24 @@ export program proof_rows : Token -> Result
     )
     assert migrated == text.replace(
         "export program proof_rows : Token -> Result",
-        "object Proofs : Meaning.Proofs\n\nexport program proof_rows : Token -> Proofs",
+        "export program proof_rows : Token -> Meaning.Proofs",
     )
+
+
+def test_an_object_of_the_declared_type_is_reused(tmp_path: Path) -> None:
+    text = """object Result : Real 1
+object Rows : Meaning.Proofs
+
+export program proof_rows : Token -> Result
+    let proofs = parse_proofs(Meaning, sentence, 64)
+    return proofs
+"""
+    migrated = _retargeted(
+        tmp_path / "noisy.qvr",
+        text,
+        _factor(text, "proof_rows", "declared", written="Meaning.Proofs"),
+    )
+    assert migrated == text.replace("Token -> Result", "Token -> Rows")
 
 
 def test_a_real_return_at_a_declared_object_gets_a_real_object(tmp_path: Path) -> None:
