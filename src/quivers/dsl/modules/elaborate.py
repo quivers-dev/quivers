@@ -1909,6 +1909,9 @@ class ModuleSystem:
         # The computations the checking program states and does not define,
         # by flat name; `skolem_statements` fills it.
         self.abstract: list[str] = []
+        # The checking program's families that stand for the ones a deduction
+        # parameter generates, by flat name; `skolem_statements` fills it.
+        self.deduction_families: list[str] = []
         # The computations of the run program that specialize generic code,
         # by flat name; `emit` fills it.
         self.specialized: list[str] = []
@@ -8617,9 +8620,11 @@ class ModuleSystem:
             item as stated. Families equal to a type and shared families
             are not declared: their names stand for the type. Each
             postulate's name is recorded in `abstract`, since the checking
-            program states those computations and does not define them.
+            program states those computations and does not define them, and
+            each family of a deduction parameter in `deduction_families`.
         """
         self.abstract = []
+        self.deduction_families = []
         out: list[Statement] = [
             _skolem(QiecFamilySpec(name=rigid.name, result_kind=QiecTypeKind()))
             for rigids in self._binder_skolems.values()
@@ -8642,6 +8647,11 @@ class ModuleSystem:
                         statement.name
                         for statement in generated
                         if isinstance(statement, QiecComputationDecl)
+                    )
+                    self.deduction_families.extend(
+                        statement.name
+                        for statement in generated
+                        if isinstance(statement, QiecFamilyDecl)
                     )
                     out.extend(generated)
                     continue

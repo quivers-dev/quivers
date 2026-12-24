@@ -278,6 +278,13 @@ class Module(ValueModel):
         writes the items and modules it reaches, which a refusal's names
         are written through; ``None`` for a module read alone, whose
         refusals name its items as it declares them.
+    deduction_families
+        The families of a checking program that stand for the ones the
+        deduction of a module parameter generates, by name: its items, the
+        slots its bound leaves open, and the families of its queries. A
+        deduction generates the instances of a class at its families where
+        they are called, and so does its stand-in; the abstract type of a
+        module signature has the instances the signature states.
     """
 
     statements: tuple[Statement, ...] = dx.field(default_factory=tuple)
@@ -288,6 +295,7 @@ class Module(ValueModel):
     abstract: tuple[str, ...] = dx.field(default_factory=tuple)
     specialized: tuple[str, ...] = dx.field(default_factory=tuple)
     spellings: Spellings | None = None
+    deduction_families: tuple[str, ...] = dx.field(default_factory=tuple)
 
     @dx.model_validator()
     def _validate_abstract(self) -> None:

@@ -994,6 +994,7 @@ def _interpret_module_language(
             checking=True,
             abstract=tuple(system.abstract),
             spellings=spellings,
+            deduction_families=tuple(system.deduction_families),
         ),
         checks=tuple(checks),
         laws=tuple(system.laws),

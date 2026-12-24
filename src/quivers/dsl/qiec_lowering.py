@@ -402,6 +402,7 @@ from quivers.dsl._imported_bodies import (
 )
 from quivers.qiec.holes import holes_in
 from quivers.qiec.names import (
+    MEMBER_SEPARATOR,
     PRELUDE,
     source_spelling,
     split_member,
@@ -3258,6 +3259,13 @@ class _Elaborator(
             str, tuple[tuple[str, ConstructorDecl], ...]
         ] = {}
         self._declaring_families: set[str] = set()
+        # The types read before the deductions are declared that name a
+        # family one of them generates, by name, each with the first node
+        # that names it; and whether the deductions are declared.
+        self._forward_types: dict[
+            str, tuple[TypeConstructorRef, surface.QiecTypeName]
+        ] = {}
+        self._deductions_declared = False
         # For each constructor whose fields bind variables, the variable
         # constructors each field binds, read by binder patterns.
         self.constructor_bindings: dict[
@@ -3446,7 +3454,65 @@ class _Elaborator(
         if not term_guards:
             self._declare_deduction_guard_operations()
         self._declare_deduction_declarations(defer_guards=term_guards)
+        self._check_forward_types()
         self._declare_structural_signatures()
+
+    def _forward_type(self, authored: surface.QiecTypeName) -> TypeApplication | None:
+        """The type of a family a deduction generates later.
+
+        The fields of the module's own families are read before its
+        deductions, since an item of a deduction may hold values of those
+        families. A field may name a family the deduction generates in
+        turn, as ``D.Item``. The identity of a generated family follows
+        from its name, so the type is formed here and
+        `_check_forward_types` checks that the family exists.
+
+        Parameters
+        ----------
+        authored : surface.QiecTypeName
+            A type name no declared family has.
+
+        Returns
+        -------
+        TypeApplication or None
+            The type, or None when the name lies below no deduction of the
+            module or the deductions are declared already.
+        """
+        if self._deductions_declared or not any(
+            isinstance(statement, surface.DeductionDecl)
+            and authored.name.startswith(statement.name + MEMBER_SEPARATOR)
+            for statement in self.source.syntax.statements
+        ):
+            return None
+        found = self._forward_types.get(authored.name)
+        if found is None:
+            family = FamilyDecl(
+                id=FamilyId.owned(
+                    self.source.module_name, authored.name, "family", authored.name
+                ),
+                name=authored.name,
+                parameters=(),
+                indices=(),
+                constructors=(),
+            )
+            found = (family.type_constructor, authored)
+            self._forward_types[authored.name] = found
+        return TypeApplication(constructor=found[0])
+
+    def _check_forward_types(self) -> None:
+        """Check that the deductions declared every family named before them.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a name `_forward_type` read is not a declared family, or is
+            one that takes arguments; the diagnostic is at the name.
+        """
+        self._deductions_declared = True
+        for name, (constructor, authored) in self._forward_types.items():
+            family = self.families.get(name)
+            if family is None or family.type_constructor != constructor:
+                self._fail(authored, f"unknown or unsaturated type {name!r}")
 
     def elaborate(self) -> QiecModule:
         """Run every pass and return the checked kernel module.
@@ -5379,6 +5445,9 @@ class _Elaborator(
             infinite = infinite_index_sort(self, authored.name)
             if infinite is not None:
                 self._fail(authored, infinite, code="qiec-kind")
+            forward = self._forward_type(authored)
+            if forward is not None:
+                return forward
             self._fail(authored, f"unknown or unsaturated type {authored.name!r}")
         if isinstance(authored, surface.QiecTypeApplication):
             builtin = BUILTIN_TYPE_CONSTRUCTORS.get(authored.constructor)

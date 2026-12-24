@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Protocol, TypeGuard
 from contextlib import contextmanager
@@ -123,6 +123,7 @@ from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
 from quivers.qiec.totality import TotalityError, prove_total
 from quivers.qiec.names import (
+    MEMBER_SEPARATOR,
     MODULE_SEPARATOR,
     local_segment,
     member_name,
@@ -520,6 +521,7 @@ class _MetaPhase:
             for declaration in (*self.meta_declarations, *self.library.statements)
             if isinstance(declaration, QiecComputationDecl)
         }
+        self.generated_requests = self._generated_requests()
         self._taken = _authored_names(module) | self.library.names
         # per request: the names a membership-only handler asked about and
         # whether each was present, or None for a handler that reads the
@@ -529,6 +531,112 @@ class _MetaPhase:
         self._outcomes: set[str] = set()
         # per meta computation: the computations its body calls, read once
         self._callees: dict[str, tuple[str, ...]] = {}
+
+    def _generated_requests(self) -> dict[str, _DerivingRequest]:
+        """The instances at deductions' families the module's requests may need.
+
+        A field of a family may have the type of a family a deduction
+        generates, as ``D.Item``. No declaration of that family is written,
+        and under a module parameter the deduction is only known by its
+        bound, so an instance at it is derived with the instance that calls
+        it (`_called_instances`), by the class's own handler. A clause that
+        names the family, or a computation the module declares, is that
+        instance instead. A class with static arguments or ``via``
+        computations is asked for by its clause alone, since another choice
+        of them is another instance.
+
+        Returns
+        -------
+        dict[str, _DerivingRequest]
+            A request per class the module derives and generated family a
+            declaration writes as a type, by the instance's name; each at
+            the site of the first clause of the class.
+        """
+        declaring = tuple(
+            statement
+            for statement in self.runtime
+            if isinstance(statement, QiecFamilyDecl | DeductionDecl)
+        )
+        written = lowering.written_type_names(Module(statements=declaring))
+        deductions = tuple(
+            statement.name + MEMBER_SEPARATOR
+            for statement in declaring
+            if isinstance(statement, DeductionDecl)
+        )
+        generated = tuple(
+            name
+            for name in sorted(written)
+            if name.startswith(deductions) or name in self.source.deduction_families
+        )
+        asked = {
+            member_name(
+                request.family
+                if request.family is not None
+                else member_name(request.deduction, "Item"),
+                _method(request.item.name),
+            )
+            for request in self.requests
+            if request.family is not None or request.deduction is not None
+        } | {
+            statement.name
+            for statement in self.runtime
+            if isinstance(statement, QiecComputationDecl)
+        }
+        found: dict[str, _DerivingRequest] = {}
+        for request in self.requests:
+            if (
+                request.item.static_arguments
+                or request.item.morphisms
+                or request.item.name not in self.meta_computations
+                or self._is_group_handler(request.item.name)
+            ):
+                continue
+            for family in generated:
+                instance = member_name(family, _method(request.item.name))
+                if instance not in asked:
+                    found.setdefault(
+                        instance,
+                        request.with_(family=family, deduction=None, shown=None),
+                    )
+        return found
+
+    def _called_instances(
+        self,
+        produced: Sequence[GeneratedDeclaration],
+        families: _Families,
+        placed: set[str],
+    ) -> list[_DerivingRequest]:
+        """The requests of `_generated_requests` that derived declarations call.
+
+        Parameters
+        ----------
+        produced : Sequence[GeneratedDeclaration]
+            The declarations of one derivation.
+        families : _Families
+            Every family of the run-time declarations.
+        placed : set[str]
+            The instances already asked for; the ones returned are added.
+
+        Returns
+        -------
+        list[_DerivingRequest]
+            Each request whose instance the declarations call and no
+            earlier derivation called.
+        """
+        called: list[_DerivingRequest] = []
+        for item in produced:
+            for node in _nodes(item.statement):
+                name = _called_name(node)
+                if (
+                    name is None
+                    or name in placed
+                    or name in families.computations
+                    or name not in self.generated_requests
+                ):
+                    continue
+                placed.add(name)
+                called.append(self.generated_requests[name])
+        return called
 
     # ------------------------------------------------------------------
     # driver
@@ -552,6 +660,10 @@ class _MetaPhase:
         assertion_wrappers = [self._assertion_wrapper(item) for item in self.assertions]
         splice_wrappers = [self._splice_wrapper(item) for item in self.splices]
         deriving_wrappers = [self._deriving_wrapper(item) for item in self.requests]
+        generated_wrappers = {
+            name: self._deriving_wrapper(item)
+            for name, item in self.generated_requests.items()
+        }
         obligation_wrappers = [
             self._obligation_wrapper(item) for _, item in self.obligations
         ]
@@ -559,6 +671,7 @@ class _MetaPhase:
         wrappers.extend(obligation_wrappers)
         wrappers.extend(splice_wrappers)
         wrappers.extend(deriving_wrappers)
+        wrappers.extend(generated_wrappers.values())
         module_part = (*phase_one, *self.meta_declarations, *wrappers)
         meta_module = Module(
             statements=(*self._library_part(module_part), *module_part)
@@ -592,9 +705,16 @@ class _MetaPhase:
                         spliced.setdefault(item.name, item.statement)
             families = self._requested_families(tuple(spliced.values()))
             persistence = _LIBRARY_STORE.get()
-            for request, wrapper in zip(self.requests, deriving_wrappers, strict=True):
+            pending = deque(zip(self.requests, deriving_wrappers, strict=True))
+            called: set[str] = set()
+            while pending:
+                request, wrapper = pending.popleft()
                 produced = self._derive(checked, universe, request, wrapper, families)
                 placed.setdefault(request.anchor, []).extend(produced)
+                pending.extend(
+                    (item, generated_wrappers[self._instance_of(item, families)])
+                    for item in self._called_instances(produced, families, called)
+                )
                 if self.splices:
                     continue
                 payload = _encode_derivation(
@@ -680,7 +800,15 @@ class _MetaPhase:
                 tests=tuple(tests),
                 imported=self.source.imported,
                 checking=self.source.checking,
-                abstract=self.source.abstract,
+                abstract=(
+                    *self.source.abstract,
+                    *(
+                        item.name
+                        for item in generated
+                        if self._stands_in(item.name)
+                        and isinstance(item.statement, QiecComputationDecl)
+                    ),
+                ),
                 specialized=self.source.specialized,
             ),
             generated=tuple(generated),
@@ -2168,7 +2296,7 @@ class _MetaPhase:
             if queries is None
             else {query: query in present for query in sorted(queries)}
         )
-        return self._generated(
+        generated = self._generated(
             universe,
             value,
             generator=request.item.name,
@@ -2181,6 +2309,36 @@ class _MetaPhase:
                 *(_render_value(universe, static) for static in statics),
             ),
             code="qiec-deriving",
+        )
+        return [
+            item.with_(statement=_postulate(item.statement))
+            if self._stands_in(item.name)
+            and isinstance(item.statement, QiecComputationDecl)
+            else item
+            for item in generated
+        ]
+
+    def _stands_in(self, name: str) -> bool:
+        """Whether a computation is an instance at a deduction parameter's family.
+
+        The family stands for the one each deduction generates
+        (`Module.deduction_families`), whose constructors no code may
+        assume, so of its instances only the types are known.
+
+        Parameters
+        ----------
+        name : str
+            The computation's name.
+
+        Returns
+        -------
+        bool
+            Whether it lies below such a family.
+        """
+        return name.startswith(
+            tuple(
+                family + MEMBER_SEPARATOR for family in self.source.deduction_families
+            )
         )
 
     def _derivation_key(
@@ -2325,7 +2483,10 @@ class _MetaPhase:
         persistence = _LIBRARY_STORE.get()
         families = self._requested_families(())
         placed: dict[int, list[GeneratedDeclaration]] = {}
-        for request in self.requests:
+        pending = deque(self.requests)
+        called: set[str] = set()
+        while pending:
+            request = pending.popleft()
             if persistence is None:
                 key = self._derivation_key(request, families, phase_one, _IN_PROCESS)
                 payload = _DERIVED.get(key)
@@ -2338,6 +2499,7 @@ class _MetaPhase:
                     return None
                 _DERIVED.move_to_end(key)
                 placed.setdefault(request.anchor, []).extend(kept)
+                pending.extend(self._called_instances(kept, families, called))
                 continue
             store, engine = persistence
             key = self._derivation_key(request, families, phase_one, engine)
@@ -2356,6 +2518,7 @@ class _MetaPhase:
             if produced is None:
                 return None
             placed.setdefault(request.anchor, []).extend(produced)
+            pending.extend(self._called_instances(produced, families, called))
         return placed
 
     def _read_derivation(
@@ -2535,15 +2698,36 @@ class _MetaPhase:
             )
         return request.family
 
+    def _instance_of(self, request: _DerivingRequest, families: _Families) -> str:
+        """The name of the instance a request derives.
+
+        Parameters
+        ----------
+        request : _DerivingRequest
+            The request.
+        families : _Families
+            Every family of the run-time declarations.
+
+        Returns
+        -------
+        str
+            The computation's name, ``Term.eq`` for ``Eq`` at ``Term``.
+        """
+        return member_name(
+            self._target_family(request, families), _method(request.item.name)
+        )
+
     def _instances(self, families: _Families) -> frozenset[str]:
         """The class instances deriving handlers may call.
 
         An instance of a class at a family is the family's member named by
         the class in snake case, as ``Term.eq`` for ``Eq`` at ``Term``. The
         available instances are those the module's deriving requests will
-        generate, those its run-time computations already define, and those
-        its declarations generate, such as the ``show`` of a signature sort,
-        which prints through the module's open notations.
+        generate, those at the families of deductions
+        (`_generated_requests`), those its run-time computations already
+        define, and those its declarations generate, such as the ``show``
+        of a signature sort, which prints through the module's open
+        notations.
 
         Parameters
         ----------
@@ -2569,7 +2753,9 @@ class _MetaPhase:
             for statement in self.runtime
             if isinstance(statement, QiecComputationDecl)
         }
-        return frozenset(derived | defined | families.computations)
+        return frozenset(
+            derived | set(self.generated_requests) | defined | families.computations
+        )
 
     def _asks_membership_only(self, handler: str) -> bool:
         """Whether a deriving handler reads the instance names by membership alone.
@@ -3063,6 +3249,40 @@ def _referenced_name(node: HeldValue) -> str | None:
     if isinstance(node, QiecConstructorValue | QiecConstructorPattern):
         return node.constructor
     return None
+
+
+def _postulate(declaration: QiecComputationDecl) -> QiecComputationDecl:
+    """A computation of the same type that is stated and never run.
+
+    Parameters
+    ----------
+    declaration : QiecComputationDecl
+        The computation.
+
+    Returns
+    -------
+    QiecComputationDecl
+        The computation with a call of itself as its body.
+    """
+    return declaration.with_(
+        body=QiecCallComputation(
+            callee=declaration.name,
+            static_arguments=tuple(
+                QiecTypeName(name=binder.name)
+                for binder in declaration.binders
+                if isinstance(binder, QiecTypeBinder)
+            ),
+            arguments=tuple(
+                LetExprVar(
+                    name=parameter.name, line=declaration.line, col=declaration.col
+                )
+                for parameter in declaration.parameters
+            ),
+            line=declaration.line,
+            col=declaration.col,
+        ),
+        locals=(),
+    )
 
 
 def _called_name(node: HeldValue) -> str | None:
