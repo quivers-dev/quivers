@@ -55,6 +55,7 @@ from quivers.qiec.coverage import (
     solve_equations,
 )
 from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
+from quivers.qiec.index_sort_types import finite_index_sort, index_sort_type
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -113,6 +114,7 @@ from quivers.qiec.terms import (
     ApplyPure,
     FromOrdinal,
     Ordinal,
+    StaticElement,
     FieldProjection,
     HoleValue,
     Lambda,
@@ -4043,6 +4045,8 @@ def infer_value(
         return _infer_ordinal(value, registry, context)
     if isinstance(value, FromOrdinal):
         return _infer_from_ordinal(value, registry, context)
+    if isinstance(value, StaticElement):
+        return _infer_static_element(value, registry, context)
     if isinstance(value, SumInjection):
         return _infer_sum_injection(value, registry, context)
     raise KernelError(f"unknown value term {value!r}")
@@ -4320,6 +4324,64 @@ def _infer_ordinal(
             actual=value.result_type,
         )
     return expected
+
+
+def _infer_static_element(
+    value: StaticElement, registry: KernelRegistry, context: CheckContext
+) -> TypeExpr:
+    """Type the element of a finite index sort that a static term denotes.
+
+    The term must be well formed and in scope, and of a finite index sort;
+    the element is of that sort's type (`index_sort_type`), which the
+    declarations in scope must know.
+
+    Parameters
+    ----------
+    value : StaticElement
+        The term.
+    registry : KernelRegistry
+        The declarations in scope.
+    context : CheckContext
+        Bindings and branch givens in scope.
+
+    Returns
+    -------
+    TypeExpr
+        The type of the sort's elements.
+
+    Raises
+    ------
+    KernelError
+        If the static term is ill formed or out of scope, is not of a
+        finite index sort, or the stated type is not its sort's type.
+    """
+    registry.validate_static(value.index)
+    _check_static_variable_scope(value.index, context, subject="reflected static term")
+    sort = index_sort(value.index)
+    if not isinstance(sort, UserIndexSort) or not finite_index_sort(sort):
+        raise KernelError(
+            phrase(
+                "a static term read as a value is of a finite index sort, and ",
+                mention_static(value.index),
+                " is not",
+            )
+        )
+    expected = index_sort_type(sort)
+    if value.result_type != expected:
+        raise type_mismatch(
+            phrase(
+                "the element ",
+                mention_static(value.index),
+                " denotes is of type ",
+                mention_static(expected),
+                ", not ",
+                mention_static(value.result_type),
+            ),
+            expected=expected,
+            actual=value.result_type,
+        )
+    registry.validate_type(value.result_type)
+    return value.result_type
 
 
 def _infer_from_ordinal(

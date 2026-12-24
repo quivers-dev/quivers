@@ -18,11 +18,13 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
 from quivers.qiec.identifiers import RowVariableId, StaticVariableId
+from quivers.qiec.index_sort_types import static_element
 from quivers.qiec.rows import RowCombination, RowContainment, RowOptional, RowPredicate
 from quivers.qiec.terms import (
     FromOrdinal,
     HoleValue,
     Ordinal,
+    StaticElement,
     Apply,
     FieldProjection,
     Lambda,
@@ -1110,6 +1112,10 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             value=substitute_value(value.value, substitution),
             result_type=substitute_type(value.result_type, substitution),
         )
+    if isinstance(value, StaticElement):
+        # the reflection of a term the substitution closes is the
+        # constructor the closed term names
+        return static_element(substitute_index(value.index, substitution))
     if isinstance(value, Lambda):
         return substitute_lambda(value, substitution)
     if isinstance(value, HoleValue):

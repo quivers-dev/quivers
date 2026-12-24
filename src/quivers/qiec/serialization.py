@@ -471,6 +471,7 @@ from quivers.qiec.terms import (
     VariantSplit,
     Ordinal,
     FromOrdinal,
+    StaticElement,
 )
 from quivers.qiec.types import RecordType, RowField, TypeRow, VariantType
 from quivers.qiec.structures import (
@@ -815,6 +816,7 @@ _NODE_CLASSES = (
     VariantEmbed,
     Ordinal,
     FromOrdinal,
+    StaticElement,
     Lambda,
     HoleValue,
     Apply,

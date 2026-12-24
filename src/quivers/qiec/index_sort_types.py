@@ -8,7 +8,8 @@ structural, its name and constructors its identity, so the family's
 identity is derived from them, and one sort has one type of elements in
 every module that sees it. The sort's constructor ``Fwd``, a static index
 term, and the family's constructor ``Fwd``, a value, are one element in two
-phases: the same name and the same position in declared order.
+phases: the same name and the same position in declared order, and
+`static_element` reads the first as the second.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.kinds import UserIndexSort
+from quivers.qiec.terms import ConstructorValue, StaticElement, Value
+from quivers.qiec.types import IndexLiteral, IndexTerm, TypeApplication, index_sort
 
 
 def finite_index_sort(sort: UserIndexSort) -> bool:
@@ -125,9 +128,75 @@ def index_sort_families(
     return tuple(index_sort_family(sort) for sort in sorts if finite_index_sort(sort))
 
 
+def index_sort_type(sort: UserIndexSort) -> TypeApplication:
+    """The type of a finite index sort's elements, as a type expression.
+
+    Parameters
+    ----------
+    sort : UserIndexSort
+        A finite index sort.
+
+    Returns
+    -------
+    TypeApplication
+        The application of the sort's family (`index_sort_family`).
+
+    Raises
+    ------
+    ValueError
+        If a constructor of the sort takes arguments.
+    """
+    family = index_sort_family(sort).family
+    return TypeApplication(constructor=family.type_constructor)
+
+
+def static_element(index: IndexTerm) -> Value:
+    """The element of a finite index sort's type that a static term denotes.
+
+    A closed term, one of the sort's constructors, denotes the family's
+    constructor of the same name; an open term denotes its reflection,
+    which substitution reduces to a constructor when it closes the term.
+    The two phases thus share every element and its position.
+
+    Parameters
+    ----------
+    index : IndexTerm
+        A static term of a finite index sort.
+
+    Returns
+    -------
+    Value
+        The constructor, for a closed term; the `StaticElement` of the
+        term otherwise.
+
+    Raises
+    ------
+    ValueError
+        If the term is not of a finite index sort.
+    """
+    sort = index_sort(index)
+    if not isinstance(sort, UserIndexSort):
+        raise ValueError(f"a static term of sort {sort!r} is not of an index sort")
+    family = index_sort_family(sort)
+    result_type = TypeApplication(constructor=family.family.type_constructor)
+    if isinstance(index, IndexLiteral):
+        # a literal of the sort names one of its constructors, and the
+        # family's constructors are the sort's, in the same order
+        constructor = family.constructors[sort.constructors.index(str(index.value))]
+        return ConstructorValue(
+            constructor=constructor.id,
+            static_arguments=(),
+            fields=(),
+            result_type=result_type,
+        )
+    return StaticElement(index=index, result_type=result_type)
+
+
 __all__ = [
     "IndexSortFamily",
     "finite_index_sort",
     "index_sort_families",
     "index_sort_family",
+    "index_sort_type",
+    "static_element",
 ]

@@ -1267,6 +1267,33 @@ class FromOrdinal(QiecModel):
     tag: Literal["from_ordinal"] = "from_ordinal"
 
 
+class StaticElement(QiecModel):
+    """The element of a finite index sort that a static term denotes.
+
+    A finite index sort, one whose constructors take no arguments, is
+    also the type of its elements, the closed family of its constructors
+    in declared order. A static term of the sort, written in a static
+    position, and the element of that type with the same constructor are
+    one element in two phases: this term reads the first as the second.
+    It is the reflection of an open term, such as a computation's static
+    binder; a closed term is its constructor, and substitution reduces the
+    reflection of a term it closes to that constructor (`static_element`).
+
+    Parameters
+    ----------
+    index
+        The static term, of a finite index sort.
+    result_type
+        The type of the sort's elements (`index_sort_family`).
+    tag
+        The serialization discriminator; always ``"static_element"``.
+    """
+
+    index: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["static_element"] = "static_element"
+
+
 class Lambda(QiecModel):
     """A function value: a closure over the locals in scope.
 
@@ -1378,6 +1405,7 @@ type Value = (
     | SumInjection
     | Ordinal
     | FromOrdinal
+    | StaticElement
     | Lambda
     | HoleValue
 )
@@ -2194,6 +2222,7 @@ __all__ = [
     "VariantEmbed",
     "Ordinal",
     "FromOrdinal",
+    "StaticElement",
     "VariantInjection",
     "VariantRest",
     "VariantSplit",

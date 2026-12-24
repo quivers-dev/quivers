@@ -209,10 +209,12 @@ from quivers.qiec.tensor_kernels import (
     broadcast_batch,
     dimension_type,
 )
+from quivers.qiec.index_sort_types import finite_index_sort, static_element
 from quivers.qiec.terms import (
     Apply,
     FieldProjection,
     FromOrdinal,
+    StaticElement,
     KernelOptionValue,
     Lambda,
     Ordinal,
@@ -856,7 +858,7 @@ def _total(value: Value) -> bool:
     bool
         Whether its evaluation cannot fail.
     """
-    if isinstance(value, Var | LiteralValue):
+    if isinstance(value, Var | LiteralValue | StaticElement):
         return True
     if isinstance(value, FieldProjection):
         return _total(value.record)
@@ -6134,6 +6136,29 @@ class _Elaborator(
                     context,
                     (*path, authored.name),
                 )
+            sort = (
+                None
+                if local is not None
+                else self._static_element_sort(authored.name, scope, static_bindings)
+            )
+            if sort is not None and not finite_index_sort(sort):
+                self._fail(
+                    authored,
+                    f"the static {authored.name!r} is read as a value, and "
+                    + str(infinite_index_sort(self, sort.name)),
+                    code="qiec-kind",
+                )
+            if sort is not None:
+                return static_element(
+                    self._lower_index(
+                        surface.QiecIndexName(
+                            name=authored.name, line=authored.line, col=authored.col
+                        ),
+                        sort,
+                        scope,
+                        static_bindings,
+                    )
+                )
             if local is None:
                 candidates, synonym = self._value_name_candidates(authored.name)
                 if candidates and synonym is not None:
@@ -6691,6 +6716,43 @@ class _Elaborator(
             )
         binder = next((item for item in reversed(scope) if item.name == name), None)
         return isinstance(binder, IndexBinder) and isinstance(binder.sort, NatSort)
+
+    def _static_element_sort(
+        self,
+        name: str,
+        scope: Telescope,
+        static_bindings: Mapping[str, StaticArgument] | None,
+    ) -> UserIndexSort | None:
+        """The index sort of a static binder read as a value.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+        scope : Telescope
+            Static binders in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+
+        Returns
+        -------
+        UserIndexSort or None
+            The sort, when the innermost static binding of the name is a
+            term of an index sort; a finite sort's element of the sort's
+            type is then what the name denotes (`static_element`). None
+            otherwise.
+        """
+        bound = (static_bindings or {}).get(name)
+        if bound is not None:
+            sort = (
+                index_sort(bound)
+                if isinstance(bound, IndexVariable | IndexLiteral | IndexConstructor)
+                else None
+            )
+        else:
+            binder = next((item for item in reversed(scope) if item.name == name), None)
+            sort = binder.sort if isinstance(binder, IndexBinder) else None
+        return sort if isinstance(sort, UserIndexSort) else None
 
     def _extent_value(
         self,

@@ -71,6 +71,7 @@ from quivers.qiec.effects import (
     ResumptionInterval,
     _has_resumption_interval,
 )
+from quivers.qiec.index_sort_types import static_element
 from quivers.qiec.identifiers import (
     AttachmentId,
     ComputationId,
@@ -90,6 +91,7 @@ from quivers.qiec.terms import (
     Apply,
     FieldProjection,
     FromOrdinal,
+    StaticElement,
     Ordinal,
     HoleValue,
     Lambda,
@@ -4858,6 +4860,15 @@ class Evaluator:
             return self._ordinal(value, environment)
         if isinstance(value, FromOrdinal):
             return self._from_ordinal(value, environment)
+        if isinstance(value, StaticElement):
+            element = static_element(value.index)
+            if isinstance(element, StaticElement):
+                raise EvaluationError(
+                    "a static term read as a value is evaluated only once its "
+                    "computation's static arguments are given, and "
+                    f"{value.index!r} is open"
+                )
+            return self._value(element, environment)
         raise TypeError(f"unsupported QIEC value {type(value).__name__}")
 
     def _finite_declarations(self, axis: TypeExpr) -> KernelRegistry:

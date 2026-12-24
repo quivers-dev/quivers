@@ -115,8 +115,10 @@ def test_a_generic_program_reads_the_size_it_is_instantiated_at() -> None:
     torch.testing.assert_close(_log_joint(program, 1.0, 0.3), _binomial(4, 1.0, 0.3))
 
 
-def test_a_static_size_of_another_sort_is_no_value() -> None:
-    with pytest.raises(QiecDiagnosticError, match=r"^<source>:4:11: "):
+def test_a_static_of_an_index_sort_is_an_element_of_the_sort_and_no_number() -> None:
+    with pytest.raises(
+        QiecDiagnosticError, match="computation body returns Colour, expected Real"
+    ):
         loads(
             """\
 index Colour = Red | Green
