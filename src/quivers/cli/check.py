@@ -74,7 +74,6 @@ from quivers.effects.checked_program import CheckedProgram
 from quivers.dsl.qiec_tooling import (
     analyze_module,
     compile_error_code,
-    qiec_module_name,
     target_diagnostics,
 )
 from quivers.qiec.goals import hole_goals, type_hole_names
@@ -502,7 +501,7 @@ def check_file(
         ]
     try:
         checking = check_module_language(
-            flat, module_name=qiec_module_name(path), file_path=str(path)
+            flat, module_name=flat.root_name, file_path=str(path)
         )
     except ModuleError as e:
         location = e.diagnostic.location
@@ -571,7 +570,7 @@ def check_file(
     try:
         analysis = analyze_module(
             module,
-            module_name=qiec_module_name(path),
+            module_name=flat.root_name,
             file_path=str(path),
             compile_categorical=not has_family_shape_error,
         )

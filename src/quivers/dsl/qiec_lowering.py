@@ -2010,6 +2010,11 @@ def prepared_source(
     _refuse_module_statements(module, file_path)
     spellings = name_spellings(module)
     imported = module.imported
+    if imported is not None and module_name in imported.sources[1:]:
+        raise ValueError(
+            f"the root module is named {module_name!r}, as a module it imports is; "
+            "give it the module path its flat program records"
+        )
     module = expand_notation(module, file_path=file_path)
     try:
         module = compose_deductions(module)

@@ -910,7 +910,7 @@ def _judged(flat: FlatProgram, parsed: Module, path: str) -> CheckedFlatProgram:
         experiments=(),
     )
     return check_flat_program(
-        flat.with_(module=extended), module_name=Path(path).stem, file_path=path
+        flat.with_(module=extended), module_name=flat.root_name, file_path=path
     )
 
 
@@ -987,9 +987,7 @@ def check_module(program: FlatProgram | Module, path: str) -> CheckedModule:
         If the module has no checked QIEC part to run.
     """
     flat = _flat_of(program, path)
-    parsed = expand_meta(
-        flat.module, module_name=Path(path).stem, file_path=path
-    ).module
+    parsed = expand_meta(flat.module, module_name=flat.root_name, file_path=path).module
     return _tested(flat, parsed, _judged(flat, parsed, path), path)
 
 
@@ -1660,7 +1658,7 @@ def run_module(
         return ModuleReport(path=str(path), error=shown_names(str(error)))
     try:
         parsed = expand_meta(
-            flat.module, module_name=path.stem, file_path=str(path)
+            flat.module, module_name=flat.root_name, file_path=str(path)
         ).module
     except (CompileError, QiecDiagnosticError) as error:
         return ModuleReport(path=str(path), error=_reported(located_error(error, flat)))

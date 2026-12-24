@@ -298,9 +298,7 @@ def _check_refused(unit: DocumentUnit, root: Path) -> None:
     try:
         loads(unit.source, roots=(root,), file_path=unit.document)
         flat = interpret_source(unit.source, label=unit.document, roots=(root,))
-        check_module_language(
-            flat, module_name=module_stem(unit.document), file_path=unit.document
-        )
+        check_module_language(flat, module_name=flat.root_name, file_path=unit.document)
         lower_flat_to_qiec(
             flat,
             module_name=f"docs.{module_stem(unit.document)}.{unit.line}",
@@ -348,13 +346,9 @@ def _check_package(unit: DocumentUnit) -> None:
         for file in unit.files:
             flat = interpret(load_file_graph(root / file.path, roots=(root,)))
             label = f"{unit.document}[{file.path}]"
-            check_module_language(
-                flat, module_name=module_stem(file.path), file_path=label
-            )
+            check_module_language(flat, module_name=flat.root_name, file_path=label)
             if not flat.unfilled:
-                Compiler(
-                    flat.module, module_name=module_stem(file.path), file_path=label
-                )
+                Compiler(flat.module, module_name=flat.root_name, file_path=label)
                 lower_flat_to_qiec(
                     flat,
                     module_name=f"docs.{module_stem(unit.document)}.{module_stem(file.path)}",

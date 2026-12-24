@@ -248,6 +248,18 @@ class FlatProgram(ValueModel):
         raise KeyError(identity)
 
     @property
+    def root_name(self) -> str:
+        """The root module's path, which its declarations' identities derive from.
+
+        Returns
+        -------
+        str
+            The dotted module path, the one an importer of the root names
+            it by.
+        """
+        return module_display(self.root)
+
+    @property
     def root_interface(self) -> ModuleInterface:
         """The root module's interface.
 

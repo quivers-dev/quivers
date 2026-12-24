@@ -324,7 +324,7 @@ def _checked(
     refuse_unfilled(flat, str(path))
     module = check_flat_program(
         flat,
-        module_name=path.stem,
+        module_name=flat.root_name,
         file_path=str(path),
         data=dict(data) if data else None,
         data_identity=data_identity,

@@ -24,7 +24,6 @@ from quivers.dsl._effect_law_declarations import (
 )
 from quivers.dsl.compiler._checked_lowerings import lowering_key
 from quivers.dsl.compiler._checked_verdicts import VERDICT_TAG, checked_verdicts
-from quivers.dsl.literate.tangle import module_stem
 from quivers.qiec.content_hash import CoreJson, content_digest, tagged_digest
 
 from quivers.qiec.holes import HoleError, refuse_holes
@@ -1256,12 +1255,13 @@ def loads(
     """
     flat = interpret_source(
         source.decode("utf-8") if isinstance(source, bytes) else source,
+        module_path="source",
         loader=MappingLoader(modules) if modules else None,
         roots=roots,
     )
     return _compile_flat(
         flat,
-        module_name="source",
+        module_name=flat.root_name,
         file_path="<source>" if file_path is None else str(file_path),
         data=data,
         members=members,
@@ -1327,7 +1327,7 @@ def load(
     flat = _file_program(path, roots)
     return _compile_flat(
         flat,
-        module_name=module_stem(path),
+        module_name=flat.root_name,
         file_path=str(path),
         data=data,
         members=members,
@@ -1346,7 +1346,7 @@ def load_deduction(
     flat = _file_program(path, roots)
     compiler = Compiler(
         flat.module,
-        module_name=module_stem(path),
+        module_name=flat.root_name,
         file_path=str(path),
         lower_qiec=False,
     )

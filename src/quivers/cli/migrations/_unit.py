@@ -45,7 +45,7 @@ from quivers.dsl.compiler._checked_verdicts import (
     DirectVerdicts,
     using_checked_verdicts,
 )
-from quivers.dsl.loading import check_flat_program, module_stem
+from quivers.dsl.loading import check_flat_program
 from quivers.dsl.modules import (
     ChainLoader,
     MappingLoader,
@@ -614,7 +614,7 @@ class MigrationUnit(ValueModel):
                         for checking in programs
                         for site in tensor_sites(
                             flat,
-                            module_name=module_stem(path),
+                            module_name=flat.root_name,
                             file_path=path,
                             checking=checking,
                         )
@@ -901,7 +901,7 @@ class MigrationUnit(ValueModel):
                 using_checked_verdicts(DirectVerdicts()),
                 keeping_prepared_sources(self.prepared),
             ):
-                check_flat_program(flat, module_name=module_stem(path), file_path=path)
+                check_flat_program(flat, module_name=flat.root_name, file_path=path)
         except _COMPILER_REFUSALS as error:
             failure = str(error)
             code, failed_in, failed_at, failed_column = _diagnostic(error)

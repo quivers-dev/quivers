@@ -1799,6 +1799,27 @@ def qualified_operation_signature(module: Module, spelling: str) -> str | None:
     return f"{spelling}{line[len(member) :]}"
 
 
+def root_module_name(module: Module, file_path: str | Path | None) -> str:
+    """The module name the root of a program's identities derive from.
+
+    Parameters
+    ----------
+    module : Module
+        The flat program.
+    file_path : str or pathlib.Path or None
+        The root's file, as `qiec_module_name` takes it.
+
+    Returns
+    -------
+    str
+        The root's module path when the program imports modules, and
+        otherwise the name `qiec_module_name` gives its file.
+    """
+    if module.imported is not None:
+        return module.imported.sources[0]
+    return qiec_module_name(file_path)
+
+
 def qiec_module_name(file_path: str | Path | None) -> str:
     """Derive a deterministic source module name for editor/CLI entry points.
 

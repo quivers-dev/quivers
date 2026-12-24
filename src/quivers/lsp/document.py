@@ -82,7 +82,7 @@ from quivers.dsl.qiec_tooling import (
     pattern_bound_names,
     qiec_binding_candidates,
     qiec_binding_map,
-    qiec_module_name,
+    root_module_name,
     target_diagnostics,
 )
 from quivers.literate.publication import verify_document
@@ -362,7 +362,7 @@ class DocumentState:
             return
         analysis = analyze_module(
             analyzed,
-            module_name=qiec_module_name(self.uri),
+            module_name=root_module_name(analyzed, self.uri),
             file_path=self.uri,
         )
         for v in check_constraints(analysis.non_qiec_module):

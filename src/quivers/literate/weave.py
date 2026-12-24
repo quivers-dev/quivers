@@ -29,7 +29,7 @@ from quivers.dsl.literate.directives import (
     woven_body,
 )
 from quivers.dsl.literate.prose import prose_references
-from quivers.dsl.literate.tangle import is_literate_path, module_stem
+from quivers.dsl.literate.tangle import is_literate_path
 from quivers.dsl.modules import ModuleError, interpret, load_file_graph
 from quivers.dsl.parser import ParseError
 from quivers.experiments.errors import ExperimentError
@@ -420,12 +420,10 @@ def check_document(
     graph = load_file_graph(path, roots=roots)
     flat = interpret(graph)
     if flat.unfilled:
-        module = check_module_language(
-            flat, module_name=module_stem(path), file_path=file
-        )
+        module = check_module_language(flat, module_name=flat.root_name, file_path=file)
     else:
         module = Compiler(
-            flat.module, module_name=module_stem(path), file_path=file
+            flat.module, module_name=flat.root_name, file_path=file
         ).qiec_module
     problems = [
         DocumentProblem(

@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from quivers.dsl.loading import check_flat_program
+from quivers.cli import main
+from quivers.dsl.loading import check_flat_program, load
 from quivers.dsl.modules import interpret
 from quivers.dsl.modules.sources import load_file_graph
 from quivers.qiec import QiecModule
@@ -174,6 +175,61 @@ def test_a_root_declaration_named_as_an_imported_one_is_another(
 ) -> None:
     by_name = {item.name: item.id for item in cores["second"].computations}
     assert by_name["depth"] != by_name["library:depth"]
+
+
+_SAME_STEM = {
+    "shade.qvr": """export family Tone : Type
+    constructor Flat : Tone
+
+export define level() : Real !{} =
+    return 1.0
+""",
+    "deep/shade.qvr": """import shade
+
+family Tone : Type
+    constructor Sharp : Tone
+    constructor Natural : Tone
+
+define level() : Real !{} =
+    shade.level()
+""",
+}
+
+
+def _same_stem(directory: Path) -> Path:
+    """Write a module and one of the same file name that imports it.
+
+    Parameters
+    ----------
+    directory : Path
+        The directory module paths are relative to.
+
+    Returns
+    -------
+    Path
+        The importing module's file.
+    """
+    for name, text in _SAME_STEM.items():
+        path = directory / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+    return directory / "deep" / "shade.qvr"
+
+
+def test_a_module_imports_another_of_its_file_name(tmp_path: Path) -> None:
+    path = _same_stem(tmp_path)
+    program = load(path, roots=(tmp_path,))
+    core = program.qiec
+    assert core is not None
+    assert core.module == "deep.shade"
+    assert len({item.id for item in core.families}) == len(core.families) == 2
+    assert main(["check", str(path), "--root", str(tmp_path)]) == 0
+
+
+def test_a_root_named_as_a_module_it_imports_is_refused(tmp_path: Path) -> None:
+    flat = interpret(load_file_graph(_same_stem(tmp_path), roots=(tmp_path,)))
+    with pytest.raises(ValueError, match="as a module it imports is"):
+        check_flat_program(flat, module_name="shade", file_path="shade.qvr")
 
 
 def test_an_entity_belongs_to_its_declaration_not_to_a_name_it_mentions() -> None:
