@@ -1857,9 +1857,7 @@ def permuted_axes_note(
         tensors of one element type whose axes are one another's
         permutation, naming the transpose to write; empty otherwise.
     """
-    if not isinstance(actual, TypeExpr.__value__) or not isinstance(
-        expected, TypeExpr.__value__
-    ):
+    if not is_type(actual) or not is_type(expected):
         return ()
     left = tensor_shape(actual)
     right = tensor_shape(expected)
