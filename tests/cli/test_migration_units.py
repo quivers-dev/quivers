@@ -11,6 +11,7 @@ import didactic.api as dx
 import pytest
 
 import quivers.cli.migrate as migrate_cli
+import quivers.cli.migrations._unit as unit_module
 from quivers.cli.migrations import compose_unit_migration
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
@@ -21,6 +22,8 @@ from quivers.cli.migrations._features import (
     replace_span,
 )
 from quivers.dsl.literate.tangle import read_module_text
+from quivers.dsl.loading import CheckedFlatProgram
+from quivers.dsl.modules.interpret import FlatProgram
 from tests.packages._support import package_manifest, write_package
 from quivers.cli.migrations._unit import (
     FileContext,
@@ -690,6 +693,44 @@ def test_a_three_level_chain_migrates_in_one_run(tmp_path: Path) -> None:
         "B.Duration * Real", "B.Duration, Real"
     )
     assert paths["top"][0].read_text() == _LENGTHS
+
+
+def test_no_file_is_checked_over_an_unmigrated_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file listed first is loaded, set aside, and checked once, over migrated text."""
+    checked: list[str] = []
+    check = unit_module.check_flat_program
+
+    def recorded(
+        flat: FlatProgram, *, module_name: str, file_path: str
+    ) -> CheckedFlatProgram:
+        """Record a check and make it.
+
+        Parameters
+        ----------
+        flat : FlatProgram
+            The program.
+        module_name : str
+            Its module's name.
+        file_path : str
+            Its root file.
+
+        Returns
+        -------
+        CheckedFlatProgram
+            The check's result.
+        """
+        checked.append(Path(file_path.split("#", 1)[0]).name)
+        return check(flat, module_name=module_name, file_path=file_path)
+
+    monkeypatch.setattr(unit_module, "check_flat_program", recorded)
+    durations = tmp_path / "dur.qvr.md"
+    durations.write_text(_DURATIONS.replace("Real * Real", "Real, Real"))
+    widths = tmp_path / "use.qvr.md"
+    widths.write_text(_WIDTHS)
+    assert migrate_cli.main(_args(widths, durations)) == 0
+    assert checked == ["use.qvr.md"]
 
 
 def test_a_literate_module_resolves_its_imports_in_its_package(tmp_path: Path) -> None:

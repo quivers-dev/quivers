@@ -66,6 +66,7 @@ from quivers.dsl.modules.interpret import FlatProgram, interpret
 from quivers.dsl.modules.resolve import Resolution
 from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.source_files import sources_loaded
 from quivers.dsl.step_resolution import StepResolutionError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
 from quivers.qiec.types import IndexTerm
@@ -660,6 +661,10 @@ class MigrationUnit(ValueModel):
     def graph(self, path: str) -> ModuleGraph:
         """The loaded module graph rooted at one file of the unit.
 
+        The first load of each graph is announced to the run
+        (`quivers.dsl.source_files.sources_loaded`), which may abandon the
+        unit there to migrate a file the graph loads first.
+
         A unit given no import roots reads a file of a package in its
         package's build, every module of the unit read from the unit; any
         other file, and every file of a unit given roots, resolves its
@@ -700,6 +705,7 @@ class MigrationUnit(ValueModel):
                     f"the source does not resolve: {error}"
                 ) from error
             self.graphs[path] = found
+            sources_loaded()
         return found
 
     def _build(self, workspace: Workspace) -> WorkspaceResolution:

@@ -87,6 +87,10 @@ class MigrateError(Exception):
     """Raised by the migrate CLI on a recoverable user-facing error."""
 
 
+class _ReadsUnmigrated(Exception):
+    """Raised to abandon a unit whose module graph loads an unmigrated unit."""
+
+
 class _MigrationInput(dx.Model):
     """One source path and its relative migration destination.
 
@@ -491,9 +495,11 @@ def _migrate_all(
     run it reads: the files of a migrated unit stand in for themselves on
     disk (`quivers.dsl.source_files.source_overrides`) while the units
     after it are checked. Which units a unit reads is recorded as it is
-    checked (`quivers.dsl.source_files.recorded_source_reads`): a unit that
-    reads a file of a unit not yet migrated is set aside, that unit is
-    migrated first, and the first is checked again. The order follows
+    loaded and checked (`quivers.dsl.source_files.recorded_source_reads`):
+    a unit that reads a file of a unit not yet migrated is set aside, that
+    unit is migrated first, and the first is started again. A unit is set
+    aside as soon as one of its module graphs is loaded, before that graph
+    is checked, since nothing of the check would be kept. The order follows
     from the files each check loads, the standard library's and the meta
     library's included, so no list of modules fixes it.
 
@@ -542,30 +548,75 @@ def _migrate_all(
     active: list[int] = []
     reasons: dict[int, Path] = {}
 
+    def unmigrated(index: int, reads: set[Path]) -> dict[int, Path]:
+        """The other units a unit read that are not migrated yet.
+
+        Parameters
+        ----------
+        index : int
+            The unit.
+        reads : set[Path]
+            The files it read. A module of a package outside the run
+            among them becomes a dependency unit.
+
+        Returns
+        -------
+        dict[int, Path]
+            The first file read of each unit.
+        """
+        waiting: dict[int, Path] = {}
+        for path in sorted(reads):
+            other = owners.get(path)
+            if other is None:
+                dependency = _dependency_item(path, items[index])
+                if dependency is None:
+                    continue
+                other = len(items)
+                items.append(dependency)
+                owners[path] = other
+                sources[path] = path.read_bytes()
+            if other != index and other not in done:
+                waiting.setdefault(other, path)
+        return waiting
+
     def finish(index: int) -> None:
+        """Migrate a unit once every unit it reads is migrated.
+
+        Parameters
+        ----------
+        index : int
+            The unit.
+        """
+
+        def loaded(reads: set[Path]) -> None:
+            """Set the unit aside when a graph of it loads an unmigrated unit.
+
+            Parameters
+            ----------
+            reads : set[Path]
+                The files the unit has read so far.
+
+            Raises
+            ------
+            _ReadsUnmigrated
+                If one of them is a file of a unit not yet migrated.
+            """
+            if unmigrated(index, reads):
+                raise _ReadsUnmigrated
+
         active.append(index)
         while True:
             failure: MigrationError | None = None
             output: dict[Path, bytes] = {}
             found: list[MigrationNote] = []
-            with source_overrides(standing), recorded_source_reads() as reads:
+            with source_overrides(standing), recorded_source_reads(loaded) as reads:
                 try:
                     output, found = _migrate_item(items[index], sources, migrate, roots)
                 except MigrationError as error:
                     failure = error
-            waiting: dict[int, Path] = {}
-            for path in sorted(reads):
-                other = owners.get(path)
-                if other is None:
-                    dependency = _dependency_item(path, items[index])
-                    if dependency is None:
-                        continue
-                    other = len(items)
-                    items.append(dependency)
-                    owners[path] = other
-                    sources[path] = path.read_bytes()
-                if other != index and other not in done:
-                    waiting.setdefault(other, path)
+                except _ReadsUnmigrated:
+                    pass
+            waiting = unmigrated(index, reads)
             if not waiting:
                 break
             for other, path in sorted(waiting.items()):

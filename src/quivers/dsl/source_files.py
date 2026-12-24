@@ -6,8 +6,8 @@ library, is read here. A scope may give some files other bytes
 as if they were on disk. A scope may also record which files are read
 (`recorded_source_reads`). A migration run uses both: once a unit has
 migrated, the units that import it are checked against its migrated text,
-and the files a unit's check reads tell the run which units it must
-migrate first.
+and the files a unit's module graphs load tell the run which units it must
+migrate first, before it checks any of them (`sources_loaded`).
 
 Both scopes are context variables, so each is visible to the code running
 inside it and to nothing else.
@@ -16,7 +16,7 @@ inside it and to nothing else.
 from __future__ import annotations
 
 import io
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -29,10 +29,13 @@ _OVERRIDES: ContextVar[Mapping[Path, bytes]] = ContextVar(
 )
 """The bytes that stand in for files, by resolved path."""
 
-_READS: ContextVar[set[Path] | None] = ContextVar(
-    "quivers_source_reads", default=None
-)
+_READS: ContextVar[set[Path] | None] = ContextVar("quivers_source_reads", default=None)
 """The resolved paths read in the innermost recording scope, if any."""
+
+_LOADED: ContextVar[Callable[[], None] | None] = ContextVar(
+    "quivers_sources_loaded", default=None
+)
+"""What the innermost recording scope does once a module graph is loaded."""
 
 
 def observe_source(path: str | Path) -> bytes | None:
@@ -109,9 +112,31 @@ def source_overrides(files: Mapping[Path, bytes]) -> Iterator[None]:
         _OVERRIDES.reset(token)
 
 
+def sources_loaded() -> None:
+    """Tell the enclosing recording scope that a module graph is loaded.
+
+    Every file of the graph has been read, and nothing of it is checked
+    yet, so a scope that will not use a check of the graph as it stands
+    can end here. Outside a recording scope given a ``loaded`` this does
+    nothing; an exception ``loaded`` raises propagates.
+    """
+    loaded = _LOADED.get()
+    if loaded is not None:
+        loaded()
+
+
 @contextmanager
-def recorded_source_reads() -> Iterator[set[Path]]:
+def recorded_source_reads(
+    loaded: Callable[[set[Path]], None] | None = None,
+) -> Iterator[set[Path]]:
     """Record the source files read within the scope.
+
+    Parameters
+    ----------
+    loaded : Callable[[set[Path]], None] | None
+        Called with the paths recorded so far each time a module graph the
+        scope will check is loaded (`sources_loaded`). It ends the scope
+        by raising.
 
     Yields
     ------
@@ -123,9 +148,11 @@ def recorded_source_reads() -> Iterator[set[Path]]:
     reads: set[Path] = set()
     outer = _READS.get()
     token = _READS.set(reads)
+    loaded_token = _LOADED.set(None if loaded is None else lambda: loaded(reads))
     try:
         yield reads
     finally:
+        _LOADED.reset(loaded_token)
         _READS.reset(token)
         if outer is not None:
             outer.update(reads)
@@ -136,4 +163,5 @@ __all__ = [
     "read_source_text",
     "recorded_source_reads",
     "source_overrides",
+    "sources_loaded",
 ]

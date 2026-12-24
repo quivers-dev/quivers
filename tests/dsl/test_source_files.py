@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from quivers.dsl.literate.tangle import read_module_text, tangle
 from quivers.dsl.meta.library import LIBRARY_DIRECTORY, meta_library
 from quivers.dsl.source_files import (
@@ -11,6 +13,7 @@ from quivers.dsl.source_files import (
     read_source_text,
     recorded_source_reads,
     source_overrides,
+    sources_loaded,
 )
 
 
@@ -78,6 +81,37 @@ def test_reads_are_recorded_by_resolved_path_in_each_scope(tmp_path: Path) -> No
     assert outer == {first.resolve(), second.resolve()}
     read_source_text(first)
     assert outer == {first.resolve(), second.resolve()}
+
+
+def test_a_loaded_graph_is_announced_to_the_innermost_scope(tmp_path: Path) -> None:
+    source = tmp_path / "a.qvr"
+    source.write_bytes(b"a\n")
+
+    def ended(reads: set[Path]) -> None:
+        """End the scope, saying what it read.
+
+        Parameters
+        ----------
+        reads : set[Path]
+            The files read.
+
+        Raises
+        ------
+        LookupError
+            Always.
+        """
+        raise LookupError(sorted(reads))
+
+    sources_loaded()
+    with recorded_source_reads(ended) as reads:
+        read_source_text(source)
+        with recorded_source_reads():
+            sources_loaded()
+        with pytest.raises(LookupError) as ending:
+            sources_loaded()
+    assert ending.value.args == ([source.resolve()],)
+    assert reads == {source.resolve()}
+    sources_loaded()
 
 
 def test_the_meta_library_reads_its_files_through_the_scope() -> None:
