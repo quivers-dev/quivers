@@ -74,6 +74,7 @@ from quivers.dsl._reindexed_interpretations import (
     declares_reindexing,
     proof_selector,
 )
+from quivers.dsl._certificate_interpretations import certificate_leaves
 from quivers.dsl._deduction_fact_fold import declare_fact_fold, elaborate_fact_fold
 from quivers.dsl._deduction_chart import (
     ChartQuotient,
@@ -178,6 +179,7 @@ from quivers.dsl.compiler._deduction_presentation import (
     deduction_presentation,
 )
 from quivers.qiec._deduction_guards import GuardScope
+from quivers.qiec._deduction_witness import CERTIFICATE
 from quivers.qiec._deduction_terms import DeductionTerms
 from quivers.qiec._schematic_search import SchematicSorts, schematic_refusal
 from quivers.qiec.rules import (
@@ -302,7 +304,7 @@ from quivers.qiec.types import (
 )
 from quivers.qiec.axes import constructor_field_types
 from quivers.dsl._signature_operations import SignatureOperations
-from quivers.qiec.names import hidden_member_name, member_name
+from quivers.qiec.names import hidden_member_name, member_name, source_spelling
 from quivers.dsl.semirings.instances import (
     SemiringError,
     declared_instances,
@@ -2095,9 +2097,10 @@ class _DeductionElaboration:
         self._linear_goal_queries: dict[str, LinearGoalQuery] = {}
         self._proof_queries: dict[str, OutcomeQuery] = {}
         self._lexical_proofs: dict[str, RulePresentation] = {}
-        # Interpretations of a deduction whose proofs are not lexical spans
-        # fold its finite certificates, by deduction.
+        # The first interpretation folding a deduction's finite
+        # certificates, by deduction, and every such interpretation by name.
         self._certificate_interpretations: dict[str, QiecInterpretationDecl] = {}
+        self._certificate_folds: set[str] = set()
         self._reindexed_sources: dict[str, ReindexedSource] = {}
         self._reindexed_queries: dict[tuple[str, str], OutcomeQuery] = {}
         self._outcome_keys: dict[tuple[str, str], OutcomeKey] = {}
@@ -2141,11 +2144,10 @@ class _DeductionElaboration:
             if call.func in PACKED_BOOLEAN_CALLS
             and isinstance(call.args[0], LetExprVar)
         }
-        interpretations = {
-            statement.deduction: statement
-            for statement in self.source.syntax.statements
-            if isinstance(statement, QiecInterpretationDecl)
-        }
+        interpretations: dict[str, list[QiecInterpretationDecl]] = {}
+        for statement in self.source.syntax.statements:
+            if isinstance(statement, QiecInterpretationDecl):
+                interpretations.setdefault(statement.deduction, []).append(statement)
         map_sort_names = {
             sort.name
             for statement in self.source.syntax.statements
@@ -2227,11 +2229,16 @@ class _DeductionElaboration:
                     self, system, boolean, boolean=True
                 )
             proof = proof_calls.get(declaration.name)
-            interpretation = interpretations.get(declaration.name)
-            if interpretation is not None and not has_span_proofs(system):
-                self._certificate_interpretations[declaration.name] = interpretation
-                interpretation = None
-            proof_declaration = interpretation or proof
+            span_folds: list[QiecInterpretationDecl] = []
+            for interpretation in interpretations.get(declaration.name, ()):
+                if self._folds_certificates(system, interpretation):
+                    self._certificate_interpretations.setdefault(
+                        declaration.name, interpretation
+                    )
+                    self._certificate_folds.add(interpretation.name)
+                else:
+                    span_folds.append(interpretation)
+            proof_declaration = span_folds[0] if span_folds else proof
             if proof_declaration is None and (
                 system.name("Term") in map_sort_names or has_span_proofs(system)
             ):
@@ -3424,6 +3431,57 @@ class _DeductionElaboration:
         reason = vocabulary_refusal(f"deduction {system.decl.name!r} {verb}", symbol)
         if reason is not None:
             self._fail(system.decl, reason, code="qiec-program")
+
+    def _folds_certificates(
+        self: _Elaborator, system: _System, interpretation: QiecInterpretationDecl
+    ) -> bool:
+        """Whether an interpretation folds a deduction's finite certificates.
+
+        A deduction with no span proofs has only its certificates to fold. A
+        lexical span deduction has its span proofs too, and an interpretation
+        folds the family whose leaves its clauses name: ``axiom fact`` and
+        ``axiom lexical`` are a certificate's leaves, every other axiom is a
+        leaf of the span proofs.
+
+        Parameters
+        ----------
+        system : _System
+            The deduction.
+        interpretation : QiecInterpretationDecl
+            An interpretation over it.
+
+        Returns
+        -------
+        bool
+            ``True`` when the interpretation folds the certificates.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If it names leaves of both proof families of the deduction.
+        """
+        if not has_span_proofs(system):
+            return True
+        leaves = certificate_leaves(interpretation)
+        if not leaves:
+            return False
+        others = [
+            clause
+            for clause in interpretation.clauses
+            if clause.constructor_kind == "axiom" and clause not in leaves
+        ]
+        if others:
+            self._fail(
+                others[0],
+                f"interpretation {interpretation.name!r} names axiom "
+                f"{leaves[0].constructor!r}, a leaf of the certificates "
+                f"{source_spelling(system.name(CERTIFICATE))}, and axiom "
+                f"{others[0].constructor!r}, a leaf of the span proofs "
+                f"{source_spelling(system.name('SpanProof'))}; an interpretation "
+                "folds one proof family",
+                code="qiec-interpretation",
+            )
+        return True
 
     def _note_symbol(
         self: _Elaborator, system: _System, symbol: str, arity: int

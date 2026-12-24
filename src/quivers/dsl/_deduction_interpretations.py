@@ -97,7 +97,7 @@ def declare_interpretations(
             )
         source = scoped.get(declaration.deduction)
         reindexed = elaborator._reindexed_sources.get(declaration.name)
-        if declaration.deduction in elaborator._certificate_interpretations:
+        if declaration.name in elaborator._certificate_folds:
             definitions = lower_certificate_interpretation(elaborator, declaration)
         elif reindexed is not None:
             definitions = lower_reindexed_interpretation(

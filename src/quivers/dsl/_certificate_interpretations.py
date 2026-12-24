@@ -42,6 +42,8 @@ from quivers.qiec._deduction_witness import (
     CONCLUSION,
     CONVERSION_END,
     CONVERSION_STEP,
+    FACT,
+    LEXICAL,
 )
 from quivers.qiec.checking import ComputationSignature
 from quivers.qiec.declarations import ConstructorDecl
@@ -116,6 +118,40 @@ def _slot(local: str) -> tuple[str, str]:
     if head == "rule":
         return "rule", rest[0]
     return "axiom", head
+
+
+LEAVES: frozenset[tuple[str, str]] = frozenset(
+    _slot(leaf.removeprefix(CERTIFICATE + MEMBER_SEPARATOR)) for leaf in (FACT, LEXICAL)
+)
+"""The clause slots of a certificate's leaves, ``axiom fact`` and ``axiom lexical``."""
+
+
+def certificate_leaves(
+    declaration: QiecInterpretationDecl,
+) -> tuple[QiecInterpretationClause, ...]:
+    """The clauses of an interpretation that name a certificate's leaves.
+
+    A deduction with a lexicon whose one judgment is the span has two proof
+    families: its span proofs, whose lexical leaf is ``axiom span``, and its
+    finite certificates, whose leaves are ``axiom fact`` and ``axiom
+    lexical``. An interpretation is an algebra of one of them, and the
+    leaves its clauses name say which.
+
+    Parameters
+    ----------
+    declaration : QiecInterpretationDecl
+        The interpretation.
+
+    Returns
+    -------
+    tuple[QiecInterpretationClause, ...]
+        Its clauses for ``axiom fact`` and ``axiom lexical``, in order.
+    """
+    return tuple(
+        clause
+        for clause in declaration.clauses
+        if (clause.constructor_kind, clause.constructor) in LEAVES
+    )
 
 
 def _forms(constructor: ConstructorDecl, kind: str) -> tuple[tuple[_Source, ...], ...]:

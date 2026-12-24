@@ -749,6 +749,56 @@ operations' types, so a clause whose operation returns its value unchanged
 states that the law leaves values alone. The fold reads a certificate without
 checking it; `G.Certificate.check` decides whether it proves its item.
 
+A certificate's leaves are its facts and, for a deduction with a lexicon, its
+lexical axioms. A search takes facts beside any sentence, so every deduction's
+certificates can have fact leaves, and every interpretation of certificates
+has an `axiom fact` clause. A deduction with a lexicon whose one judgment is
+`span` also has span proofs, the indexed family `D.SpanProof`, whose lexical
+leaf is `axiom span` (see
+[Interpreting a proof](../../guides/deduction.md#interpreting-a-proof)). An
+interpretation of such a deduction folds the family whose leaves its clauses
+name: `axiom fact` and `axiom lexical` make it a fold of the certificates,
+`axiom span` a fold of the span proofs, and an interpretation naming leaves of
+both is refused. One module may declare both.
+
+```qvr
+import std.semiring
+
+object Token : FinSet 2
+
+deduction Words[W = std.semiring.Boolean] : Token -> Token [start=S]
+    atoms span, A, B, S, word
+    rule join : span(I, K, A), span(K, J, B) |- span(I, J, S)
+    lexicon
+        "left" : A = word
+        "right" : B = word
+
+interpret size : Words -> Int
+    rule join = pair
+    axiom fact = given
+    axiom lexical = leaf
+
+define pair(left : Int, right : Int) : Int !{} =
+    return left + right + 1
+
+define given(item : Words.Item, index : Int) : Int !{} =
+    return 1
+
+define leaf(item : Words.Item, position : Int, entry : Int) : Int !{} =
+    return 1
+
+define read(tokens : String[Fin 2]) : Int !{} =
+    let result <- Words.Certificate.search(tokens, Words.weighted_nil, Words.span(0, 2, Words.S), 10, 100)
+    case result
+        Words.WitnessResult.Proved(proof) =>
+            size(proof)
+        _ =>
+            return 0
+
+test "a two-word certificate has two lexical leaves and one join" =
+    expect read(["left", "right"]) == 3
+```
+
 ## Inline rule guards
 
 Place `when CONDITION` after a rule's conclusion. The condition must return `Bool` and
