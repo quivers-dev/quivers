@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         CoproductSet,
         FreeMonoid,
         StringSet,
+        ValueSet,
         EnumSet,
         FreeResiduated,
     )
@@ -356,6 +357,7 @@ __all__ = [
     "CoproductSet",
     "FreeMonoid",
     "StringSet",
+    "ValueSet",
     "EnumSet",
     "FreeResiduated",
     # algebras

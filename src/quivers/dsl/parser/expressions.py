@@ -71,27 +71,12 @@ from quivers.dsl.ast_nodes.objects import (
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_member_path
+from quivers.dsl.spaces import SPACE_NAMES
 from quivers.qiec.names import quoted_member_name, unquote_member
 
 # ---------------------------------------------------------------------------
 # type expressions
 # ---------------------------------------------------------------------------
-
-_CONTINUOUS_CTORS = frozenset(
-    {
-        "Real",
-        "Simplex",
-        "Sphere",
-        "Ball",
-        "CholeskyFactor",
-        "Covariance",
-        "Correlation",
-        "Orthogonal",
-        "Stiefel",
-        "LowerTriangular",
-        "Diagonal",
-    }
-)
 
 
 def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
@@ -211,8 +196,8 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
         )
     if k == "continuous_constructor":
         ctor = _constructor_name(t, vid)
-        if ctor not in _CONTINUOUS_CTORS:
-            raise ParseError(f"unknown continuous constructor {ctor!r} at {vid}")
+        if ctor not in SPACE_NAMES:
+            raise ParseError(f"unknown space constructor {ctor!r} at {vid}")
         args, kwargs = _walk_constructor_args(t, vid)
         return ContinuousConstructor(
             constructor=ctor,  # type: ignore[arg-type]

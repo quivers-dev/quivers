@@ -28,9 +28,12 @@ from collections.abc import Collection, Mapping
 
 from quivers.continuous.deterministic import weight_site_names
 from quivers.dsl.kernel_heads import KernelLayoutError, kernel_layout
+from quivers.dsl.spaces import coordinate_width, space_spec
 from quivers.dsl.ast_nodes import (
     CallStep,
+    ContinuousConstructor,
     DefineDecl,
+    DiscreteConstructor,
     DrawArg,
     DrawArgName,
     Expr,
@@ -589,18 +592,27 @@ def _object_widths(module: Module) -> tuple[dict[str, int], dict[str, int]]:
     for statement in module.statements:
         if not isinstance(statement, ObjectDecl):
             continue
-        init = statement.init
-        expr = getattr(init, "expr", None)
-        constructor = getattr(expr, "constructor", None)
-        args = getattr(expr, "args", ())
-        if not args or not str(args[0]).isdigit():
-            continue
-        size = int(str(args[0]))
-        for name in statement.names:
-            if constructor == "Real":
-                real[name] = size
-            elif constructor == "FinSet":
-                finite[name] = size
+        expr = getattr(statement.init, "expr", None)
+        if isinstance(expr, ContinuousConstructor):
+            spec = space_spec(expr.constructor)
+            if (
+                spec is None
+                or spec.coordinates != "Real"
+                or not expr.args
+                or not all(arg.isdigit() for arg in expr.args)
+            ):
+                continue
+            width = coordinate_width(
+                expr.constructor, tuple(int(arg) for arg in expr.args)
+            )
+            if width is not None:
+                real.update(dict.fromkeys(statement.names, width))
+        elif (
+            isinstance(expr, DiscreteConstructor)
+            and len(expr.args) == 1
+            and expr.args[0].isdigit()
+        ):
+            finite.update(dict.fromkeys(statement.names, int(expr.args[0])))
     return real, finite
 
 

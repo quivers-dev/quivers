@@ -16,7 +16,6 @@ public names; [`Lower`][quivers.transpile.plan.Lower] is the entry point.
 from __future__ import annotations
 
 import inspect
-import math
 import re
 from collections.abc import Callable
 
@@ -80,6 +79,7 @@ from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.types import BOOL, COMPLEX, INT, TypeExpr
 from quivers.qiec.families import FAMILIES
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.dsl.spaces import coordinate_width, space_spec
 from quivers.dsl.draw_args import (
     encode_index,
     is_matrix,
@@ -439,8 +439,8 @@ class ObjectShape(dx.Model):
       cardinality of a finite object (`FinSet N`, an enum set, a
       product of finite factors) and the total coordinate count of a
       continuous one (`Real 28 28` is 784 coordinates wide).
-    * `real_width` is set only for `Real`, the one constructor whose
-      value is a plain real vector, and is what a program-domain
+    * `real_width` is set only for a space of real coordinates (`Real`),
+      whose value is a plain real vector, and is what a program-domain
       factor or a morphism codomain reads to size its wire.
     * `bounds` carries the constructor's ``{low=..., high=...}``.
 
@@ -589,17 +589,20 @@ def _object_expr_shape(
             return None
         sizes = [_size_arg_value(a, table, names, expr.constructor) for a in expr.args]
         bounds = _continuous_bounds(expr)
-        if expr.constructor == "Real":
-            width = math.prod(sizes)
+        spec = space_spec(expr.constructor)
+        width = coordinate_width(expr.constructor, tuple(sizes))
+        if spec is not None and width is not None:
+            # A coordinate space is as wide as its coordinates; only real
+            # coordinates are a plain real vector.
             return ObjectShape(
                 extent=width,
-                real_width=width,
+                real_width=width if spec.coordinates == "Real" else None,
                 bounds=bounds,
             )
-        # Every other continuous constructor takes its leading
-        # argument as the space's dimension; the flattened width of
-        # a matrix-valued one (`Covariance n` is n * n reals) is not
-        # a plain real vector, so no `real_width` is recorded.
+        # A manifold takes its leading argument as the space's dimension;
+        # the flattened width of a matrix-valued one (`Covariance n` is
+        # n * n reals) is not a plain real vector, so no `real_width` is
+        # recorded.
         return ObjectShape(extent=sizes[0], bounds=bounds)
     if isinstance(expr, ObjectProduct):
         factors = [_object_expr_shape(f, table, names) for f in object_factors(expr)]

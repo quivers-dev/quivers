@@ -25,10 +25,11 @@ $$
 $$
 
 Here $n$ is a positive integer literal, $X$ ranges over object names, $S$ over space names, and
-$T$ over declared effects. $C$ ranges over the space constructors `Real`, `Simplex`, `Sphere`,
-`Ball`, `CholeskyFactor`, `Covariance`, `Correlation`, `Orthogonal`, `Stiefel`,
-`LowerTriangular`, and `Diagonal`, and $C(\bar a; \bar k)$ is a constructor applied to positional
-arguments $\bar a$ and keyword arguments $\bar k$. In source, `*` writes $\times$, positional
+$T$ over declared effects. $C$ ranges over the space constructors of the
+[space catalogue][quivers.dsl.spaces.SPACES]: `Real`, `Complex`, `Simplex`, `Sphere`, `Ball`,
+`CholeskyFactor`, `Covariance`, `Correlation`, `Orthogonal`, `Stiefel`, `LowerTriangular`, and
+`Diagonal`. $C(\bar a; \bar k)$ is a constructor applied to positional arguments $\bar a$ and
+keyword arguments $\bar k$. In source, `*` writes $\times$, positional
 arguments are separated by spaces (`Real 3`), and keyword arguments go in braces
 (`Ball 3 {radius=2}`).
 
@@ -98,14 +99,33 @@ elements remember which summand they came from. The product and the disjoint uni
 ### 2.1 Object declarations
 
 The declaration `object X : value` binds $X$ in $\rho_{\mathrm{obj}}$, or in $\rho_{\mathrm{spc}}$
-when the value is a space. Besides an object or space expression, the value may take three other
-forms:
+when the value is a space. An object is declared by a space, and the spaces are closed under the
+values that exist: a finite set, a coordinate space (`Real n`, `Complex n`), a manifold of
+coordinates (§4), or a declared type of values. Besides an object or space expression, the value
+may take four other forms:
 
 | Value | Denotation |
 |---|---|
 | `{e_1, ..., e_n}` | the finite set of the labels $e_1, \dots, e_n$, in that order (class `EnumSet`) |
 | `FreeMonoid(G, max_length = n)` | the words over $G$ of length at most $n$ (§3) |
 | `FreeResiduated(G, depth = d, ops = [...])` | the categorial types over the atoms $G$ of depth at most $d$ ([Schemas §4](schemas.md#4-the-free-residuated-universe)) |
+| `T`, a declared type of values | the set of the values of $T$: the [`EnumSet`][quivers.core.objects.EnumSet] of its elements when they are finitely many, otherwise a [`ValueSet`][quivers.core.objects.ValueSet] |
+
+An object of a declared type and the type are two names for one set of values, and each name has
+its own uses. In
+
+```text
+object Proofs : Meaning.Proofs
+export program proof_rows : Token -> Proofs
+```
+
+the object `Proofs` may stand wherever an object stands: as a factor of a program's domain or
+codomain, or of a product of objects. The type `Meaning.Proofs` may stand wherever a type stands:
+in a binder (`rows : Meaning.Proofs`), a computation's signature, or a tensor's element type.
+Neither stands for the other, so `program p : Token -> Meaning.Proofs` is refused, since a program's
+domain and codomain name objects only, and `x : Proofs` is refused, since `Proofs` is not a type.
+An object whose type
+has unboundedly many values is never an axis: it has no cardinality, so a plate over it is refused.
 
 A set given by enumeration is determined by its labels: two such sets with the same number of
 elements and different labels are different objects. A `category C_1, ..., C_n` declaration binds
@@ -146,6 +166,7 @@ class of [`quivers.continuous.spaces`](../api/continuous/spaces.md):
 |---|---|---|
 | `Real d` | [`Euclidean`](../api/continuous/spaces.md#quivers.continuous.spaces.Euclidean) | $\mathbb{R}^d$ |
 | `Real d {low=l, high=h}` | `Euclidean` | $[l, h]^d$ |
+| `Complex d` | [`ComplexEuclidean`](../api/continuous/spaces.md#quivers.continuous.spaces.ComplexEuclidean) | $\mathbb{C}^d$ |
 | `Simplex d` | [`Simplex`](../api/continuous/spaces.md#quivers.continuous.spaces.Simplex) | $\Delta^{d-1}$ |
 | `Sphere d` | [`Sphere`](../api/continuous/spaces.md#quivers.continuous.spaces.Sphere) | $S^{d-1} \subset \mathbb{R}^d$ |
 | `Ball d {radius=r}` | [`Ball`](../api/continuous/spaces.md#quivers.continuous.spaces.Ball) | closed ball of radius $r$ in $\mathbb{R}^d$, $r = 1$ by default |

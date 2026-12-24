@@ -877,6 +877,16 @@ class _DeclarationsMixin:
                 self._alias_names.add(name)
                 self._aliases[name] = expr
                 return
+            values = (
+                self._declared_value_set(name, expr)
+                if isinstance(expr, TypeName)
+                and expr.name not in self._objects
+                and expr.name not in self._spaces
+                else None
+            )
+            if values is not None:
+                self._objects[name] = values
+                return
             try:
                 resolved = self._resolve_any_space(expr)
             except CompileError as exc:

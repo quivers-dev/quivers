@@ -18,6 +18,7 @@ length, area, or volume. The subclasses below specify the admissible points of e
 | Class | Points |
 |---|---|
 | `Euclidean` | $\mathbb R^n$, optionally bounded by `low` and `high` |
+| `ComplexEuclidean` | $\mathbb C^n$, vectors of $n$ complex numbers |
 | `Simplex` | $\{x \in \mathbb R^n : x \ge 0, \sum_i x_i = 1\}$, probability vectors |
 | `PositiveReals` | $(0, \infty)^n$ |
 | `CholeskyFactor` | $K \times K$ lower-triangular Cholesky factors of correlation matrices, with rows of unit norm |
@@ -30,6 +31,10 @@ length, area, or volume. The subclasses below specify the admissible points of e
 | `Stiefel` | the [Stiefel manifold](https://en.wikipedia.org/wiki/Stiefel_manifold) $V_K(\mathbb R^N)$ of $N \times K$ matrices with orthonormal columns |
 | `LowerTriangular` | $D \times D$ lower-triangular matrices |
 | `Diagonal` | $D \times D$ diagonal matrices, identified with $\mathbb R^D$ |
+
+An object declaration names a space by its constructor (`Real 3`, `Complex 2`, `Stiefel 5 2`); the
+constructors, their sizes and options, and the class each builds are the rows of the catalogue
+[`SPACES`][quivers.dsl.spaces.SPACES].
 
 `UnitInterval(name, dim=1)` is a function that returns the bounded `Euclidean` space
 $[0, 1]^{\mathrm{dim}}$, not a separate class.

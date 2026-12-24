@@ -10,14 +10,16 @@ Constructors split into two AST kinds so downstream walkers dispatch
 without re-parsing the constructor name:
 
 * `DiscreteConstructor` (currently only ``FinSet(N)``)
-* `ContinuousConstructor` (``Real``, ``Simplex``, ``Sphere``,
-  ``Ball``, ``CholeskyFactor``, ``Covariance``, ``Correlation``,
-  ``Orthogonal``, ``Stiefel``, ``LowerTriangular``, ``Diagonal``)
+* `ContinuousConstructor` (a sized space of the
+  [space catalogue][quivers.dsl.spaces.SPACES]: ``Real``, ``Complex``,
+  ``Simplex``, ``Covariance``, ...)
 """
 
 from typing import Literal
 
 import didactic.api as dx
+
+from quivers.dsl.spaces import SpaceName
 
 
 class ObjectExpr(dx.TaggedUnion, discriminator="kind"):
@@ -217,27 +219,13 @@ class DiscreteConstructor(ObjectExpr):
 class ContinuousConstructor(ObjectExpr):
     """A continuous-space constructor call.
 
-    The eleven continuous constructors are: ``Real``, ``Simplex``,
-    ``Sphere``, ``Ball``, ``CholeskyFactor``, ``Covariance``,
-    ``Correlation``, ``Orthogonal``, ``Stiefel``, ``LowerTriangular``,
-    ``Diagonal``. The compiler dispatches on the ``constructor``
-    field to pick the appropriate
-    [`quivers.continuous.spaces.ContinuousSpace`][quivers.continuous.spaces.ContinuousSpace] subclass.
+    The constructor is a name of the
+    [space catalogue][quivers.dsl.spaces.SPACES], whose row states its
+    size arguments, its options and the runtime model the compiler
+    builds for it.
     """
 
-    constructor: Literal[
-        "Real",
-        "Simplex",
-        "Sphere",
-        "Ball",
-        "CholeskyFactor",
-        "Covariance",
-        "Correlation",
-        "Orthogonal",
-        "Stiefel",
-        "LowerTriangular",
-        "Diagonal",
-    ]
+    constructor: SpaceName
     args: tuple[str, ...] = ()
     kwargs: dict[str, float | int | str] = dx.field(default_factory=dict)
     line: int = 0

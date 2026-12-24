@@ -57,8 +57,8 @@ object Weight : Real 4
 object Probability : Simplex 4
 ```
 
-`FinSet` and enumerations denote finite sets, and `Real`, `Simplex`, `Sphere`, `Ball`, and the matrix
-constructors denote spaces ([Types and spaces](types-and-spaces.md)). Products use `*`. [Coproducts](https://ncatlab.org/nlab/show/coproduct) and
+`FinSet` and enumerations denote finite sets, and `Real`, `Complex`, `Simplex`, `Sphere`, `Ball`, and
+the matrix constructors denote spaces ([Types and spaces](types-and-spaces.md)). Products use `*`. [Coproducts](https://ncatlab.org/nlab/show/coproduct) and
 categorial types are allowed in the contexts given on [Types and spaces](types-and-spaces.md) and
 [Schemas](schemas.md). There is no separate `space` declaration, and `atom`, `sort`, and `binder` do not
 declare objects: atomic syntactic categories come from `category` or a deduction, and sorts and binding

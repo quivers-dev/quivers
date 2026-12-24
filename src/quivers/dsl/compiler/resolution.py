@@ -14,22 +14,15 @@ from typing import TYPE_CHECKING
 
 import didactic.api as dx
 
-from quivers.continuous.spaces import (
-    Ball,
-    CholeskyFactor,
-    ContinuousSpace,
-    Correlation,
-    Covariance,
-    Diagonal,
-    Euclidean,
-    LowerTriangular,
-    Orthogonal,
-    ProductSpace,
-    Simplex,
-    Sphere,
-    Stiefel,
+from quivers.continuous.spaces import ContinuousSpace, ProductSpace
+from quivers.core.objects import (
+    CoproductSet,
+    EnumSet,
+    FinSet,
+    ProductSet,
+    SetObject,
+    ValueSet,
 )
-from quivers.core.objects import CoproductSet, EnumSet, FinSet, ProductSet, SetObject
 from quivers.dsl.ast_nodes import (
     ContinuousConstructor,
     DiscreteConstructor,
@@ -41,6 +34,7 @@ from quivers.dsl.ast_nodes import (
     ObjectSlash,
 )
 from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl.spaces import SPACES, SpaceSpec, space_spec
 from quivers.qiec.axes import FiniteAxisError, axis_elements
 from quivers.qiec.axis_data import ModuleDeclarations
 from quivers.qiec.types import AxisType, TypeApplication
@@ -74,93 +68,6 @@ def _finset_literal(bind_name: str, digits: str, line: int, col: int) -> FinSet:
             col,
         )
     return FinSet(name=bind_name, cardinality=cardinality)
-
-
-class ContinuousCtorSpec(dx.Model):
-    """The calling convention of one surface continuous constructor.
-
-    Attributes
-    ----------
-    size_fields : tuple of str
-        Names of the size arguments, in surface order. Their count
-        is the constructor's positional arity and their names appear
-        verbatim in the arity diagnostic.
-    option_fields : tuple of str
-        Names the brace-block keyword arguments may take.
-    fuses_sizes : bool
-        Whether extra size arguments fuse into the single size slot
-        by multiplication (``Real 4 8`` denotes
-        :math:`\\mathbb{R}^{32}`) rather than being an arity error.
-    """
-
-    size_fields: tuple[str, ...]
-    option_fields: tuple[str, ...] = ()
-    fuses_sizes: bool = False
-
-
-_CONTINUOUS_CTORS: dict[str, ContinuousCtorSpec] = {
-    "Real": ContinuousCtorSpec(
-        size_fields=("dim",),
-        option_fields=("low", "high"),
-        fuses_sizes=True,
-    ),
-    "Simplex": ContinuousCtorSpec(size_fields=("dim",)),
-    "Sphere": ContinuousCtorSpec(size_fields=("dim",)),
-    "Ball": ContinuousCtorSpec(size_fields=("dim",), option_fields=("radius",)),
-    "CholeskyFactor": ContinuousCtorSpec(size_fields=("dim",)),
-    "Covariance": ContinuousCtorSpec(size_fields=("dim",)),
-    "Correlation": ContinuousCtorSpec(size_fields=("dim",)),
-    "Orthogonal": ContinuousCtorSpec(size_fields=("dim",)),
-    "Stiefel": ContinuousCtorSpec(size_fields=("rows", "cols")),
-    "LowerTriangular": ContinuousCtorSpec(size_fields=("dim",)),
-    "Diagonal": ContinuousCtorSpec(size_fields=("dim",)),
-}
-
-
-def _build_continuous_space(
-    ctor_name: str,
-    synth_name: str,
-    sizes: list[int],
-    options: dict[str, float | int],
-) -> ContinuousSpace:
-    """Construct the space a validated constructor invocation denotes.
-
-    Every `ContinuousSpace` subclass takes keyword-only fields, so
-    the sizes are bound by name here rather than forwarded
-    positionally. Arity, option names, and size positivity are
-    already checked by the caller.
-    """
-    if ctor_name == "Real":
-        return Euclidean(
-            name=synth_name,
-            dim=sizes[0],
-            low=options.get("low"),
-            high=options.get("high"),
-        )
-    if ctor_name == "Simplex":
-        return Simplex(name=synth_name, dim=sizes[0])
-    if ctor_name == "Sphere":
-        return Sphere(name=synth_name, dim=sizes[0])
-    if ctor_name == "Ball":
-        return Ball(name=synth_name, dim=sizes[0], radius=options.get("radius", 1.0))
-    if ctor_name == "CholeskyFactor":
-        return CholeskyFactor(name=synth_name, dim=sizes[0])
-    if ctor_name == "Covariance":
-        return Covariance(name=synth_name, dim=sizes[0])
-    if ctor_name == "Correlation":
-        return Correlation(name=synth_name, dim=sizes[0])
-    if ctor_name == "Orthogonal":
-        return Orthogonal(name=synth_name, dim=sizes[0])
-    if ctor_name == "Stiefel":
-        return Stiefel(name=synth_name, rows=sizes[0], cols=sizes[1])
-    if ctor_name == "LowerTriangular":
-        return LowerTriangular(name=synth_name, dim=sizes[0])
-    if ctor_name == "Diagonal":
-        return Diagonal(name=synth_name, dim=sizes[0])
-    raise CompileError(
-        f"unknown continuous constructor {ctor_name!r}; "
-        f"available: {sorted(_CONTINUOUS_CTORS)}"
-    )
 
 
 class _ResolutionMixin:
@@ -297,6 +204,72 @@ class _ResolutionMixin:
             texpr.col,
         )
 
+    def _declared_value_set(self, name: str, texpr: TypeName) -> ValueSet | None:
+        """The object of a declared type with unboundedly many values.
+
+        ``object Proofs : Meaning.Proofs`` declares an object whose values
+        are the values of the type it names. A finite type's object is the
+        set of its elements (`_finite_type_object`); a type with no finite
+        enumeration, such as a list or a recursive type, gives a
+        `ValueSet`, which a program may take or return but which is never
+        an axis.
+
+        Parameters
+        ----------
+        name : str
+            The declared object's name.
+        texpr : TypeName
+            The type as written.
+
+        Returns
+        -------
+        ValueSet or None
+            The object, or None when the name declares no type of the
+            module's checked core, or one whose elements are finitely many.
+        """
+        axis = self._declared_axis(texpr.name)
+        if axis is None or self.qiec_module is None:
+            return None
+        try:
+            axis_elements(axis, ModuleDeclarations(self.qiec_module))
+        except FiniteAxisError:
+            return ValueSet(name=name, type_name=texpr.name)
+        return None
+
+    def _declared_axis(self, name: str) -> AxisType | None:
+        """The type a name declares in the module's checked core.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        AxisType or None
+            The index sort, or the application of the family without
+            parameters or indices, the name declares; None otherwise.
+        """
+        module = self.qiec_module if self._qiec_source is not None else None
+        if module is None:
+            return None
+        axis: AxisType | None = next(
+            (sort for sort in module.index_sorts if sort.name == name), None
+        )
+        if axis is not None:
+            return axis
+        family = next(
+            (
+                item
+                for item in module.families
+                if item.name == name and not (*item.parameters, *item.indices)
+            ),
+            None,
+        )
+        if family is None:
+            return None
+        return TypeApplication(constructor=family.type_constructor)
+
     def _finite_type_object(self, name: str, texpr: TypeName) -> EnumSet | None:
         """The finite set of a finite type's elements, named by the type.
 
@@ -321,28 +294,20 @@ class _ResolutionMixin:
         CompileError
             If the type is not finite.
         """
-        module = self.qiec_module if self._qiec_source is not None else None
-        if module is None:
+        axis = self._declared_axis(name)
+        if axis is None or self.qiec_module is None:
             return None
-        axis: AxisType | None = next(
-            (sort for sort in module.index_sorts if sort.name == name), None
-        )
-        if axis is None:
-            family = next(
-                (
-                    item
-                    for item in module.families
-                    if item.name == name and not (*item.parameters, *item.indices)
-                ),
-                None,
-            )
-            if family is None:
-                return None
-            axis = TypeApplication(constructor=family.type_constructor)
         try:
-            elements = axis_elements(axis, ModuleDeclarations(module))
+            elements = axis_elements(axis, ModuleDeclarations(self.qiec_module))
         except FiniteAxisError as error:
-            raise CompileError(error.message, texpr.line, texpr.col) from error
+            raise CompileError(
+                f"{name!r} is a type whose values are not finitely many "
+                f"({error.message}), so it names no object by itself; to take "
+                f"or return its values, declare an object of it, as in "
+                f"`object Values : {name}`, and name the object",
+                texpr.line,
+                texpr.col,
+            ) from error
         return EnumSet(name=name, elements=tuple(element.label for element in elements))
 
     def _resolve_discrete_constructor(
@@ -382,21 +347,36 @@ class _ResolutionMixin:
         self,
         texpr: ContinuousConstructor,
     ) -> ContinuousSpace:
-        """Resolve ``Real 3``, ``Simplex 4``, ``Stiefel 5 2``, ... to a space.
+        """Resolve ``Real 3``, ``Complex 2``, ``Stiefel 5 2``, ... to a space.
 
-        The surface writes size arguments by juxtaposition and
-        options in a brace block; both are bound onto the target
-        class's keyword fields through the constructor's
-        `ContinuousCtorSpec`. Every arity, option-name, and
-        size-positivity violation is reported against the
-        constructor's own line and column.
+        The surface writes size arguments by juxtaposition and options
+        in a brace block; both are bound onto the keyword fields of the
+        space's runtime model through the constructor's row of the
+        [space catalogue][quivers.dsl.spaces.SPACES]. Every arity,
+        option-name, size-positivity and model violation is reported
+        against the constructor's own line and column.
+
+        Parameters
+        ----------
+        texpr : ContinuousConstructor
+            The constructor as written.
+
+        Returns
+        -------
+        ContinuousSpace
+            The space it denotes.
+
+        Raises
+        ------
+        CompileError
+            If the constructor is unknown, its arguments or options do
+            not fit its row, or the space's model refuses them.
         """
         ctor_name = texpr.constructor
-        spec = _CONTINUOUS_CTORS.get(ctor_name)
+        spec = space_spec(ctor_name)
         if spec is None:
             raise CompileError(
-                f"unknown continuous constructor {ctor_name!r}; "
-                f"available: {sorted(_CONTINUOUS_CTORS)}",
+                f"unknown space constructor {ctor_name!r}; available: {sorted(SPACES)}",
                 texpr.line,
                 texpr.col,
             )
@@ -425,14 +405,6 @@ class _ResolutionMixin:
                     texpr.col,
                 )
             options[key] = self._eval_scalar_kwarg(val, texpr)
-        if ctor_name == "Stiefel" and bound[1] > bound[0]:
-            raise CompileError(
-                f"Stiefel: cols={bound[1]} must not exceed rows={bound[0]}; "
-                f"a Stiefel manifold needs at least as many ambient "
-                f"dimensions as frame vectors",
-                texpr.line,
-                texpr.col,
-            )
         low = options.get("low")
         high = options.get("high")
         if low is not None and high is not None and high <= low:
@@ -442,12 +414,30 @@ class _ResolutionMixin:
                 texpr.col,
             )
         synth_name = f"_{ctor_name}_" + "_".join(str(size) for size in sizes)
-        return _build_continuous_space(ctor_name, synth_name, bound, options)
+        model = ContinuousSpace.__variants__[spec.space_kind]
+        if not issubclass(model, ContinuousSpace):
+            raise TypeError(
+                f"the space catalogue names {spec.space_kind!r} for {ctor_name}, "
+                f"which is no continuous space"
+            )
+        fields: dict[str, str | float | int] = {
+            "name": synth_name,
+            **dict(zip(spec.size_fields, bound, strict=True)),
+            **options,
+        }
+        try:
+            return model(**fields)
+        except dx.ValidationError as error:
+            raise CompileError(
+                "; ".join(entry.msg for entry in error.entries),
+                texpr.line,
+                texpr.col,
+            ) from error
 
     def _check_ctor_arity(
         self,
         ctor_name: str,
-        spec: ContinuousCtorSpec,
+        spec: SpaceSpec,
         sizes: list[int],
         texpr: ContinuousConstructor,
     ) -> None:
