@@ -91,9 +91,7 @@ ROW_ORDERS = [
 
 
 @pytest.mark.parametrize("order", ROW_ORDERS)
-def test_columnar_rows_in_any_order_align_to_the_written_layout(
-    module, order
-) -> None:
+def test_columnar_rows_in_any_order_align_to_the_written_layout(module, order) -> None:
     aligned = align_value(
         _columns(order), _y_type(module), ModuleDeclarations(module), name="y"
     )

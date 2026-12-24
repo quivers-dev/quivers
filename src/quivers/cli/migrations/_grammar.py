@@ -173,7 +173,9 @@ def _compile_command(
     if platform_name != "win32":
         flags.append("-fPIC")
     if platform_name == "darwin":
-        flags.extend(["-arch", machine] if machine is not None else _architecture_flags())
+        flags.extend(
+            ["-arch", machine] if machine is not None else _architecture_flags()
+        )
     return [
         compiler,
         *flags,

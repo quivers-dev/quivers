@@ -441,7 +441,12 @@ _RELEASE_SEMANTICS = "; ".join(
 
 SEMANTIC_HOPS: dict[tuple[str, str], str] = {
     **(
-        {(_hop_release.SOURCE_REVISION, _hop_release.TARGET_REVISION): _RELEASE_SEMANTICS}
+        {
+            (
+                _hop_release.SOURCE_REVISION,
+                _hop_release.TARGET_REVISION,
+            ): _RELEASE_SEMANTICS
+        }
         if _RELEASE_SEMANTICS
         else {}
     ),

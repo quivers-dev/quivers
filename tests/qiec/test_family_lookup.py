@@ -163,4 +163,3 @@ def test_a_constructor_no_family_introduces_is_refused() -> None:
     assert _family_of(application, registry) is None
     with pytest.raises(KernelError, match="unknown indexed family type 'Stranger'"):
         registry.family_for_type(application)
-

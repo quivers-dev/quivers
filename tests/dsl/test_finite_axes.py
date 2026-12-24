@@ -51,8 +51,7 @@ def test_a_permuted_tensor_type_is_another_type_and_names_the_transpose() -> Non
         r"as `for x0 : World, x1 : Bool\. t\[x1, x0\]`",
     ):
         _module(
-            WORLD
-            + "define a(t : Real[Bool, World]) : Real[World, Bool] !{} =\n"
+            WORLD + "define a(t : Real[Bool, World]) : Real[World, Bool] !{} =\n"
             "    return t\n"
         )
 

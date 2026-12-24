@@ -119,7 +119,7 @@ def test_an_inline_call_checks_as_the_bound_call() -> None:
 def test_an_effectful_call_in_an_expression_is_refused_at_the_call() -> None:
     noisy = (
         "define density(location : Real, y : Int) : Real !{random} =\n"
-        "    let u <- perform random.sample[Real](site(\"u\"), "
+        '    let u <- perform random.sample[Real](site("u"), '
         "Uniform(low=0.0, high=1.0))\n"
         "    return u + 0.0 * location\n"
     )

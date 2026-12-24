@@ -78,9 +78,12 @@ REFUSAL = (
     "(`_ =>`) for the items it does not name"
 )
 
-FOLD_LINE = GENERIC_FOLD.splitlines().index(
-    "    K.Item.fold[Int](judgment, single, answered, leaf, both, g)"
-) + 1
+FOLD_LINE = (
+    GENERIC_FOLD.splitlines().index(
+        "    K.Item.fold[Int](judgment, single, answered, leaf, both, g)"
+    )
+    + 1
+)
 
 CONSTRUCTED = (
     PRELUDE

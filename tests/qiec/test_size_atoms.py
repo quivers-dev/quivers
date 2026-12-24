@@ -177,7 +177,9 @@ def test_the_size_of_a_dimension_is_read_without_declarations() -> None:
 
 def test_an_atom_is_admitted_only_for_a_declared_abstract_family() -> None:
     check_axes(tensor_type(REAL, (axis_extent(WORDS, TABLES),)), TABLES)
-    undeclared = TypeApplication(constructor=_family("other", closed=False).type_constructor)
+    undeclared = TypeApplication(
+        constructor=_family("other", closed=False).type_constructor
+    )
     with pytest.raises(FiniteAxisError, match="not declared here"):
         check_axes(tensor_type(REAL, (add_indices(size_atom(undeclared), N),)), TABLES)
     with pytest.raises(FiniteAxisError, match="elements are known here"):
@@ -195,9 +197,13 @@ def test_an_atom_is_bound_by_no_binder_and_replaced_by_no_substitution() -> None
     check_type(generic, StaticScope(indices=(("n", NAT),)))
     substituted = substitute_type(
         generic,
-        StaticSubstitution(indices=(("n", _literal(2)), (size_atom(WORDS).name, _literal(7)))),
+        StaticSubstitution(
+            indices=(("n", _literal(2)), (size_atom(WORDS).name, _literal(7)))
+        ),
     )
-    assert substituted == tensor_type(REAL, (add_indices(size_atom(WORDS), _literal(2)),))
+    assert substituted == tensor_type(
+        REAL, (add_indices(size_atom(WORDS), _literal(2)),)
+    )
     assert size_atoms(add_indices(size_atom(WORDS), size_atom(SLOTS), N)) == (
         size_atom(SLOTS),
         size_atom(WORDS),
@@ -214,7 +220,9 @@ def test_an_abstract_axis_survives_erasure_with_its_axis_erased() -> None:
     axis = sum_type(WORDS, fin_type(N))
     extent = axis_extent(axis, TABLES)
     assert isinstance(extent, AbstractAxisExtent)
-    (erased,) = cast(TypeApplication, erase_axes(tensor_type(REAL, (extent,)))).arguments[1:]
+    (erased,) = cast(
+        TypeApplication, erase_axes(tensor_type(REAL, (extent,)))
+    ).arguments[1:]
     assert isinstance(erased, ShapeIndex)
     (dimension,) = erased.dimensions
     assert isinstance(dimension, AbstractAxisExtent)

@@ -27,7 +27,8 @@ PAIRS = AxisExtent(
     value=6,
     sort=NAT,
     axis=product_type(
-        fin_type(IndexLiteral(value=3, sort=NAT)), fin_type(IndexLiteral(value=2, sort=NAT))
+        fin_type(IndexLiteral(value=3, sort=NAT)),
+        fin_type(IndexLiteral(value=2, sort=NAT)),
     ),
 )
 ENTRIES = (0.5, 0.25, 0.125, 2.0, -1.5, 3.0)

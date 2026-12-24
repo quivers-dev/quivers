@@ -23,6 +23,7 @@ from quivers.dsl import load, loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.testing import run_module
 
+
 def _errors(path: Path) -> list[str]:
     """The errors ``qvr check`` reports for a file.
 

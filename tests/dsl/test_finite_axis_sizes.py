@@ -60,7 +60,9 @@ def test_a_family_axis_multiplies_fields_and_adds_constructors() -> None:
 
 
 def test_an_enumerated_object_axis_counts_its_symbols() -> None:
-    source = OBJECT + "define f(t : Real[A]) : Real !{} =\n    return sum over c : A. t[c]\n"
+    source = (
+        OBJECT + "define f(t : Real[A]) : Real !{} =\n    return sum over c : A. t[c]\n"
+    )
     assert _parameter_extent(source) == 3
 
 

@@ -132,5 +132,7 @@ def test_sdeint_returns_the_times_axis_before_a_named_state_axis() -> None:
     expected[0] = 1.0
     for step in range(2):
         drift = 0.0 - expected[step]
-        expected[step + 1] = expected[step] + drift * 1.0 + 0.5 * math.sqrt(1.0) * z[step]
+        expected[step + 1] = (
+            expected[step] + drift * 1.0 + 0.5 * math.sqrt(1.0) * z[step]
+        )
     torch.testing.assert_close(rows, expected, rtol=0.0, atol=1e-12)

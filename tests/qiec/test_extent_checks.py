@@ -85,7 +85,9 @@ def _refusal(dimension: IndexTerm) -> str:
 
 def test_the_right_extents_are_accepted() -> None:
     registry = KernelRegistry()
-    registry.validate_type(tensor_type(REAL, (AxisExtent(value=4, sort=NAT, axis=WORLD),)))
+    registry.validate_type(
+        tensor_type(REAL, (AxisExtent(value=4, sort=NAT, axis=WORLD),))
+    )
     pair = product_type(fin_type(N), BOOL)
     registry.validate_type(
         tensor_type(

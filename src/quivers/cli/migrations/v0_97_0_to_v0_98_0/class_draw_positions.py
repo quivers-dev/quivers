@@ -275,9 +275,11 @@ def _converted(view: SchemaView, parents: dict[str, str], use: str) -> bool:
     if call is None or view.kind(call) != "let_call":
         return False
     head = view.field(call, "func")
-    return head is not None and view.text(head) == "int" and view.fields(
-        call, "args"
-    ) == [var]
+    return (
+        head is not None
+        and view.text(head) == "int"
+        and view.fields(call, "args") == [var]
+    )
 
 
 def _refused(checked: CheckedFile, path: str) -> tuple[int, int] | None:
@@ -326,7 +328,9 @@ def element_positions(view: SchemaView, context: FileContext) -> list[Edit]:
         reads.extend(
             use
             for use in _uses(view, parents, step, draw.binder)
-            if not (view.kind(parents[use]) == "let_var" and _converted(view, parents, use))
+            if not (
+                view.kind(parents[use]) == "let_var" and _converted(view, parents, use)
+            )
         )
     if not reads:
         return []

@@ -338,7 +338,9 @@ module Applied = Pick(Flow)
     with pytest.raises(QiecDiagnosticError) as caught:
         loads(source)
     assert caught.value.code == "qiec-axis"
-    assert "is an abstract alphabet, whose symbols are not known" in caught.value.message
+    assert (
+        "is an abstract alphabet, whose symbols are not known" in caught.value.message
+    )
 
 
 def test_an_alphabet_is_not_matched_by_a_type_without_symbols() -> None:

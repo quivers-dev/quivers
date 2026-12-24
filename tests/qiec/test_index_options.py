@@ -35,7 +35,9 @@ NOT_NAT: tuple[IndexTerm, ...] = (
 
 @pytest.mark.parametrize("term", NOT_NAT, ids=("variable", "constructor"))
 def test_reindex_refuses_a_target_of_another_sort(term: IndexTerm) -> None:
-    with pytest.raises(KernelTypeError, match="is an extent, a term of sort Nat") as caught:
+    with pytest.raises(
+        KernelTypeError, match="is an extent, a term of sort Nat"
+    ) as caught:
         normalize_options(TENSOR_KERNELS["reindex_axis"], {"to": term})
     assert caught.value.code == "kernel:reindex_axis:option"
 
@@ -79,9 +81,7 @@ def test_a_shape_is_not_an_extent() -> None:
 
 def test_an_extent_of_sort_nat_is_accepted() -> None:
     n = IndexVariable(name="n", sort=NAT)
-    options = normalize_options(
-        TENSOR_KERNELS["unflatten"], {"outer": n, "inner": 2}
-    )
+    options = normalize_options(TENSOR_KERNELS["unflatten"], {"outer": n, "inner": 2})
     assert dict((option.name, option.value) for option in options) == {
         "axis": -1,
         "inner": IndexLiteral(value=2, sort=NAT),

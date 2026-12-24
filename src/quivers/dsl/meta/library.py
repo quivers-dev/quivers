@@ -109,7 +109,9 @@ def meta_library() -> MetaLibrary:
     """
     shipped = _disk_sources()
     sources = tuple(
-        found if (found := observe_source(LIBRARY_DIRECTORY / name)) is not None else disk
+        found
+        if (found := observe_source(LIBRARY_DIRECTORY / name)) is not None
+        else disk
         for name, disk in zip(LIBRARY_FILES, shipped, strict=True)
     )
     return _parsed_library(sources)

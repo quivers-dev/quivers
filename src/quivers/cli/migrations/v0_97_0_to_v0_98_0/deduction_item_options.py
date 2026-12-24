@@ -30,7 +30,5 @@ deduction Checked[W = std.semiring.Boolean] : Domain -> Domain [start=done]
 
 FEATURE = Feature(
     name="deduction_item_options",
-    probes=(
-        IdentityProbe(name="item-constructors-without-options", source=_RELEASED),
-    ),
+    probes=(IdentityProbe(name="item-constructors-without-options", source=_RELEASED),),
 )

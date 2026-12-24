@@ -160,9 +160,12 @@ def test_a_generative_application_is_a_module_at_each_place_it_is_written(
 ) -> None:
     source = MODULES + TOP_LEVEL
     _passes(source, tmp_path)
-    line = source.splitlines().index(
-        "    let out <- run(Recorded(Exp), 2.0, time, upper, code)"
-    ) + 1
+    line = (
+        source.splitlines().index(
+            "    let out <- run(Recorded(Exp), 2.0, time, upper, code)"
+        )
+        + 1
+    )
     names = [
         statement.name
         for statement in interpret_source(source).module.statements
@@ -202,7 +205,10 @@ def test_an_application_that_misses_a_member_is_refused_at_the_argument(
     tmp_path: Path,
 ) -> None:
     source = MODULES + PASSED + MISMATCHED
-    line = source.splitlines().index("    let out <- run(Passed(L), p, time, upper, code)") + 1
+    line = (
+        source.splitlines().index("    let out <- run(Passed(L), p, time, upper, code)")
+        + 1
+    )
     with pytest.raises(ModuleError) as caught:
         loads(source)
     diagnostic = caught.value.diagnostic

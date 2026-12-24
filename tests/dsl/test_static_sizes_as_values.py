@@ -100,7 +100,9 @@ def test_every_entry_point_reads_a_static_size_as_a_value(tmp_path: Path) -> Non
 @pytest.mark.parametrize(("written", "total"), [("5", 5), ("2 * 3", 6), ("2 + 3", 5)])
 def test_a_program_passes_its_static_size_to_a_family(written: str, total: int) -> None:
     program = _program(
-        loads(HEAD + TRIALS + f"define applied = trials[{written}](p)\nexport applied\n")
+        loads(
+            HEAD + TRIALS + f"define applied = trials[{written}](p)\nexport applied\n"
+        )
     )
     torch.testing.assert_close(
         _log_joint(program, 2.0, 0.3), _binomial(total, 2.0, 0.3)
@@ -110,9 +112,7 @@ def test_a_program_passes_its_static_size_to_a_family(written: str, total: int) 
 def test_a_generic_program_reads_the_size_it_is_instantiated_at() -> None:
     factory = loads(HEAD + TRIALS + "export trials\n")
     program = _program(factory.templates["trials"](n=4, p=0.3))
-    torch.testing.assert_close(
-        _log_joint(program, 1.0, 0.3), _binomial(4, 1.0, 0.3)
-    )
+    torch.testing.assert_close(_log_joint(program, 1.0, 0.3), _binomial(4, 1.0, 0.3))
 
 
 def test_a_static_size_of_another_sort_is_no_value() -> None:

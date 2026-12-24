@@ -58,7 +58,10 @@ def test_a_let_of_a_family_value_is_refused_where_it_is_written(
     target: str, value: str
 ) -> None:
     source = _program(f"    let w = a * 2.0\n    let h = {value}\n")
-    line = source[: source.index("    let h = ", source.index("program out"))].count("\n") + 1
+    line = (
+        source[: source.index("    let h = ", source.index("program out"))].count("\n")
+        + 1
+    )
     with pytest.raises(UnsupportedConstruct) as refused:
         transpile(parse(source), target=target)
     assert refused.value.kinds == [f"qiec:family-let:h:{line}:4:out"]

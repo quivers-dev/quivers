@@ -71,7 +71,10 @@ def test_item_constructor_options_are_read_in_source_order() -> None:
 @pytest.mark.parametrize(
     ("source", "spelling"),
     [
-        (SIGNATURE, "    constructor typed : Lambda.Term, Lambda.Type -> Item [terms=normalized]"),
+        (
+            SIGNATURE,
+            "    constructor typed : Lambda.Term, Lambda.Type -> Item [terms=normalized]",
+        ),
         (DEDUCTION, "    constructor check : Lambda.Term -> Item [terms=built]"),
     ],
     ids=["signature", "deduction"],
