@@ -194,6 +194,7 @@ from quivers.qiec.programs import (
     ProgramEntry,
     ProgramParameter,
     ProgramSite,
+    SiteKind,
 )
 from quivers.qiec.substitution import (
     StaticSubstitution,
@@ -787,6 +788,61 @@ class ClassDraw(dx.Model):
     binder_col: int | None
     morphism: str
     extent: int | None
+
+
+class ReportedDraw(dx.Model):
+    """One draw, observation or marginalization of an elaborated program.
+
+    Parameters
+    ----------
+    program
+        The program's name in the elaborated program.
+    site
+        The site's label.
+    kind
+        Whether the step samples, observes, or marginalizes.
+    family
+        The distribution family.
+    step_line
+        The step's line in the elaborated program, from one; a program
+        drawn in place keeps the lines of its own steps.
+    step_col
+        Its column, from zero.
+    element
+        The element type of the value, as a refusal names it.
+    extents
+        The value's axes, outermost first, plates before the event: a
+        number, or the open extent's name.
+    event_rank
+        How many of the axes, from the last, are one event's.
+    codomain_length
+        The length the program's codomain gave the draw's event, where the
+        step states none, else ``None``.
+    """
+
+    program: str
+    site: str
+    kind: str
+    family: str
+    step_line: int
+    step_col: int
+    element: str
+    extents: tuple[str, ...]
+    event_rank: int
+    codomain_length: int | None
+
+
+DrawObserver = Callable[[ReportedDraw], None]
+"""Called with each draw of a program."""
+
+DRAW_OBSERVER: ContextVar[DrawObserver | None] = ContextVar(
+    "DRAW_OBSERVER", default=None
+)
+"""The observer of every program's draws in this context, if any.
+
+A program reports its draws before its codomain is compared, so a refused
+program has reported them, and again once every extent the comparison fixes
+is read, so the last report of a site is its final type."""
 
 
 ClassDrawObserver = Callable[[ClassDraw], None]
@@ -5162,6 +5218,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for site in state.sites
             if site.kind == "sample" and site.name in scope.locals
         }
+        self._report_draws(state)
         self._compare_codomain(declaration, scope, state)
         result, result_type = self._program_return(declaration, scope, state)
         body = self._fold_steps(scope, Return(value=result))
@@ -5221,6 +5278,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     ),
                 )
             ]
+        self._report_draws(state)
         row_entries: list[RowEntry] = []
         if state.uses_random_cell[0]:
             row_entries.append(random.entry)
@@ -6137,6 +6195,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         batch_axes, event_axes = distribution_axes(
             distribution, families=self.distribution_families
         )
+        self._record_draw(step, name, "sample", distribution, state)
         state.sites.append(
             ProgramSite(
                 name=name,
@@ -6995,6 +7054,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 step,
                 axes=tuple(axis.name for axis in (*batch_axes, *event_axes)),
             )
+        self._record_draw(step, name, "observe", distribution, state)
         state.sites.append(
             ProgramSite(
                 name=name,
@@ -10762,6 +10822,75 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             code="qiec-program",
         )
 
+    def _record_draw(
+        self: _Elaborator,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        site: str,
+        kind: SiteKind,
+        distribution: DistributionValue,
+        state: _ProgramState,
+    ) -> None:
+        """Keep a site's type for the draw observer, if there is one.
+
+        Parameters
+        ----------
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        site : str
+            The site's label.
+        kind : SiteKind
+            Whether the step samples, observes, or marginalizes.
+        distribution : DistributionValue
+            The checked law at the site.
+        state : _ProgramState
+            The program's accumulating state.
+        """
+        if DRAW_OBSERVER.get() is None:
+            return
+        record = self.distribution_families.get(distribution.name)
+        state.draws.append(
+            _RecordedDraw(
+                site=site,
+                kind=kind,
+                family=distribution.name,
+                line=step.line,
+                col=step.col,
+                type_=self._sampled_type(distribution),
+                event_rank=0 if record is None else record.event_rank,
+            )
+        )
+
+    def _report_draws(self: _Elaborator, state: _ProgramState) -> None:
+        """Tell the draw observer, if any, each site at its type so far.
+
+        Parameters
+        ----------
+        state : _ProgramState
+            The program's accumulating state, whose fixed extents are read
+            into the types.
+        """
+        observer = DRAW_OBSERVER.get()
+        if observer is None:
+            return
+        substitution = self._extent_substitution(state)
+        for draw in state.draws:
+            type_ = substitute_type(draw.type_, substitution)
+            element, extents = tensor_shape(type_) or (type_, ())
+            observer(
+                ReportedDraw(
+                    program=state.declaration.name,
+                    site=draw.site,
+                    kind=draw.kind,
+                    family=draw.family,
+                    step_line=draw.line,
+                    step_col=draw.col,
+                    element=render_static(element),
+                    extents=tuple(render_static(extent) for extent in extents),
+                    event_rank=draw.event_rank,
+                    codomain_length=state.codomain_lengths.get((draw.line, draw.col)),
+                )
+            )
+
     def _observe_codomain(
         self: _Elaborator,
         program: ProgramDecl,
@@ -11489,6 +11618,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         request = self._sample_request(
             choice, latent_name, sampled, distribution, step, state
         )
+        self._record_draw(step, latent_name, "marginal", distribution, state)
         state.sites.append(
             ProgramSite(
                 name=latent_name,
@@ -11983,6 +12113,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         request = self._sample_request(
             state.random, latent_name, sampled, distribution, step, state
         )
+        self._record_draw(step, latent_name, "sample", distribution, state)
         state.sites.append(
             ProgramSite(
                 name=latent_name,
@@ -14422,6 +14553,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     "program's codomain leaves open; write its entries",
                     code="qiec-program",
                 )
+            state.codomain_lengths[step.line, step.col] = dimension
         return [_Spread(value=items[0].value, dimension=dimension)]
 
     def _unit_trailing_axis(
@@ -17842,6 +17974,36 @@ def _sampled_support(
     return None
 
 
+class _RecordedDraw(ValueModel):
+    """A site's law and type, as the step that makes it has them.
+
+    Parameters
+    ----------
+    site
+        The site's label.
+    kind
+        Whether the step samples, observes, or marginalizes.
+    family
+        The distribution family.
+    line
+        The step's line.
+    col
+        Its column.
+    type_
+        The value's type, whose open extents a later step may fix.
+    event_rank
+        How many axes one event of the family has.
+    """
+
+    site: str
+    kind: str
+    family: str
+    line: int
+    col: int
+    type_: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    event_rank: int
+
+
 class _ProgramState(QiecModel):
     """What accumulates while one program elaborates.
 
@@ -17912,6 +18074,11 @@ class _ProgramState(QiecModel):
         Owned one-element cell.
         For such a row, the parameter holding one position's entry,
         which an observation of that name scores in place.
+    draws
+        Each site's law and type, kept when a draw observer is set.
+    codomain_lengths
+        The length the program's codomain gave the event of each step, by
+        the step's line and column, that states none.
     extents
         The index binders of the computation's telescope: the object
         parameters of a template, then the open extents of its inputs.
@@ -18014,6 +18181,12 @@ class _ProgramState(QiecModel):
     )
     markov_entry_cell: list[str | None] = dx.field(
         default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    draws: list[_RecordedDraw] = dx.field(
+        default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    codomain_lengths: dict[tuple[int, int], int] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     random: NamedEffectInstance = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     score: NamedEffectInstance = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)

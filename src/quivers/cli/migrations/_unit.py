@@ -59,9 +59,11 @@ from quivers.dsl.modules.identity import HoleModule, parse_module_path
 from quivers.dsl.program_elaboration import (
     CLASS_DRAW_OBSERVER,
     CODOMAIN_OBSERVER,
+    DRAW_OBSERVER,
     ClassDraw,
     CodomainElement,
     CodomainFactor,
+    ReportedDraw,
 )
 from quivers.dsl.modules.interpret import FlatProgram, interpret
 from quivers.dsl.modules.resolve import Resolution
@@ -373,6 +375,74 @@ class LocatedClassDraw(dx.Model):
     extent: int | None
 
 
+class LocatedDraw(dx.Model):
+    """One draw of a program, at the type the compiler gives it.
+
+    Parameters
+    ----------
+    program : str
+        The program's name in the flat program.
+    site : str
+        The site's label.
+    kind : str
+        Whether the step samples, observes, or marginalizes.
+    family : str
+        The distribution family.
+    element : str
+        The element type of the value.
+    extents : tuple[str, ...]
+        The value's axes, outermost first, plates before the event.
+    event_rank : int
+        How many of the axes, from the last, are one event's.
+    codomain_length : int or None
+        The length the program's codomain gave the draw's event, where the
+        step states none, else None.
+    line : int
+        The step's 1-based line in the checked file, or 0 for a step of
+        another file, as a program drawn in place has.
+    column : int
+        Its 0-based character column.
+    """
+
+    program: str
+    site: str
+    kind: str
+    family: str
+    element: str
+    extents: tuple[str, ...]
+    event_rank: int
+    codomain_length: int | None
+    line: int
+    column: int
+
+    @property
+    def law(self) -> tuple[str, str, str, tuple[str, ...], int]:
+        """What a rewrite of the program must keep of the draw.
+
+        Returns
+        -------
+        tuple[str, str, str, tuple[str, ...], int]
+            Its kind, family, element type, axes and event rank.
+        """
+        return self.kind, self.family, self.element, self.extents, self.event_rank
+
+    def written(self) -> str:
+        """The draw's law as a diagnostic names it.
+
+        Returns
+        -------
+        str
+            ``Dirichlet over [3]``, say, with its element type.
+        """
+        plates = len(self.extents) - self.event_rank
+        shape = ", ".join(self.extents[:plates])
+        event = ", ".join(self.extents[plates:])
+        return (
+            f"{self.kind} {self.family} of {self.element} with plate [{shape}] "
+            f"and event [{event}]"
+        )
+
+
 class FamilyItem(dx.Model):
     """A signature's abstract ``family`` item, as one parameter provides it.
 
@@ -419,6 +489,9 @@ class CheckedFile(dx.Model):
     class_draws : tuple[LocatedClassDraw, ...]
         Every draw of the file the compiler reads as an element of its
         kernel's finite codomain.
+    draws : tuple[LocatedDraw, ...]
+        Every draw of every program the check elaborated, each site at its
+        final type.
     family_items : tuple[FamilyItem, ...]
         Every abstract ``family`` item of the program's functor parameters
         and sealed modules, in whichever file declares it. The check reads
@@ -446,6 +519,7 @@ class CheckedFile(dx.Model):
     )
     codomains: tuple[LocatedCodomain, ...] = ()
     class_draws: tuple[LocatedClassDraw, ...] = ()
+    draws: tuple[LocatedDraw, ...] = ()
     family_items: tuple[FamilyItem, ...] = ()
     failure: str | None = None
     failure_code: str | None = None
@@ -931,8 +1005,8 @@ class MigrationUnit(ValueModel):
 
         The program rooted at the file is checked as every entry point
         checks it (`quivers.dsl.loading.check_flat_program`, each verdict
-        made afresh), with the axis, tabulation, codomain and class-draw
-        observers set; each reshaping call, selection, tabulation, compared
+        made afresh), with the axis, tabulation, codomain, draw and
+        class-draw observers set; each reshaping call, selection, tabulation, compared
         codomain factor and class draw elaborated in the file is kept with
         its place in it, and a refusal is kept with its code. A hop reads from this what only
         the compiler decides: how an axis is selected, whether a claim
@@ -977,6 +1051,7 @@ class MigrationUnit(ValueModel):
         tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
         compared: list[CodomainFactor] = []
         drawn: list[ClassDraw] = []
+        reported: list[ReportedDraw] = []
         ranged: set[str] = set()
         item_token = FAMILY_ITEM_AXIS_OBSERVER.set(
             lambda family: ranged.add(family.name)
@@ -984,6 +1059,7 @@ class MigrationUnit(ValueModel):
         token = AXIS_OBSERVER.set(seen.append)
         codomain_token = CODOMAIN_OBSERVER.set(compared.append)
         draw_token = CLASS_DRAW_OBSERVER.set(drawn.append)
+        site_token = DRAW_OBSERVER.set(reported.append)
         tabulation_token = TABULATION_OBSERVER.set(
             lambda line, col, binders, dimensions: tabulated.append(
                 (line, col, binders, dimensions)
@@ -999,6 +1075,7 @@ class MigrationUnit(ValueModel):
             failure = str(error)
             code, failed_in, failed_at, failed_column = _diagnostic(error)
         finally:
+            DRAW_OBSERVER.reset(site_token)
             CLASS_DRAW_OBSERVER.reset(draw_token)
             CODOMAIN_OBSERVER.reset(codomain_token)
             TABULATION_OBSERVER.reset(tabulation_token)
@@ -1065,6 +1142,7 @@ class MigrationUnit(ValueModel):
             tabulations=tuple(tabulations),
             codomains=tuple(codomains),
             class_draws=tuple(class_draws),
+            draws=_located_draws(flat, path, reported),
             family_items=_family_items(flat, ranged),
             failure=failure,
             failure_code=code,
@@ -1154,6 +1232,94 @@ class MigrationUnit(ValueModel):
             item.path == file or Path(item.path).resolve(strict=False) == target
             for item in self.files
         )
+
+
+def _located_draws(
+    flat: FlatProgram, path: str, reported: Iterable[ReportedDraw]
+) -> tuple[LocatedDraw, ...]:
+    """Each site's last report, with its place in the checked file.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The checked program.
+    path : str
+        The checked file.
+    reported : Iterable[ReportedDraw]
+        The elaborator's reports, in order.
+
+    Returns
+    -------
+    tuple[LocatedDraw, ...]
+        One draw per program and site label and occurrence. A program
+        reports its sites once before its codomain is compared and once at
+        their final types, so a report replaces the one it repeats.
+    """
+    latest: dict[tuple[str, str, int, int], ReportedDraw] = {}
+    for draw in reported:
+        latest[draw.program, draw.site, draw.step_line, draw.step_col] = draw
+    found: list[LocatedDraw] = []
+    for draw in latest.values():
+        place = flat.source_map.locate(draw.step_line, draw.step_col)
+        here = place is not None and _same_file(place.file, path)
+        found.append(
+            LocatedDraw(
+                program=draw.program,
+                site=draw.site,
+                kind=draw.kind,
+                family=draw.family,
+                element=draw.element,
+                extents=draw.extents,
+                event_rank=draw.event_rank,
+                codomain_length=draw.codomain_length,
+                line=place.line if place is not None and here else 0,
+                column=draw.step_col,
+            )
+        )
+    return tuple(found)
+
+
+def changed_draws(
+    before: CheckedFile, after: CheckedFile
+) -> tuple[tuple[LocatedDraw, LocatedDraw | None], ...]:
+    """The draws of a file that a rewrite of it did not keep.
+
+    Parameters
+    ----------
+    before : CheckedFile
+        The check of the file as it was.
+    after : CheckedFile
+        The check of the rewritten file.
+
+    Returns
+    -------
+    tuple[tuple[LocatedDraw, LocatedDraw | None], ...]
+        Each draw whose law differs, with the rewritten draw, or None for a
+        site the rewritten program no longer has. Only a program both checks
+        elaborated is compared, and a site is missing only from a program
+        that checks.
+    """
+
+    def by_site(checked: CheckedFile) -> dict[tuple[str, str], list[LocatedDraw]]:
+        sites: dict[tuple[str, str], list[LocatedDraw]] = {}
+        for draw in checked.draws:
+            sites.setdefault((draw.program, draw.site), []).append(draw)
+        return sites
+
+    old, new = by_site(before), by_site(after)
+    programs = {program for program, _ in new}
+    found: list[tuple[LocatedDraw, LocatedDraw | None]] = []
+    for key, draws in old.items():
+        if key[0] not in programs:
+            continue
+        kept = new.get(key, [])
+        for position, draw in enumerate(draws):
+            if position < len(kept):
+                if kept[position].law != draw.law:
+                    found.append((draw, kept[position]))
+            elif after.failure is None:
+                found.append((draw, None))
+    return tuple(found)
 
 
 def _family_items(flat: FlatProgram, ranged: Collection[str]) -> tuple[FamilyItem, ...]:

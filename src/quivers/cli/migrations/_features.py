@@ -37,6 +37,7 @@ from quivers.cli.migrations._unit import (
     MigrationNote,
     MigrationUnit,
     UnitMigration,
+    changed_draws,
 )
 from quivers.cli.migrations._common import (
     MigrationError,
@@ -259,6 +260,11 @@ class Feature(ValueModel):
         Library names the feature's rewrites write (``int``, say). A unit
         in which a written occurrence would name a declaration of the
         unit's own, rather than the library's, is refused.
+    redraws : str
+        Empty when the unit collectors keep every draw of a program: its
+        family, element type, plate and event. The hop refuses a file in
+        which a round of their rewrites does not. Otherwise the reason a
+        rewrite changes a draw.
     semantic : str
         Empty when every rewrite keeps the checked meaning of the source,
         so that a migrated declaration has the content hash of its
@@ -288,6 +294,7 @@ class Feature(ValueModel):
     cuts: tuple[Cut, ...] = ()
     keywords: tuple[Keyword, ...] = ()
     emits: tuple[str, ...] = ()
+    redraws: str = ""
     semantic: str = ""
 
     @dx.model_validator()
@@ -1381,7 +1388,7 @@ def _settle(
                 "rewriting " + ", ".join(_located_edits(unit, pending)),
             )
         rounds += 1
-        unit = unit.with_sources(
+        rewritten = unit.with_sources(
             (
                 item.path,
                 apply_edits(
@@ -1390,6 +1397,66 @@ def _settle(
                 ),
             )
             for item in unit.files
+        )
+        _require_kept_draws(readers, unit, rewritten, pending)
+        unit = rewritten
+
+
+def _require_kept_draws(
+    readers: tuple[Feature, ...],
+    before: MigrationUnit,
+    after: MigrationUnit,
+    pending: dict[str, tuple[TaggedEdit, ...]],
+) -> None:
+    """Refuse a round of rewrites that changes what a program draws.
+
+    The target compiler reads the unit before and after the round, and each
+    program's draws are compared by family, element type, plate and event.
+    A rewrite may move a program's codomain, or an expression, that a draw
+    takes its size from, and the rewritten program then checks and runs
+    another model, so the difference is read from the compiler and not left
+    to each feature. Every file is compared, since a program may draw one
+    that another file declares.
+
+    Parameters
+    ----------
+    readers : tuple[Feature, ...]
+        The hop's features with unit collectors.
+    before : MigrationUnit
+        The unit the round read.
+    after : MigrationUnit
+        The rewritten unit.
+    pending : dict[str, tuple[TaggedEdit, ...]]
+        The round's edits by file.
+
+    Raises
+    ------
+    FileMigrationError
+        At the first draw the rewritten unit does not keep, unless a feature
+        of the round states in ``redraws`` that it changes one.
+    """
+    features = sorted(
+        {tagged.feature for edits in pending.values() for tagged in edits}
+    )
+    if any(feature.redraws for feature in readers if feature.name in features):
+        return
+    for item in before.files:
+        path = item.path
+        drawn = before.checked(path)
+        if not drawn.draws:
+            continue
+        changed = changed_draws(drawn, after.checked(path))
+        if not changed:
+            continue
+        old, new = changed[0]
+        place = f"line {old.line}, column {old.column + 1}: " if old.line else ""
+        raise FileMigrationError(
+            path,
+            f"{place}the rewrite by {', '.join(features)} would change the draw "
+            f"{old.site!r} of program {old.program!r} from {old.written()} to "
+            + ("no draw" if new is None else new.written())
+            + "; state the size at the draw, as `[over=...]`, or return a value "
+            "that does not fix it, and migrate again",
         )
 
 

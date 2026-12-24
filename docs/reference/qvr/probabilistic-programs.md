@@ -820,7 +820,7 @@ object Values : Real 1
 
 program simplex : Draw -> Values
     let probs <- sample Dirichlet(concentration=alpha)
-    return probs
+    return sum(probs * probs)
 
 export simplex
 ```
