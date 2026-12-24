@@ -1255,13 +1255,12 @@ def loads(
     """
     flat = interpret_source(
         source.decode("utf-8") if isinstance(source, bytes) else source,
-        module_path="source",
         loader=MappingLoader(modules) if modules else None,
         roots=roots,
     )
     return _compile_flat(
         flat,
-        module_name=flat.root_name,
+        module_name="source",
         file_path="<source>" if file_path is None else str(file_path),
         data=data,
         members=members,

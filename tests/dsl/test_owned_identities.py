@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from quivers.cli import main
-from quivers.dsl.loading import check_flat_program, load
+from quivers.dsl.loading import check_flat_program, load, loads
 from quivers.dsl.modules import interpret
 from quivers.dsl.modules.sources import load_file_graph
 from quivers.qiec import QiecModule
@@ -226,10 +226,14 @@ def test_a_module_imports_another_of_its_file_name(tmp_path: Path) -> None:
     assert main(["check", str(path), "--root", str(tmp_path)]) == 0
 
 
-def test_a_root_named_as_a_module_it_imports_is_refused(tmp_path: Path) -> None:
-    flat = interpret(load_file_graph(_same_stem(tmp_path), roots=(tmp_path,)))
-    with pytest.raises(ValueError, match="as a module it imports is"):
-        check_flat_program(flat, module_name="shade", file_path="shade.qvr")
+def test_text_may_import_a_module_named_source() -> None:
+    program = loads(
+        "import source\n\ndefine twice() : Real !{} =\n    source.level()\n",
+        modules={"source": "export define level() : Real !{} =\n    return 1.0\n"},
+    )
+    core = program.qiec
+    assert core is not None
+    assert {item.name for item in core.computations} == {"twice", "source:level"}
 
 
 def test_an_entity_belongs_to_its_declaration_not_to_a_name_it_mentions() -> None:
