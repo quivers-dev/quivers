@@ -86,6 +86,32 @@ from quivers.qiec.types import IndexTerm, TypeExpr
 from quivers.qiec.programs import ProgramEntry
 
 
+type HostDatum = (
+    torch.Tensor
+    | int
+    | float
+    | bool
+    | str
+    | None
+    | tuple[HostDatum, ...]
+    | list[HostDatum]
+    | Mapping[str, HostDatum]
+)
+"""A host datum as a run is given it: a tensor, or parsed JSON."""
+
+type GivenValue = (
+    HostDatum
+    | RuntimeConstructor
+    | RuntimeRecord
+    | RuntimeVariant
+    | RuntimeInjection
+    | FiniteSampleable
+)
+"""A value a run is given by name: a host datum; a value of the core as the
+machine holds it, such as a typed point at a finite structured site; or a
+finite structured law, as an argument of a checked program."""
+
+
 def _first_run(value: torch.Tensor) -> torch.Tensor:
     """Read a run's first row, using a view to remove a singleton axis."""
     if type(value) is torch.Tensor and value.ndim and value.shape[0] == 1:
@@ -366,7 +392,7 @@ class ProgramEvaluator(Protocol):
         program: MonadicProgram,
         x: torch.Tensor,
         sample_shape: torch.Size,
-        observations: Mapping[str, torch.Tensor] | None,
+        observations: Mapping[str, GivenValue] | None,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
         """Run the program forward.
 
@@ -378,7 +404,7 @@ class ProgramEvaluator(Protocol):
             Program input.
         sample_shape : torch.Size
             Leading sample dimensions.
-        observations : Mapping[str, torch.Tensor] or None
+        observations : Mapping[str, GivenValue] or None
             Values to clamp observed variables to, and host data.
 
         Returns
@@ -418,6 +444,13 @@ _EVALUATOR: ProgramEvaluator | None = None
 
 if TYPE_CHECKING:
     from quivers.effects import joint_plan
+    from quivers.qiec.evaluator import (
+        RuntimeConstructor,
+        RuntimeInjection,
+        RuntimeRecord,
+        RuntimeVariant,
+    )
+    from quivers.qiec.structured_sampleables import FiniteSampleable
     from quivers.qiec.checking import KernelRegistry
     from quivers.qiec.module import NamedComputation
 else:
@@ -1170,7 +1203,7 @@ class MonadicProgram(ContinuousMorphism):
         self,
         x: torch.Tensor,
         sample_shape: torch.Size = torch.Size(),
-        observations: dict[str, torch.Tensor] | None = None,
+        observations: Mapping[str, GivenValue] | None = None,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
         """Run the program forward, returning the designated output(s).
 
@@ -1187,9 +1220,10 @@ class MonadicProgram(ContinuousMorphism):
         sample_shape : torch.Size
             Additional leading sample dimensions; each element is one
             independent run of the program.
-        observations : dict[str, torch.Tensor] or None
+        observations : Mapping[str, GivenValue] or None
             Values to clamp observed variables to, keyed by variable
-            name, together with any host data the steps read by name.
+            name, together with any host data the steps read by name:
+            a tensor, or a structured datum as parsed JSON.
 
         Returns
         -------
@@ -1380,6 +1414,8 @@ class MonadicProgram(ContinuousMorphism):
 
 
 __all__ = [
+    "GivenValue",
+    "HostDatum",
     "MonadicProgram",
     "step_key",
 ]

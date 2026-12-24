@@ -16,9 +16,8 @@ import pytest
 import torch
 
 from quivers.cli.check import check_file
-from quivers.continuous.programs import MonadicProgram
+from quivers.continuous.programs import HostDatum, MonadicProgram
 from quivers.dsl import load, loads
-from quivers.effects.interpreter import HostDatum
 from quivers.inference.trace import trace
 from quivers.testing import run_module
 

@@ -41,7 +41,7 @@ from torch._C._functorch import is_functorch_wrapped_tensor
 from quivers._positions import depends_on_position, evaluating, map_positions
 from quivers._traced import GraphCache, Layout, TracedGraph, _Diverged, tensor_layout
 from quivers.continuous.morphisms import AnySpace
-from quivers.continuous.programs import MonadicProgram
+from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.continuous.tensor_backend import TensorBackend
 from quivers.effects.base import (
     Contribution,
@@ -616,14 +616,16 @@ class CheckedProgram(MonadicProgram):
         """
         return {site.name for site in self._entry.sites if site.kind == "observe"}
 
-    def _numbers(self, x: torch.Tensor, given: Mapping[str, object]) -> NumberDomain:
+    def _numbers(
+        self, x: torch.Tensor, given: Mapping[str, GivenValue]
+    ) -> NumberDomain:
         """The numbers of a run.
 
         Parameters
         ----------
         x : torch.Tensor
             The input.
-        given : Mapping[str, object]
+        given : Mapping[str, GivenValue]
             The data and the values of the given sites.
 
         Returns
@@ -639,7 +641,7 @@ class CheckedProgram(MonadicProgram):
     def _split(
         self,
         x_row: torch.Tensor,
-        given: Mapping[str, object],
+        given: Mapping[str, GivenValue],
         numbers: NumberDomain,
         *,
         row: int,
@@ -656,7 +658,7 @@ class CheckedProgram(MonadicProgram):
         ----------
         x_row : torch.Tensor
             The run's input.
-        given : Mapping[str, object]
+        given : Mapping[str, GivenValue]
             The data by parameter name and the values of sites, by label
             or by ``"<label>@<n>"``.
         numbers : NumberDomain
@@ -997,7 +999,7 @@ class CheckedProgram(MonadicProgram):
     def _run(
         self,
         x_row: torch.Tensor,
-        given: Mapping[str, object],
+        given: Mapping[str, GivenValue],
         *,
         row: int,
         runs: int,
@@ -1009,7 +1011,7 @@ class CheckedProgram(MonadicProgram):
         ----------
         x_row : torch.Tensor
             The run's input.
-        given : Mapping[str, object]
+        given : Mapping[str, GivenValue]
             The data and the values of the given sites.
         row : int
             The run.
@@ -1108,7 +1110,7 @@ class CheckedProgram(MonadicProgram):
     def _calls(
         self,
         x: torch.Tensor,
-        given: Mapping[str, object],
+        given: Mapping[str, GivenValue],
         *,
         joint: bool,
         apart: str | None,
@@ -1128,7 +1130,7 @@ class CheckedProgram(MonadicProgram):
         ----------
         x : torch.Tensor
             The input, one row per run.
-        given : Mapping[str, object]
+        given : Mapping[str, GivenValue]
             The data and the values of the given sites.
         joint : bool
             Whether to score the given values rather than run forward.
@@ -1271,7 +1273,7 @@ class CheckedProgram(MonadicProgram):
         self,
         x: torch.Tensor,
         sample_shape: torch.Size = torch.Size(),
-        observations: Mapping[str, object] | None = None,
+        observations: Mapping[str, GivenValue] | None = None,
     ) -> torch.Tensor:
         """Run the program forward under the handler stack.
 
@@ -1282,7 +1284,7 @@ class CheckedProgram(MonadicProgram):
         sample_shape : torch.Size
             Additional leading sample dimensions; each element is one
             independent call.
-        observations : Mapping[str, object] or None
+        observations : Mapping[str, GivenValue] or None
             The program's data by parameter name, and the values of the
             sites the runs are given, by label or ``"<label>@<n>"``; a
             value leading with the run axis is one per run. Every other
@@ -1317,7 +1319,7 @@ class CheckedProgram(MonadicProgram):
         return stacked.reshape((*sample_shape, *stacked.shape[1:]))
 
     def _pure_forward(
-        self, x: torch.Tensor, given: dict[str, object]
+        self, x: torch.Tensor, given: dict[str, GivenValue]
     ) -> torch.Tensor | None:
         """Replay an eligible pure one-run forward at its current inputs.
 
@@ -1325,7 +1327,7 @@ class CheckedProgram(MonadicProgram):
         ----------
         x : torch.Tensor
             The input to the checked program.
-        given : dict[str, object]
+        given : dict[str, GivenValue]
             The values given under its parameter and site names.
 
         Returns
@@ -1441,7 +1443,7 @@ class CheckedProgram(MonadicProgram):
         )
 
     def log_joint(
-        self, x: torch.Tensor, intermediates: Mapping[str, object]
+        self, x: torch.Tensor, intermediates: Mapping[str, GivenValue]
     ) -> torch.Tensor:
         """The joint log density at given values for every site.
 
@@ -1449,7 +1451,7 @@ class CheckedProgram(MonadicProgram):
         ----------
         x : torch.Tensor
             Program input. Shape ``(batch, ...)``: one run per row.
-        intermediates : Mapping[str, object]
+        intermediates : Mapping[str, GivenValue]
             The program's data by parameter name and a value for every
             site the runs reach, by label, or by ``"<label>@<n>"`` for a
             site a run reaches more than once.
@@ -1496,7 +1498,7 @@ class CheckedProgram(MonadicProgram):
         return handler.total_log_joint(x.device)
 
     def _replay_score(
-        self, x: torch.Tensor, given: dict[str, object]
+        self, x: torch.Tensor, given: dict[str, GivenValue]
     ) -> torch.Tensor | None:
         """Reuse a checked score graph while its layout and validation mode hold."""
         operands = (x, *given.values())
@@ -1544,14 +1546,16 @@ class CheckedProgram(MonadicProgram):
         self._report(passes=1, obstacle=None)
         return scored
 
-    def _score_given(self, x: torch.Tensor, given: dict[str, object]) -> torch.Tensor:
+    def _score_given(
+        self, x: torch.Tensor, given: dict[str, GivenValue]
+    ) -> torch.Tensor:
         """Score one call without recording its sites.
 
         Parameters
         ----------
         x : torch.Tensor
             Program inputs, one per run.
-        given : dict[str, object]
+        given : dict[str, GivenValue]
             The data and the values of the given sites.
 
         Returns

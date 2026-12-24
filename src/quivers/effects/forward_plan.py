@@ -43,7 +43,7 @@ from quivers.continuous.parameter_parts import (
     stack_parameters,
 )
 from quivers.continuous.program_steps import Observe
-from quivers.continuous.programs import MonadicProgram
+from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.effects.base import RunContext, _handler_stack, fixed_site_values
 from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
@@ -1278,7 +1278,7 @@ def sample_program(
     program: MonadicProgram,
     x: torch.Tensor,
     sample_shape: torch.Size,
-    observations: Mapping[str, torch.Tensor] | None,
+    observations: Mapping[str, GivenValue] | None,
 ) -> ForwardOutput:
     """Run a program forward by its layout's plan, or on the machine.
 
@@ -1290,15 +1290,26 @@ def sample_program(
         Program input.
     sample_shape : torch.Size
         Leading sample dimensions, each element one independent run.
-    observations : Mapping[str, torch.Tensor] or None
-        Values to clamp sites and let bindings to, and host data.
+    observations : Mapping[str, GivenValue] or None
+        Values to clamp sites and let bindings to, and host data. A call
+        given a structured datum, which has no tensor layout, runs on the
+        reference machine.
 
     Returns
     -------
     ForwardOutput
         The program's return value, with ``sample_shape`` in front.
     """
-    values = dict(observations or {})
+    given = dict(observations or {})
+    values = {
+        name: value for name, value in given.items() if isinstance(value, torch.Tensor)
+    }
+    if len(values) != len(given):
+        # A plan lays every value out as a tensor; a structured datum is
+        # read by the machine.
+        return REFERENCE_EVALUATOR.sample_program(
+            program, x, sample_shape, observations
+        )
     runs = int(x.shape[0]) if x.dim() else 1
     if not sample_shape and runs == 1:
         prepared = _PREPARED.get(program)

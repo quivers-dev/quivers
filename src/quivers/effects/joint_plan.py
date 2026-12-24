@@ -56,6 +56,7 @@ from quivers.continuous.parameter_parts import (
 )
 from quivers.continuous.program_steps import Draw, Let, Observe, Score
 from quivers.continuous.programs import (
+    GivenValue,
     MonadicProgram,
     _evaluator,
     install_evaluator,
@@ -1870,7 +1871,7 @@ class _CompiledEvaluator:
         program: MonadicProgram,
         x: torch.Tensor,
         sample_shape: torch.Size,
-        observations: Mapping[str, torch.Tensor] | None,
+        observations: Mapping[str, GivenValue] | None,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
         """Run the program forward by its layout's forward plan, or on the machine.
 
@@ -1886,7 +1887,7 @@ class _CompiledEvaluator:
             Program input.
         sample_shape : torch.Size
             Leading sample dimensions.
-        observations : Mapping[str, torch.Tensor] or None
+        observations : Mapping[str, GivenValue] or None
             Values to clamp observed variables to, and host data.
 
         Returns
