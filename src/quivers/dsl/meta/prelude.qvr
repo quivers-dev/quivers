@@ -216,6 +216,87 @@ define seq_contains(xs : Seq[String], name : String) : Bool !{} =
                 let rest <- seq_contains(tail, name)
                 return rest
 
+#! The local names a quoted value reads that are neither in `scope` nor
+#! bound inside it, in reading order; a lambda, a reduction and a
+#! tabulation bind their parameters in their bodies.
+define value_unbound(v : SynValue, scope : Seq[String]) : Seq[String] !{} =
+    case v
+        ValueVar(name) =>
+            let known <- seq_contains(scope, name)
+            if known then
+                return SeqNil
+            else
+                return SeqCons(name, SeqNil)
+        ValueBinary(_, left, right) =>
+            let first <- value_unbound(left, scope)
+            let second <- value_unbound(right, scope)
+            let both <- seq_append[String](first, second)
+            return both
+        ValueUnary(_, operand) =>
+            let found <- value_unbound(operand, scope)
+            return found
+        ValueCall(_, arguments) =>
+            let found <- values_unbound(arguments, scope)
+            return found
+        ValueTuple(elements) =>
+            let found <- values_unbound(elements, scope)
+            return found
+        ValueProject(operand, _) =>
+            let found <- value_unbound(operand, scope)
+            return found
+        ValueField(operand, _) =>
+            let found <- value_unbound(operand, scope)
+            return found
+        ValueConstruct(_, _, arguments, _) =>
+            let found <- values_unbound(arguments, scope)
+            return found
+        ValueLambda(name, body) =>
+            let found <- value_unbound(body, SeqCons(name, scope))
+            return found
+        ValueIndex(operand, at) =>
+            let first <- value_unbound(operand, scope)
+            let second <- values_unbound(at, scope)
+            let both <- seq_append[String](first, second)
+            return both
+        ValueReduce(_, params, body) =>
+            let bound <- value_param_scope(params, scope)
+            let found <- value_unbound(body, bound)
+            return found
+        ValueTabulate(params, body) =>
+            let bound <- value_param_scope(params, scope)
+            let found <- value_unbound(body, bound)
+            return found
+        ValueInt(_) =>
+            return SeqNil
+        ValueReal(_) =>
+            return SeqNil
+        ValueBool(_) =>
+            return SeqNil
+        ValueString(_) =>
+            return SeqNil
+        ValueUnit =>
+            return SeqNil
+
+#! The local names each quoted value reads outside `scope`, in order.
+define values_unbound(vs : Seq[SynValue], scope : Seq[String]) : Seq[String] !{} =
+    case vs
+        SeqNil =>
+            return SeqNil
+        SeqCons(head, tail) =>
+            let first <- value_unbound(head, scope)
+            let rest <- values_unbound(tail, scope)
+            let both <- seq_append[String](first, rest)
+            return both
+
+#! The parameters' names ahead of a scope.
+define value_param_scope(params : Seq[SynParam], scope : Seq[String]) : Seq[String] !{} =
+    case params
+        SeqNil =>
+            return scope
+        SeqCons(Param(name, _), tail) =>
+            let rest <- value_param_scope(tail, scope)
+            return SeqCons(name, rest)
+
 #! The declarations of the first sequence followed by those of the second
 #! whose names the first does not declare.
 define decls_union(xs : Seq[SynDecl], ys : Seq[SynDecl]) : Seq[SynDecl] !{} =

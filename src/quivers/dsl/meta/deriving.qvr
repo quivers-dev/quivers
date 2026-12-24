@@ -1299,6 +1299,28 @@ define quote_branches(quote : String, constructors : Seq[CtorDesc], clauses : Se
             let rest <- quote_branches(quote, tail, clauses)
             return SeqCons(Branch(px, body), rest)
 
+#! A constructor's fields as a refusal lists them.
+define quoted_fields_shown(names : Seq[String]) : String !{} =
+    case names
+        SeqNil =>
+            return "it has no fields"
+        SeqCons(only, SeqNil) =>
+            return "its one field is " + only
+        SeqCons(head, tail) =>
+            let rest <- quoted_field_list(tail)
+            return "its fields are " + head + rest
+
+#! The fields after the first, joined as a sentence lists them.
+define quoted_field_list(names : Seq[String]) : String !{} =
+    case names
+        SeqNil =>
+            return ""
+        SeqCons(last, SeqNil) =>
+            return " and " + last
+        SeqCons(head, tail) =>
+            let rest <- quoted_field_list(tail)
+            return ", " + head + rest
+
 #! Bind each field's name to its image ahead of the template: the
 #! reification of a recursive field, and the field itself otherwise.
 define quote_fields(quote : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], body : SynComp) : SynComp !{} =

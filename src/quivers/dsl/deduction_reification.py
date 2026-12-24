@@ -498,6 +498,76 @@ def _string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _strings(texts: tuple[str, ...]) -> str:
+    """A QVR literal of a sequence of strings."""
+    sequence = "SeqNil"
+    for text in reversed(texts):
+        sequence = f"SeqCons({_string(text)}, {sequence})"
+    return sequence
+
+
+class _Fields(dx.Model):
+    """The fields of an item constructor a fold's clause may read.
+
+    Parameters
+    ----------
+    names
+        The fields, ``arg0`` onward, one per slot.
+    cause
+        For an atom no rule or lexicon entry applies to arguments, why it
+        has no fields and how to give it slots, as a refusal of a clause
+        reading one states it; ``None`` for a constructor whose fields are
+        the slots it is applied or declared with.
+    """
+
+    names: tuple[str, ...]
+    cause: str | None
+
+
+def _constructor_fields(
+    deduction: DeductionDecl,
+    sorts: Mapping[str, tuple[str, ...]],
+    introducing: Mapping[str, str],
+) -> dict[str, _Fields]:
+    """Each symbol's fields in a composed deduction's item family.
+
+    An atom has the slots its rules and lexicon apply it at, so an atom
+    they never apply to arguments has none; a declared constructor, a
+    binder and the bound-variable item have the slots they are declared
+    with.
+
+    Parameters
+    ----------
+    deduction : DeductionDecl
+        The composed deduction.
+    sorts : Mapping[str, tuple[str, ...]]
+        Each symbol's slot sorts (`slot_sorts`).
+    introducing : Mapping[str, str]
+        Each symbol to the declaration introducing it, as people read it.
+
+    Returns
+    -------
+    dict[str, _Fields]
+        The fields of each symbol, by symbol.
+    """
+    declared = frozenset(item.name for item in deduction.item_constructors)
+    atoms = frozenset(deduction.atoms)
+    shown = source_spelling(deduction.name)
+    out: dict[str, _Fields] = {}
+    for symbol, slots in sorts.items():
+        names = tuple(f"arg{position}" for position in range(len(slots)))
+        cause = None
+        if symbol in atoms and symbol not in declared and not names:
+            cause = (
+                f"no rule or lexicon entry of {shown} applies the atom "
+                f"{source_spelling(symbol)!r} to arguments, so it has no fields; "
+                f"a line 'constructor {local_segment(symbol)} : ... -> Item' in "
+                f"{introducing[symbol]} declares its slots"
+            )
+        out[symbol] = _Fields(names=names, cause=cause)
+    return out
+
+
 type _Field = dx.Model | str | int | float | bool | None | tuple[_Field, ...]
 """A field value of a syntax node, as `_respelled` rebuilds it."""
 
@@ -859,6 +929,7 @@ def _algebra(
     owner: str,
     renaming: Mapping[str, str],
     described: Mapping[str, str],
+    fields: Mapping[str, _Fields],
     shown: str,
     index: int,
     located: DeductionDecl,
@@ -881,6 +952,9 @@ def _algebra(
     described : Mapping[str, str]
         Each constructor of the family to how a refusal describes it: the
         constructor as people read it and the declaration introducing it.
+    fields : Mapping[str, _Fields]
+        Each constructor of the family to the fields a clause for it may
+        read and, for an atom nothing applies, why it has none.
     shown : str
         The item family as people read it.
     index : int
@@ -904,7 +978,18 @@ def _algebra(
         "has": member_name(base, "has"),
         "missing": member_name(base, "missing"),
         "described": member_name(base, "described"),
+        "overreach": member_name(base, "overreach"),
+        "overreach_clauses": member_name(base, "overreach_clauses"),
+        "fields": member_name(base, "fields"),
+        "shape": member_name(base, "shape"),
+        "stray": member_name(base, "stray"),
     }
+    # An item constructor's fields are ``arg0`` onward. A template's name
+    # outside its own constructor's fields may be a constant of the module,
+    # unless it is a field name of the family: these, up to one past the
+    # widest constructor's last.
+    widest = max((len(shape.names) for shape in fields.values()), default=0)
+    item_fields = _strings(tuple(f"arg{position}" for position in range(widest + 1)))
     spelled = {key: spelling(name) for key, name in names.items()}
     sequence = "SeqNil"
     for position in reversed(range(len(parts))):
@@ -926,7 +1011,93 @@ def _algebra(
         f"            let refused <- refuse[Morph]({_string(f'the fold {_shown_class(item)} over {shown} has no algebra for constructor ')} + description + {_string('; give it a clause in a via morphism')})",
         "            return refused",
         "        SeqNil =>",
-        "            return Morph(clauses)",
+        f"            let overreach <- {spelled['overreach']}({sequence}, SeqNil)",
+        "            case overreach",
+        "                SeqCons(reason, _) =>",
+        "                    let refused <- refuse[Morph](reason)",
+        "                    return refused",
+        "                SeqNil =>",
+        "                    return Morph(clauses)",
+        "",
+        # The clause the fold uses for each constructor is the first one
+        # naming it, so a later clause for the same constructor is never
+        # read and its template is not checked.
+        "meta define __overreach(parts : Seq[Morph], seen : Seq[String]) : Seq[String] !{} =",
+        "    case parts",
+        "        SeqNil =>",
+        "            return SeqNil",
+        "        SeqCons(Morph(clauses), rest) =>",
+        f"            let found <- {spelled['overreach_clauses']}(clauses, rest, seen)",
+        "            return found",
+        "",
+        "meta define __overreach_clauses(clauses : Seq[MorphClause], rest : Seq[Morph], seen : Seq[String]) : Seq[String] !{} =",
+        "    case clauses",
+        "        SeqNil =>",
+        f"            let found <- {spelled['overreach']}(rest, seen)",
+        "            return found",
+        "        SeqCons(MorphClause(written, template), tail) =>",
+        f"            let own <- {spelled['name']}(written)",
+        f"            let known <- seq_contains({_strings(tuple(fields))}, own)",
+        "            let used <- seq_contains(seen, own)",
+        "            if used then",
+        f"                let found <- {spelled['overreach_clauses']}(tail, rest, seen)",
+        "                return found",
+        "            else",
+        "                if known then",
+        f"                    let readable <- {spelled['fields']}(own)",
+        "                    let unbound <- value_unbound(template, readable)",
+        f"                    let stray <- {spelled['stray']}(unbound)",
+        "                    case stray",
+        "                        SeqCons(read, _) =>",
+        f"                            let description <- {spelled['described']}(own)",
+        f"                            let shape <- {spelled['shape']}(own, readable)",
+        f"                            return SeqCons({_string('the clause ')} + written + {_string(f' of the fold {_shown_class(item)} over {shown} reads ')} + read + {_string(', which is not a field of ')} + description + {_string(': ')} + shape, SeqNil)",
+        "                        SeqNil =>",
+        f"                            let found <- {spelled['overreach_clauses']}(tail, rest, SeqCons(own, seen))",
+        "                            return found",
+        "                else",
+        f"                    let found <- {spelled['overreach_clauses']}(tail, rest, seen)",
+        "                    return found",
+        "",
+        "meta define __stray(reads : Seq[String]) : Seq[String] !{} =",
+        "    case reads",
+        "        SeqNil =>",
+        "            return SeqNil",
+        "        SeqCons(read, rest) =>",
+        f"            let field <- seq_contains({item_fields}, read)",
+        "            if field then",
+        "                return SeqCons(read, SeqNil)",
+        "            else",
+        f"                let found <- {spelled['stray']}(rest)",
+        "                return found",
+        "",
+        "meta define __fields(constructor : String) : Seq[String] !{} =",
+        "    case constructor",
+        *(
+            line
+            for constructor, shape in fields.items()
+            for line in (
+                f"        {_string(constructor)} =>",
+                f"            return {_strings(shape.names)}",
+            )
+        ),
+        "        _ =>",
+        "            return SeqNil",
+        "",
+        "meta define __shape(constructor : String, readable : Seq[String]) : String !{} =",
+        "    case constructor",
+        *(
+            line
+            for constructor, shape in fields.items()
+            if shape.cause is not None
+            for line in (
+                f"        {_string(constructor)} =>",
+                f"            return {_string(shape.cause)}",
+            )
+        ),
+        "        _ =>",
+        "            let shown <- quoted_fields_shown(readable)",
+        "            return shown",
         "",
         "meta define __clauses(parts : Seq[Morph]) : Seq[MorphClause] !{} =",
         "    case parts",
@@ -1006,6 +1177,11 @@ def _algebra(
         "__has": names["has"],
         "__missing": names["missing"],
         "__described": names["described"],
+        "__overreach": names["overreach"],
+        "__overreach_clauses": names["overreach_clauses"],
+        "__fields": names["fields"],
+        "__shape": names["shape"],
+        "__stray": names["stray"],
     }
     renamed: list[Statement] = []
     for statement in statements:
@@ -1119,6 +1295,7 @@ def reify_cores(module: Module) -> Module:
             for symbol, origin in origins.items()
         }
         binders = frozenset(deduction.binders)
+        symbol_fields = _constructor_fields(deduction, sorts, introducing)
         # Each constructor's declaring parts; the bound-variable item
         # belongs to every part declaring a binder, and its description
         # names the first.
@@ -1220,6 +1397,10 @@ def reify_cores(module: Module) -> Module:
                         prefix,
                         core_renaming,
                         core_constructors,
+                        {
+                            member_name(prefix, symbol): symbol_fields[symbol]
+                            for symbol in _core_constructors(core, deduction)
+                        },
                         _shown_family(core.name),
                         position,
                         deduction,
@@ -1267,6 +1448,10 @@ def reify_cores(module: Module) -> Module:
                 deduction.name,
                 renaming,
                 own_constructors,
+                {
+                    member_name(deduction.name, symbol): fields
+                    for symbol, fields in symbol_fields.items()
+                },
                 _shown_family(deduction.name),
                 position,
                 deduction,
