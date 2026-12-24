@@ -905,6 +905,16 @@ unknown (`name-unknown`). Each call `category(CCG, item)` is specialized at the 
 deduction that does not extend `S`, a module passed instead of a deduction, and a deduction that
 types a core constructor's slots otherwise are refused (`signature-mismatch`).
 
+A member derived for the items, such as the fold `deriving (Fold)` on `S` gives, is not part of
+the bound. Each deduction declares its own, and an extension may add constructors, so the fold of
+one deduction takes a case for a constructor that the fold of another lacks. Generic code that
+names `D.Item.fold` is refused where it names it (`module-abstraction`). The bound admits items it does not name, so a
+generic operation over `D.Item` is a case analysis with a case for each constructor the bound names
+and a case (`_ =>`) for the items it does not name; that last case is the operation's content at an
+extension, not a gap in it. A program folds the items of a particular deduction `N` by naming its
+fold, `N.Item.fold`, and generic code may build items of `D` with the core's constructors for such
+a program to fold.
+
 A constructor's slots are typed as `S`'s own rules type them. A slot that holds data, such as the
 slot of `constructor hyp : Formula -> Item` or a slot the rules fill with a `Formula`, holds that
 type in every extension and in the skolem. A slot they fill with a numeral (or a variable shared
@@ -1293,7 +1303,7 @@ defines the classes and the derivations.
 | `qiec-structural-law` | an interpretation or index map that does not establish a structural law of the deduction it reads |
 | `qiec-deduction` | an unknown signature or lexicon module, an atom or rule declared by two origins, an entry category using an atom its signature lacks, a lexicon for a signature the deduction does not extend, a signature rule applying an undeclared symbol, an ill-formed schema, constraint, or instance, `shared` with `parent` |
 | `qiec-deriving` | a fold over an extension's items with no clause for a constructor |
-| `module-abstraction` | generic code assuming the core's constructors are all there are, or using an open atom with two arities or one slot as an `Int` and as an item |
+| `module-abstraction` | generic code assuming the core's constructors are all there are, naming a member derived for the bound's items such as `D.Item.fold`, or using an open atom with two arities or one slot as an `Int` and as an item |
 | `signature-mismatch` | a deduction that does not extend the signature, a module for a deduction, other slot sorts, an open atom with another arity or other slot sorts than generic code's uses require, a deduction in another semiring than a bound's bracket fixes, a deduction generic over a semiring theory, a parameter bounded without a bracket passed to a bound with one, a fact query called on a deduction with a lexicon |
 | `signature-item` | a bound's bracket ranging over a theory, `Deduction[W : T] extends S` |
 | `name-unknown` | an extension's constructor named in generic code over the core, a witness member under a bound that fixes no Boolean instance, a provided member an atom of the core shadows |

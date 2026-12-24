@@ -5771,6 +5771,8 @@ class ModuleSystem:
                 end=resolution.end,
                 reference=self.module_marker(module.identity),
             )
+        if path:
+            self._refuse_derived_member(symbol, path, location)
         if resolution.role == "declaration" and self._declares_alias(symbol):
             return NameUse(
                 start=resolution.start,
@@ -5801,6 +5803,61 @@ class ModuleSystem:
             end=resolution.end,
             reference=reference,
             members=resolution.members,
+        )
+
+    def _refuse_derived_member(
+        self, symbol: Symbol, path: tuple[str, ...], location: SourceLocation
+    ) -> None:
+        """Refuse a member named below an abstract family of a parameter.
+
+        A signature states an abstract family, or the item family of a
+        deduction bound, and nothing below it: a member derived for the
+        family, such as its fold or its `show`, is declared with each
+        module or deduction that gives the family, and an argument's own
+        may differ from another's. Generic code that names one is refused
+        where it names it.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            The declaration a token's head reaches.
+        path : tuple[str, ...]
+            The member path left below it.
+        location : SourceLocation
+            The token's location.
+
+        Raises
+        ------
+        ModuleError
+            With code ``module-abstraction``, if ``symbol`` is an abstract
+            family or the item family of a module parameter's signature.
+        """
+        bound = self.known_signature(symbol.module)
+        if bound is None:
+            return
+        item = next((entry for entry in bound.items if entry.name == symbol.name), None)
+        if item is None or item.form not in ("abstract", "items"):
+            return
+        member = f"{written_item(flat_name(symbol.module, symbol.name))}.{'.'.join(path)}"
+        if item.form == "items":
+            raise module_error(
+                "module-abstraction",
+                f"{member} is not a member of the bound {bound.display}: the bound "
+                "admits items it does not name, the constructors an extension "
+                f"adds, and a member derived for {symbol.name}, such as a fold "
+                "with one case per constructor, is declared with each deduction; "
+                "a generic operation cases on the item, with a case for each "
+                "constructor the bound names and a case (`_ =>`) for the items it "
+                "does not name",
+                location,
+            )
+        raise module_error(
+            "module-abstraction",
+            f"{member} is not a member of the signature {bound.display}: the "
+            f"signature states {symbol.name} abstract, and a member derived for it "
+            "is declared with each module that gives the family; generic code "
+            "reaches only what the signature states",
+            location,
         )
 
     def _declares_alias(self, symbol: Symbol) -> bool:
@@ -6819,7 +6876,7 @@ class ModuleSystem:
                 parameter = declared[name]
                 argument = explicit[name]
                 module = self._module_argument(argument, context)
-                if not isinstance(argument, LetExprVar):
+                if isinstance(argument, (LetExprCall, QiecConstructorValue)):
                     # An application is matched where it is written.
                     written[parameter.name] = self.location(
                         context.region,
