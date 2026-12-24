@@ -30,8 +30,8 @@ export define sign_flips[n : Nat]() : Group[Real[Fin n], n] !{} =
 #! the product of the factorials of the block sizes.
 export define block_permutations[n : Nat](blocks : Int[Fin n]) : Group[Int[Fin n], n] !{} =
     let pos = for q : Fin n. q
-    let order = argsort(blocks)
-    let back = argsort(order)
+    let order = int(argsort(blocks))
+    let back = int(argsort(order))
     let sorted = gather(blocks, order)
     let ends = for r : Fin n. sum(select(sorted <= sorted[r], 1, 0))
     let radix = real(ends) - real(pos)
@@ -39,7 +39,7 @@ export define block_permutations[n : Nat](blocks : Int[Fin n]) : Group[Int[Fin n
     let digits = k -> floor(real(k) / place) - radix * floor(real(k) / (place * radix))
     let shuffle = target -> fold(pos, pos, p -> i -> select(pos == i, sum(select(pos == sum(select(pos == i, target, 0)), p, 0)), select(pos == sum(select(pos == i, target, 0)), sum(select(pos == i, p, 0)), p)))
     let at = k -> gather(gather(order, shuffle(pos + int(digits(k)))), back)
-    let draw = u -> gather(argsort(2.0 * real(blocks) + u), back)
+    let draw = u -> gather(int(argsort(2.0 * real(blocks) + u)), back)
     return {size = prod(radix), identity = pos, element = at, random = draw}
 
 #! The `n!` permutations of `n` units, as `block_permutations` with every
@@ -73,7 +73,7 @@ export define permute_rows[n : Nat, d : Nat](x : Real[Fin n, Fin d], p : Int[Fin
     # at each column, an index of x's shape that gather reads exactly
     let position = for i : Fin n. real(i)
     let rank = scatter_add(select(position == position, 0.0, 0.0), p, position)
-    let order = argsort(outer(rank, select(x[0] == x[0], 1.0, 1.0)), axis=0)
+    let order = int(argsort(outer(rank, select(x[0] == x[0], 1.0, 1.0)), axis=0))
     return gather(x, order, axis=0)
 
 #! The rows of `x` multiplied by the signs `s`: row `i` is `s[i]` times
