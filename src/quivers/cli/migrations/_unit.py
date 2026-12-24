@@ -36,6 +36,7 @@ from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.cli.migrations._common import MigrationError
 from quivers.dsl._axis_elaboration import (
     AXIS_OBSERVER,
+    TABULATION_OBSERVER,
     KernelCallObservation,
     SelectionObservation,
 )
@@ -53,6 +54,7 @@ from quivers.dsl.modules.resolve import Resolution
 from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
+from quivers.qiec.types import IndexTerm
 from quivers.packages.workspace import (
     PackageError,
     Workspace,
@@ -222,6 +224,28 @@ class LocatedObservation(dx.Model):
     )
 
 
+class LocatedTabulation(dx.Model):
+    """A tabulation the compiler elaborated in a file, and its value's axes.
+
+    Parameters
+    ----------
+    line : int
+        The 1-based line in the file.
+    column : int
+        The 0-based character column of its ``for``.
+    binders : int
+        Its number of binders, whose axes lead its value's.
+    dimensions : tuple[IndexTerm, ...]
+        The axes of its value in layout order: the binders' in written
+        order, then the body's.
+    """
+
+    line: int
+    column: int
+    binders: int
+    dimensions: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+
 class CheckedFile(dx.Model):
     """What the target compiler finds when it checks one file of a unit.
 
@@ -232,6 +256,9 @@ class CheckedFile(dx.Model):
         that elaborates it (the checking program, the run-time program,
         each instance of a functor) observed it; a site may occur more
         than once.
+    tabulations : tuple[LocatedTabulation, ...]
+        Every tabulation of the file, as each program that elaborates it
+        observed it; a site may occur more than once.
     failure : str or None
         The compiler's diagnostic when the file's program does not check;
         the observations then cover what was elaborated before it.
@@ -246,6 +273,9 @@ class CheckedFile(dx.Model):
 
     observations: tuple[LocatedObservation, ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    tabulations: tuple[LocatedTabulation, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     failure: str | None = None
     failure_code: str | None = None
@@ -358,10 +388,11 @@ class MigrationUnit(ValueModel):
         -------
         tuple[TensorSite, ...]
             Every written tensor type and tabulation of the file's module
-            graph with two or more axes, at the abstract types of a
-            functor's parameters and at each instance
-            (`quivers.dsl.tensor_sites.tensor_sites` over the checking
-            program).
+            graph with two or more axes
+            (`quivers.dsl.tensor_sites.tensor_sites`): a functor body's
+            sites once at its parameters' abstract types (the checking
+            program) and once per instance (the run-time program); a
+            program without functor parameters is read once.
 
         Raises
         ------
@@ -374,13 +405,23 @@ class MigrationUnit(ValueModel):
         if found is None:
             try:
                 flat = self._flat_program(path)
-                found = tensor_sites(
-                    flat,
-                    module_name=module_stem(path),
-                    file_path=path,
-                    checking=True,
+                programs = (True, False) if flat.checking is not None else (False,)
+                found = tuple(
+                    site
+                    for checking in programs
+                    for site in tensor_sites(
+                        flat,
+                        module_name=module_stem(path),
+                        file_path=path,
+                        checking=checking,
+                    )
                 )
-            except (ModuleError, PackageError, ParseError, QiecDiagnosticError) as error:
+            except (
+                ModuleError,
+                PackageError,
+                ParseError,
+                QiecDiagnosticError,
+            ) as error:
                 raise MigrationError(
                     f"{path}: the hop reads what the source's types denote, and the "
                     f"source does not resolve: {error}"
@@ -516,17 +557,38 @@ class MigrationUnit(ValueModel):
         code: str | None = None
         failed_in: str | None = None
         failed_at = 0
+        tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
         token = AXIS_OBSERVER.set(seen.append)
+        tabulation_token = TABULATION_OBSERVER.set(
+            lambda line, col, binders, dimensions: tabulated.append(
+                (line, col, binders, dimensions)
+            )
+        )
         try:
             with using_checked_verdicts(DirectVerdicts()):
                 check_flat_program(flat, module_name=module_stem(path), file_path=path)
         except (
-            ModuleError, PackageError, ParseError, CompileError, QiecDiagnosticError
+            ModuleError,
+            PackageError,
+            ParseError,
+            CompileError,
+            QiecDiagnosticError,
         ) as error:
             failure = str(error)
             code, failed_in, failed_at = _diagnostic(error)
         finally:
+            TABULATION_OBSERVER.reset(tabulation_token)
             AXIS_OBSERVER.reset(token)
+        tabulations: list[LocatedTabulation] = []
+        for line, col, binders, dimensions in tabulated:
+            place = flat.source_map.locate(line, col)
+            if place is None or not _same_file(place.file, path):
+                continue
+            tabulations.append(
+                LocatedTabulation(
+                    line=place.line, column=col, binders=binders, dimensions=dimensions
+                )
+            )
         located: list[LocatedObservation] = []
         for item in seen:
             place = flat.source_map.locate(item.line, item.col)
@@ -537,6 +599,7 @@ class MigrationUnit(ValueModel):
             )
         found = CheckedFile(
             observations=tuple(located),
+            tabulations=tuple(tabulations),
             failure=failure,
             failure_code=code,
             failure_file=failed_in,
@@ -733,6 +796,7 @@ UnitMigrator = Callable[[MigrationUnit], UnitMigration]
 __all__ = [
     "CheckedFile",
     "LocatedObservation",
+    "LocatedTabulation",
     "FileContext",
     "FileMigrationError",
     "Referent",
