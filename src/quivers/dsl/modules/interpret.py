@@ -76,7 +76,7 @@ from quivers.dsl.modules.quoted_names import (
 )
 from quivers.dsl.modules.resolve import CheckedModule, Symbol
 from quivers.dsl.parser._registry import NameUse, NameView
-from quivers.dsl.ast_nodes.module import ImportedCode, LineSpan
+from quivers.dsl.ast_nodes.module import ImportedCode, ImportedModule, LineSpan
 from quivers.dsl.ast_nodes.notation import OpenNotationDecl
 from quivers.dsl.notation.elaborate import has_notation_surface
 from quivers.dsl.notation.scoping import (
@@ -376,7 +376,8 @@ def _imported_code(graph: ModuleGraph, spans: list[SourceSpan]) -> ImportedCode 
         module writes that names nothing the module declares, binds, or
         resolves to a module-level name: the builtins its code names; and
         the flat-name prefixes of the graph's source modules, the root's
-        first. ``None`` when the root imports nothing.
+        first, with the lines of each and the modules it can reach. ``None``
+        when the root imports nothing.
     """
     if len(spans) < 2:
         return None
@@ -419,7 +420,46 @@ def _imported_code(graph: ModuleGraph, spans: list[SourceSpan]) -> ImportedCode 
                 *(item for item in graph.order if item != graph.root),
             )
         ),
+        modules=tuple(
+            ImportedModule(
+                name=module_display(span.module),
+                lines=LineSpan(
+                    first=span.first_line, last=span.first_line + span.line_count - 1
+                ),
+                imports=_reachable(graph, span.module),
+            )
+            for span in spans
+        ),
     )
+
+
+def _reachable(graph: ModuleGraph, identity: ModuleIdentity) -> tuple[str, ...]:
+    """The modules and holes a module's code can reach.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The checked graph.
+    identity : ModuleIdentity
+        A source module of it.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The paths of everything it imports, directly or not, sorted. What a
+        hole is filled with is not followed: the hole's own path stands for
+        it.
+    """
+    reached: set[ModuleIdentity] = set()
+    pending = list(graph.imports_of(identity))
+    while pending:
+        current = pending.pop()
+        if current in reached:
+            continue
+        reached.add(current)
+        if current in graph.checked:
+            pending.extend(graph.imports_of(current))
+    return tuple(sorted(module_display(item) for item in reached))
 
 
 class _Hygiene:

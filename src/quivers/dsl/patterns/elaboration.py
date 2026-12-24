@@ -2484,6 +2484,7 @@ class _PatternElaboration:
         QiecDiagnosticError
             If the kernel rejects the declarations.
         """
+        self._generated_families.append((family, constructors))
         if family.id in self.registry.families:
             return
         try:

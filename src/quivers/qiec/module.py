@@ -19,6 +19,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, get_args
 import weakref
 
+from quivers.qiec._recheck_reads import RecordingRegistry, rechecked_alike
 from quivers.qiec.checking import (
     HOLE_OBSERVER,
     ComputationSignature,
@@ -1556,6 +1557,7 @@ def _recheck_bodies(
         instance.entry.instance: instance.entry.effect for instance in module.instances
     }
     observations: list[HoleObservation] = []
+    recording = RecordingRegistry(registry)
     for handler in module.handlers:
         _validate_effect_instances(
             handler.introduced,
@@ -1595,7 +1597,8 @@ def _recheck_bodies(
             computation.body,
             subject=f"computation {computation.name!r}",
         )
-        if holes_in(computation.body):
+        holed = bool(holes_in(computation.body))
+        if holed:
 
             def observe(
                 hole: HoleValue, context: CheckContext, owner: str = computation.name
@@ -1618,8 +1621,11 @@ def _recheck_bodies(
                 actual = _infer_named_body(computation, registry)
             finally:
                 HOLE_OBSERVER.reset(token)
+        elif rechecked_alike(computation, registry):
+            continue
         else:
-            actual = _infer_named_body(computation, registry)
+            recording.restart()
+            actual = _infer_named_body(computation, recording.registry)
         expected = computation.type
         description = "type"
         if isinstance(computation, _WeakenedComputation):
@@ -1643,6 +1649,8 @@ def _recheck_bodies(
                 expected=expected.result,
                 actual=actual.result,
             )
+        if not holed:
+            recording.keep(computation)
     return tuple(observations)
 
 

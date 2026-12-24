@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import cached_property
 from pathlib import Path
 from typing import NoReturn, cast
 
@@ -382,6 +383,14 @@ from quivers.qiec import (
     substitute_type,
     validate_module,
 )
+from quivers.dsl._imported_bodies import (
+    GeneratedFamily,
+    ImportedBodies,
+    LoweredBody,
+    keep_body,
+    lowered_body,
+)
+from quivers.qiec.holes import holes_in
 from quivers.qiec.names import (
     PRELUDE,
     source_spelling,
@@ -3141,6 +3150,24 @@ def _source_order_nodes(value: object) -> Iterator[dx.Model]:
             pending.extend(reversed(node))
 
 
+_BODY_LOCAL_STATE = frozenset(
+    {
+        # held with the body, and registered again with it
+        "families",
+        "constructors",
+        "registry",
+        "_generated_families",
+        # where the row being lowered is, set before each use
+        "_arrow_row_path",
+        # memo tables of the program's syntax
+        "_enumerated_roots",
+        "_imported_bodies",
+        "_synonym_table",
+    }
+)
+"""The elaborator's attributes a body's lowering may change with no effect on others."""
+
+
 class _Elaborator(
     _ProgramElaboration,
     _DeductionElaboration,
@@ -3246,6 +3273,8 @@ class _Elaborator(
         self._shared_serial = 0
         # The term each binder that holds a shared value is read as.
         self._readings: dict[Local, Value] = {}
+        # Each family a lowering generates, whenever it asks for one.
+        self._generated_families: list[GeneratedFamily] = []
         self._authored_names = _authored_strings(source.syntax)
         self._program_state: _ProgramState | None = None
         self._program_objects: dict[str, ObjectInfo] = {}
@@ -4816,14 +4845,103 @@ class _Elaborator(
                 continue
             if self._is_generic(declaration):
                 continue
-            computations.append(
-                self._lower_declared_computation(
-                    declaration,
-                    declaration.name,
-                    self._computation_telescope(declaration),
-                )
-            )
+            computations.append(self._declared_or_imported_computation(declaration))
         return (*computations, *self._generic_computations())
+
+    @cached_property
+    def _imported_bodies(self) -> ImportedBodies:
+        """The keys of the program's imported computations."""
+        syntax = self.source.syntax
+        return ImportedBodies(
+            self.source.imported,
+            syntax.statements,
+            self.source.builtin_instances,
+            root=self.source.module_name,
+            file=self.source.file_path,
+            context={
+                "protocol": QVR_SOURCE_VERSION,
+                "checking": syntax.checking,
+                "abstract": list(syntax.abstract),
+                "specialized": list(syntax.specialized),
+                "programs": self.source.elaborate_programs,
+            },
+        )
+
+    def _declared_or_imported_computation(
+        self, declaration: surface.QiecComputationDecl
+    ) -> NamedComputation:
+        """One declared computation, lowered here or for an earlier program.
+
+        An imported computation whose module and all it can reach are as
+        they were when another program lowered it has the body it had there
+        (`quivers.dsl._imported_bodies`), at this program's lines. A body is
+        held for other programs only when its source positions are all in those
+        modules and its lowering left nothing in the elaborator but the
+        families it generated, which are held with it. The module's independent recheck checks a held body as it checks any.
+
+        Parameters
+        ----------
+        declaration : surface.QiecComputationDecl
+            The declaration.
+
+        Returns
+        -------
+        NamedComputation
+            The checked computation.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the body fails to check, or its inferred type does not
+            conform to the declared one.
+        """
+        name = declaration.name
+        telescope = self._computation_telescope(declaration)
+        # A compilation's own distribution contracts are in no module's digest.
+        found = (
+            None
+            if self.source.distribution_families
+            else self._imported_bodies.key(name)
+        )
+        if found is None:
+            return self._lower_declared_computation(declaration, name, telescope)
+        key, place = found
+        held = lowered_body(key)
+        if held is not None:
+            for family, constructors in held.families:
+                self._register_generated(family, constructors, declaration)
+            return held.at(place)
+        before = self._lowering_state()
+        generated = len(self._generated_families)
+        computation = self._lower_declared_computation(declaration, name, telescope)
+        if (
+            self._lowering_state() == before
+            and not holes_in(computation.body)
+            and place.covers(computation)
+        ):
+            families = {
+                family.id: (family, constructors)
+                for family, constructors in self._generated_families[generated:]
+            }
+            keep_body(key, LoweredBody(computation, tuple(families.values()), place))
+        return computation
+
+    def _lowering_state(self) -> dict[str, HeldValue | int]:
+        """What a body's lowering can leave behind for the rest of the program.
+
+        Returns
+        -------
+        dict[str, HeldValue or int]
+            Every attribute of the elaborator but those of `_BODY_LOCAL_STATE`,
+            a table by its size, since a lowering only ever adds to one.
+        """
+        return {
+            name: len(value)
+            if isinstance(value, dict | list | set | ScopedNames)
+            else value
+            for name, value in vars(self).items()
+            if name not in _BODY_LOCAL_STATE
+        }
 
     def _lower_declared_computation(
         self,

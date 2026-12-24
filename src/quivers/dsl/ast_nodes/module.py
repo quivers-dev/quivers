@@ -38,6 +38,25 @@ class LineSpan(dx.Model):
         return self.first <= line <= self.last
 
 
+class ImportedModule(dx.Model):
+    """One source module of a flat program.
+
+    Parameters
+    ----------
+    name
+        The prefix of its declarations' flat names, its module path.
+    lines
+        Its lines in the flat program.
+    imports
+        The modules and holes its code can reach, directly or through the
+        modules it imports, sorted.
+    """
+
+    name: str
+    lines: LineSpan
+    imports: tuple[str, ...] = ()
+
+
 class ImportedCode(dx.Model):
     """Where a flat program's imported modules are, and what builtins they name.
 
@@ -55,11 +74,15 @@ class ImportedCode(dx.Model):
         root's first: the boundaries of lexical scope, so that a
         declaration of an enclosing source module is never read for a
         module it merely shares a path prefix with.
+    modules
+        Each source module with its lines and what it can reach, the root
+        first.
     """
 
     lines: LineSpan
     builtins: tuple[str, ...] = ()
     sources: tuple[str, ...] = ()
+    modules: tuple[ImportedModule, ...] = ()
 
 
 class Module(ValueModel):

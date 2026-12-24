@@ -435,6 +435,7 @@ class _MetaPhase:
             if isinstance(statement, MetaDecl)
             and isinstance(statement.declaration, QiecComputationDecl)
         }
+        self._membership_handlers: dict[str, bool] = {}
         self.meta_computations = {
             declaration.name: declaration
             for declaration in (*self.meta_declarations, *self.library.statements)
@@ -1817,7 +1818,7 @@ class _MetaPhase:
             ) from error
         available = sorted(self._instances(families))
         queries: set[str] | None = None
-        if self._membership_only(request.item.name, 1):
+        if self._asks_membership_only(request.item.name):
             # the handler only asks whether names are present, so its
             # derivation depends on the answers to the names it asked
             queries = set()
@@ -1954,7 +1955,7 @@ class _MetaPhase:
             ),
             "instances": (
                 "membership"
-                if self._membership_only(request.item.name, 1)
+                if self._asks_membership_only(request.item.name)
                 else list[CoreJson](sorted(self._instances(families)))
             ),
         }
@@ -2092,6 +2093,25 @@ class _MetaPhase:
             if isinstance(statement, QiecComputationDecl)
         }
         return frozenset(derived | defined | families.computations)
+
+    def _asks_membership_only(self, handler: str) -> bool:
+        """Whether a deriving handler reads the instance names by membership alone.
+
+        Parameters
+        ----------
+        handler : str
+            The handler, whose second parameter is the instance names.
+
+        Returns
+        -------
+        bool
+            `_membership_only` of that parameter, decided once per handler.
+        """
+        decided = self._membership_handlers.get(handler)
+        if decided is None:
+            decided = self._membership_only(handler, 1)
+            self._membership_handlers[handler] = decided
+        return decided
 
     def _membership_only(
         self, name: str, index: int, assumed: set[tuple[str, int]] | None = None
