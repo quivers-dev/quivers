@@ -179,3 +179,34 @@ def test_a_name_with_parameters_names_no_object() -> None:
             "program p(x : Real[Fin 2]) : Unit -> Row\n    return x\n"
         )
     assert "Row" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "table",
+    ["for k : A.Word. for i : Fin 2. x", "for i : Fin 2. for k : A.Word. x"],
+)
+def test_a_record_of_a_table_over_an_alphabet_is_a_codomain(
+    table: str, tmp_path: Path
+) -> None:
+    """The functor's body checks, and an application holds a sized table."""
+    axes = "A.Word, Fin 2" if table.startswith("for k") else "Fin 2, A.Word"
+    generic = f"""\
+signature Words
+    alphabet Word
+
+module Tables(A : Words)
+    export record Table {{entry : Real[{axes}]}}
+    export program table(x : Real) : Unit -> Table
+        let held : Table = {{entry = {table}}}
+        return held
+"""
+    assert _errors(tmp_path, generic) == []
+    source = (
+        generic
+        + "\nmodule Two\n    export object Word : {a, b, c}\n\n"
+        + "module T = Tables(Two)\n\n"
+        + "object Line : Real 1\n\nprogram total(x : Real) : Unit -> Line\n"
+        + "    let held <- program T.table(x)\n"
+        + "    let entry = held.entry\n    let s = sum(entry)\n    return s\n"
+    )
+    assert _errors(tmp_path, source) == []

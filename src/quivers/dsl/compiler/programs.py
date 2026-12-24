@@ -5659,6 +5659,13 @@ class _ProgramsMixin:
             decl.draws,
             frozenset(parameter.name for parameter in decl.value_parameters),
         )
+        # Read before call lowering makes a tabulation in a record a value.
+        ranges_over_open_axis = self._available_qiec_module() is not None and any(
+            self._axis_is_open(binder.axis)
+            for node in _authored_nodes(decl)
+            if isinstance(node, LetExprTabulation | LetExprReduction)
+            for binder in node.binders
+        )
         decl = decl.with_(draws=self._inline_pure_calls(decl))
         sampleable_contexts: dict[tuple[str, str], tuple[ContinuousMorphism, str]] = {}
         decl = decl.with_(
@@ -5678,6 +5685,7 @@ class _ProgramsMixin:
             any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
             or parameter_law
+            or ranges_over_open_axis
             or decl.name in self._call_refusals
             or (_takes_positions(decl) and self._has_named_positions(decl.name))
             or self._draws_checked_tensors(decl.draws, frozenset({decl.name}))

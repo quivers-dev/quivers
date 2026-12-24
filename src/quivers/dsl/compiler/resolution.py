@@ -42,10 +42,16 @@ from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.spaces import SPACES, VALUE_TYPES, SpaceSpec, space_spec
 from quivers.dsl.term_elaboration import checked_elaborator
-from quivers.qiec.axes import FiniteAxisError, axis_elements
+from quivers.qiec.axes import FiniteAxisError, axis_elements, axis_size
 from quivers.qiec.axis_data import ModuleDeclarations
 from quivers.qiec.index_sort_types import finite_index_sort, index_sort_family
-from quivers.qiec.types import REAL, AxisType, TypeApplication, TypeExpr
+from quivers.qiec.types import (
+    REAL,
+    AxisType,
+    IndexLiteral,
+    TypeApplication,
+    TypeExpr,
+)
 
 if TYPE_CHECKING:
     from quivers.dsl.ast_nodes import Module
@@ -302,6 +308,28 @@ class _ResolutionMixin:
         return checked_elaborator(
             self.qiec_module, self._qiec_source, self._qiec_file_path
         )._lower_type(type_expr, ())
+
+    def _axis_is_open(self, axis: QiecTypeExpr) -> bool:
+        """Whether an axis has no size the compiled runtime can allocate.
+
+        Parameters
+        ----------
+        axis : QiecTypeExpr
+            The axis a ``for`` or a reduction writes.
+
+        Returns
+        -------
+        bool
+            True for a type of a functor's parameter, or one built from
+            it, whose number of values an application fixes. False
+            without a checked module, whose refusal is reported instead.
+        """
+        if self.qiec_module is None or self._qiec_source is None:
+            return False
+        size = axis_size(
+            self._lowered_type(axis), ModuleDeclarations(self.qiec_module)
+        )
+        return not isinstance(size, IndexLiteral)
 
     def _declared_axis(self, name: str) -> AxisType | None:
         """The type a name declares in the module's checked core.
