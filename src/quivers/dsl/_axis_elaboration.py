@@ -31,7 +31,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
-from functools import partial
 from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
@@ -58,7 +57,6 @@ from quivers.dsl._symbol_families import (
 )
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl.let_expr_traversal import free_let_names, substitute_let_expr
-from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec._models import QiecModel
 from quivers.qiec.abstract_families import enumerable
 from quivers.qiec.axes import (
@@ -233,18 +231,16 @@ class SelectedIndex(QiecModel):
 
     Parameters
     ----------
-    position : int or None
+    position : int
         The position, among the selected value's dimensions, of the axis
-        the selection rule matched the index to. In a selection refused
-        for its order, the axis the index matches by type, or ``None``
-        from the first index after the refused one that matches no axis.
+        the selection rule matched the index to.
     binder_axis : TypeExpr or None
         The declared axis ``Fin e`` of the binder the index is, when it is
         the binder of a tabulation or reduction over a positional axis;
         ``None`` for any other index.
     """
 
-    position: int | None
+    position: int
     binder_axis: TypeExpr | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -333,7 +329,7 @@ def observe_kernel_call(
 def observe_selection(
     authored: surface.LetExprIndex,
     dimensions: tuple[IndexTerm, ...],
-    positions: tuple[int | None, ...],
+    positions: tuple[int, ...],
     fin_binders: Mapping[str, IndexTerm],
 ) -> None:
     """Tell the axis observer, if one is set, about a selection.
@@ -344,10 +340,8 @@ def observe_selection(
         The selection.
     dimensions : tuple[IndexTerm, ...]
         The selected value's dimensions, in layout order.
-    positions : tuple[int | None, ...]
-        The axis each index selects, in written order. For a selection
-        refused for its order, the axis each index matches by type, and
-        ``None`` from the first later index that matches no axis.
+    positions : tuple[int, ...]
+        The axis each index selects, in written order.
     fin_binders : Mapping[str, IndexTerm]
         The extent of each binder over a positional axis in scope, by the
         name its body reads it through.
@@ -2133,7 +2127,6 @@ class _AxisElaboration:
         selected: dict[int, Value] = {}
         bindings: list[LetBinding] = []
         outer = context
-        observed = AXIS_OBSERVER.get() is not None
         for position, index in enumerate(authored.indices):
             target, ordinal = self._select_axis(
                 index,
@@ -2143,21 +2136,6 @@ class _AxisElaboration:
                 outer,
                 static_bindings,
                 (*path, "index", position),
-                refused=(
-                    partial(
-                        self._observe_refused_selection,
-                        authored,
-                        dimensions,
-                        dict(selected),
-                        position,
-                        scope,
-                        outer,
-                        static_bindings,
-                        path,
-                    )
-                    if observed
-                    else None
-                ),
             )
             if not isinstance(ordinal, Var | LiteralValue):
                 shared = self._shared_local("axis_position", INT, outer)
@@ -2217,7 +2195,6 @@ class _AxisElaboration:
         context: CheckContext,
         static_bindings: Mapping[str, StaticArgument] | None,
         path: tuple[str | int, ...],
-        refused: Callable[[int], None] | None = None,
     ) -> tuple[int, Value]:
         """Match one index to the axis it selects, passing only apart axes.
 
@@ -2244,10 +2221,6 @@ class _AxisElaboration:
             Bindings from an enclosing case refinement.
         path : tuple[str | int, ...]
             Structural path of the index.
-        refused : Callable[[int], None] or None
-            Called with the axis the index matches by type before the
-            selection is refused for its order, when an axis observer is
-            set.
 
         Returns
         -------
@@ -2285,8 +2258,6 @@ class _AxisElaboration:
                     if axes
                     else (mention_dimension(item),)
                 )
-            if refused is not None:
-                refused(position)
             self._fail(
                 index,
                 phrase(
@@ -2304,67 +2275,6 @@ class _AxisElaboration:
                 code="qiec-axis",
             )
         return position, ordinal
-
-    def _observe_refused_selection(
-        self: _Elaborator,
-        authored: surface.LetExprIndex,
-        dimensions: tuple[IndexTerm, ...],
-        selected: dict[int, Value],
-        written: int,
-        scope: Telescope,
-        context: CheckContext,
-        static_bindings: Mapping[str, StaticArgument] | None,
-        path: tuple[str | int, ...],
-        matched: int,
-    ) -> None:
-        """Tell the axis observer about a selection refused for its order.
-
-        Each index is given the axis it matches by type alone, with no
-        apartness check: the indices before the refused one keep the axes
-        they selected, the refused one has the axis it matched, and each
-        later one is matched among the axes still free, up to the first
-        that matches no axis, which and every index after it has no axis.
-
-        Parameters
-        ----------
-        authored : surface.LetExprIndex
-            The selection.
-        dimensions : tuple[IndexTerm, ...]
-            The tensor's axes, in the order of its type.
-        selected : dict[int, Value]
-            The axes the indices before the refused one selected.
-        written : int
-            The refused index's written position.
-        scope : Telescope
-            Static binders in scope.
-        context : CheckContext
-            Value bindings in scope.
-        static_bindings : Mapping[str, StaticArgument] or None
-            Bindings from an enclosing case refinement.
-        path : tuple[str | int, ...]
-            Structural path of the selection.
-        matched : int
-            The axis the refused index matches by type.
-        """
-        taken: dict[int, Value] = {**selected, matched: self._int(0)}
-        positions: list[int | None] = [*selected, matched]
-        for later in range(written + 1, len(authored.indices)):
-            try:
-                position, ordinal = self._match_axis(
-                    authored.indices[later],
-                    dimensions,
-                    taken,
-                    scope,
-                    context,
-                    static_bindings,
-                    (*path, "index", later),
-                )
-            except QiecDiagnosticError:
-                break
-            taken[position] = ordinal
-            positions.append(position)
-        positions.extend([None] * (len(authored.indices) - len(positions)))
-        observe_selection(authored, dimensions, tuple(positions), self._fin_binders)
 
     def _match_axis(
         self: _Elaborator,

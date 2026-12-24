@@ -11,16 +11,13 @@ The elaboration does not depend on it.
 
 from __future__ import annotations
 
-import pytest
-
-from quivers.dsl import Compiler, loads, parse
+from quivers.dsl import Compiler, parse
 from quivers.dsl._axis_elaboration import (
     AXIS_OBSERVER,
     AxisObservation,
     KernelCallObservation,
     SelectionObservation,
 )
-from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.serialization import dumps
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import IndexTerm, TypeExpr, render_static
@@ -125,100 +122,6 @@ def test_each_selection_is_observed_with_the_axis_each_index_selects() -> None:
         (19, 37, ["2", "3"], [(0, "Fin 2"), (1, "Fin 3")]),
         (22, 46, ["World", "3"], [(0, None), (1, "Fin 3")]),
         (25, 11, ["2", "3"], [(0, None), (1, None)]),
-    ]
-
-
-REFUSED = """\
-signature Shape
-    family Rows : Type
-    family Cols : Type
-    family Depth : Type
-
-module Sums(S : Shape)
-    export define col_sums(m : Real[S.Rows, S.Cols]) : Real[S.Cols] !{} =
-        return for c : S.Cols. sum over r : S.Rows. m[c, r]
-
-module Square : Shape
-    export family Rows : Type = Fin 2
-    export family Cols : Type = Fin 2
-    export family Depth : Type = Fin 2
-
-module F = Sums(Square)
-"""
-
-
-def _refused_selections(
-    source: str,
-) -> list[tuple[int, int, list[str], list[int | None]]]:
-    seen: list[AxisObservation] = []
-    token = AXIS_OBSERVER.set(seen.append)
-    try:
-        with pytest.raises(QiecDiagnosticError, match="after passing"):
-            loads(source)
-    finally:
-        AXIS_OBSERVER.reset(token)
-    return [
-        (
-            item.line,
-            item.col,
-            _dims(item.dimensions),
-            [index.position for index in item.indices],
-        )
-        for item in seen
-        if isinstance(item, SelectionObservation)
-    ]
-
-
-def test_a_selection_refused_for_its_order_is_observed_with_the_axes_its_indices_match() -> (
-    None
-):
-    assert _refused_selections(REFUSED) == [
-        (8, 52, ["main.Sums#S:Rows", "main.Sums#S:Cols"], [1, 0]),
-    ]
-
-
-def test_a_refused_selection_gives_no_axis_from_its_first_index_that_matches_none() -> (
-    None
-):
-    source = REFUSED.replace(
-        "(m : Real[S.Rows, S.Cols]) : Real[S.Cols]",
-        "(m : Real[S.Rows, S.Cols, S.Depth]) : Real[S.Cols]",
-    ).replace(
-        "sum over r : S.Rows. m[c, r]",
-        "sum over r : S.Rows. sum over d : S.Depth. m[c, true, d]",
-    )
-    assert _refused_selections(source) == [
-        (
-            8,
-            74,
-            ["main.Sums#S:Rows", "main.Sums#S:Cols", "main.Sums#S:Depth"],
-            [1, None, None],
-        ),
-    ]
-
-
-def test_without_an_observer_the_refused_selection_is_refused_alike() -> None:
-    with pytest.raises(QiecDiagnosticError) as caught:
-        loads(REFUSED)
-    assert caught.value.code == "qiec-axis"
-    assert "the index selects the axis S.Cols" in str(caught.value)
-
-
-def test_a_refused_selection_keeps_the_axes_its_earlier_indices_selected() -> None:
-    source = REFUSED.replace(
-        "(m : Real[S.Rows, S.Cols]) : Real[S.Cols]",
-        "(m : Real[S.Rows, S.Cols, S.Depth]) : Real[S.Cols]",
-    ).replace(
-        "sum over r : S.Rows. m[c, r]",
-        "sum over r : S.Rows. sum over d : S.Depth. m[r, d, c]",
-    )
-    assert _refused_selections(source) == [
-        (
-            8,
-            74,
-            ["main.Sums#S:Rows", "main.Sums#S:Cols", "main.Sums#S:Depth"],
-            [0, 2, 1],
-        ),
     ]
 
 
