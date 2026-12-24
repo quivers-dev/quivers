@@ -25,7 +25,7 @@ from quivers.qiec.entries import HostValue
 
 _HEAD = (
     "object Class : FinSet 3\nobject Dim : FinSet 2\nobject Row : FinSet 4\n"
-    "object Val : Real 1\nprogram p : Row -> Val\n"
+    "program p : Row -> Class\n"
 )
 _CLASSES = "    let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])\n"
 _PROBS = torch.tensor([0.2, 0.3, 0.5])
