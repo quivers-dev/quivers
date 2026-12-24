@@ -152,12 +152,20 @@ def test_families_strings_variants_and_products_read_from_json():
     assert _run("pair", [4, "n"]) == "n4"
 
 
-def test_null_reads_as_unit():
+def test_null_and_the_one_position_read_as_unit():
     assert _number("unit_and", None, 3) == 3
+    assert _number("unit_and", 0, 3) == 3
     with pytest.raises(ExecutionFailure) as error:
-        _run("unit_and", 0, 3)
+        _run("unit_and", 1, 3)
     assert (
-        "argument 0 (u) does not inhabit Unit: $u does not read as Unit: 0 is not null"
+        "argument 0 (u) does not inhabit Unit: $u does not read as Unit: 1 is not "
+        "a position of Unit, whose one element is at the integer position 0"
+        in str(error.value)
+    )
+    with pytest.raises(ExecutionFailure) as error:
+        _run("unit_and", "", 3)
+    assert (
+        "argument 0 (u) does not inhabit Unit: $u does not read as Unit: '' is not null"
         in str(error.value)
     )
 

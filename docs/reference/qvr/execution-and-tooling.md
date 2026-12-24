@@ -120,6 +120,17 @@ parameter's checked type:
 | any other family without indices | an object with one key, a constructor, holding an array of its fields |
 | a tensor of records, variants, products, or families | nested arrays of their forms |
 
+An element of a finite type other than `Fin n` may also be given as its position, an integer, in
+the type's [enumeration](finite-axes.md#tensor-types), and a tensor of such elements as nested
+arrays of positions or an integer tensor: at `Color + Bool`, `3` is `inj[1](false)`, and at `Color *
+Bool`, `5` is `(Blue, true)`. The position is the one `from_int[T]` reads. The form is told by the
+type: the JSON form of a finite type writes no integer, except an option whose payload is a number,
+which is written as its payload and is not read by position. A position outside the type, or a
+number that is not an integer, is refused with the type and its size: `7 is not a position of
+Color, whose 3 elements are at the integer positions 0 to 2`. An element a run returns, as a value
+or a sampled site, is read back as the element it is, in either form. An integer given at `Fin n`
+is the element itself and is refused outside `0` to `n - 1`.
+
 A family's form is read off its constructors, never its name, so a family of one's own with the
 shape of a list or an option reads like `std.data.List` or `std.data.Option`. A ragged collection
 is a list of records, or a tensor of options (`(Option[Real])[Fin n]` with `null` where a value is

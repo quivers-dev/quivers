@@ -3,11 +3,12 @@
 A run of a computation, a program that runs its checked computation, and
 a program compiled to native steps all read a host value for a parameter
 of a declared type (a family, a record holding one, a tensor of one) by
-the same rule: the value is read from its JSON form at the type and held
-against the type's validator. A value that does not inhabit the type,
-an integer given for a family above all, is a located
-``qiec-run-argument`` refusal naming the parameter and the type, never a
-failure of the computation that reads it.
+the same rule: the value is read at the type, from its JSON form or as
+its position in the type's enumeration, and held against the type's
+validator. A value that does not inhabit the type, a position outside the
+family's elements above all, is a located ``qiec-run-argument`` refusal
+naming the parameter and the type, never a failure of the computation
+that reads it.
 """
 
 from __future__ import annotations
@@ -108,6 +109,9 @@ UNREAD = (
     "$c does not read as Color: a family value is a JSON object with one "
     "key, a constructor: Blue, Green, Red"
 )
+OUTSIDE = (
+    "is not a position of Color, whose 3 elements are at the integer positions 0 to 2"
+)
 
 
 def _morphism(source: str, compiled: str) -> MonadicProgram:
@@ -171,13 +175,21 @@ def _refusal(raised: pytest.ExceptionInfo[ExecutionFailure]) -> tuple[str, int |
 @pytest.mark.parametrize(
     ("datum", "detail"),
     [
-        (1, UNREAD),
-        (7, UNREAD),
+        (7, f"$c does not read as Color: 7 {OUTSIDE}"),
+        (-1, f"$c does not read as Color: -1 {OUTSIDE}"),
+        (1.0, f"$c does not read as Color: 1.0 {OUTSIDE}"),
         ([{"Green": []}], UNREAD),
-        (torch.tensor(1), "tensor(1)"),
+        (torch.tensor(7), f"$c does not read as Color: 7 {OUTSIDE}"),
         ({"Mauve": []}, "$c does not read as Color: 'Mauve' is not a constructor"),
     ],
-    ids=["integer", "integer-out-of-range", "array", "tensor", "unknown-constructor"],
+    ids=[
+        "position-past-the-end",
+        "negative-position",
+        "real-position",
+        "array",
+        "tensor-past-the-end",
+        "unknown-constructor",
+    ],
 )
 def test_a_run_refuses_a_family_argument_that_does_not_inhabit_its_family(
     datum: object, detail: str
@@ -192,12 +204,12 @@ def test_a_run_refuses_a_family_argument_that_does_not_inhabit_its_family(
 @pytest.mark.parametrize(
     ("datum", "detail"),
     [
-        (1, UNREAD),
-        (7, UNREAD),
-        (torch.tensor(1), "tensor(1)"),
+        (7, f"$c does not read as Color: 7 {OUTSIDE}"),
+        (1.0, f"$c does not read as Color: 1.0 {OUTSIDE}"),
+        (torch.tensor(7), f"$c does not read as Color: 7 {OUTSIDE}"),
         ({"Mauve": []}, "$c does not read as Color: 'Mauve' is not a constructor"),
     ],
-    ids=["integer", "integer-out-of-range", "tensor", "unknown-constructor"],
+    ids=["position-past-the-end", "real-position", "tensor", "unknown-constructor"],
 )
 def test_a_compiled_program_refuses_a_family_datum_that_does_not_inhabit_its_family(
     compiled: str, datum: object, detail: str
@@ -212,30 +224,32 @@ def test_a_compiled_program_refuses_a_family_datum_that_does_not_inhabit_its_fam
 
 
 @pytest.mark.parametrize("compiled", ["checked", "native"])
-def test_a_compiled_program_refuses_a_family_inside_a_record_given_as_an_integer(
+def test_a_compiled_program_refuses_a_family_inside_a_record_outside_its_positions(
     compiled: str,
 ) -> None:
     morphism = _morphism(RECORD_SOURCES[compiled], compiled)
+    assert torch.isfinite(_joint(morphism, {"a": 0.0, "k": 1})).all()
     with pytest.raises(ExecutionFailure) as raised:
-        _joint(morphism, {"a": 0.0, "k": 1})
+        _joint(morphism, {"a": 0.0, "k": 5})
     assert _refusal(raised) == ("qiec-run-argument", PROGRAM_LINE)
-    assert str(raised.value).startswith(
+    assert str(raised.value) == (
         "parameter 'c' of program 'p' does not inhabit {a : Real, k : Color}: "
-        "$c.k does not read as Color: "
+        f"$c.k does not read as Color: 5 {OUTSIDE}"
     )
 
 
 @pytest.mark.parametrize("compiled", ["checked", "native"])
-def test_a_compiled_program_refuses_a_tensor_of_a_family_given_as_integers(
+def test_a_compiled_program_refuses_a_tensor_of_a_family_outside_its_positions(
     compiled: str,
 ) -> None:
     morphism = _morphism(TENSOR_SOURCES[compiled], compiled)
+    assert torch.isfinite(_joint(morphism, [{"Green": []}, 2])).all()
     with pytest.raises(ExecutionFailure) as raised:
-        _joint(morphism, [{"Green": []}, 2])
+        _joint(morphism, [{"Green": []}, 3])
     assert _refusal(raised) == ("qiec-run-argument", PROGRAM_LINE)
-    assert str(raised.value).startswith(
+    assert str(raised.value) == (
         "parameter 'c' of program 'p' does not inhabit Color[Fin 2]: "
-        "$c[1] does not read as Color: "
+        f"$c[1] does not read as Color: 3 {OUTSIDE}"
     )
 
 
@@ -254,23 +268,44 @@ def test_a_compiled_program_reads_a_family_datum_that_inhabits_its_family(
     assert torch.isfinite(_joint(tensor, [{"Red": []}, {"Blue": []}])).all()
 
 
-def test_every_entry_refuses_a_family_given_as_an_integer_by_one_rule() -> None:
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_every_entry_reads_a_family_given_as_its_position_by_one_rule(
+    position: int,
+) -> None:
+    constructor = ("Red", "Green", "Blue")[position]
+    program = loads(CHECKED)
+    assert float(program.run("shade", position).value) == position  # type: ignore[arg-type]
+    assert float(program.run("shade", torch.tensor(position)).value) == position  # type: ignore[arg-type]
+    expected = torch.distributions.Normal(float(position), 1.0).log_prob(
+        torch.tensor(0.5)
+    )
+    checked = _morphism(CHECKED, "checked")
+    assert torch.allclose(_joint(checked, position), expected.reshape(1))
+    assert torch.allclose(_joint(checked, {constructor: []}), expected.reshape(1))
+    assert torch.isfinite(_joint(_morphism(NATIVE, "native"), position)).all()
+
+
+def test_every_entry_refuses_a_position_outside_a_family_by_one_rule() -> None:
     with pytest.raises(ExecutionFailure) as run:
-        loads(CHECKED).run("shade", 1)  # type: ignore[arg-type]
+        loads(CHECKED).run("shade", 3)  # type: ignore[arg-type]
     refusals = [str(run.value).removeprefix("argument 0 (c) ")]
     for compiled, source in FAMILY_SOURCES.items():
         with pytest.raises(ExecutionFailure) as raised:
-            _joint(_morphism(source, compiled), 1)
+            _joint(_morphism(source, compiled), 3)
         refusals.append(str(raised.value).removeprefix("parameter 'c' of program 'p' "))
-    assert refusals == [f"does not inhabit Color: {UNREAD}"] * 3
+    assert (
+        refusals
+        == [f"does not inhabit Color: $c does not read as Color: 3 {OUTSIDE}"] * 3
+    )
 
 
 def test_a_native_datum_given_once_per_run_is_read_with_its_run_axis() -> None:
     morphism = _morphism(NATIVE_TENSOR, "native")
     each = [[{"Red": []}, {"Blue": []}]]
     assert torch.isfinite(_joint(morphism, each)).all()
+    assert torch.isfinite(_joint(morphism, [[{"Red": []}, 2]])).all()
     with pytest.raises(ExecutionFailure) as raised:
-        _joint(morphism, [[{"Red": []}, 2]])
+        _joint(morphism, [[{"Red": []}, 3]])
     assert _refusal(raised) == ("qiec-run-argument", PROGRAM_LINE)
     assert str(raised.value).startswith(
         "parameter 'c' of program 'p' does not inhabit Color[Fin 1, Fin 2]: "

@@ -42,11 +42,18 @@ by the type:
 
 | Type | Elements in order |
 | --- | --- |
+| `Fin n` | `0` to `n - 1` |
+| `Unit` | its one element |
 | `Bool` | `false`, `true` |
 | an index sort or a family | its constructors in declaration order, fields varying lexicographically |
 | `A * B` | pairs, `A` varying slowest |
 | `{a : A, b : B}` | records, fields in label order, the first label varying slowest |
 | `<a : A, b : B>` | the labels in order, each with its payload's elements |
+| `A + B` | the summands in order, each with its elements |
+
+This enumeration is the one order of a finite type: `int` and `from_int` convert along it, an axis
+over the type lays out its entries in it, and a host gives an element by its position in it
+([JSON arguments](execution-and-tooling.md#json-arguments)).
 
 `int(v)` of an element `v` of a finite type is its position in this order, the position at which
 `xs[v]` reads a tensor `xs` over the type: `int(Sigma.b)` is 2 for `object Sigma : {a, i, b}`, and

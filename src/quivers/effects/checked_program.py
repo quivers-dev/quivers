@@ -27,22 +27,28 @@ them.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from functools import partial
-import math
 from typing import NamedTuple, cast
 from weakref import WeakKeyDictionary
 
 import torch
+from quivers.effects.host_layout import numbers_tensor, structured_layout
 from torch import nn
-from torch.distributions import Distribution
 from torch._C._functorch import is_functorch_wrapped_tensor
+from torch.distributions import Distribution
 
 from quivers._positions import depends_on_position, evaluating, map_positions
 from quivers._traced import GraphCache, Layout, TracedGraph, _Diverged, tensor_layout
 from quivers.continuous.morphisms import AnySpace
 from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.continuous.tensor_backend import TensorBackend
+from quivers.effects._observation_laws import (
+    ObservationLaws,
+    ScoreRoles,
+    observation_variant,
+)
 from quivers.effects.base import (
     Contribution,
     EffectHandler,
@@ -52,11 +58,6 @@ from quivers.effects.base import (
     fixed_site_values,
     handle_chain,
     run_entry_of,
-)
-from quivers.effects._observation_laws import (
-    ObservationLaws,
-    ScoreRoles,
-    observation_variant,
 )
 from quivers.effects.observation_scoring import observations_scored
 from quivers.effects.program_module import PARAM_INSTANCE, ProgramKernel
@@ -72,15 +73,16 @@ from quivers.qiec.builtins import (
     param_handler,
     score_handler,
 )
+from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.checking import KernelRegistry
+from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
+from quivers.qiec.distributions import RuntimeDistribution
 from quivers.qiec.effects import (
     EMPTY_ROW,
     ComputationType,
     EffectRow,
     instantiate_effect,
 )
-from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.distributions import RuntimeDistribution
 from quivers.qiec.evaluator import Evaluator, RuntimeAttachments, RuntimeRequest
 from quivers.qiec.execution import CoreRuntimeProvider, host_argument
 from quivers.qiec.identifiers import ComputationId, SourceOrigin
@@ -88,10 +90,10 @@ from quivers.qiec.module import (
     NamedComputation,
     NamedEffectInstance,
     QiecModule,
+    declaration_registry,
     reached_handlers,
     validate_module,
 )
-from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
 from quivers.qiec.numbers import (
     NumberDomain,
     PositionDependentControl,
@@ -105,18 +107,18 @@ from quivers.qiec.program_runtime import (
     static_arguments_for,
 )
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.terms import (
-    Call,
-    Local,
-    Var,
-)
+from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.substitution import (
     instantiate_telescope,
     substitute_row,
     substitute_type,
 )
-from quivers.qiec.structured_sampleables import FiniteSampleable
-from quivers.qiec.types import IndexTerm, StaticArgument, TypeExpr
+from quivers.qiec.terms import (
+    Call,
+    Local,
+    Var,
+)
+from quivers.qiec.types import STRING, IndexTerm, StaticArgument, TypeExpr
 
 RUN = "__checked_run"
 """The name of the computation a run wraps the program in."""
@@ -1149,6 +1151,7 @@ class CheckedProgram(MonadicProgram):
             If the program returns a value that is not a tensor.
         """
         runs = int(x.shape[0]) if x.dim() >= 1 else 1
+        given = self.laid_out(given, runs if x.dim() >= 1 else None)
         rows = x if x.dim() >= 1 else x.reshape(1)
         if (
             apart is None
@@ -1214,6 +1217,61 @@ class CheckedProgram(MonadicProgram):
         ]
         self._report(passes=runs, obstacle=obstacle)
         return torch.stack(outputs)
+
+    def laid_out(
+        self, given: Mapping[str, GivenValue], runs: int | None
+    ) -> dict[str, GivenValue]:
+        """The values given, each datum in the form its layout is read off.
+
+        Parameters
+        ----------
+        given : Mapping[str, GivenValue]
+            The data by parameter name and the values of sites.
+        runs : int or None
+            The number of runs; None for a call without an input batch.
+
+        Returns
+        -------
+        dict[str, GivenValue]
+            The values, each datum of numbers given as nested arrays read
+            as the tensor they spell, and each datum with no tensor form
+            the one value every run shares.
+
+        Raises
+        ------
+        ValueError
+            If the shape of a datum with no tensor form fits no layout.
+        ExecutionFailure
+            With code ``qiec-run-argument`` if such a datum inhabits no
+            layout or two, or is given one value per run for several runs
+            (`structured_layout`).
+        """
+        held = dict(given)
+        for parameter in self._entry.parameters:
+            value = held.get(parameter.name)
+            if not isinstance(value, list | tuple):
+                continue
+            split = tensor_shape(parameter.type)
+            element, dimensions = (parameter.type, ()) if split is None else split
+            if number_kind(element) is not None:
+                held[parameter.name] = numbers_tensor(value)
+            elif element != STRING:
+                layouts = [tuple(dimensions)]
+                if parameter.per_row and dimensions:
+                    layouts.append(tuple(dimensions[1:]))
+                per_run, _ = structured_layout(
+                    _computation(self._module, self._entry),
+                    declaration_registry(self._module),
+                    parameter.name,
+                    element,
+                    value,
+                    layouts,
+                    runs,
+                )
+                if per_run:
+                    # one value per run is one value for a call of one run
+                    (held[parameter.name],) = value
+        return held
 
     def _per_run(self, name: str, value: torch.Tensor, runs: int) -> bool:
         """Whether a given value is one value per run of a call.

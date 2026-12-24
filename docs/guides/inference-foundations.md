@@ -140,6 +140,18 @@ all runs. A trace records the same per-run densities at each site, and its
 `log_joint` agrees. Inputs to `log_joint`, a trace, or a handler may provide one
 value per run on the leading axis or one value shared by every run.
 
+A datum's shape decides which it is. A datum of numbers, given as a tensor or as
+nested arrays of numbers, is one value per run when it has one axis more than its
+type and that axis has the batch's length, and is shared otherwise. A datum that
+fills a parameter of a plated draw may also omit the plate axis its type leads
+with, and is read so only when its shape does not fit the full type. A record,
+variant, product, family or sum has no tensor form and so no run axis: a datum of
+them is the one value every run shares. An element of such a type may itself be
+written as an array, so where both readings fit its nested arrays it is read at
+the type of each, and refused, naming both, if it inhabits both. An array of one
+value per run is read as the value it holds in a call of one run, and refused in
+a call of several.
+
 A `let` or `score` step evaluates a single run's values. A factor, reduction,
 index, or collection expression thus sees the binding's own axes. A
 [grouped `marginalize`](programs-hierarchical.md#grouped-marginalization-fibred-discrete-latents)

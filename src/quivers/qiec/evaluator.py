@@ -3933,6 +3933,100 @@ def _row_labels(type_: TypeExpr) -> tuple[str, ...]:
     return type_.row.labels
 
 
+def held_element(
+    axis: TypeExpr,
+    tree: ElementTree,
+    registry: KernelRegistry,
+    numbers: NumberDomain | None,
+) -> object:
+    """One element of a finite type, as the machine holds it.
+
+    This is the element `from_int` decodes at a position, and the element
+    a host gives as its position: one value form for every entry that
+    reads an element by its ordinal (`element_at`).
+
+    Parameters
+    ----------
+    axis : TypeExpr
+        The type.
+    tree : ElementTree
+        The element's structure.
+    registry : KernelRegistry
+        The declarations in scope.
+    numbers : NumberDomain or None
+        The run's numbers, which hold a Boolean and a position; None keeps
+        them as Python values.
+
+    Returns
+    -------
+    object
+        The element: a Boolean, a position, unit, a tuple, a record, a
+        variant, an injection, or a constructor value.
+
+    Raises
+    ------
+    EvaluationError
+        If the type's elements have no value form, as an index sort's
+        terms do not.
+    """
+    if tree.kind == "bool":
+        truth = tree.head == "true"
+        return truth if numbers is None else machine_value(BOOL, truth, numbers)
+    if tree.kind == "position":
+        position = int(tree.head)
+        return position if numbers is None else machine_value(INT, position, numbers)
+    if tree.kind == "unit":
+        return None
+    if tree.kind == "tuple":
+        components = product_components(axis)
+        assert components is not None, "a tuple element is a product's"
+        return tuple(
+            held_element(component, part, registry, numbers)
+            for component, part in zip(components, tree.parts, strict=True)
+        )
+    if tree.kind == "record" and isinstance(axis, RecordType):
+        return RuntimeRecord(
+            labels=axis.row.labels,
+            values=tuple(
+                held_element(field.type, part, registry, numbers)
+                for field, part in zip(axis.row.fields, tree.parts, strict=True)
+            ),
+        )
+    if tree.kind == "variant" and isinstance(axis, VariantType):
+        payload = {field.label: field.type for field in axis.row.fields}
+        return RuntimeVariant(
+            label=tree.head,
+            payload=held_element(payload[tree.head], tree.parts[0], registry, numbers),
+        )
+    summands = sum_summands(axis)
+    if tree.kind == "injection" and summands is not None:
+        position = int(tree.head)
+        return RuntimeInjection(
+            position=position,
+            payload=held_element(
+                cast(TypeExpr, summands[position]), tree.parts[0], registry, numbers
+            ),
+        )
+    if tree.kind == "constructor" and isinstance(axis, TypeApplication):
+        family = family_of(axis, registry)
+        assert family is not None, "a constructor element is a family's"
+        for identity in family.constructors:
+            constructor = registry.constructors[identity]
+            if constructor.name != tree.head:
+                continue
+            fields = constructor_field_types(family, constructor, axis)
+            return RuntimeConstructor(
+                constructor=identity,
+                static_arguments=axis.arguments,
+                fields=tuple(
+                    held_element(field, part, registry, numbers)
+                    for field, part in zip(fields, tree.parts, strict=True)
+                ),
+                result_type=axis,
+            )
+    raise EvaluationError(f"the elements of {render_axis(axis)} have no value form")
+
+
 class Evaluator:
     """Execute QIEC computations with explicit runtime attachments.
 
@@ -4879,87 +4973,6 @@ class Evaluator:
             f"{render_axis(axis)}"
         )
 
-    def _held_element(
-        self, axis: TypeExpr, tree: ElementTree, registry: KernelRegistry
-    ) -> object:
-        """One element of a finite type, as the machine holds it.
-
-        Parameters
-        ----------
-        axis : TypeExpr
-            The type.
-        tree : ElementTree
-            The element's structure.
-        registry : KernelRegistry
-            The declarations in scope.
-
-        Returns
-        -------
-        object
-            The element: a Boolean, a position, unit, a tuple, a record, a
-            variant, or a constructor value.
-
-        Raises
-        ------
-        EvaluationError
-            If the type's elements have no value form, as an index sort's
-            terms and a sum's injections do not.
-        """
-        if tree.kind == "bool":
-            return self._literal(LiteralValue(value=tree.head == "true", type=BOOL))
-        if tree.kind == "position":
-            return self._literal(LiteralValue(value=int(tree.head), type=INT))
-        if tree.kind == "unit":
-            return self._literal(LiteralValue(value=None, type=UNIT))
-        if tree.kind == "tuple":
-            components = product_components(axis)
-            assert components is not None, "a tuple element is a product's"
-            return tuple(
-                self._held_element(component, part, registry)
-                for component, part in zip(components, tree.parts, strict=True)
-            )
-        if tree.kind == "record" and isinstance(axis, RecordType):
-            return RuntimeRecord(
-                labels=axis.row.labels,
-                values=tuple(
-                    self._held_element(field.type, part, registry)
-                    for field, part in zip(axis.row.fields, tree.parts, strict=True)
-                ),
-            )
-        if tree.kind == "variant" and isinstance(axis, VariantType):
-            payload = {field.label: field.type for field in axis.row.fields}
-            return RuntimeVariant(
-                label=tree.head,
-                payload=self._held_element(payload[tree.head], tree.parts[0], registry),
-            )
-        summands = sum_summands(axis)
-        if tree.kind == "injection" and summands is not None:
-            position = int(tree.head)
-            return RuntimeInjection(
-                position=position,
-                payload=self._held_element(
-                    cast(TypeExpr, summands[position]), tree.parts[0], registry
-                ),
-            )
-        if tree.kind == "constructor" and isinstance(axis, TypeApplication):
-            family = family_of(axis, registry)
-            assert family is not None, "a constructor element is a family's"
-            for identity in family.constructors:
-                constructor = registry.constructors[identity]
-                if constructor.name != tree.head:
-                    continue
-                fields = constructor_field_types(family, constructor, axis)
-                return RuntimeConstructor(
-                    constructor=identity,
-                    static_arguments=axis.arguments,
-                    fields=tuple(
-                        self._held_element(field, part, registry)
-                        for field, part in zip(fields, tree.parts, strict=True)
-                    ),
-                    result_type=axis,
-                )
-        raise EvaluationError(f"the elements of {render_axis(axis)} have no value form")
-
     def _from_ordinal(
         self, value: FromOrdinal, environment: Mapping[Local, object]
     ) -> object:
@@ -5015,8 +5028,8 @@ class Evaluator:
             if isinstance(entry, list):
                 return tuple(decode(item) for item in entry)
             assert isinstance(entry, int), "a position tensor holds integers"
-            return self._held_element(
-                element, element_at(element, entry, registry), registry
+            return held_element(
+                element, element_at(element, entry, registry), registry, self.numbers
             )
 
         return decode(selector.tolist())

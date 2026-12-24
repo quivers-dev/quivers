@@ -1,0 +1,314 @@
+"""How a host datum is laid out over the runs of a call.
+
+A datum is one value every run shares or, for a call over an input batch,
+one value per run along a leading axis of the batch's length. A datum of
+numbers is a tensor, and its shape tells which. A datum of records,
+variants, products, families or sums has no tensor form: it is nested
+arrays of their host forms, laid out by the shape of the arrays and, where
+two layouts fit that shape, by a read at the type of each. Both runtimes
+of a compiled program decide a datum's layout here.
+"""
+
+from __future__ import annotations
+
+import torch
+
+from quivers.continuous.programs import GivenValue, MonadicProgram
+from quivers.qiec.canonical import tensor_type
+from quivers.qiec.execution import (
+    ExecutionFailure,
+    host_argument,
+    refuse_host_argument,
+)
+from quivers.qiec.kinds import NAT
+from quivers.qiec.module import KernelRegistry, NamedComputation
+from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.types import (
+    IndexLiteral,
+    IndexTerm,
+    TypeExpr,
+    render_static,
+)
+
+type Reading = tuple[bool, tuple[IndexTerm, ...]]
+"""Whether a datum is given one value per run, and the layout of one value."""
+
+
+def host_entry(
+    program: MonadicProgram,
+) -> tuple[NamedComputation, KernelRegistry]:
+    """The checked computation and declarations a program's data are read at.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+
+    Returns
+    -------
+    tuple[NamedComputation, KernelRegistry]
+        Its ``host_entry`` and ``host_registry``.
+
+    Raises
+    ------
+    ValueError
+        If it has checked host data types but no checked computation,
+        which a program the DSL compiler builds always has.
+    """
+    entry, registry = program.host_entry, program.host_registry
+    if entry is None or registry is None:
+        raise ValueError(
+            "the program has checked host data types but no checked "
+            "computation to read its data at"
+        )
+    return entry, registry
+
+
+def structured_layout(
+    entry: NamedComputation,
+    registry: KernelRegistry,
+    name: str,
+    element: TypeExpr,
+    value: GivenValue,
+    layouts: list[tuple[IndexTerm, ...]],
+    runs: int | None,
+) -> Reading:
+    """The layout of a datum of records, variants, products, families or sums.
+
+    A layout is one of the checked shapes the datum may take, read as one
+    value every run shares or, for a call of ``runs`` runs, as an array of
+    one value per run. The two readings whose shape the datum's nested
+    arrays fit are read at their types: an element of such a type may
+    itself be an array, so the shape alone does not tell them apart. The
+    datum is in the one reading it inhabits, and a datum that inhabits
+    both is refused, naming both. The first layout is the type's own, and
+    a later one is read only when the datum does not inhabit it.
+    Such a value has no tensor form and so no run axis to map over: a
+    datum given one value per run is the value it holds for a call of one
+    run, and is refused for a call of several, naming what to give
+    instead.
+
+    Parameters
+    ----------
+    entry : NamedComputation
+        The checked computation the datum is a parameter of.
+    registry : KernelRegistry
+        The module's declarations.
+    name : str
+        The datum's name.
+    element : TypeExpr
+        Its element type.
+    value : GivenValue
+        The datum.
+    layouts : list[tuple[IndexTerm, ...]]
+        The checked shapes it may take, in order.
+    runs : int or None
+        The length of the input batch; None admits no run axis.
+
+    Returns
+    -------
+    Reading
+        Whether it is given one value per run, and its layout.
+
+    Raises
+    ------
+    ValueError
+        If its shape fits no layout.
+    ExecutionFailure
+        With code ``qiec-run-argument``, at the program, if it inhabits no
+        reading its shape fits, inhabits two, or is given one value per
+        run for a call of several runs.
+    """
+    rendered = render_static(element)
+
+    def fits(reading: Reading) -> bool:
+        axes = reading_axes(reading, runs)
+        try:
+            shape = structured_shape(name, value, len(axes), rendered)
+        except ValueError:
+            return False
+        return len(shape) == len(axes) and all(
+            not isinstance(axis, IndexLiteral) or axis.value == extent
+            for axis, extent in zip(axes, shape, strict=True)
+        )
+
+    def read(reading: Reading) -> None:
+        axes = reading_axes(reading, runs)
+        host_argument(
+            entry,
+            name,
+            tensor_type(element, axes) if axes else element,
+            value,
+            registry,
+            NumberDomain(),
+            entry="program",
+        )
+
+    fitting: list[Reading] = []
+    inhabited: list[Reading] = []
+    for layout in layouts:
+        for reading in (
+            ((False, layout),) if runs is None else ((False, layout), (True, layout))
+        ):
+            if not fits(reading):
+                continue
+            fitting.append(reading)
+            try:
+                read(reading)
+            except ExecutionFailure:
+                continue
+            inhabited.append(reading)
+        if inhabited:
+            break
+    if not fitting:
+        deepest = max(len(layout) for layout in layouts) + (1 if runs else 0)
+        supplied = structured_shape(name, value, deepest, rendered)
+        admissible = " or ".join(rendered_shape(layout) for layout in layouts)
+        raise ValueError(
+            f"host datum {name!r} has shape {supplied}, but the checked "
+            f"program reads it at type {rendered}, of shape {admissible}; "
+            "supply data of that shape"
+        )
+    if not inhabited:
+        read(fitting[0])
+    if len(inhabited) > 1:
+        shared = render_static(
+            tensor_type(element, inhabited[0][1]) if inhabited[0][1] else element
+        )
+        refuse_host_argument(
+            entry,
+            name,
+            f"reads both as one value every run shares, at {shared}, and as one "
+            f"value per run, {runs} of {shared}; give it to a call without an "
+            "input batch, where it is the one value",
+        )
+    per_run, layout = inhabited[0]
+    if per_run and runs != 1:
+        shared = render_static(tensor_type(element, layout) if layout else element)
+        refuse_host_argument(
+            entry,
+            name,
+            f"is given as one value per run, {runs} of {shared}; a value of "
+            f"{shared} has no tensor form and so no run axis, and every run of "
+            "a call reads the one value given: give one value, or make one call "
+            "per run",
+        )
+    return per_run, layout
+
+
+def reading_axes(reading: Reading, runs: int | None) -> tuple[IndexTerm, ...]:
+    """The axes of a datum at one reading.
+
+    Parameters
+    ----------
+    reading : Reading
+        The reading.
+    runs : int or None
+        The length of the input batch; None admits no run axis.
+
+    Returns
+    -------
+    tuple[IndexTerm, ...]
+        The run axis, when the reading is one value per run, and the
+        layout's axes.
+    """
+    per_run, layout = reading
+    if not per_run or runs is None:
+        return layout
+    return (IndexLiteral(value=runs, sort=NAT), *layout)
+
+
+def numbers_tensor(value: GivenValue) -> torch.Tensor:
+    """A datum of numbers as the tensor a run reads, its run axis leading.
+
+    Parameters
+    ----------
+    value : GivenValue
+        The datum, a tensor or numbers or nested arrays of them.
+
+    Returns
+    -------
+    torch.Tensor
+        The datum as a tensor.
+
+    Raises
+    ------
+    TypeError
+        If the datum is a runtime value, which no datum of numbers is.
+    """
+    if isinstance(value, torch.Tensor):
+        return value
+    if isinstance(value, int | float | bool | list | tuple):
+        return torch.as_tensor(value)
+    raise TypeError(f"a datum of numbers has no tensor form: {value!r}")
+
+
+def structured_shape(
+    name: str, value: object, depth: int, rendered: str
+) -> tuple[int, ...]:
+    """The shape of nested sequences of structured elements.
+
+    Parameters
+    ----------
+    name : str
+        The datum's name, for the diagnostic.
+    value : object
+        The datum: an element, or a sequence (list or tuple) of data of one
+        shape.
+    depth : int
+        The most levels of nesting the checked type can account for; an
+        element that is itself a sequence (a list) lies below them.
+    rendered : str
+        The checked type, for the diagnostic.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The lengths of its nesting levels, at most ``depth`` of them.
+
+    Raises
+    ------
+    ValueError
+        If the sequences at one level differ in length.
+    """
+    if depth == 0 or not isinstance(value, list | tuple):
+        return ()
+    shapes = {structured_shape(name, item, depth - 1, rendered) for item in value}
+    if len(shapes) > 1:
+        raise ValueError(
+            f"host datum {name!r} holds sequences of different lengths, but the "
+            f"checked program reads it at type {rendered}; a ragged collection is "
+            "a list of records or a tensor of options"
+        )
+    inner = shapes.pop() if shapes else ()
+    return (len(value), *inner)
+
+
+def rendered_shape(dimensions: tuple[IndexTerm, ...]) -> str:
+    """Render a checked shape as a tuple of extents.
+
+    Parameters
+    ----------
+    dimensions : tuple[IndexTerm, ...]
+        The checked dimensions.
+
+    Returns
+    -------
+    str
+        The shape, as ``(3, 2)``, an extent variable by its name.
+    """
+    parts = [render_static(dimension) for dimension in dimensions]
+    if len(parts) == 1:
+        return f"({parts[0]},)"
+    return f"({', '.join(parts)})"
+
+
+__all__ = [
+    "Reading",
+    "host_entry",
+    "numbers_tensor",
+    "reading_axes",
+    "rendered_shape",
+    "structured_layout",
+    "structured_shape",
+]

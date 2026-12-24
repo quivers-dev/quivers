@@ -45,11 +45,13 @@ import torch
 from quivers.qiec._json import JsonValue
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
+from quivers.qiec.axes import FiniteAxisError, axis_size, element_at
 from quivers.qiec.evaluator import (
     RuntimeConstructor,
     RuntimeInjection,
     RuntimeRecord,
     RuntimeVariant,
+    held_element,
 )
 from quivers.qiec.numbers import (
     NumberDomain,
@@ -59,6 +61,8 @@ from quivers.qiec.numbers import (
 )
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.types import (
+    BOOL,
+    IndexLiteral,
     RecordType,
     TypeApplication,
     TypeExpr,
@@ -66,6 +70,7 @@ from quivers.qiec.types import (
     STRING,
     UNIT,
     is_type,
+    fin_extent,
     render_static,
     sum_summands,
 )
@@ -293,6 +298,76 @@ def _number(
     return value if numbers is None else machine_value(type_, value, numbers)
 
 
+def _hold_to_extent(type_: TypeExpr, value: object, path: str) -> None:
+    """Refuse a position outside ``Fin n``, entrywise on a tensor.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The number type, or a tensor type of numbers.
+    value : object
+        The host value; an entry that is not an integer is left to the
+        reading of the number kind.
+    path : str
+        The value's path, for refusals.
+
+    Raises
+    ------
+    HostValueError
+        If the type is ``Fin n`` with a known ``n``, or a tensor of it, and
+        an entry is outside ``0`` to ``n - 1``.
+    """
+    shape = tensor_shape(type_)
+    element = type_ if shape is None else shape[0]
+    extent = fin_extent(element)
+    if not isinstance(extent, IndexLiteral) or not isinstance(extent.value, int):
+        return
+    size = extent.value
+    expected = render_static(element)
+
+    def hold(item: object, where: str) -> None:
+        """Refuse an entry, or an entry of an array, outside the extent.
+
+        Parameters
+        ----------
+        item : object
+            The entry.
+        where : str
+            Its path.
+
+        Raises
+        ------
+        HostValueError
+            If an entry is outside the extent.
+        """
+        if isinstance(item, list | tuple):
+            for index, entry in enumerate(item):
+                hold(entry, f"{where}[{index}]")
+            return
+        if isinstance(item, torch.Tensor):
+            outside = (
+                not item.is_floating_point()
+                and not item.is_complex()
+                and item.dtype != torch.bool
+                and bool(((item < 0) | (item >= size)).any())
+            )
+        else:
+            outside = (
+                isinstance(item, Integral)
+                and not isinstance(item, bool)
+                and not 0 <= int(item) < size
+            )
+        if outside:
+            raise HostValueError(
+                where,
+                expected,
+                f"{_json(item)} is outside {expected}, whose {size} elements are "
+                f"the positions 0 to {size - 1}",
+            )
+
+    hold(value, path)
+
+
 def _family_shape(
     registry: KernelRegistry, type_: TypeApplication
 ) -> tuple[str, tuple[ConstructorDecl, ...]] | None:
@@ -517,6 +592,192 @@ def _declared_field_types(
     return _field_types(registry, constructor, type_, "$")
 
 
+def position_count(registry: KernelRegistry, type_: TypeExpr) -> int | None:
+    """The number of elements of a type a host may give by their positions.
+
+    Every finite type has one enumeration, fixed by its declaration, and
+    a host may give an element of it as its position in that enumeration
+    (`element_at`, the ordinal ``from_int`` reads), besides its JSON form.
+    The two forms are told apart by the type alone: a position is an
+    integer, and the JSON form of these types writes no integer. ``Fin n``
+    is excluded, as its elements are its positions and read as numbers,
+    and so is an option whose payload is written as a number, whose JSON
+    form is that number.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations.
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    int or None
+        The number of elements of a finite type read by position; None for
+        any other type.
+    """
+    if (type_ != BOOL and number_kind(type_) is not None) or _writes_numbers(
+        registry, type_
+    ):
+        return None
+    try:
+        size = axis_size(type_, registry)
+    except FiniteAxisError:
+        return None
+    if isinstance(size, IndexLiteral) and isinstance(size.value, int):
+        return size.value
+    return None
+
+
+def _writes_numbers(registry: KernelRegistry, type_: TypeExpr) -> bool:
+    """Whether a type's JSON form writes its values as numbers.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations.
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    bool
+        True for a number type other than ``Bool``, and for an option whose
+        payload writes numbers, which it is written as.
+    """
+    if number_kind(type_) is not None:
+        return type_ != BOOL
+    if not isinstance(type_, TypeApplication):
+        return False
+    reading = _family_shape(registry, type_)
+    if reading is None or reading[0] != "option":
+        return False
+    (payload,) = _field_types(registry, reading[1][1], type_, "$")
+    return _writes_numbers(registry, payload)
+
+
+def _read_positions(
+    registry: KernelRegistry,
+    type_: TypeExpr,
+    value: object,
+    path: str,
+    numbers: NumberDomain | None,
+) -> object:
+    """Read the elements a host gives by position, at a type or its entries.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations.
+    type_ : TypeExpr
+        The checked type: an element type, or a tensor type of one.
+    value : object
+        The host value.
+    path : str
+        The value's path, for refusals.
+    numbers : NumberDomain or None
+        The run's numbers.
+
+    Returns
+    -------
+    object
+        The value with each position at the element depth read as its
+        element (`held_element`); the value as given when its type is not
+        read by position.
+
+    Raises
+    ------
+    HostValueError
+        If a position is not an integer or is outside the type's positions.
+    """
+    shape = tensor_shape(type_)
+    element, rank = (type_, 0) if shape is None else (shape[0], len(shape[1]))
+    size = position_count(registry, element)
+    if size is None:
+        return value
+    if isinstance(value, torch.Tensor):
+        if element == BOOL and value.dtype == torch.bool:
+            return value
+        if value.dim() != rank:
+            return value
+        return _positions_at(
+            registry, element, size, value.tolist(), rank, path, numbers
+        )
+    return _positions_at(registry, element, size, value, rank, path, numbers)
+
+
+def _positions_at(
+    registry: KernelRegistry,
+    element: TypeExpr,
+    size: int,
+    value: object,
+    rank: int,
+    path: str,
+    numbers: NumberDomain | None,
+) -> object:
+    """Read the positions at the element depth of nested arrays.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations.
+    element : TypeExpr
+        The element type, read by position.
+    size : int
+        Its number of elements.
+    value : object
+        The host value at this depth.
+    rank : int
+        The number of axes still above the elements.
+    path : str
+        The value's path, for refusals.
+    numbers : NumberDomain or None
+        The run's numbers; a ``Bool`` is kept as a Python Boolean for the
+        number reading that follows.
+
+    Returns
+    -------
+    object
+        The value with each position read as its element.
+
+    Raises
+    ------
+    HostValueError
+        If an entry at the element depth is a number that is not a
+        position of the type.
+    """
+    if rank > 0:
+        if not isinstance(value, list | tuple):
+            return value
+        return [
+            _positions_at(
+                registry, element, size, item, rank - 1, f"{path}[{index}]", numbers
+            )
+            for index, item in enumerate(value)
+        ]
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return value
+    if not isinstance(value, Integral) or not 0 <= int(value) < size:
+        raise HostValueError(
+            path,
+            render_static(element),
+            f"{_json(value)} is not a position of {render_static(element)}, "
+            + (
+                "whose one element is at the integer position 0"
+                if size == 1
+                else f"whose {size} elements are at the integer positions 0 to "
+                f"{size - 1}"
+            ),
+        )
+    return held_element(
+        element,
+        element_at(element, int(value), registry),
+        registry,
+        None if element == BOOL else numbers,
+    )
+
+
 def typed_host_value(
     registry: KernelRegistry,
     type_: TypeExpr,
@@ -553,6 +814,8 @@ def typed_host_value(
     HostValueError
         Naming the path, the expected type, and what did not read.
     """
+    value = _read_positions(registry, type_, value, path, numbers)
+    _hold_to_extent(type_, value, path)
     if isinstance(value, _MACHINE):
         return value
     if type_ == UNIT:

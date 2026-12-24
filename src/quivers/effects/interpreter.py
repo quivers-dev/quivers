@@ -66,6 +66,13 @@ from quivers.effects.base import (
 )
 from quivers.effects.batching import batching_obstacles, draws_at_random
 from quivers.effects.checked_program import CheckedProgram
+from quivers.effects.host_layout import (
+    host_entry,
+    numbers_tensor,
+    rendered_shape,
+    structured_layout,
+    structured_shape,
+)
 from quivers.effects.program_module import (
     INPUT_NAME,
     SCAN_POSITION,
@@ -93,6 +100,7 @@ from quivers.qiec.builtins import (
 )
 from quivers.qiec.effects import EffectRequest, EffectRow, HandlerDef
 from quivers.qiec.execution import host_argument
+from quivers.qiec.host_values import HostValueError, typed_host_value
 from quivers.qiec.axes import product_components
 from quivers.qiec.numbers import NumberDomain, NumberKind, host_index, number_kind
 from quivers.qiec.evaluator import (
@@ -2239,7 +2247,7 @@ def _element_admits(element: TypeExpr, value: torch.Tensor) -> bool:
 
 def check_host_data(
     program: MonadicProgram | CheckedProgram,
-    data: Mapping[str, object],
+    data: Mapping[str, GivenValue],
     runs: int | None = None,
 ) -> dict[str, bool]:
     """Refuse host data that does not inhabit the program's checked types.
@@ -2261,7 +2269,7 @@ def check_host_data(
     ----------
     program : MonadicProgram or CheckedProgram
         The program, whose ``host_data_types`` give the checked types.
-    data : Mapping[str, object]
+    data : Mapping[str, GivenValue]
         The supplied host data, by name.
     runs : int | None
         The length of the input batch, whose axis a datum may lead with;
@@ -2294,7 +2302,7 @@ def check_host_data(
     extents: dict[str, tuple[int, str]] = {}
     affine_equations: list[tuple[IndexTerm, int]] = []
     per_run_data: dict[str, bool] = {}
-    structured: dict[str, tuple[TypeExpr, tuple[IndexTerm, ...]]] = {}
+    axes: dict[str, tuple[TypeExpr, tuple[IndexTerm, ...]]] = {}
     nonnegative = (
         {
             parameter.name
@@ -2310,19 +2318,27 @@ def check_host_data(
         split = tensor_shape(expected)
         element, dimensions = (expected, ()) if split is None else split
         rendered = render_static(expected)
+        layouts = [tuple(dimensions)]
+        if name in program.host_data_shared and dimensions:
+            layouts.append(tuple(dimensions[1:]))
+        value = None
         if element == STRING:
             # Text has no tensor form: a sentence is a sequence of tokens,
             # a corpus a sequence of equally long sentences.
             supplied = _string_shape(name, data[name], rendered)
-            value = None
+            per_run, layout = _matching_layout(supplied, layouts, runs)
         elif number_kind(element) is None:
             # records, variants, tuples, and families have no tensor form
-            # either: the datum is nested sequences of their JSON forms,
-            # read at the element type when the program runs
-            supplied = _structured_shape(
-                name, data[name], len(dimensions) + (1 if runs else 0), rendered
+            # either: the datum is nested sequences of their JSON forms, and
+            # its shape and a read at its type decide its layout
+            entry, registry = host_entry(program)
+            given_per_run, layout = structured_layout(
+                entry, registry, name, element, data[name], layouts, runs
             )
-            value = None
+            supplied = structured_shape(
+                name, data[name], len(layout) + given_per_run, rendered
+            )
+            per_run = supplied[1:] if given_per_run else supplied
         else:
             try:
                 value = torch.as_tensor(data[name])
@@ -2331,12 +2347,9 @@ def check_host_data(
                     f"host datum {name!r} cannot be read at checked type {rendered}"
                 ) from error
             supplied = tuple(value.shape)
-        layouts = [tuple(dimensions)]
-        if name in program.host_data_shared and dimensions:
-            layouts.append(tuple(dimensions[1:]))
-        per_run, layout = _matching_layout(supplied, layouts, runs)
+            per_run, layout = _matching_layout(supplied, layouts, runs)
         if layout is None:
-            admissible = " or ".join(_rendered_shape(item) for item in layouts)
+            admissible = " or ".join(rendered_shape(item) for item in layouts)
             shared = (
                 ", the second a value every row of the plate shares"
                 if len(layouts) > 1
@@ -2350,13 +2363,6 @@ def check_host_data(
                 + ("" if note is None else f". {note}")
             )
         per_run_data[name] = per_run != supplied
-        if element != STRING and number_kind(element) is None:
-            run_axis = (
-                (IndexLiteral(value=runs, sort=NAT),)
-                if per_run != supplied and runs is not None
-                else ()
-            )
-            structured[name] = (element, run_axis + tuple(layout))
         dimensions = layout
         for dimension, extent in zip(dimensions, per_run):
             if isinstance(dimension, IndexSum | IndexProduct):
@@ -2377,13 +2383,18 @@ def check_host_data(
             )
         if value is not None and name in nonnegative and bool((value < 0).any()):
             raise ValueError(f"host datum {name!r} must be a nonnegative integer")
+        if value is not None:
+            axes[name] = (
+                element,
+                tuple(IndexLiteral(value=extent, sort=NAT) for extent in supplied),
+            )
     if affine_equations:
         for name, extent in infer_index_extents(
             affine_equations, {key: value for key, (value, _) in extents.items()}
         ).items():
             extents.setdefault(name, (extent, "checked affine shapes"))
-    if structured:
-        _read_structured_data(program, data, structured)
+    if axes:
+        _read_host_data(program, data, axes)
     for name, bounds in program.host_index_bounds.items():
         if name not in data:
             continue
@@ -2406,32 +2417,28 @@ def check_host_data(
     return per_run_data
 
 
-def _read_structured_data(
+def _read_host_data(
     program: MonadicProgram | CheckedProgram,
-    data: Mapping[str, object],
-    structured: Mapping[str, tuple[TypeExpr, tuple[IndexTerm, ...]]],
+    data: Mapping[str, GivenValue],
+    given: Mapping[str, tuple[TypeExpr, tuple[IndexTerm, ...]]],
 ) -> None:
-    """Hold each datum of a declared type to that type at the host boundary.
+    """Hold each datum of numbers to its type at the host boundary.
 
-    A datum whose elements are records, variants, products, families or
-    sums is read at its checked type by `host_argument`, the boundary
-    every entry reads its host values at. Such a datum is a declared
-    parameter, whose type has no open extent once the program's statics
-    are bound (an extent the data fix belongs to a datum read as numbers);
-    its shape was already checked, and an axis it carries for the runs
-    of the input batch or drops for the rows of a plate is read as it is
-    given.
+    The datum's shape was already read, so it is held at the shape it is
+    given in, and an element outside its type, as a number that is no
+    position of ``Fin n``, is refused by `host_argument`, the boundary
+    every entry reads its host values at.
 
     Parameters
     ----------
     program : MonadicProgram or CheckedProgram
         The program, whose ``host_entry`` and ``host_registry`` name its
         checked computation and declarations.
-    data : Mapping[str, object]
+    data : Mapping[str, GivenValue]
         The supplied host data, by name.
-    structured : Mapping[str, tuple[TypeExpr, tuple[IndexTerm, ...]]]
-        For each such datum, its element type and the axes it is given
-        over.
+    given : Mapping[str, tuple[TypeExpr, tuple[IndexTerm, ...]]]
+        For each datum of numbers, its element type and the axes it is
+        given over.
 
     Raises
     ------
@@ -2442,14 +2449,9 @@ def _read_structured_data(
         If the program has checked host data types but no checked
         computation, which a program the DSL compiler builds always has.
     """
-    entry, registry = program.host_entry, program.host_registry
-    if entry is None or registry is None:
-        raise ValueError(
-            "the program has checked host data types but no checked "
-            "computation to read its data at"
-        )
+    entry, registry = host_entry(program)
     numbers = NumberDomain()
-    for name, (element, axes) in structured.items():
+    for name, (element, axes) in given.items():
         host_argument(
             entry,
             name,
@@ -2461,8 +2463,51 @@ def _read_structured_data(
         )
 
 
+def _run_data(
+    program: MonadicProgram, data: Mapping[str, GivenValue], runs: int | None
+) -> tuple[dict[str, GivenValue], dict[str, bool]]:
+    """A call's host data in the form its runs read, checked at their types.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    data : Mapping[str, GivenValue]
+        The host data, by name.
+    runs : int or None
+        The length of the input batch; None admits no run axis.
+
+    Returns
+    -------
+    tuple[dict[str, GivenValue], dict[str, bool]]
+        The data, each datum of numbers a tensor and each datum with no
+        tensor form the one value every run shares; and, for each checked
+        datum, whether it leads with the input batch's axis, which only a
+        datum of numbers does.
+
+    Raises
+    ------
+    ValueError, TypeError, ExecutionFailure
+        If `check_host_data` refuses a datum.
+    """
+    per_run = check_host_data(program, data, runs=runs)
+    held = dict(data)
+    for name, given in per_run.items():
+        expected = program.host_data_types[name]
+        split = tensor_shape(expected)
+        element = expected if split is None else split[0]
+        value = held[name]
+        if number_kind(element) is not None:
+            held[name] = numbers_tensor(value)
+        elif element != STRING and given and isinstance(value, list | tuple):
+            # one value per run is one value for a call of one run
+            (held[name],) = value
+            per_run[name] = False
+    return held, per_run
+
+
 def _compiled_datum(
-    program: MonadicProgram, name: str, value: GivenValue, per_run: bool
+    program: MonadicProgram, name: str, value: GivenValue
 ) -> CompiledDatum:
     """A run's host datum in the form the compiled runtime reads.
 
@@ -2474,30 +2519,34 @@ def _compiled_datum(
         The datum's name.
     value : GivenValue
         The datum as the run is given it.
-    per_run : bool
-        Whether it leads with the input batch's axis, one value per run.
 
     Returns
     -------
     CompiledDatum
-        A datum of numbers as given (a tensor); a structured datum as
-        `compiled_host_datum` reads it, each run's value read alone when
-        it leads with the batch axis.
+        A datum of numbers as the tensor `_run_data` gives, any other
+        datum in the compiled runtime's form (`compiled_host_datum`).
 
     Raises
     ------
     TypeError
-        If a structured datum does not read at its checked type.
+        If the datum does not read at its checked type.
     """
     expected = program.host_data_types.get(name)
-    if expected is None or number_kind(expected) is not None:
+    if expected is None:
         return value
-    if per_run and isinstance(value, list | tuple):
-        return [compiled_host_datum(expected, item, f"${name}") for item in value]
-    return compiled_host_datum(expected, value, f"${name}")
+    split = tensor_shape(expected)
+    if number_kind(expected if split is None else split[0]) is not None:
+        return value
+    _, registry = host_entry(program)
+    return compiled_host_datum(expected, value, f"${name}", registry)
 
 
-def compiled_host_datum(type_: TypeExpr, value: GivenValue, path: str) -> CompiledDatum:
+def compiled_host_datum(
+    type_: TypeExpr,
+    value: GivenValue,
+    path: str,
+    registry: KernelRegistry,
+) -> CompiledDatum:
     """A structured host datum in the form the compiled runtime reads.
 
     The compiled runtime holds a record as the product of its fields in
@@ -2518,6 +2567,10 @@ def compiled_host_datum(type_: TypeExpr, value: GivenValue, path: str) -> Compil
     path : str
         The datum's path, ``$name`` then each field and position, for
         refusals.
+    registry : KernelRegistry
+        The module's declarations, at which an element of a variant, a
+        family or a sum is held as the machine value it denotes, whether
+        it is given in its JSON form or by its position.
 
     Returns
     -------
@@ -2561,7 +2614,9 @@ def compiled_host_datum(type_: TypeExpr, value: GivenValue, path: str) -> Compil
                 + "; ".join(parts)
             )
         fields = tuple(
-            compiled_host_datum(field.type, value[field.label], f"{path}.{field.label}")
+            compiled_host_datum(
+                field.type, value[field.label], f"{path}.{field.label}", registry
+            )
             for field in type_.row.fields
         )
         return fields[0] if len(fields) == 1 else fields
@@ -2573,7 +2628,7 @@ def compiled_host_datum(type_: TypeExpr, value: GivenValue, path: str) -> Compil
                 f"{len(components)} components"
             )
         return tuple(
-            compiled_host_datum(component, item, f"{path}[{index}]")
+            compiled_host_datum(component, item, f"{path}[{index}]", registry)
             for index, (component, item) in enumerate(
                 zip(components, value, strict=True)
             )
@@ -2587,51 +2642,15 @@ def compiled_host_datum(type_: TypeExpr, value: GivenValue, path: str) -> Compil
             )
         inner = tensor_type(element, dimensions[1:]) if dimensions[1:] else element
         return [
-            compiled_host_datum(inner, item, f"{path}[{index}]")
+            compiled_host_datum(inner, item, f"{path}[{index}]", registry)
             for index, item in enumerate(value)
         ]
-    return value
-
-
-def _structured_shape(
-    name: str, value: object, depth: int, rendered: str
-) -> tuple[int, ...]:
-    """The shape of nested sequences of structured elements.
-
-    Parameters
-    ----------
-    name : str
-        The datum's name, for the diagnostic.
-    value : object
-        The datum: an element, or a sequence (list or tuple) of data of one
-        shape.
-    depth : int
-        The most levels of nesting the checked type can account for; an
-        element that is itself a sequence (a list) lies below them.
-    rendered : str
-        The checked type, for the diagnostic.
-
-    Returns
-    -------
-    tuple[int, ...]
-        The lengths of its nesting levels, at most ``depth`` of them.
-
-    Raises
-    ------
-    ValueError
-        If the sequences at one level differ in length.
-    """
-    if depth == 0 or not isinstance(value, list | tuple):
-        return ()
-    shapes = {_structured_shape(name, item, depth - 1, rendered) for item in value}
-    if len(shapes) > 1:
-        raise ValueError(
-            f"host datum {name!r} holds sequences of different lengths, but the "
-            f"checked program reads it at type {rendered}; a ragged collection is "
-            "a list of records or a tensor of options"
-        )
-    inner = shapes.pop() if shapes else ()
-    return (len(value), *inner)
+    try:
+        return cast(CompiledDatum, typed_host_value(registry, type_, value, path))
+    except HostValueError as error:
+        raise TypeError(
+            f"host datum {error.path} is read at {error.expected}: {error.detail}"
+        ) from error
 
 
 def _string_shape(name: str, value: object, rendered: str) -> tuple[int, ...]:
@@ -2716,25 +2735,6 @@ def _matching_layout(
     return supplied, None
 
 
-def _rendered_shape(dimensions: tuple[IndexTerm, ...]) -> str:
-    """Render a checked shape as a tuple of extents.
-
-    Parameters
-    ----------
-    dimensions : tuple[IndexTerm, ...]
-        The checked dimensions.
-
-    Returns
-    -------
-    str
-        The shape, as ``(3, 2)``, an extent variable by its name.
-    """
-    parts = [render_static(dimension) for dimension in dimensions]
-    if len(parts) == 1:
-        return f"({parts[0]},)"
-    return f"({', '.join(parts)})"
-
-
 def run_program(
     program: MonadicProgram,
     x: torch.Tensor,
@@ -2774,7 +2774,7 @@ def run_program(
     """
     sites, supplied, data = _split_observations(program, observations or {})
     runs = int(x.shape[0]) if x.dim() else 1
-    per_run_data = check_host_data(program, data, runs=runs if x.dim() else None)
+    data, per_run_data = _run_data(program, data, runs if x.dim() else None)
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, sites)
     program._check_domain_input(x)
@@ -2845,7 +2845,7 @@ def run_repeated(
         runs = rows.shape[0]
         given = dict(observations or {})
         if repeats != 1:
-            per_run = values_per_run(program, given, runs)
+            given, per_run = run_layout(program, given, runs)
             given = {
                 name: value.repeat(repeats, *([1] * (value.dim() - 1)))
                 if isinstance(value, torch.Tensor) and per_run[name]
@@ -2857,7 +2857,7 @@ def run_repeated(
         return output if by_run else output.reshape(repeats, runs, *output.shape[1:])
     sites, supplied, data = _split_observations(program, observations or {})
     runs = int(x.shape[0]) if x.dim() else 1
-    per_run_data = check_host_data(program, data, runs=runs if x.dim() else None)
+    data, per_run_data = _run_data(program, data, runs if x.dim() else None)
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, sites)
     program._check_domain_input(x)
@@ -2895,15 +2895,48 @@ def values_per_run(
     TypeError
         If host data have the wrong element type.
     """
+    return run_layout(program, values, runs)[1]
+
+
+def run_layout(
+    program: MonadicProgram, values: Mapping[str, GivenValue], runs: int
+) -> tuple[dict[str, GivenValue], dict[str, bool]]:
+    """The values of a call as its runs read them, and which are per run.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    values : Mapping[str, GivenValue]
+        The values given, as `values_per_run` takes them.
+    runs : int
+        The number of runs of the call.
+
+    Returns
+    -------
+    tuple[dict[str, GivenValue], dict[str, bool]]
+        The values, each datum of numbers a tensor and each datum with no
+        tensor form the one value every run shares; and, for each value,
+        whether it is laid out one per run. A value given per run is a
+        tensor.
+
+    Raises
+    ------
+    ValueError
+        If a site's value is laid out neither way, or host data are
+        refused as `run_program` refuses them.
+    TypeError
+        If host data have the wrong element type.
+    """
     if isinstance(program, CheckedProgram):
-        # A checked program reads a structured value whole on every run.
-        return {
+        laid_out = program.laid_out(values, runs)
+        return laid_out, {
             name: isinstance(value, torch.Tensor)
             and program._per_run(name, value, runs)
-            for name, value in values.items()
+            for name, value in laid_out.items()
         }
     sites, supplied, data = _split_observations(program, values)
-    per_run_data = check_host_data(program, data, runs=runs)
+    data, per_run_data = _run_data(program, data, runs)
     kernel = _cached_kernel(program, tuple(sorted(data)))
     per_run = {
         label: _given_per_run(kernel, label, value, runs)
@@ -2915,7 +2948,7 @@ def values_per_run(
     }
     # A datum the program does not type is one value every run shares.
     per_run |= {name: per_run_data.get(name, False) for name in data}
-    return per_run
+    return {**values, **data}, per_run
 
 
 def _first_repeat(
@@ -3559,11 +3592,7 @@ def _run_once(
     arguments = [
         x,
         *(
-            sites[name]
-            if name in sites
-            else _compiled_datum(
-                program, name, data[name], per_run_data.get(name, False)
-            )
+            sites[name] if name in sites else _compiled_datum(program, name, data[name])
             for name in kernel.data
         ),
     ]

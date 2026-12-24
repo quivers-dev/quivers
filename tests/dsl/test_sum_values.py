@@ -420,12 +420,23 @@ def _refusal(raised: pytest.ExceptionInfo[ExecutionFailure]) -> tuple[str, int |
 @pytest.mark.parametrize(
     ("entry", "arguments", "data", "line", "named"),
     [
-        ("position", (0,), None, 6, "(Color + Bool)"),
         ("position", ({"inj[0]": {"Red": []}},), None, 6, "(Color + Bool)"),
-        ("held", (torch.zeros(2), {"a": 1.0, "b": 0}), None, 9, "(Color + Bool)"),
-        ("drawn", (), {"c": 0, "row": torch.zeros(1)}, 14, "(Color + Bool)"),
+        (
+            "held",
+            (torch.zeros(2), {"a": 1.0, "b": {"inj[1]": True}}),
+            None,
+            9,
+            "(Color + Bool)",
+        ),
+        (
+            "drawn",
+            (),
+            {"c": {"inj[0]": {"Red": []}}, "row": torch.zeros(1)},
+            14,
+            "(Color + Bool)",
+        ),
     ],
-    ids=["integer", "json-injection", "record-field", "program"],
+    ids=["json-injection", "record-field", "program"],
 )
 def test_a_run_refuses_a_host_value_of_a_sum_at_its_entry(
     entry: str,
@@ -447,7 +458,7 @@ def test_a_run_refuses_a_host_value_of_a_sum_at_its_entry(
 
 
 @pytest.mark.parametrize(
-    "value", [{"inj[1]": True}, 4, [{"Red": []}]], ids=["json-form", "integer", "array"]
+    "value", [{"inj[1]": True}, [{"Red": []}]], ids=["json-form", "array"]
 )
 def test_the_host_reader_refuses_a_value_of_a_sum_as_unspelled(value: object) -> None:
     # experiment data and stored values are read by this reader directly,
@@ -464,6 +475,32 @@ def test_the_host_reader_refuses_a_value_of_a_sum_as_unspelled(value: object) ->
         )
     assert raised.value.path == "$c"
     assert raised.value.detail == UNSPELLED_SUM
+
+
+@pytest.mark.parametrize("position", range(5))
+def test_a_host_position_of_a_sum_reads_as_from_int_reads_it(position: int) -> None:
+    program = loads(HOST)
+    assert _int(program.run("position", position).value) == position
+    assert _int(program.run("position", torch.tensor(position)).value) == position
+    run = program.run(
+        "drawn",
+        data={"c": position, "row": torch.zeros(1)},
+        sites={"y": torch.tensor(0.5)},
+    )
+    expected = torch.distributions.Normal(float(position), 1.0).log_prob(
+        torch.tensor(0.5)
+    )
+    assert float(run.log_joint) == pytest.approx(float(expected))  # type: ignore[arg-type]
+
+
+def test_a_host_position_outside_a_sum_is_refused_with_its_size() -> None:
+    with pytest.raises(ExecutionFailure) as raised:
+        loads(HOST).run("position", 5)
+    assert _refusal(raised) == ("qiec-run-argument", 6)
+    assert str(raised.value).endswith(
+        "$c does not read as (Color + Bool): 5 is not a position of (Color + Bool), "
+        "whose 5 elements are at the integer positions 0 to 4"
+    )
 
 
 def test_a_run_passes_an_element_of_a_sum_another_run_returned() -> None:
@@ -503,7 +540,20 @@ def test_a_compiled_computation_refuses_a_parameter_of_a_sum_at_its_entry(
     assert named in str(raised.value)
 
 
-@pytest.mark.parametrize(("entry", "line"), [("drawn", 14), ("ignored", 18)])
+@pytest.mark.parametrize("position", range(5))
+def test_a_checked_program_reads_a_host_position_of_a_sum(position: int) -> None:
+    morphism = loads(HOST).morphism
+    assert isinstance(morphism, CheckedProgram)
+    joint = morphism.log_joint(
+        torch.zeros(1, 1), {"c": torch.tensor([position]), "y": torch.tensor([0.5])}
+    )
+    expected = torch.distributions.Normal(float(position), 1.0).log_prob(
+        torch.tensor(0.5)
+    )
+    assert float(joint) == pytest.approx(float(expected))
+
+
+@pytest.mark.parametrize(("entry", "line"), [("ignored", 18)])
 def test_a_compiled_program_refuses_a_host_datum_of_a_sum_at_its_entry(
     entry: str, line: int
 ) -> None:

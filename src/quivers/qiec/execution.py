@@ -3682,6 +3682,38 @@ def unspelled_argument(
     )
 
 
+def refuse_host_argument(
+    computation: NamedComputation,
+    name: str,
+    detail: str,
+    entry: HostEntry = "program",
+) -> NoReturn:
+    """Refuse a host value for a parameter of an entry, located at the entry.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The entry's computation, which names and locates the refusal.
+    name : str
+        The parameter's name.
+    detail : str
+        What the value is and why it is refused, following the parameter.
+    entry : HostEntry
+        What the entry is, as the refusal names it.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-argument`` at the entry's origin.
+    """
+    _fail(
+        "qiec-run-argument",
+        f"{_host_parameter(computation, name, entry)} {detail}",
+        computation.name,
+        computation.origin,
+    )
+
+
 def _host_parameter(computation: NamedComputation, name: str, entry: HostEntry) -> str:
     """Name a parameter of an entry in a refusal of its host value.
 
@@ -3774,13 +3806,16 @@ def host_argument(
     rendered = _render_type(type_)
     phrase = _host_parameter(computation, name, entry)
 
-    def refuse(message: str) -> NoReturn:
+    def refuse(message: str, spelled: bool = False) -> NoReturn:
         """Raise the refusal of the value, as unspelled where the type holds a sum.
 
         Parameters
         ----------
         message : str
             The refusal when the type holds no sum.
+        spelled : bool
+            Whether the value is in a form the type is spelled in, a
+            position of a finite type, so its refusal is its own.
 
         Raises
         ------
@@ -3789,7 +3824,7 @@ def host_argument(
         """
         unspelled = (
             None
-            if registry is None
+            if registry is None or spelled
             else unspelled_argument(computation, name, type_, registry, entry)
         )
         if unspelled is not None:
@@ -3803,7 +3838,8 @@ def host_argument(
         except HostValueError as error:
             refuse(
                 f"{phrase} does not inhabit {rendered}: {error.path} does not "
-                f"read as {error.expected}: {error.detail}"
+                f"read as {error.expected}: {error.detail}",
+                spelled=error.detail != UNSPELLED_SUM,
             )
     held = machine_value(type_, read, numbers)
     validator = validator_for(type_)
