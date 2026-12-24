@@ -2193,7 +2193,7 @@ class _MetaPhase:
         """The store key of one derivation: everything its handler reads.
 
         A deriving handler runs on the description of its family (the
-        family's source declaration, the record declarations, and the
+        family as declared or generated, the record declarations, and the
         field types written), its static arguments, and the instance
         names; its code is the meta-phase library (by digest), the
         module's meta declarations, and its phase-one data. A handler
@@ -2223,6 +2223,28 @@ class _MetaPhase:
         """
         target = self._target_family(request, families)
         described = set(self._described_families(request, target, families))
+        # A family a deduction or signature generates has no declaration of
+        # its own to key on, so every family is keyed as it was lowered.
+        lowered: list[CoreJson] = [
+            [
+                name,
+                [binder.name for binder in (*family.parameters, *family.indices)],
+                [
+                    [
+                        constructor.name,
+                        [binder.name for binder in constructor.telescope],
+                        [
+                            [field.name, render_static(field.type)]
+                            for field in constructor.fields
+                        ],
+                        [render_static(index) for index in constructor.result_indices],
+                    ]
+                    for constructor in constructors
+                ],
+            ]
+            for name, (family, constructors) in sorted(families.families.items())
+            if name in described
+        ]
         declaring = [
             canonical_syntax(statement)
             for statement in self.runtime
@@ -2258,6 +2280,7 @@ class _MetaPhase:
             "target": target,
             "shown": request.shown,
             "declaration": list[CoreJson](declaring),
+            "families": lowered,
             "constructors": constructors,
             "records": list[CoreJson](
                 sorted(

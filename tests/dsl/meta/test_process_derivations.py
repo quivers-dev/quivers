@@ -11,12 +11,16 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable
+from contextlib import nullcontext
+from pathlib import Path
 
 import pytest
 
 import quivers.dsl.meta.phase as phase
-from quivers.dsl import parse
+from quivers.dsl import loads, parse
+from quivers.dsl.meta import persisting_meta_library
 from quivers.dsl.meta.phase import MetaExpansion, expand_meta
+from quivers.incremental import ArtifactStore, engine_identity
 
 SOURCE = """family Shape : Type deriving (Eq, Show)
     constructor Dot : Shape
@@ -228,3 +232,36 @@ def test_a_kept_membership_answer_that_no_longer_holds_is_derived_again() -> Non
     without = _probe_answer(_expand(PROBE))
     assert without != fresh
     assert _probe_answer(_expand(with_helper)) == fresh
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["in-process", "in-a-store"])
+def test_a_generated_family_is_derived_again_when_its_deduction_changes(
+    stored: bool, tmp_path: Path
+) -> None:
+    """A clause for ``K.Item`` names a family with no declaration of its own,
+    so its derivation is kept by the family as the deduction generates it.
+    Mutation caught: a key on the module's own family declarations alone,
+    which reads the first program's equality for the second's items."""
+    program = """import std.semiring
+
+object Domain : FinSet 1
+
+deduction K[W = std.semiring.Boolean] : Domain -> Domain
+    atoms {atoms}
+    rule start : |- a
+
+deriving (Eq) for K.Item
+"""
+    with (
+        persisting_meta_library(
+            ArtifactStore(tmp_path / "cache"), engine=engine_identity()
+        )
+        if stored
+        else nullcontext()
+    ):
+        for atoms, count in (("a, b", 2), ("a, b, c", 3)):
+            module = loads(program.format(atoms=atoms)).qiec
+            assert module is not None
+            items = next(item for item in module.families if item.name == "K.Item")
+            assert len(items.constructors) == count
+            assert "K.Item.eq" in {item.name for item in module.computations}
