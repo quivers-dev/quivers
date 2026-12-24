@@ -330,6 +330,50 @@ def has_meta_surface(module: Module) -> bool:
     )
 
 
+def library_name_clashes(
+    module: Module,
+) -> tuple[tuple[QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl, str], ...]:
+    """The declarations of a module that reuse a name of the meta library.
+
+    A module with a meta phase has the library in scope, so there a meta
+    declaration, or a run-time family or index sort, may not take one of
+    its names. A module without one never reads the library.
+
+    Parameters
+    ----------
+    module : Module
+        The module, its imports interpreted into it.
+
+    Returns
+    -------
+    tuple[tuple[QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl, str], ...]
+        Each such declaration with the first name it reuses, the meta
+        declarations before the run-time ones; empty for a module without
+        a meta phase.
+    """
+    if not has_meta_surface(module):
+        return ()
+    declared = (
+        *(
+            statement.declaration
+            for statement in module.statements
+            if isinstance(statement, MetaDecl)
+        ),
+        *(
+            statement
+            for statement in module.statements
+            if isinstance(statement, QiecFamilyDecl | QiecIndexDecl)
+        ),
+    )
+    names = meta_library().names
+    return tuple(
+        (declaration, clash[0])
+        for declaration in declared
+        if isinstance(declaration, QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl)
+        and (clash := sorted(set(declared_names(declaration)) & names))
+    )
+
+
 def expand_meta(module: Module, *, module_name: str, file_path: str) -> MetaExpansion:
     """Run the meta phase of a parsed module.
 
@@ -745,24 +789,14 @@ class _MetaPhase:
         QiecDiagnosticError
             With code ``qiec-meta-name`` naming the declaration.
         """
-        candidates = (
-            *self.meta_declarations,
-            *(
-                statement
-                for statement in self.runtime
-                if isinstance(statement, QiecFamilyDecl | QiecIndexDecl)
-            ),
-        )
-        for declaration in candidates:
-            clash = sorted(set(declared_names(declaration)) & self.library.names)
-            if clash:
-                raise self._fail(
-                    f"{clash[0]!r} is declared by the meta-phase library, which "
-                    "every module with meta declarations has in scope; rename it",
-                    code="qiec-meta-name",
-                    line=declaration.line,
-                    col=declaration.col,
-                )
+        for declaration, name in library_name_clashes(self.source):
+            raise self._fail(
+                f"{name!r} is declared by the meta-phase library, which "
+                "every module with meta declarations has in scope; rename it",
+                code="qiec-meta-name",
+                line=declaration.line,
+                col=declaration.col,
+            )
 
     def _check_phase(self) -> None:
         """Refuse a run-time declaration that names a meta declaration.
@@ -3452,5 +3486,6 @@ __all__ = [
     "expand_meta",
     "has_meta_surface",
     "library_key",
+    "library_name_clashes",
     "persisting_meta_library",
 ]
