@@ -4,7 +4,7 @@ A module whose meta phase only derives instances is served from the store
 when every derivation of it is stored under the same sources and engine:
 the meta module is then not checked and no handler runs. A changed family,
 a changed engine, and a corrupt entry each miss; a module whose lines move
-finds its derivations again with their positions moved.
+finds its derivations again, placed where its clauses are.
 """
 
 from __future__ import annotations
@@ -83,20 +83,70 @@ def test_moved_lines_find_the_stored_derivations_at_their_new_site(
 
 
 @pytest.mark.parametrize("persisted", [True, False], ids=["store", "process"])
-def test_a_clause_at_another_column_is_derived_there(tmp_path, monkeypatch, persisted):
+def test_a_spacing_edit_reads_the_derivations_at_their_new_column(
+    tmp_path, monkeypatch, no_meta_check, persisted
+):
     monkeypatch.setattr(phase, "_DERIVED", type(phase._DERIVED)())
-    store = ArtifactStore(tmp_path / "cache") if persisted else None
     spaced = SOURCE.replace("Type deriving", "Type   deriving", 1)
+    fresh = _expand(spaced, None)
+    phase._DERIVED.clear()
+    store = ArtifactStore(tmp_path / "cache") if persisted else None
     first = _expand(SOURCE, store)
+    no_meta_check()
     second = _expand(spaced, store)
-    assert {item.provenance.site_col for item in first.generated} != {
-        item.provenance.site_col for item in second.generated
-    }
-    # each module's entries stay, so either is read again
+    # the text is that of a fresh derivation, every position included
+    assert second.module.model_dump_json() == fresh.module.model_dump_json()
+    assert second.generated == fresh.generated
+    columns = [
+        {item.provenance.site_col for item in expansion.generated}
+        for expansion in (first, second)
+    ]
+    assert columns[1] == {column + 2 for column in columns[0]}
     assert _expand(SOURCE, store).generated == first.generated
-    assert _expand(spaced, store).generated == second.generated
     if store is not None:
-        assert _entries(store) == 4
+        assert _entries(store) == 2
+
+
+def test_a_moved_handler_is_reported_where_it_is(tmp_path, no_meta_check):
+    store = ArtifactStore(tmp_path / "cache")
+    first = _expand(PROBE, store)
+    moved = PROBE.replace("meta define Count", "\n\nmeta define Count", 1)
+    phase._DERIVED.clear()
+    fresh = _expand(moved, None)
+    no_meta_check()
+    second = _expand(moved, store)
+    assert second.module.model_dump_json() == fresh.module.model_dump_json()
+    assert second.generated == fresh.generated
+    lines = [
+        {
+            item.provenance.generator_line
+            for item in expansion.generated
+            if item.provenance.generator == "Count"
+        }
+        for expansion in (first, second)
+    ]
+    assert lines[1] == {line + 2 for line in lines[0]}
+
+
+def test_a_stored_derivation_holds_no_position(tmp_path):
+    def stored(source: str, name: str) -> dict[str, bytes]:
+        store = ArtifactStore(tmp_path / name)
+        _expand(source, store)
+        return {
+            entry.key: store.get(DERIVATION_NAMESPACE, entry.key)
+            for entry in store.entries(DERIVATION_NAMESPACE)
+        }
+
+    spaced = "\n\n" + SOURCE.replace("Type deriving", "Type   deriving", 1)
+    plain = stored(SOURCE, "plain")
+    assert len(plain) == 2
+    assert plain == stored(spaced, "spaced")
+
+
+def test_a_generated_node_away_from_its_site_is_not_stored():
+    node = {"line": 3, "col": 4, "body": [{"line": 3, "col": 5}]}
+    with pytest.raises(ValueError, match="line 3, col 5 is not at its site"):
+        phase._unplaced(node, 3, 4)
 
 
 def test_a_changed_family_or_engine_misses(tmp_path):
@@ -119,7 +169,7 @@ def test_a_corrupt_entry_is_discarded_and_derived_again(tmp_path, no_meta_check)
     for entry in store.entries(DERIVATION_NAMESPACE):
         path = store.payload_path(DERIVATION_NAMESPACE, entry.key)
         assert path is not None
-        path.write_bytes(b'{"site": [1, 0], "generated": "not a list"}')
+        path.write_bytes(b'{"queried": null, "generated": "not a list"}')
     again = _expand(SOURCE, store)
     assert again.module == cold.module
     assert _entries(store) == 2

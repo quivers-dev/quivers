@@ -611,7 +611,8 @@ class _MetaPhase:
                         DERIVATION_NAMESPACE,
                         self._derivation_key(request, families, phase_one, engine),
                         payload,
-                        label=f"deriving {request.item.name} at line {request.line}",
+                        label=f"deriving {request.item.name} for "
+                        f"{self._target_family(request, families)}",
                     )
         return self._splice_generated(placed, outcomes)
 
@@ -2188,11 +2189,9 @@ class _MetaPhase:
         family's source declaration, the record declarations, and the
         field types written), its static arguments, and the instance
         names; its code is the meta-phase library (by digest), the
-        module's meta declarations, and its phase-one data. Source
-        lines are left out, so a module whose lines move (an imported
-        module, numbered after its importer) finds its derivations again;
-        the request's column is kept, since the generated declarations
-        carry it and nothing moves it.
+        module's meta declarations, and its phase-one data. A handler
+        reads no source position, so none is in the key or in the stored
+        entry: the declarations are placed at the request that reads them.
         A handler that reads the instance names by membership alone (as
         every library handler does) is keyed without them: the stored
         entry lists the names it asked about with their answers, and is
@@ -2230,11 +2229,6 @@ class _MetaPhase:
             )
         ]
         handler = self.meta_computations.get(request.item.name)
-        position: CoreJson = (
-            list(self.meta_positions[request.item.name])
-            if request.item.name in self.meta_positions
-            else None
-        )
         # Constructor names are unique, so ordering by name orders the pairs.
         constructors: list[CoreJson] = [
             [name, [canonical_syntax(item) for item in arguments]]
@@ -2254,10 +2248,8 @@ class _MetaPhase:
             ),
             "class": canonical_syntax(request.item),
             "handler": None if handler is None else canonical_syntax(handler),
-            "handler_position": position,
             "target": target,
             "shown": request.shown,
-            "column": request.col,
             "declaration": list[CoreJson](declaring),
             "constructors": constructors,
             "records": list[CoreJson](
@@ -2293,8 +2285,8 @@ class _MetaPhase:
         Returns
         -------
         dict[int, list[GeneratedDeclaration]] or None
-            The declarations generated for each anchor, their positions
-            moved to this module's request sites, or ``None`` when the
+            The declarations generated for each anchor, placed at this
+            module's request sites, or ``None`` when the
             module evaluates anything other than derivations, or any
             derivation is missing or does not read.
         """
@@ -2310,7 +2302,7 @@ class _MetaPhase:
                 kept = (
                     None
                     if payload is None
-                    else _decode_derivation(payload, request, self._instances(families))
+                    else self._read_derivation(payload, request, families)
                 )
                 if kept is None:
                     return None
@@ -2324,7 +2316,7 @@ class _MetaPhase:
                 produced = (
                     None
                     if payload is None
-                    else _decode_derivation(payload, request, self._instances(families))
+                    else self._read_derivation(payload, request, families)
                 )
             except RuntimeError, ValueError, TypeError, KeyError, dx.ValidationError:
                 # a corrupt or unreadable entry (the store raises its
@@ -2335,6 +2327,34 @@ class _MetaPhase:
                 return None
             placed.setdefault(request.anchor, []).extend(produced)
         return placed
+
+    def _read_derivation(
+        self, payload: bytes, request: _DerivingRequest, families: _Families
+    ) -> list[GeneratedDeclaration] | None:
+        """Read a stored derivation as this module's request would make it.
+
+        Parameters
+        ----------
+        payload : bytes
+            The stored JSON text.
+        request : _DerivingRequest
+            The request.
+        families : _Families
+            Every family of the run-time declarations.
+
+        Returns
+        -------
+        list[GeneratedDeclaration] or None
+            The declarations, or ``None`` when an answer the handler was
+            given differs now (`_decode_derivation`).
+        """
+        name = request.item.name
+        return _decode_derivation(
+            payload,
+            request,
+            self._position(name, self.meta_computations[name]),
+            self._instances(families),
+        )
 
     def _is_group_handler(self, name: str) -> bool:
         """Whether a deriving handler takes the descriptions of a group.
@@ -3158,20 +3178,74 @@ def _remember_derivation(key: str, payload: bytes) -> None:
         _DERIVED.popitem(last=False)
 
 
-def _shift_lines(value: object, delta: int) -> object:
-    """A JSON value with every positive ``line`` moved by ``delta``."""
+def _unplaced(value: CoreJson, line: int, col: int) -> CoreJson:
+    """The stored form of a generated syntax tree, with its positions left out.
+
+    Parameters
+    ----------
+    value : CoreJson
+        The tree's JSON form.
+    line : int
+        The line of the site the tree was generated at.
+    col : int
+        The column of that site.
+
+    Returns
+    -------
+    CoreJson
+        The tree with null for the line and column of every node.
+
+    Raises
+    ------
+    ValueError
+        If a node is at another position. Quoted syntax has no positions,
+        so every declaration read from it is at its site throughout.
+    """
     if isinstance(value, dict):
-        return {
-            key: (
-                item + delta
-                if key == "line" and isinstance(item, int) and item > 0
-                else _shift_lines(item, delta)
+        if "line" in value and (value["line"], value.get("col")) != (line, col):
+            raise ValueError(
+                f"generated syntax at line {value['line']}, col {value.get('col')} "
+                f"is not at its site, line {line}, col {col}"
             )
+        return {
+            key: None if key in _PLACES else _unplaced(item, line, col)
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [_shift_lines(item, delta) for item in value]
+        return [_unplaced(item, line, col) for item in value]
     return value
+
+
+def _placed(value: CoreJson, line: int, col: int) -> CoreJson:
+    """A stored syntax tree at a site.
+
+    Parameters
+    ----------
+    value : CoreJson
+        The stored form (`_unplaced`).
+    line : int
+        The site's line.
+    col : int
+        The site's column.
+
+    Returns
+    -------
+    CoreJson
+        The tree with every node at the site.
+    """
+    if isinstance(value, dict):
+        places = {"line": line, "col": col}
+        return {
+            key: places[key] if key in _PLACES else _placed(item, line, col)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_placed(item, line, col) for item in value]
+    return value
+
+
+_PLACES = frozenset({"line", "col"})
+"""The fields of a syntax node that say where it is."""
 
 
 class _ProbedName(str):
@@ -3213,7 +3287,7 @@ def _encode_derivation(
     Parameters
     ----------
     request : _DerivingRequest
-        The request, whose site the stored positions are relative to.
+        The request, at whose site every generated node is.
     produced : Sequence[GeneratedDeclaration]
         Its declarations.
     queried : Mapping[str, bool] or None
@@ -3224,18 +3298,28 @@ def _encode_derivation(
     Returns
     -------
     bytes
-        JSON text: the site and each declaration with its provenance.
+        JSON text: each declaration with its generator and digest, and no
+        source position.
+
+    Raises
+    ------
+    ValueError
+        If a generated node is not at the request's site.
     """
     return json.dumps(
         {
-            "site": [request.line, request.col],
             "queried": None if queried is None else dict(queried),
             "generated": [
                 {
                     "name": item.name,
                     "test": isinstance(item.statement, TestDecl),
-                    "statement": json.loads(item.statement.model_dump_json()),
-                    "provenance": json.loads(item.provenance.model_dump_json()),
+                    "statement": _unplaced(
+                        json.loads(item.statement.model_dump_json()),
+                        request.line,
+                        request.col,
+                    ),
+                    "generator": item.provenance.generator,
+                    "digest": item.provenance.digest,
                 }
                 for item in produced
             ],
@@ -3245,7 +3329,10 @@ def _encode_derivation(
 
 
 def _decode_derivation(
-    payload: bytes, request: _DerivingRequest, instances: frozenset[str]
+    payload: bytes,
+    request: _DerivingRequest,
+    generator_position: tuple[int, int],
+    instances: frozenset[str],
 ) -> list[GeneratedDeclaration] | None:
     """Read a stored derivation at a request's site.
 
@@ -3254,8 +3341,10 @@ def _decode_derivation(
     payload : bytes
         The stored JSON text.
     request : _DerivingRequest
-        The request it is read for; positions move from the stored site to
-        this one.
+        The request it is read for, at whose site the declarations are
+        placed.
+    generator_position : tuple[int, int]
+        The line and column of the handler's declaration now.
     instances : frozenset[str]
         The instance names the handler would be given now.
 
@@ -3271,26 +3360,25 @@ def _decode_derivation(
         (name in instances) != bool(present) for name, present in queried.items()
     ):
         return None
-    line, col = data["site"]
-    if col != request.col:
-        raise ValueError("a stored derivation was requested at another column")
-    delta = request.line - line
     produced: list[GeneratedDeclaration] = []
     for item in data["generated"]:
-        statement_data = _shift_lines(item["statement"], delta)
-        text = json.dumps(statement_data)
+        text = json.dumps(_placed(item["statement"], request.line, request.col))
         statement = (
             TestDecl.model_validate_json(text)
             if item["test"]
             else Statement.model_validate_json(text)
         )
-        provenance = MetaProvenance.model_validate_json(json.dumps(item["provenance"]))
         produced.append(
             GeneratedDeclaration(
                 name=item["name"],
                 statement=statement,
-                provenance=provenance.with_(
-                    site_line=request.line, site_col=request.col
+                provenance=MetaProvenance(
+                    generator=item["generator"],
+                    generator_line=generator_position[0],
+                    generator_col=generator_position[1],
+                    site_line=request.line,
+                    site_col=request.col,
+                    digest=item["digest"],
                 ),
             )
         )
