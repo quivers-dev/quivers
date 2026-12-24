@@ -50,6 +50,7 @@ from quivers.dsl.modules import MappingLoader, ModuleGraph, load_source_graph
 from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
 from quivers.dsl.modules.errors import ModuleError
 from quivers.dsl.modules.identity import parse_module_path
+from quivers.dsl.program_elaboration import CODOMAIN_OBSERVER, CodomainFactor
 from quivers.dsl.modules.interpret import FlatProgram, interpret
 from quivers.dsl.modules.resolve import Resolution
 from quivers.dsl.parser import ParseError
@@ -638,9 +639,10 @@ class MigrationUnit(ValueModel):
 
         The program rooted at the file is checked as every entry point
         checks it (`quivers.dsl.loading.check_flat_program`, each verdict
-        made afresh), with the axis observer set; each reshaping call and
-        selection elaborated in the file is kept with its place in it, and
-        a refusal is kept with its code. A hop reads from this what only
+        made afresh), with the axis, tabulation and codomain observers set;
+        each reshaping call, selection, tabulation and compared codomain
+        factor elaborated in the file is kept with its place in it, and a
+        refusal is kept with its code. A hop reads from this what only
         the compiler decides: how an axis is selected, whether a claim
         holds.
 
@@ -681,7 +683,9 @@ class MigrationUnit(ValueModel):
         failed_at = 0
         failed_column = 0
         tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
+        compared: list[CodomainFactor] = []
         token = AXIS_OBSERVER.set(seen.append)
+        codomain_token = CODOMAIN_OBSERVER.set(compared.append)
         tabulation_token = TABULATION_OBSERVER.set(
             lambda line, col, binders, dimensions: tabulated.append(
                 (line, col, binders, dimensions)
@@ -700,8 +704,33 @@ class MigrationUnit(ValueModel):
             failure = str(error)
             code, failed_in, failed_at, failed_column = _diagnostic(error)
         finally:
+            CODOMAIN_OBSERVER.reset(codomain_token)
             TABULATION_OBSERVER.reset(tabulation_token)
             AXIS_OBSERVER.reset(token)
+        codomains: list[LocatedCodomain] = []
+        for factor in compared:
+            program_place = flat.source_map.locate(factor.program_line, factor.program_col)
+            factor_place = flat.source_map.locate(factor.factor_line, factor.factor_col)
+            if (
+                program_place is None
+                or factor_place is None
+                or not _same_file(program_place.file, path)
+                or not _same_file(factor_place.file, path)
+            ):
+                continue
+            codomains.append(
+                LocatedCodomain(
+                    program_line=program_place.line,
+                    position=factor.position,
+                    factor_line=factor_place.line,
+                    factor_column=factor.factor_col,
+                    object_name=factor.object_name,
+                    returned_written=factor.returned_type_written,
+                    elements=factor.element,
+                    coordinate=factor.coordinate is not None,
+                    fits=factor.fits,
+                )
+            )
         tabulations: list[LocatedTabulation] = []
         for line, col, binders, dimensions in tabulated:
             place = flat.source_map.locate(line, col)
@@ -723,6 +752,7 @@ class MigrationUnit(ValueModel):
         found = CheckedFile(
             observations=tuple(located),
             tabulations=tuple(tabulations),
+            codomains=tuple(codomains),
             failure=failure,
             failure_code=code,
             failure_file=failed_in,
