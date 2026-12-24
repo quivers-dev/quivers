@@ -12,8 +12,12 @@ block's compile mode, the vocabulary the documentation tests use:
   the block continues every earlier cumulative block of the file. It is
   migrated as part of that accumulated source, so a rewrite that reads a
   declaration from an earlier block sees it.
-* ``<!-- compile: qiec -->``, ``<!-- compile: standalone -->``,
-  ``<!-- compile: file PATH -->``, or no marker: a complete file on its own.
+* ``<!-- compile: qiec -->``, ``<!-- compile: standalone -->``, or no
+  marker: a complete file on its own.
+* ``<!-- compile: file PATH -->``: the file ``PATH`` of the document's
+  package. A document's file blocks are migrated together as one unit, each
+  at its package path, so a rewrite that reads a declaration from another
+  file of the package sees it.
 * ``<!-- compile: refused "TEXT" -->``: a module shown for the diagnostic it
   is refused with. It is migrated like a fragment and listed for review,
   since its refusal may be one the source grammar reports and the target
@@ -142,12 +146,70 @@ def _migrate_example(migrate: Callable[[bytes], bytes], steps: str, line: int) -
     return dedent(_EXAMPLE_INDENT, output[len(_EXAMPLE_HEADER) :])
 
 
+PackageMigrator = Callable[[tuple[tuple[str, str], ...]], tuple[str, ...]]
+"""A migration of a document's package files together: each file's package
+path and source in, each migrated source out, in the same order."""
+
+
+def _migrate_package_blocks(
+    blocks: tuple[FencedBlock, ...], path: Path, migrate_package: PackageMigrator
+) -> dict[int, str]:
+    """Migrate a document's ``compile: file`` blocks together.
+
+    Parameters
+    ----------
+    blocks : tuple[FencedBlock, ...]
+        The document's blocks.
+    path : Path
+        The document, to resolve included corpus files.
+    migrate_package : PackageMigrator
+        The migration of the package's files as one unit.
+
+    Returns
+    -------
+    dict[int, str]
+        Each file block's migrated source, by its index among the blocks.
+
+    Raises
+    ------
+    MigrationError
+        If two file blocks name one package path, or the package does not
+        migrate.
+    """
+    members = [
+        (index, block) for index, block in enumerate(blocks) if block.mode == "file"
+    ]
+    if not members:
+        return {}
+    paths = [block.path for _, block in members]
+    repeated = sorted({name for name in paths if paths.count(name) > 1})
+    if repeated:
+        raise MigrationError(
+            f"file blocks name one package path twice: {', '.join(repeated)}"
+        )
+    files = tuple(
+        (
+            block.path,
+            _included_source(path, block.include) if block.include else block.body,
+        )
+        for _, block in members
+    )
+    try:
+        migrated = migrate_package(files)
+    except (MigrationError, HistoricalGrammarUnavailable) as error:
+        raise MigrationError(
+            f"file blocks at line {members[0][1].line}: {error}"
+        ) from error
+    return {index: source for (index, _), source in zip(members, migrated, strict=True)}
+
+
 def migrate_markdown(
     text: str,
     migrate: Callable[[bytes], bytes],
     *,
     path: Path,
     literate: bool,
+    migrate_package: PackageMigrator,
 ) -> MarkdownMigration:
     """Migrate every fenced QVR block of a Markdown file.
 
@@ -161,6 +223,9 @@ def migrate_markdown(
         The file's path, to resolve included corpus files.
     literate : bool
         Whether the file is a literate ``.qvr.md`` module.
+    migrate_package : PackageMigrator
+        The migration of the document's ``compile: file`` blocks as one
+        unit; called once, and only when the document has such blocks.
 
     Returns
     -------
@@ -171,12 +236,14 @@ def migrate_markdown(
     ------
     MigrationError
         If a block that is not a ``compile: false`` fragment does not
-        migrate, or if a cumulative block's migration changes the source
-        of an earlier block, so that the blocks cannot be separated again.
+        migrate, if a cumulative block's migration changes the source of an
+        earlier block, so that the blocks cannot be separated again, or if
+        two file blocks name one package path.
     """
     blocks = scan_blocks(text, literate=literate)
     rewritten: dict[int, str] = {}
     outcomes: list[BlockOutcome] = []
+    package = _migrate_package_blocks(blocks, path, migrate_package)
     accumulated = ""
     migrated_prefix = ""
     for index, block in enumerate(blocks):
@@ -186,7 +253,9 @@ def migrate_markdown(
             )
             continue
         source = _included_source(path, block.include) if block.include else block.body
-        if block.mode == "example":
+        if block.mode == "file":
+            migrated = package[index]
+        elif block.mode == "example":
             try:
                 migrated = _migrate_example(migrate, source, block.line)
             except MigrationError as error:

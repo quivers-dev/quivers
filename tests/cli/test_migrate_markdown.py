@@ -11,7 +11,15 @@ import pytest
 from quivers.cli import migrate as migrate_cli
 from quivers.cli._markdown_migration import migrate_markdown, scan_blocks
 from quivers.cli.migrations import MigrationError, compose_migration
+from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop_97_98
+from quivers.cli.migrations._unit import MigrationUnit
 from tests.test_doc_blocks import _collect_qvr_blocks, _iter_md_files
+
+
+def _no_package(files: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+    """A page here has no ``compile: file`` blocks to migrate together."""
+    raise AssertionError(f"unexpected package files {files!r}")
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASED = (
@@ -34,7 +42,13 @@ def _rename_declared(source: bytes) -> bytes:
 
 
 def _migrate(text: str, *, literate: bool = False, path: Path = REPO_ROOT / "x.md"):
-    return migrate_markdown(text, _rename_declared, path=path, literate=literate)
+    return migrate_markdown(
+        text,
+        _rename_declared,
+        path=path,
+        literate=literate,
+        migrate_package=_no_package,
+    )
 
 
 def test_standalone_blocks_are_rewritten_in_place() -> None:
@@ -103,7 +117,13 @@ def test_cumulative_blocks_that_cannot_be_separated_are_refused() -> None:
         "<!-- compile: cumulative -->\n```qvr\nobject B : FinSet 3\n```\n"
     )
     with pytest.raises(MigrationError, match="changes an earlier block"):
-        migrate_markdown(text, rewrite_earlier, path=REPO_ROOT / "x.md", literate=False)
+        migrate_markdown(
+            text,
+            rewrite_earlier,
+            path=REPO_ROOT / "x.md",
+            literate=False,
+            migrate_package=_no_package,
+        )
 
 
 def test_literate_modules_tangle_unmarked_blocks() -> None:
@@ -128,7 +148,11 @@ def test_include_blocks_are_left_to_the_included_file() -> None:
         raise MigrationError(f"the included file is not migrated here: {source[:9]!r}")
 
     result = migrate_markdown(
-        text, refuse, path=REPO_ROOT / "docs" / "x.md", literate=False
+        text,
+        refuse,
+        path=REPO_ROOT / "docs" / "x.md",
+        literate=False,
+        migrate_package=_no_package,
     )
     assert result.text == text
     assert [o.status for o in result.outcomes] == ["included"]
@@ -152,6 +176,7 @@ def test_a_real_hop_migrates_markdown_blocks() -> None:
         compose_migration("v0.71.0", "HEAD"),
         path=REPO_ROOT / "x.md",
         literate=False,
+        migrate_package=_no_package,
     )
     assert result.text == f"Density:\n\n```qvr\n{MIGRATED}```\n"
 
@@ -207,3 +232,68 @@ def test_migration_preserves_the_bytes_of_a_pinned_result_request() -> None:
         _migrate(code + directive, literate=True).text
         == code.replace("Axis", "Index") + directive
     )
+
+
+_PACKAGE_PAGE = """\
+<!-- compile: file sigs.qvr -->
+```qvr
+export object Item : {a, b, c}
+```
+
+<!-- compile: file models/main.qvr -->
+```qvr
+import sigs as S
+
+define total(m : Real[Fin 2, S.Item]) : Real !{} =
+    return 0.0
+```
+"""
+
+
+def test_file_blocks_migrate_together_at_their_package_paths(tmp_path: Path) -> None:
+    """The model block reads the item axis the signature block declares."""
+    seen: list[tuple[tuple[str, str], ...]] = []
+
+    def package(files: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+        seen.append(files)
+        unit = MigrationUnit.of(
+            (
+                (str(tmp_path / "page.md#files" / name), body.encode("utf-8"))
+                for name, body in files
+            ),
+            roots=(str(tmp_path / "page.md#files"),),
+        )
+        result = hop_97_98.migrate_unit(unit)
+        return tuple(item.source.decode("utf-8") for item in result.files)
+
+    result = migrate_markdown(
+        _PACKAGE_PAGE,
+        _refuse_standalone,
+        path=tmp_path / "page.md",
+        literate=False,
+        migrate_package=package,
+    )
+    assert [names for names, _ in seen[0]] == ["sigs.qvr", "models/main.qvr"]
+    assert len(seen) == 1
+    assert "define total(m : Real[S.Item, Fin 2]) : Real !{} =" in result.text
+    assert [(item.line, item.status) for item in result.outcomes] == [
+        (2, "unchanged"),
+        (7, "migrated"),
+    ]
+
+
+def test_two_file_blocks_at_one_path_are_refused(tmp_path: Path) -> None:
+    text = _PACKAGE_PAGE.replace("file models/main.qvr", "file sigs.qvr")
+    with pytest.raises(MigrationError, match="name one package path twice: sigs.qvr"):
+        migrate_markdown(
+            text,
+            _refuse_standalone,
+            path=tmp_path / "page.md",
+            literate=False,
+            migrate_package=lambda files: tuple(body for _, body in files),
+        )
+
+
+def _refuse_standalone(source: bytes) -> bytes:
+    """A page of file blocks has no standalone block to migrate."""
+    raise AssertionError(f"unexpected standalone block {source!r}")

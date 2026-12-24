@@ -220,7 +220,10 @@ def _migrate_markdown_file(
     notes: list[MigrationNote],
     roots: tuple[str, ...] = (),
 ) -> bytes:
-    """Migrate every fenced QVR block of a Markdown file, each as a unit.
+    """Migrate the fenced QVR blocks of a Markdown file, each block a unit.
+
+    The document's ``compile: file`` blocks are one unit together, each at
+    its package path below a root named for the document.
 
     Parameters
     ----------
@@ -257,11 +260,26 @@ def _migrate_markdown_file(
         notes.extend(result.notes)
         return result.files[0].source
 
+    def migrate_package(files: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+        root = f"{path}#files"
+        try:
+            result = migrate(
+                MigrationUnit.of(
+                    ((f"{root}/{name}", body.encode("utf-8")) for name, body in files),
+                    roots=(root, *roots),
+                )
+            )
+        except FileMigrationError as error:
+            raise MigrationError(f"{error.path}: {error}") from error
+        notes.extend(result.notes)
+        return tuple(item.source.decode("utf-8") for item in result.files)
+
     result = migrate_markdown(
         source.decode("utf-8"),
         migrate_block,
         path=path,
         literate=is_literate(path),
+        migrate_package=migrate_package,
     )
     for outcome in result.outcomes:
         if outcome.status == "review":

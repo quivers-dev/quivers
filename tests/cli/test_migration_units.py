@@ -363,6 +363,22 @@ def test_each_root_argument_is_an_import_root_of_every_unit(
     assert recorder.roots == [expected, expected]
 
 
+def test_the_file_blocks_of_a_page_form_one_unit_below_the_page(
+    tmp_path: Path, recorder: _Recorder
+) -> None:
+    guide = tmp_path / "guide.md"
+    guide.write_text(
+        "<!-- compile: file sigs.qvr -->\n```qvr\nold\n```\n\n"
+        "<!-- compile: file worlds/main.qvr -->\n```qvr\nold\n```\n\n"
+        "```qvr\nold\n```\n"
+    )
+    assert migrate_cli.main(_args(guide)) == 0
+    assert sorted(recorder.units) == [("guide.md#block",), ("sigs.qvr", "main.qvr")]
+    package = recorder.units.index(("sigs.qvr", "main.qvr"))
+    assert recorder.roots[package] == (f"{guide}#files",)
+    assert guide.read_text().count("```qvr\nnew\n```") == 3
+
+
 def test_the_modules_of_one_workspace_form_one_unit(
     tmp_path: Path, recorder: _Recorder
 ) -> None:
