@@ -508,8 +508,8 @@ class MigrationUnit(ValueModel):
             flat = self._flat_program(path)
         except (ModuleError, PackageError, ParseError) as error:
             raise MigrationError(
-                f"{path}: the hop reads how the source's axes are selected, and "
-                f"the source does not resolve: {error}"
+                f"{path}: the hop reads the file's checked program, and the "
+                f"source does not resolve: {error}"
             ) from error
         seen: list[KernelCallObservation | SelectionObservation] = []
         failure: str | None = None

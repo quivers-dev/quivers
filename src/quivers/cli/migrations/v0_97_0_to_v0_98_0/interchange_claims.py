@@ -90,9 +90,10 @@ def site_bound(view: SchemaView) -> int:
 def decided_claims(view: SchemaView, context: FileContext) -> list[Edit]:
     """Refuse a file whose interchange claim the compiler does not accept.
 
-    A claim the compiler refuses is told apart as undecided or refuted by
+    A claim the compiler refuses is told apart as undecided or not by
     asking the compiler again with ``assumed`` added to it: an undecided
-    claim then compiles as an axiom, and a refuted one is still refused.
+    claim then compiles as an axiom, while a refuted or malformed one is
+    still refused.
 
     Parameters
     ----------
@@ -142,9 +143,9 @@ def decided_claims(view: SchemaView, context: FileContext) -> list[Edit]:
     ):
         raise MigrationError(
             f"line {line}, column {column}: an interchange claim is now decided "
-            "when its module compiles, and the compiler refutes this one: "
-            f"{checked.failure}; the claim is false, and `assumed` does not admit "
-            "a refuted claim: correct the claim or remove it"
+            "when its module compiles, and the compiler refuses this one even "
+            f"when it is assumed: {checked.failure}; `assumed` admits only a "
+            "claim the method cannot decide: correct the claim or remove it"
         )
     start = view.span(claim)[0]
     declaration = assumed[start:].split(b"\n", 1)[0].decode("utf-8")
@@ -217,14 +218,14 @@ def _assumed(view: SchemaView, claim: str) -> bytes:
 
 
 _EXAMPLE = b"""effect Cell
-    get : Unit -> Bool
+    get : Bool
     put : Bool -> Unit
 
 instance left_cell : Cell
 instance right_cell : Cell
 
 effect Choice
-    pick : Unit -> Bool
+    pick : Bool
 
 instance choice : Choice
 

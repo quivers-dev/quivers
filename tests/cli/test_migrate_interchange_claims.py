@@ -45,7 +45,7 @@ def test_a_claim_the_compiler_refuses_is_refused_at_the_claim(
         The released source and its expected diagnostic.
     """
     with pytest.raises(MigrationError) as caught:
-        _migrate(tmp_path / f"{cut.name}.qvr", cut.source)
+        _migrate(tmp_path / f"{cut.name.replace('-', '_')}.qvr", cut.source)
     message = str(caught.value)
     assert f"line {cut.line}, column {cut.column}:" in message
     assert "an interchange claim is now decided when its module compiles" in message
@@ -71,11 +71,11 @@ def test_a_refuted_claim_is_not_offered_assumed(tmp_path: Path) -> None:
     with pytest.raises(MigrationError) as caught:
         _migrate(tmp_path / "refuted.qvr", cut.source)
     message = str(caught.value)
-    assert "the compiler refutes this one" in message
+    assert "the compiler refuses this one even when it is assumed" in message
     assert "is refuted: FiniteLawCounterexample(arguments=(False,)" in message
     assert message.endswith(
-        "the claim is false, and `assumed` does not admit a refuted claim: "
-        "correct the claim or remove it"
+        "`assumed` admits only a claim the method cannot decide: correct the "
+        "claim or remove it"
     )
     assert "state it as an axiom" not in message
 
