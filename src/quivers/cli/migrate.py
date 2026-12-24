@@ -69,6 +69,7 @@ from quivers.cli.migrations import (
     lift_file_migrator,
     vcs_coverage_report,
 )
+from quivers.cli.migrations._findings import RunFindings, findings_of_run
 from quivers.cli.migrations._unit import (
     FileMigrationError,
     MigrationNote,
@@ -91,6 +92,10 @@ class MigrateError(Exception):
 
 class _ReadsUnmigrated(Exception):
     """Raised to abandon a unit whose module graph loads an unmigrated unit."""
+
+
+class _ReopensMigrated(Exception):
+    """Raised to abandon a unit that found a fact about a migrated unit's file."""
 
 
 class _MigrationInput(dx.Model):
@@ -233,7 +238,7 @@ def _migrate_markdown_file(
     notes: list[MigrationNote],
     roots: tuple[str, ...] = (),
     build: str | None = None,
-    review: bool = True,
+    review: list[str] | None = None,
 ) -> bytes:
     """Migrate the fenced QVR blocks of a Markdown file, each block a unit.
 
@@ -256,8 +261,9 @@ def _migrate_markdown_file(
     build : str | None
         The root of the workspace whose build reads the blocks, when not
         the package the file lies in.
-    review : bool
-        Whether to print the blocks listed for review.
+    review : list[str] | None
+        Where a line is appended for each block listed for review, if
+        anywhere.
 
     Returns
     -------
@@ -306,8 +312,8 @@ def _migrate_markdown_file(
         migrate_package=migrate_package,
     )
     for outcome in result.outcomes:
-        if review and outcome.status == "review":
-            print(f"review {path}:{outcome.line}: {outcome.detail}")
+        if review is not None and outcome.status == "review":
+            review.append(f"review {path}:{outcome.line}: {outcome.detail}")
     return result.text.encode("utf-8")
 
 
@@ -339,9 +345,7 @@ class _RunItem(dx.Model):
     quiet: bool = False
 
 
-def _run_items(
-    inputs: list[_MigrationInput], *, quiet: bool = False
-) -> list[_RunItem]:
+def _run_items(inputs: list[_MigrationInput], *, quiet: bool = False) -> list[_RunItem]:
     """Group the inputs into the run's units.
 
     Parameters
@@ -373,6 +377,7 @@ def _migrate_item(
     sources: dict[Path, bytes],
     migrate: UnitMigrator,
     roots: tuple[str, ...],
+    review: list[str],
 ) -> tuple[dict[Path, bytes], list[MigrationNote]]:
     """Migrate one unit of the run.
 
@@ -386,6 +391,9 @@ def _migrate_item(
         The composed migration of units.
     roots : tuple[str, ...]
         Further import roots of every unit's loose files.
+    review : list[str]
+        Where the lines listing a Markdown file's blocks for review are
+        appended.
 
     Returns
     -------
@@ -411,7 +419,7 @@ def _migrate_item(
                 notes,
                 roots,
                 build=build,
-                review=not (item.dependency or item.quiet),
+                review=None if item.dependency or item.quiet else review,
             )
         except MigrationError as error:
             raise FileMigrationError.located(str(path), error) from error
@@ -519,6 +527,13 @@ def _migrate_all(
     from the files each check loads, the standard library's and the meta
     library's included, so no list of modules fixes it.
 
+    A unit may find a fact about a file of a unit already migrated that
+    changes how the file migrates, such as a lexicon that makes a library's
+    item slots positions (`quivers.cli.migrations._findings`). That unit and
+    every migrated unit that read one of its files are then migrated again
+    under the fact, and the unit that found it is started again. What no
+    unit decides is refused once every unit is migrated.
+
     A module of a package outside the run that a unit reads, such as a
     path dependency, is migrated in memory over the same chain, in the
     build of the unit that read it, and its readers are checked against
@@ -548,7 +563,8 @@ def _migrate_all(
     ------
     FileMigrationError
         If any file or block does not migrate, a dependency read in
-        memory does not migrate, or two units each read a file of the
+        memory does not migrate, a site of a written file depends on units
+        outside the run, or two units each read a file of the
         other; it names the file.
     UnicodeDecodeError
         If a Markdown file is not UTF-8.
@@ -559,12 +575,39 @@ def _migrate_all(
         for index, item in enumerate(items)
         for path in item.files
     }
-    migrated: dict[Path, bytes] = {}
-    standing: dict[Path, bytes] = {}
-    notes: list[MigrationNote] = []
-    done: set[int] = set()
+    outputs: dict[int, dict[Path, bytes]] = {}
+    notes: dict[int, list[MigrationNote]] = {}
+    reviews: dict[int, list[str]] = {}
+    read_by: dict[int, frozenset[Path]] = {}
     active: list[int] = []
     reasons: dict[int, Path] = {}
+
+    def reopen(files: frozenset[Path]) -> None:
+        """Migrate files again under the facts a unit found about them.
+
+        Parameters
+        ----------
+        files : frozenset[Path]
+            The files, resolved.
+
+        Raises
+        ------
+        _ReopensMigrated
+            If a migrated unit of the run holds one. Without one the files
+            are outside the run, and they read as they are written.
+        """
+        held = {owners[file] for file in files if owners.get(file) in outputs}
+        if not held:
+            return
+        stale = {
+            path.resolve(strict=False) for index in held for path in items[index].files
+        }
+        for index in [*outputs]:
+            if index in held or read_by[index] & stale:
+                del outputs[index], notes[index], reviews[index], read_by[index]
+        raise _ReopensMigrated
+
+    findings = RunFindings(reopen)
 
     def unmigrated(index: int, reads: set[Path]) -> dict[int, Path]:
         """The other units a unit read that are not migrated yet.
@@ -593,7 +636,7 @@ def _migrate_all(
                 items.append(dependency)
                 owners[path] = other
                 sources[path] = path.read_bytes()
-            if other != index and other not in done:
+            if other != index and other not in outputs:
                 waiting.setdefault(other, path)
         return waiting
 
@@ -627,15 +670,25 @@ def _migrate_all(
             failure: MigrationError | None = None
             output: dict[Path, bytes] = {}
             found: list[MigrationNote] = []
+            listed: list[str] = []
+            complete = True
+            standing = {
+                path.resolve(strict=False): data
+                for migrated in outputs.values()
+                for path, data in migrated.items()
+            }
+            findings.forget(items[index].files)
             with source_overrides(standing), recorded_source_reads(loaded) as reads:
                 try:
-                    output, found = _migrate_item(items[index], sources, migrate, roots)
+                    output, found = _migrate_item(
+                        items[index], sources, migrate, roots, listed
+                    )
                 except MigrationError as error:
                     failure = error
-                except _ReadsUnmigrated:
-                    pass
+                except _ReadsUnmigrated, _ReopensMigrated:
+                    complete = False
             waiting = unmigrated(index, reads)
-            if not waiting:
+            if complete and not waiting:
                 break
             for other, path in sorted(waiting.items()):
                 if other in active:
@@ -658,18 +711,27 @@ def _migrate_all(
             ) from failure
         if failure is not None:
             raise failure
-        standing.update(
-            (path.resolve(strict=False), data) for path, data in output.items()
-        )
-        if not item.dependency:
-            migrated.update(output)
-            notes.extend(found)
-        done.add(index)
+        outputs[index] = output
+        notes[index] = found
+        reviews[index] = listed
+        read_by[index] = frozenset(reads)
 
-    for index in range(len(items)):
-        if index not in done:
-            finish(index)
-    return migrated, notes
+    written = range(len(items))
+    with findings_of_run(findings):
+        while unfinished := [index for index in written if index not in outputs]:
+            finish(unfinished[0])
+    undecided = findings.settle(lambda path: owners[path] in written)
+    for index in outputs:
+        if index in written:
+            for line in reviews[index]:
+                print(line)
+    return (
+        {path: data for index in written for path, data in outputs[index].items()},
+        [
+            *(note for index in outputs if index in written for note in notes[index]),
+            *undecided,
+        ],
+    )
 
 
 def migrate_package(

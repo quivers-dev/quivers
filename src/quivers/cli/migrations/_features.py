@@ -30,6 +30,7 @@ import didactic.api as dx
 import panproto
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
+from quivers.cli.migrations._findings import run_findings
 from quivers.cli.migrations._unit import (
     FileContext,
     FileMigrationError,
@@ -1614,7 +1615,10 @@ def migrate_unit_with(
     notes: tuple[MigrationNote, ...] = ()
     readers = tuple(feature for feature in features if feature.unit_collectors)
     if readers:
-        finished, notes = _settle(readers, rewritten_unit, target_revision)
+        settled: list[MigrationNote] = []
+        with run_findings(settled):
+            finished, notes = _settle(readers, rewritten_unit, target_revision)
+        notes = (*notes, *settled)
     problems = [
         problem
         for feature in features

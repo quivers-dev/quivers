@@ -21,11 +21,25 @@ Every other ``Int`` slot is compared by equality only, and equality of
 natural numbers is equality of integers, so it is left as written and
 derives what it derived.
 
-A constructor is read in every deduction of the unit that composes it, not
+A constructor is read in every deduction of the run that composes it, not
 only where it is declared: the rules that write an offset in a signature's
-slot are often those of a deduction extending it. A signature's own rules
-are read as well. The deductions are composed without their guards, which
-write no slot.
+slot, and the lexicon that makes its spans positions, are often those of a
+deduction extending it, in a file that imports the signature's. A slot that
+is a position in one deduction is one in each, since it has one type, so
+the slots the rules of another deduction connect to it are positions too.
+When a unit finds a position slot declared in a file of another unit, the
+run migrates that file again under that reading, with every unit that read
+it (`quivers.cli.migrations._findings`). A signature's own rules are read
+as well. The deductions are composed without their guards, which write no
+slot.
+
+A signature may leave the reading to the deductions extending it: a rule
+connects the slot to a slot of an undeclared atom, as
+``rule move : span(I, J, S) |- hold(I, J, nil)`` does, and only a lexicon
+or a rule of an extending deduction makes that atom's slot a position. If
+an importer can extend the signature and no deduction of the run does, the
+hop refuses the slot at its place. If one does and none makes the slot a
+position, the slot stays ``Int`` with a note saying so.
 """
 
 from __future__ import annotations
@@ -33,6 +47,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
     Edit,
@@ -41,7 +58,19 @@ from quivers.cli.migrations._features import (
     line_column,
     replace_span,
 )
-from quivers.cli.migrations._unit import FileContext, MigrationUnit
+from quivers.cli.migrations._findings import (
+    Fact,
+    Question,
+    RunFindings,
+    file_of,
+    run_findings,
+)
+from quivers.cli.migrations._unit import (
+    COMPILER_REFUSALS,
+    FileContext,
+    MigrationUnit,
+    UnitReading,
+)
 from quivers.dsl.ast_nodes import (
     INT_FIELD,
     DataSlot,
@@ -49,12 +78,15 @@ from quivers.dsl.ast_nodes import (
     DeductionExtension,
     DeductionItemConstructor,
     DeductionSignatureDecl,
+    Module,
+    NatSlot,
     ObjectExpr,
     ObjectInstantiation,
     ObjectOffset,
     ObjectScope,
     QiecTypeName,
     QiecUserIndexSort,
+    Statement,
     TypeName,
 )
 from quivers.dsl.compiler._deduction_positions import (
@@ -68,13 +100,19 @@ from quivers.dsl.compiler._deduction_positions import (
 from quivers.dsl.compiler._options import get_option_flag, get_option_value
 from quivers.dsl.deduction_composition import CompositionError, assemble_deductions
 from quivers.dsl.deduction_schemata import scoped_binders
-from quivers.dsl.modules.interpret import interpret
+from quivers.dsl.modules.graph import ModuleGraph
+from quivers.dsl.modules.interpret import FlatProgram
 
 __all__: list[str] = []
+
+FEATURE_NAME = "position_item_slots"
+"""The feature's name, which marks its findings among a run's."""
 
 _CONSTRUCTOR = "deduction_item_constructor"
 _RELEASED_SLOT = "Int"
 _POSITION_SLOT = "Nat"
+_DEDUCTIONS = frozenset({"deduction", "deduction_signature"})
+"""The declaration kinds that declare item constructors."""
 
 
 def _released_positions(
@@ -277,30 +315,6 @@ def _integer_slots(constructor: DeductionItemConstructor) -> Iterator[int]:
             yield index
 
 
-def released_position_slots(decl: DeductionDecl) -> frozenset[tuple[str, int]]:
-    """The declared ``Int`` slots of a composed deduction that hold positions.
-
-    Parameters
-    ----------
-    decl : DeductionDecl
-        A composed deduction.
-
-    Returns
-    -------
-    frozenset[tuple[str, int]]
-        Each slot, as its constructor and its index, that v0.97.0's
-        inference reaches, or that a scope's bound or a learned weight's rule
-        fixes.
-    """
-    flags = _released_positions(decl, _counted_slots(decl))
-    return frozenset(
-        (item.name, index)
-        for item in decl.item_constructors
-        for index in _integer_slots(item)
-        if flags[item.name][index]
-    )
-
-
 def _signature_view(
     signature: DeductionSignatureDecl, domain: ObjectExpr
 ) -> DeductionDecl:
@@ -315,47 +329,428 @@ def _signature_view(
     )
 
 
-def _program_positions(
-    unit: MigrationUnit, path: str
-) -> set[tuple[str, int, str, int]]:
-    """The position slots the program rooted at one file of the unit fixes.
+class _Declaration(ValueModel):
+    """A deduction or a signature, named alike by every program that loads it.
 
-    Each is the file and the line of the constructor's declaration, its
-    name, and the slot's index.
+    Parameters
+    ----------
+    file : str
+        The file, as the program that loads it names it.
+    names : tuple[str, ...]
+        The names of the modules enclosing it, outermost first, and its own.
+    line, column : int
+        The 1-based place of its name.
+    exported : bool
+        Whether an importer of the file can name the outermost of ``names``.
+    """
+
+    file: str
+    names: tuple[str, ...]
+    line: int
+    column: int
+    exported: bool
+
+    @property
+    def subject(self) -> Fact:
+        """The declaration, whichever unit names its file."""
+        return (str(file_of(self.file)), *self.names)
+
+
+class _Constructor(ValueModel):
+    """Where an item constructor of a composed deduction is written.
+
+    Parameters
+    ----------
+    declaration : _Declaration
+        The deduction or signature that declares it.
+    name : str
+        Its name.
+    line, column : int
+        Its 1-based place in the declaration's file.
+    """
+
+    declaration: _Declaration
+    name: str
+    line: int
+    column: int
+
+    def slot(self, index: int) -> Fact:
+        """One of its slots, in words that no rewrite of the file changes."""
+        return (*self.declaration.names, self.name, str(index))
+
+
+class _Composed(ValueModel):
+    """One composed deduction of a program.
+
+    Parameters
+    ----------
+    declaration : DeductionDecl
+        The deduction, its guards left out.
+    signature : _Declaration | None
+        The signature whose own rules it holds, when it was made to read
+        them.
+    extended : tuple[tuple[str, ...], ...]
+        Each signature it extends, directly or through another
+        (`_Declaration.subject`).
+    constructors : dict[str, _Constructor]
+        The place of each item constructor written in a loaded file.
+    """
+
+    declaration: DeductionDecl
+    signature: _Declaration | None
+    extended: tuple[tuple[str, ...], ...]
+    constructors: dict[str, _Constructor] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class _ItemSlots(UnitReading):
+    """How v0.97.0 read the item slots a unit's programs compose.
+
+    Parameters
+    ----------
+    positions : frozenset[tuple[str, int, str, int]]
+        The file, the line and the name of the constructor, and the index,
+        of each ``Int`` slot that holds a position.
+    """
+
+    positions: frozenset[tuple[str, int, str, int]] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+def _declarations(graph: ModuleGraph) -> dict[tuple[str, int], _Declaration]:
+    """The deductions and signatures of a module graph, by file and line."""
+    found: dict[tuple[str, int], _Declaration] = {}
+    for identity, loaded in graph.loaded.items():
+        regions = {region.vid: region for region in loaded.names.regions}
+        public = graph.checked[identity].interface
+        for item in (*loaded.names.declarations, *loaded.names.nested_declarations):
+            if item.kind not in _DEDUCTIONS:
+                continue
+            names = [item.name]
+            enclosing = item.region
+            while enclosing:
+                region = regions[enclosing]
+                names.insert(0, region.name)
+                enclosing = region.parent
+            found[loaded.source.label, item.line] = _Declaration(
+                file=loaded.source.label,
+                names=tuple(names),
+                line=item.line,
+                column=item.column + 1,
+                exported=public.get(names[0]) is not None,
+            )
+    return found
+
+
+def _composes(source: bytes) -> bool:
+    """Whether a file may compose a deduction no file it imports composes.
+
+    It writes one, or it applies or links an imported module that does.
+    """
+    return b"deduction" in source or (
+        b"import" in source and (b"module" in source or b"link" in source)
+    )
+
+
+def _composed_deductions(unit: MigrationUnit, path: str) -> Iterator[_Composed]:
+    """The deductions the program rooted at one file of the unit composes.
+
+    A program with functors is read twice, as it runs and at the abstract
+    arguments its functor bodies are checked at, so that a deduction in the
+    body of a functor no file applies is read.
+
+    Parameters
+    ----------
+    unit : MigrationUnit
+        The unit.
+    path : str
+        The file.
+
+    Yields
+    ------
+    _Composed
+        Each deduction, and one for each signature, of the signature's own
+        rules.
 
     Raises
     ------
     MigrationError
         If the program does not interpret or a deduction does not compose.
     """
-    flat = interpret(unit.graph(path))
-    domain = TypeName(name="Unit")
-    statements = []
-    for statement in flat.module.statements:
-        if isinstance(statement, DeductionDecl | DeductionSignatureDecl):
-            statement = statement.with_(
-                rules=tuple(rule.with_(guard=None) for rule in statement.rules)
-            )
-        statements.append(statement)
-        if isinstance(statement, DeductionSignatureDecl):
-            statements.append(_signature_view(statement, domain))
+    graph = unit.graph(path)
+    if not any(
+        "deduction" in loaded.source.text and _RELEASED_SLOT in loaded.source.text
+        for loaded in graph.loaded.values()
+    ):
+        return
+    declarations = _declarations(graph)
     try:
-        composed = assemble_deductions(flat.module.with_(statements=tuple(statements)))
-    except CompositionError as error:
+        flat = unit.flat_program(path)
+        programs = [flat.module]
+        if flat.checking is not None:
+            programs.append(flat.checking)
+        for program in programs:
+            yield from _composed_program(program, flat, declarations)
+    except (CompositionError, *COMPILER_REFUSALS) as error:
         raise MigrationError(
             f"{path}: the hop reads which item slots hold positions from the "
             f"composed deductions, and one does not compose: {error}"
         ) from error
-    found: set[tuple[str, int, str, int]] = set()
-    for statement in composed.statements:
+
+
+def _composed_program(
+    program: Module,
+    flat: FlatProgram,
+    declarations: dict[tuple[str, int], _Declaration],
+) -> Iterator[_Composed]:
+    """The composed deductions of one module of a flat program."""
+    domain = TypeName(name="Unit")
+    statements: list[Statement] = []
+    extends: dict[str, tuple[str, ...]] = {}
+    signatures: dict[str, _Declaration] = {}
+    written: dict[tuple[int, str], _Constructor] = {}
+    views: dict[str, _Declaration] = {}
+
+    for statement in program.statements:
+        if not isinstance(statement, DeductionDecl | DeductionSignatureDecl):
+            statements.append(statement)
+            continue
+        statements.append(
+            statement.with_(
+                rules=tuple(rule.with_(guard=None) for rule in statement.rules)
+            )
+        )
+        extends[statement.name] = tuple(item.name for item in statement.extends)
+        place = flat.source_map.locate(statement.line)
+        # A declaration a splice writes is in no file, so no slot of it is.
+        declaration = (
+            None if place is None else declarations.get((place.file, place.line))
+        )
+        if declaration is not None:
+            for item in statement.item_constructors:
+                where = flat.source_map.locate(item.line, item.col)
+                assert where is not None
+                written[item.line, item.name] = _Constructor(
+                    declaration=declaration,
+                    name=item.name,
+                    line=where.line,
+                    column=where.column + 1,
+                )
+        if isinstance(statement, DeductionSignatureDecl):
+            view = _signature_view(statement, domain)
+            statements.append(view)
+            if declaration is not None:
+                signatures[statement.name] = views[view.name] = declaration
+
+    for statement in assemble_deductions(
+        program.with_(statements=tuple(statements))
+    ).statements:
         if not isinstance(statement, DeductionDecl):
             continue
-        lines = {item.name: item.line for item in statement.item_constructors}
-        for name, index in released_position_slots(statement):
-            place = flat.source_map.locate(lines[name])
-            if place is not None:
-                found.add((place.file, place.line, name, index))
-    return found
+        pending = list(extends.get(statement.name, ()))
+        reached: set[str] = set()
+        while pending:
+            name = pending.pop()
+            if name not in reached:
+                reached.add(name)
+                pending.extend(extends.get(name, ()))
+        yield _Composed(
+            declaration=statement,
+            signature=views.get(statement.name),
+            extended=tuple(
+                signatures[name].subject for name in sorted(reached & set(signatures))
+            ),
+            constructors={
+                item.name: written[item.line, item.name]
+                for item in statement.item_constructors
+                if (item.line, item.name) in written
+            },
+        )
+
+
+def _read_item_slots(unit: MigrationUnit, findings: RunFindings) -> _ItemSlots:
+    """Read every deduction of a unit, and tell the run what other files need.
+
+    Parameters
+    ----------
+    unit : MigrationUnit
+        The unit.
+    findings : RunFindings
+        The run's findings: the position slots other units found in the
+        unit's files are read from it, and those of other units' files, the
+        slots the unit leaves open, and the signatures its deductions
+        extend, are written to it.
+
+    Returns
+    -------
+    _ItemSlots
+        The reading.
+
+    Raises
+    ------
+    MigrationError
+        If a program of the unit does not resolve or compose.
+    """
+    deductions = [
+        composed
+        for item in unit.files
+        if _composes(item.source)
+        for composed in _composed_deductions(unit, item.path)
+    ]
+    files = {
+        place.declaration.file
+        for composed in deductions
+        for place in composed.constructors.values()
+    }
+    known = {
+        (file_of(file), slot)
+        for file in files
+        for slot in findings.required(file)
+        if slot[0] == FEATURE_NAME
+    }
+
+    def keyed(composed: _Composed) -> list[tuple[str, int]]:
+        """The slots of a deduction known to be positions before its rules."""
+        return [
+            *_counted_slots(composed.declaration),
+            *(
+                (item.name, index)
+                for item in composed.declaration.item_constructors
+                for index, slot in enumerate(item.slots)
+                if isinstance(slot, NatSlot)
+            ),
+            *(
+                (name, index)
+                for name, place in composed.constructors.items()
+                for index in _written_integers(composed, name)
+                if (file_of(place.declaration.file), _fact(place, index)) in known
+            ),
+        ]
+
+    found: dict[tuple[Path, Fact], _Constructor] = {}
+    growing = True
+    while growing:
+        growing = False
+        for composed in deductions:
+            flags = _released_positions(composed.declaration, keyed(composed))
+            for name, place in composed.constructors.items():
+                for index in _written_integers(composed, name):
+                    slot = (file_of(place.declaration.file), _fact(place, index))
+                    if flags[name][index] and slot not in found:
+                        found[slot] = place
+                        growing = growing or slot not in known
+                        known.add(slot)
+
+    findings.require(
+        (place.declaration.file, fact)
+        for (_file, fact), place in found.items()
+        if not unit.holds(place.declaration.file)
+    )
+    for composed in deductions:
+        if composed.signature is None:
+            for subject in composed.extended:
+                findings.answer((FEATURE_NAME, *subject))
+        elif composed.signature.exported and unit.holds(composed.signature.file):
+            for question in _open_slots(composed, composed.signature, keyed(composed)):
+                findings.ask(question)
+    return _ItemSlots(
+        positions=frozenset(
+            (str(file), place.line, place.name, int(fact[-1]))
+            for (file, fact), place in found.items()
+        )
+    )
+
+
+def _written_integers(composed: _Composed, name: str) -> Iterator[int]:
+    """The slots one constructor of a deduction writes ``Int``."""
+    for item in composed.declaration.item_constructors:
+        if item.name == name:
+            yield from _integer_slots(item)
+
+
+def _fact(place: _Constructor, index: int) -> Fact:
+    """The finding that a slot holds a position."""
+    return (FEATURE_NAME, *place.slot(index))
+
+
+def _open_slots(
+    composed: _Composed, signature: _Declaration, keyed: list[tuple[str, int]]
+) -> Iterator[Question]:
+    """The slots a signature leaves to the deductions extending it.
+
+    Each is a slot written ``Int`` that the signature's own rules make no
+    position, and that would be one if a slot of an atom the signature does
+    not declare a constructor for were one.
+
+    Parameters
+    ----------
+    composed : _Composed
+        The deduction of the signature's own rules.
+    signature : _Declaration
+        The signature.
+    keyed : list[tuple[str, int]]
+        The slots known to be positions.
+
+    Yields
+    ------
+    Question
+        One per constructor and atom its slots are connected to.
+    """
+    declaration = composed.declaration
+    flags = _released_positions(declaration, keyed)
+    declared = {item.name for item in declaration.item_constructors}
+    asked: set[tuple[str, int]] = set()
+    for symbol in flags:
+        if symbol in declared:
+            continue
+        reached = _released_positions(
+            declaration,
+            [*keyed, *((symbol, index) for index in range(len(flags[symbol])))],
+        )
+        for name, place in composed.constructors.items():
+            opened = [
+                index
+                for index in _written_integers(composed, name)
+                if reached[name][index]
+                and not flags[name][index]
+                and (name, index) not in asked
+            ]
+            if not opened:
+                continue
+            asked.update((name, index) for index in opened)
+            here = file_of(place.declaration.file) == file_of(signature.file)
+            numbers = " and ".join(str(index + 1) for index in opened)
+            stated = (
+                f"`{name}` writes `Int` for argument {numbers}, and a rule of "
+                f"`{signature.names[-1]}` connects that to `{symbol}`, whose "
+                "arguments are positions only if a deduction extending the "
+                "signature makes them positions"
+            )
+            yield Question(
+                site=(
+                    *signature.subject,
+                    *place.declaration.subject,
+                    name,
+                    symbol,
+                ),
+                subject=(FEATURE_NAME, *signature.subject),
+                path=signature.file,
+                line=place.line if here else signature.line,
+                column=place.column if here else signature.column,
+                unanswered=(
+                    f"{stated}. No file of this migration extends it, so the "
+                    "choice between a position (`Nat`) and an integer (`Int`) is "
+                    "not decided; migrate the file together with one whose deduction "
+                    "extends the signature"
+                ),
+                answered=(
+                    f"{stated}. No deduction of this migration does, so it stays "
+                    "`Int`; a deduction whose lexicon or offsets make one "
+                    "needs `Nat` there"
+                ),
+            )
 
 
 def _integer_slot_vertices(view: SchemaView) -> Iterator[tuple[int, str, int, str]]:
@@ -401,33 +796,26 @@ def position_slots(view: SchemaView, context: FileContext) -> list[Edit]:
     -------
     list[Edit]
         One edit per slot that holds a position in some deduction of the
-        unit.
+        unit, or in one another unit of the run composes.
 
     Raises
     ------
     MigrationError
         If a program of the unit does not resolve or compose.
     """
-    slots = list(_integer_slot_vertices(view))
-    if not slots:
-        return []
-    here = Path(context.path).resolve(strict=False)
-    positions = {
-        (line, name, index)
-        for item in context.unit.files
-        if b"deduction" in item.source
-        for file, line, name, index in _program_positions(context.unit, item.path)
-        if Path(file).resolve(strict=False) == here
-    }
+    unit = context.unit
+    with run_findings(context.notes) as findings:
+        reading = unit.reading(_ItemSlots, lambda: _read_item_slots(unit, findings))
+    here = str(file_of(context.path))
     return [
         replace_span(view, slot, _POSITION_SLOT)
-        for line, name, index, slot in slots
-        if (line, name, index) in positions
+        for line, name, index, slot in _integer_slot_vertices(view)
+        if (here, line, name, index) in reading.positions
     ]
 
 
 FEATURE = Feature(
-    name="position_item_slots",
+    name=FEATURE_NAME,
     unit_collectors=(position_slots,),
     site_bound=site_bound,
     semantic=(

@@ -87,7 +87,7 @@ from quivers.packages.workspace import (
 from quivers.packages.workspace import Resolution as WorkspaceResolution
 
 
-_COMPILER_REFUSALS: tuple[type[Exception], ...] = (
+COMPILER_REFUSALS: tuple[type[Exception], ...] = (
     CompileError,
     ModuleError,
     PackageError,
@@ -454,6 +454,14 @@ class CheckedFile(dx.Model):
     failure_column: int = 0
 
 
+class UnitReading(ValueModel):
+    """What one hop feature reads from a whole unit, once per unit.
+
+    A feature subclasses it with the fields it needs
+    (`MigrationUnit.reading`).
+    """
+
+
 class MigrationUnit(ValueModel):
     """The files a hop migrates together, and their resolved meaning.
 
@@ -478,6 +486,9 @@ class MigrationUnit(ValueModel):
     prepared : PreparedSources
         The sources the unit's checks prepared, which the reading of a
         file's tensor sites takes; filled by each check.
+    readings : dict[type[UnitReading], UnitReading]
+        What each feature read from the unit as a whole, by the class it
+        reads it into; filled on demand.
     roots : tuple[str, ...]
         Further import roots of the unit's loose files, searched after a
         file's own directory, as ``qvr check --root`` searches them.
@@ -510,6 +521,9 @@ class MigrationUnit(ValueModel):
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     prepared: PreparedSources = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    readings: dict[type[UnitReading], UnitReading] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -569,7 +583,30 @@ class MigrationUnit(ValueModel):
             reads={},
             flats={},
             prepared={},
+            readings={},
         )
+
+    def reading[R: UnitReading](self, kind: type[R], read: Callable[[], R]) -> R:
+        """What a feature reads from the whole unit, read once.
+
+        Parameters
+        ----------
+        kind : type[R]
+            The feature's reading.
+        read : Callable[[], R]
+            Reads it, when the unit has not been read into ``kind`` yet.
+
+        Returns
+        -------
+        R
+            The reading.
+        """
+        found = self.readings.get(kind)
+        if isinstance(found, kind):
+            return found
+        reading = read()
+        self.readings[kind] = reading
+        return reading
 
     def with_sources(self, files: Iterable[tuple[str, bytes]]) -> MigrationUnit:
         """A unit of new sources under this unit's import roots and context.
@@ -642,7 +679,7 @@ class MigrationUnit(ValueModel):
         found = self.memo.get(path)
         if found is None:
             try:
-                flat = self._flat_program(path)
+                flat = self.flat_program(path)
                 programs = (True, False) if flat.checking is not None else (False,)
                 with keeping_prepared_sources(self.prepared):
                     found = tuple(
@@ -655,7 +692,7 @@ class MigrationUnit(ValueModel):
                             checking=checking,
                         )
                     )
-            except _COMPILER_REFUSALS as error:
+            except COMPILER_REFUSALS as error:
                 raise MigrationError(
                     f"{path}: the hop reads what the source's types denote, and the "
                     f"source does not resolve: {error}"
@@ -865,8 +902,24 @@ class MigrationUnit(ValueModel):
             text, label=path, loader=loader, roots=directories, links=links
         )
 
-    def _flat_program(self, path: str) -> FlatProgram:
-        """Interpret the module graph rooted at one file of the unit, once."""
+    def flat_program(self, path: str) -> FlatProgram:
+        """The flat program rooted at one file of the unit, interpreted once.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+
+        Returns
+        -------
+        FlatProgram
+            The program of the file's module graph (`graph`).
+
+        Raises
+        ------
+        MigrationError
+            If the graph does not load or a name does not resolve.
+        """
         found = self.flats.get(path)
         if found is None:
             found = interpret(self.graph(path))
@@ -902,8 +955,8 @@ class MigrationUnit(ValueModel):
         if found is not None:
             return found
         try:
-            flat = self._flat_program(path)
-        except _COMPILER_REFUSALS as error:
+            flat = self.flat_program(path)
+        except COMPILER_REFUSALS as error:
             code, failed_in, failed_at, failed_column = _diagnostic(error)
             found = CheckedFile(
                 observations=(),
@@ -942,7 +995,7 @@ class MigrationUnit(ValueModel):
                 keeping_prepared_sources(self.prepared),
             ):
                 check_flat_program(flat, module_name=flat.root_name, file_path=path)
-        except _COMPILER_REFUSALS as error:
+        except COMPILER_REFUSALS as error:
             failure = str(error)
             code, failed_in, failed_at, failed_column = _diagnostic(error)
         finally:
@@ -1076,7 +1129,7 @@ class MigrationUnit(ValueModel):
             for region in names.regions:
                 try:
                     checked = system.checked(RegionRef(file=graph.root, vid=region.vid))
-                except _COMPILER_REFUSALS as error:
+                except COMPILER_REFUSALS as error:
                     raise MigrationError(
                         f"{path}: a module body does not resolve: {error}"
                     ) from error
