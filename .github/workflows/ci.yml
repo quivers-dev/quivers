@@ -173,9 +173,12 @@ jobs:
         run: python scripts/check_rendered_math.py site
 
   # Native parser assets are part of the wheel's executable compatibility
-  # contract. Exercise the installed artifact on every supported runner with
+  # contract. Exercise the installed artifact on Linux and Windows with
   # compiler discovery disabled so neither current parsing nor migration can
   # hide a missing bundled library behind a machine-local source build.
+  # GitHub's hosted macOS runners are often unavailable, so no macOS job gates
+  # a merge: the release workflow builds the macOS wheel and runs the same
+  # check on it, and a release goes ahead without that wheel when it fails.
   test-wheel:
     name: Test wheel (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -183,7 +186,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
