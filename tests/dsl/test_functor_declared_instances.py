@@ -164,3 +164,27 @@ def test_a_functor_declaring_its_own_instance_keeps_it_when_applied(
     report = run_module(_project(tmp_path, plate=plate), roots=(tmp_path,))
     assert not report.error, report.error
     assert all(result.status == "passed" for result in report.results)
+
+
+_SEALED = """instance score : Score
+
+object Row : FinSet 4
+
+signature Drawing
+    program draw(scale : Real) : Row -> Row [effects = [Sample]] returns Real
+
+export module Model : Drawing
+    export program draw(scale : Real) : Row -> Row
+        let z <- sample Normal(loc=0.0, scale=scale)
+        return z
+"""
+
+
+def test_a_program_of_a_sealed_module_reads_its_instance() -> None:
+    """A sealing's display writes `:>`, which separates no local name."""
+    loads(_SEALED)
+
+
+def test_an_importer_of_a_sealed_module_reads_its_instance() -> None:
+    use = 'import lexi.sealed as S\n\ntest "one" =\n    expect 1.0 == 1.0 exactly\n'
+    loads(use, modules={"lexi.sealed": _SEALED})

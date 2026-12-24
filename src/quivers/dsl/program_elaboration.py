@@ -347,7 +347,7 @@ from quivers.dsl.step_resolution import (
     resolve_step_dist,
 )
 from quivers.dsl.deduction_interface import deduction_member_name
-from quivers.qiec.names import member_name, module_qualified, split_module
+from quivers.qiec.names import member_name, module_qualified
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -3983,6 +3983,30 @@ def _enclosing_module(display: str) -> str | None:
     return head if dot else None
 
 
+def _declaring_module(flat: str) -> str | None:
+    """The module prefix of a flat-program name.
+
+    The prefix ends at the last ``:`` that separates it from the local
+    name. A sealing's display, ``(M:>S)#site``, writes ``:>`` inside the
+    prefix, and that ``:`` separates nothing.
+
+    Parameters
+    ----------
+    flat : str
+        A flat-program name, ``display:name``, or a root module's bare name.
+
+    Returns
+    -------
+    str | None
+        The display, or ``None`` for a bare name.
+    """
+    index = len(flat)
+    while (index := flat.rfind(":", 0, index)) >= 0:
+        if not flat.startswith(">", index + 1):
+            return flat[:index]
+    return None
+
+
 def _matching_parenthesis(text: str, opening: int) -> int:
     """The index of the parenthesis closing the one at ``opening``.
 
@@ -4047,7 +4071,7 @@ def _own_instance_name(
         instance, or the bare canonical name when that is the root's or
         no enclosing module declares one.
     """
-    module, _ = split_module(program)
+    module = _declaring_module(program)
     if module is None:
         return name
     root = sources[0] if sources else None
