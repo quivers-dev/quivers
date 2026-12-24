@@ -671,7 +671,10 @@ multiple context-free grammar [@seki1991mcfg]. When neither search bounds the
 derivations, a lexical deduction iterates the chart, reading its axioms off the
 sentence through its lexicon. For instance, a rule without premises can derive an
 empty span. Combining this span with another leaves the other span's width unchanged,
-so the search cannot count on smaller yields. In rounded arithmetic the chart
+so the search cannot count on smaller yields. The search by yields derives an item
+from its head symbol and its positions alone, so unary rules whose heads form a cycle,
+as `span(I, J, np) |- cat(I, J)` and `cat(I, J) |- span(I, J, S)` do, keep the yield
+around the cycle, and the chart computes the deduction. In rounded arithmetic the chart
 stops on agreeing weights only once a cycle is shown, so an acyclic
 deduction always settles with equal counts. A cycle of unary rules raises the number of
 times a chain may repeat an item until two weights agree or the number of derivations stops
