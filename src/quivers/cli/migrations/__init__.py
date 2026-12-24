@@ -73,6 +73,7 @@ from quivers.cli.migrations import v0_85_0_to_v0_86_0 as _hop_85_86
 from quivers.cli.migrations import v0_89_0_to_v0_90_0 as _hop_89_90
 from quivers.cli.migrations import v0_96_0_to_v0_97_0 as _hop_96_97
 from quivers.cli.migrations._common import MigrationError
+from quivers.cli.migrations._features import Feature
 from quivers.cli.migrations._unit import (
     FileMigrationError,
     MigrationNote,
@@ -446,6 +447,16 @@ SEMANTIC_HOPS: dict[tuple[str, str], str] = (
 the source, with the reason. A hop absent from this table must preserve the
 content hash of every declaration it rewrites."""
 
+FEATURE_HOPS: dict[tuple[str, str], tuple[Feature, ...]] = {
+    (_hop_release.SOURCE_REVISION, _hop_release.TARGET_REVISION): (
+        _hop_release.FEATURES
+    ),
+}
+"""The hops built from features, by adjacent pair of `CHAIN`, with their
+features in composition order. The hash gate checks each such hop through its
+syntactic features and each feature alone, so a feature that may change
+meaning neither hides an older hop nor escapes the gate."""
+
 
 def _declared_identity_pairs() -> frozenset[tuple[str, str]]:
     """Recover identity edges from the callables registered for each hop."""
@@ -778,6 +789,7 @@ __all__ = [
     "MIGRATORS",
     "MigrationError",
     "UNIT_MIGRATORS",
+    "FEATURE_HOPS",
     "SEMANTIC_HOPS",
     "available_targets",
     "blame_kind",
