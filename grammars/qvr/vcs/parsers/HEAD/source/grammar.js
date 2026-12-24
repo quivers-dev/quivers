@@ -104,6 +104,9 @@ module.exports = grammar({
     [$.qiec_type_name, $.option_entry],
     [$.qiec_index_name, $.object_atom],
     [$._effect_apply_args, $.qiec_index_literal],
+    // ``let x :`` opens a let step stating its type or a draw over a plate
+    // index; the ``=`` or ``<-`` after the type or index decides
+    [$.let_step, $._var_pattern],
   ],
 
 
@@ -3927,6 +3930,7 @@ module.exports = grammar({
     let_step: $ => seq(
       'let',
       field('name', $.identifier),
+      optional(seq(':', field('type', $._qiec_type_expr))),
       '=',
       field('value', $._let_arith),
       $._newline,

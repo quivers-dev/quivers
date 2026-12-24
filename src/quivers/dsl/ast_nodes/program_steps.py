@@ -297,12 +297,28 @@ class LetStep(ProgramStep):
 
     The value is a let-arithmetic expression evaluated against the
     surrounding program env.
+
+    Attributes
+    ----------
+    name
+        The bound name.
+    value
+        The bound value. When the step states its type, ``let s : T = v``,
+        it is the ``QiecAnnotatedValue`` checking ``v`` against ``T``.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    annotated
+        Whether the binder states the type, ``let s : T = v``, rather than
+        the value carrying it, ``let s = (v : T)``; the two mean the same.
     """
 
     name: str
     value: LetExprNode
     line: int = 0
     col: int = 0
+    annotated: bool = False
     kind: Literal["let_step"] = "let_step"
 
 

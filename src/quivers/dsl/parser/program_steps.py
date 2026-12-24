@@ -20,6 +20,7 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     ProgramParam,
     ProgramStep,
+    QiecAnnotatedValue,
     ReturnStep,
     SampleStep,
     ScalarParam,
@@ -37,6 +38,7 @@ from quivers.dsl.parser.qiec import (
     _walk_static_arguments,
     _walk_value,
 )
+from quivers.dsl.parser.qiec import _walk_type as _walk_qiec_type
 
 # ---------------------------------------------------------------------------
 # program step dispatch
@@ -318,16 +320,46 @@ def _extract_marginalize_options(
 
 
 def _walk_let_step(t: _Tree, vid: str) -> LetStep:
+    """Walk ``let s = v``, or ``let s : T = v``, which binds ``(v : T)``.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``let_step`` vertex.
+
+    Returns
+    -------
+    LetStep
+        The step; a stated type wraps the value in a ``QiecAnnotatedValue``
+        and marks the step annotated.
+
+    Raises
+    ------
+    ParseError
+        If the bound value is not a model value.
+    """
     line, col = t.line_col(vid)
     binder, value_vid = _walk_binding_head(t, vid, "value")
     value = _walk_value(t, value_vid)
     if not isinstance(value, LetExprNode):
         raise ParseError(f"let_step binds a non-model value at {vid}")
+    type_vid = t.field(vid, "type")
+    if type_vid is not None:
+        value_line, value_col = t.line_col(value_vid)
+        value = QiecAnnotatedValue(
+            value=value,
+            type_expr=_walk_qiec_type(t, type_vid),
+            line=value_line,
+            col=value_col,
+        )
     return LetStep(
         name=binder.name,
         value=value,
         line=line,
         col=col,
+        annotated=type_vid is not None,
     )
 
 

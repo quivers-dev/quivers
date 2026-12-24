@@ -28777,6 +28777,31 @@
           }
         },
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": ":"
+                },
+                {
+                  "type": "FIELD",
+                  "name": "type",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_qiec_type_expr"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "STRING",
           "value": "="
         },
@@ -33853,6 +33878,10 @@
     [
       "_effect_apply_args",
       "qiec_index_literal"
+    ],
+    [
+      "let_step",
+      "_var_pattern"
     ]
   ],
   "precedences": [],

@@ -104,6 +104,7 @@ the object and the type may each be used for.
 | `observe y <- FAMILY(...)` | `Score.add(log_prob(FAMILY(...), y))` |
 | `score name = expression` | add the `LogWeight` `expression` |
 | `let x = expression` | pure binding |
+| `let x : T = expression` | the binding `let x = (expression : T)`, its value checked against `T` |
 | `report x = expression` | pure binding whose value a fit reports at each draw |
 | `let x <- program template[static](args)` | instantiate a program in the caller and bind its return |
 | `let x <- apply recipe` | apply a static morphism recipe or a morphism parameter |
@@ -117,6 +118,12 @@ qualified by an import's alias, as in `let xs = D.Cons(1, D.Nil)`, or a construc
 declares for its items, as in `let item = Mix.span(0, 2, Mix.S, Mix.same)`. A step the checked
 lowering does not elaborate is refused once with `qiec-program-gap`, located at the step and naming
 the program that holds it.
+
+A `let` states the type of what it binds after its name, as in
+`let s : Real + Int = inj[1](3)`, which means `let s = (inj[1](3) : Real + Int)`. An integer literal
+stated `Real` is a real number, and an injection or a constructor is read at the stated sum or
+family. The `:` of a draw, as in `let x : Item <- sample Normal(0, 1)`, names the plate the draw
+is indexed by.
 
 A program body is sequential, and a name is available to the steps after its binding. A name that
 an expression reads but no step binds is a data input of the program. A path `x.l.m` whose head `x`

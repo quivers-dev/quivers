@@ -1555,6 +1555,26 @@ def _emit_apply_bindings(bindings: tuple[ApplyBinding, ...]) -> str:
 
 
 def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
+    """Emit one program step as its source lines.
+
+    Parameters
+    ----------
+    step : ProgramStep
+        The step.
+    indent : int
+        The indentation level of its first line.
+
+    Returns
+    -------
+    list[str]
+        The lines, without newlines.
+
+    Raises
+    ------
+    EmitError
+        If a step marked annotated is a report step or binds a value that
+        is not an annotated value.
+    """
     if isinstance(step, SampleStep):
         binder = _emit_var_pattern(step.vars)
         return [
@@ -1605,7 +1625,17 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
         return lines
     if isinstance(step, LetStep):
         keyword = "report" if isinstance(step, ReportStep) else "let"
-        return [f"{_pad(indent)}{keyword} {step.name} = {_emit_let_expr(step.value)}"]
+        if not step.annotated:
+            return [f"{_pad(indent)}{keyword} {step.name} = {_emit_let_expr(step.value)}"]
+        if isinstance(step, ReportStep) or not isinstance(step.value, QiecAnnotatedValue):
+            raise EmitError(
+                f"emit: {keyword} {step.name!r} states its type, which only a let "
+                "step whose value is an annotated value does"
+            )
+        return [
+            f"{_pad(indent)}let {step.name} : {_emit_qiec_type(step.value.type_expr)}"
+            f" = {_emit_let_expr(step.value.value)}"
+        ]
     if isinstance(step, CallStep):
         return [
             f"{_pad(indent)}let {step.name} <- {_emit_qiec_inline_computation(step.call)}"
