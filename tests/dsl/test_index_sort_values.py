@@ -25,7 +25,7 @@ from quivers.qiec.axis_data import ModuleDeclarations
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.content_hash import alpha_hash
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.qiec.index_sort_types import index_sort_family
+from quivers.qiec.index_sort_types import index_sort_family, index_sort_type
 from quivers.qiec.kinds import NAT, UserIndexSort
 from tests.packages._support import isolate_git, package_manifest, write_package
 
@@ -444,3 +444,48 @@ def test_a_package_builds_and_imports_the_type_of_an_index_sort(
     monkeypatch.chdir(root)
     assert main(["lock"]) == 0, capsys.readouterr()
     assert main(["build", "--offline"]) == 0, capsys.readouterr()
+
+
+def test_a_bare_constructor_is_a_value_where_nothing_names_its_type() -> None:
+    source = (
+        "index Dir = Fwd | Bwd | Up\n\n"
+        "define main() : Int !{} =\n    let d = Up\n    return int(d)\n"
+    )
+    value = loads(source).run("main").value
+    assert isinstance(value, torch.Tensor)
+    assert int(value.item()) == 2
+
+
+def test_a_program_observes_labeled_data_over_an_object_of_the_sort() -> None:
+    source = (
+        "index Dir = Fwd | Bwd | Up\n\nobject Row : Dir\nobject Out : Real 1\n\n"
+        "program p : Row -> Out\n"
+        "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
+        "    observe y : Row <- Normal(loc=mu, scale=1.0)\n"
+        "    return y\nexport p\n"
+    )
+    run = loads(source).run(
+        "p",
+        data={
+            "y": {
+                "dims": ["Dir"],
+                "coords": {"Dir": ["Up", "Fwd", "Bwd"]},
+                "data": [3.0, 1.0, 2.0],
+            }
+        },
+        sites={"mu": torch.tensor(0.0)},
+        seed=0,
+    )
+    assert isinstance(run.value, torch.Tensor)
+    assert run.value.tolist() == [1.0, 2.0, 3.0]
+
+
+def test_a_module_s_declarations_order_a_sort_its_code_never_types() -> None:
+    module = Compiler(
+        parse("index Dir = Fwd | Bwd | Up\n\ndefine f() : Int !{} =\n    return 0\n")
+    ).qiec_module
+    sort = next(item for item in module.index_sorts if item.name == "Dir")
+    declarations = ModuleDeclarations(module)
+    assert axis_size(index_sort_type(sort), declarations) == IndexLiteral(
+        value=3, sort=NAT
+    )
