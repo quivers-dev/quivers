@@ -675,9 +675,7 @@ class KernelRegistry(QiecModel):
         dict of TypeId to FamilyDecl
             Each registered family under its type constructor's identity.
         """
-        return {
-            family.type_constructor.id: family for family in self.families.values()
-        }
+        return {family.type_constructor.id: family for family in self.families.values()}
 
     def family_by_type_id(self, type_id: TypeId) -> FamilyDecl | None:
         """The registered family whose type constructor has an identity.
@@ -2682,8 +2680,25 @@ def _plated_sample_type(
         declared = ()
     signature = family.effective_shape_signature
     try:
+        written = signature.written_indices(value.static_arguments)
+    except ValueError as error:
+        raise KernelError(
+            f"distribution {family.name!r}: {error}", "qiec-distribution"
+        ) from error
+    # A signature read off ranks and event dimensions names its own axes; one
+    # a family states has binders a construction may have to write.
+    if family.shape_signature is not None and not written and signature.unfixed_binders:
+        raise KernelError(
+            f"distribution {family.name!r}: no shape fixes "
+            f"{', '.join(map(repr, signature.unfixed_binders))}; write the static "
+            f"arguments [{', '.join(binder.name for binder in signature.telescope)}]",
+            "qiec-distribution",
+        )
+    try:
         try:
-            natural = match_family_shapes(signature, actual_shapes, declared)
+            natural = match_family_shapes(
+                signature, actual_shapes, declared, value.static_arguments
+            )
         except ValueError as error:
             if (
                 "requires further extent evidence" not in str(error)
@@ -2702,7 +2717,10 @@ def _plated_sample_type(
                     f"family event requires a {element_name} tensor of rank {family.event_rank}"
                 ) from error
             natural = match_family_shapes(
-                signature, actual_shapes, tuple(shape[1][len(plate.batch) :])
+                signature,
+                actual_shapes,
+                tuple(shape[1][len(plate.batch) :]),
+                value.static_arguments,
             )
     except (ValueError, TypeError) as error:
         raise KernelError(
@@ -3175,6 +3193,10 @@ def _infer_distribution(
         )
     registry.validate_type(expected)
     _check_static_variable_scope(expected, context, subject="distribution type")
+    for size in value.static_arguments:
+        _check_static_variable_scope(
+            size, context, subject=f"static argument of {value.name!r}"
+        )
     return expected
 
 

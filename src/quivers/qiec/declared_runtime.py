@@ -182,6 +182,9 @@ class DeclaredFamilyBackend:
     inner : DistributionBackend
         The backend the run samples and scores the laws inside the members
         with; it fixes whether results are differentiable.
+    static_arguments : tuple[IndexLiteral, ...]
+        The sizes written for the family's static binders, or none when the
+        shapes of the arguments and value fix them.
     """
 
     def __init__(
@@ -190,9 +193,11 @@ class DeclaredFamilyBackend:
         family: DeclaredFamily,
         evaluate: MemberEvaluator,
         inner: DistributionBackend,
+        static_arguments: tuple[IndexLiteral, ...] = (),
     ) -> None:
         self.module = module
         self.family = family
+        self.static_arguments = static_arguments
         self.evaluate = evaluate
         self.inner = inner
         self._names = tuple(parameter.name for parameter in family.contract.parameters)
@@ -280,6 +285,7 @@ class DeclaredFamilyBackend:
             self.family.telescope,
             (*self.family.parameter_types, self.family.value_type),
             (*(_shape(argument) for argument in arguments), value_shape),
+            self.static_arguments,
         )
 
     def _member(self, role: str) -> ComputationId:
@@ -485,6 +491,7 @@ class DeclaredFamilyBackend:
             self.family.telescope,
             (*self.family.parameter_types, self.family.value_type),
             (*own, value_shape),
+            self.static_arguments,
         )
         return self._over_plate(
             lambda arguments: self.evaluate(member, statics, arguments),
@@ -533,6 +540,7 @@ class DeclaredFamilyBackend:
             self.family.telescope,
             (*self.family.parameter_types, self.family.value_type),
             (*own, natural),
+            self.static_arguments,
         )
         return self._over_plate(
             lambda arguments: run(arguments, statics),

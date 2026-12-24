@@ -35,6 +35,7 @@ from quivers.qiec.declared_runtime import DeclaredFamilyBackend
 from quivers.qiec.distributions import RuntimeDistribution, seed_reference_rng
 from quivers.qiec.execution import run_named
 from quivers.qiec.evaluator import Evaluator, RuntimeAttachments
+from quivers.qiec.kinds import NAT
 from quivers.qiec.module import QiecModule
 from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.program_runtime import computation_runtime
@@ -312,6 +313,9 @@ class DeclaredTorchDistribution(Distribution):
         The extents of one value.
     density : _ScalarDensity or None
         The density member when it can be evaluated by broadcasting.
+    static_arguments : tuple[IndexLiteral, ...]
+        The sizes written for the static binders, or none when the shapes
+        fix them.
     """
 
     has_rsample = False
@@ -323,6 +327,7 @@ class DeclaredTorchDistribution(Distribution):
         arguments: Mapping[str, torch.Tensor],
         event_shape: tuple[int, ...],
         density: _ScalarDensity | None = None,
+        static_arguments: tuple[IndexLiteral, ...] = (),
     ) -> None:
         self.module = module
         self.family = family
@@ -344,7 +349,7 @@ class DeclaredTorchDistribution(Distribution):
             NumberDomain() if floating is None else NumberDomain.of(floating)
         )
         self._backend = DeclaredFamilyBackend(
-            module, family, self._evaluate, TensorBackend()
+            module, family, self._evaluate, TensorBackend(), static_arguments
         )
         super().__init__(
             batch_shape=batch_shape,
@@ -953,7 +958,10 @@ class DeclaredLawFactory:
         return declared_support(self.family)
 
     def at_event(
-        self, arguments: Mapping[str, torch.Tensor], event_shape: tuple[int, ...]
+        self,
+        arguments: Mapping[str, torch.Tensor],
+        event_shape: tuple[int, ...],
+        static_arguments: tuple[int, ...] = (),
     ) -> DeclaredTorchDistribution:
         """Build the law at named parameters and a value shape.
 
@@ -963,6 +971,9 @@ class DeclaredLawFactory:
             The parameters by name.
         event_shape : tuple[int, ...]
             The extents of one value, as the checked program gives them.
+        static_arguments : tuple[int, ...]
+            One size per static binder, in the order of the telescope, or
+            none when the shapes fix them.
 
         Returns
         -------
@@ -972,10 +983,12 @@ class DeclaredLawFactory:
         Raises
         ------
         ValueError
-            If the shapes fix the declaration's binders inconsistently.
+            If the shapes and the static arguments fix the declaration's
+            binders inconsistently, or neither fixes one.
         """
         ranks = tuple(type_rank(type_) for type_ in self.family.parameter_types)
         names = tuple(parameter.name for parameter in self.family.contract.parameters)
+        written = tuple(IndexLiteral(value=size, sort=NAT) for size in static_arguments)
         solve_binders(
             self.family.telescope,
             (*self.family.parameter_types, self.family.value_type),
@@ -986,9 +999,15 @@ class DeclaredLawFactory:
                 ),
                 tuple(event_shape),
             ),
+            written,
         )
         return DeclaredTorchDistribution(
-            self.module, self.family, arguments, tuple(event_shape), self._density
+            self.module,
+            self.family,
+            arguments,
+            tuple(event_shape),
+            self._density,
+            written,
         )
 
 

@@ -686,6 +686,13 @@ def _fields(value: dx.Model) -> Iterator[tuple[str, QiecDatum]]:
         if isinstance(value, Rule) and name == "scopes" and not value.scopes:
             # Preserve the canonical encoding of rules without scopes.
             continue
+        if (
+            isinstance(value, DistributionValue)
+            and name == "static_arguments"
+            and not value.static_arguments
+        ):
+            # Preserve the canonical encoding of laws whose shapes fix them.
+            continue
         field = cast(QiecDatum, getattr(value, name))
         if isinstance(value, DistributionFamily) and name == "targets":
             field = tuple(sorted(value.targets.items()))

@@ -880,6 +880,9 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             result_type=substitute_type(value.result_type, substitution),
             origin=value.origin,
             plate=substitute_plate(value.plate, substitution),
+            static_arguments=tuple(
+                substitute_index(size, substitution) for size in value.static_arguments
+            ),
         )
     if isinstance(value, BijectorValue):
         return BijectorValue(

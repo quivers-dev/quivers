@@ -4,7 +4,10 @@ The grammar is unchanged for a ``distribution`` declaration, and forms
 v0.97.0 refused gain a meaning. A sampler whose row names a ``Random``
 instance may perform nothing, and is then a point mass at the value it
 returns; v0.97.0 refused the body for performing less than its row, and
-refused to sample a sampler with an empty row. Every declaration v0.97.0
+refused to sample a sampler with an empty row. A draw may write the sizes of
+a declared distribution's static binders, ``Placed[3](rate)``; v0.97.0
+refused static arguments on every draw from a distribution, and refused a
+declaration with a binder that no shape fixes. Every declaration v0.97.0
 accepted keeps its meaning: the probe holds one whose sampler draws and one
 whose binder its value's shape fixes, and both are drawn from and observed.
 No word becomes a keyword, and the hop has nothing to rewrite.

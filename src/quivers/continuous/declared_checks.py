@@ -231,6 +231,7 @@ def check_declared_family(
     arguments: Mapping[str, float | torch.Tensor],
     *,
     event_shape: tuple[int, ...] = (),
+    static_arguments: tuple[int, ...] = (),
     draws: int = 4000,
     seed: int = 0,
     nodes: int = 4096,
@@ -248,6 +249,9 @@ def check_declared_family(
         parameter's declared element type.
     event_shape : tuple[int, ...]
         The extents of one value.
+    static_arguments : tuple[int, ...]
+        One size per static binder of the declaration, in order, or none
+        when the arguments and value fix them.
     draws : int
         How many draws the sampler checks use.
     seed : int
@@ -266,7 +270,8 @@ def check_declared_family(
         If the module declares no family of that name.
     ValueError
         If the arguments are not exactly the parameters or one does not
-        inhabit its declared type, or the family has vector values on a
+        inhabit its declared type, a static binder is given no size or
+        two, or the family has vector values on a
         support other than the reals, which a Gaussian proposal cannot
         cover, or vector values and no sampler to fit the proposal to, or
         discrete values, no sampler, and no mass within `SEARCH_RADIUS` of
@@ -282,6 +287,7 @@ def check_declared_family(
             name, family.contract.parameter_names, family.parameter_types, arguments
         ),
         event_shape,
+        static_arguments,
     )
     sample: torch.Tensor | None = None
     if law.has_member("sample"):

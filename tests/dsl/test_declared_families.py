@@ -142,7 +142,7 @@ def test_a_declared_family_crosses_the_wire() -> None:
                 "distribution Shifted(loc : Real, scale : Real)",
                 "distribution Shifted[n : Nat](loc : Real, scale : Real)",
             ),
-            "which no parameter's or value's shape fixes",
+            "no shape fixes 'n'; write the static arguments [n]",
         ),
     ],
     ids=[

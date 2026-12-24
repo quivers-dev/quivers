@@ -178,6 +178,7 @@ from quivers.qiec.family_shapes import (
     family_shape_equations,
     instantiate_family_shapes,
     match_family_shapes,
+    static_argument_conflict,
 )
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -12233,10 +12234,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """
         if self._draws_law(step, scope):
             return self._law_distribution(step, scope, state, site, group)
-        if step.static_args:
+        if step.static_args and not self._binds_statics(step.morphism):
             self._fail(
                 step,
-                f"{step.morphism!r} is not a program template and accepts no static arguments",
+                f"{step.morphism!r} is neither a program template nor a declared "
+                "distribution with static binders and accepts no static arguments",
                 code="qiec-program",
             )
         if self._function_morphism(step.morphism) is not None:
@@ -12387,8 +12389,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 for name, value in arguments
             ]
         arguments = self._widen_alphabet(record, morphism, arguments, scope, step)
+        statics = self._step_statics(record, step)
         arguments, plate = self._unify_event_shape(
-            record, arguments, plate, scope, state, step
+            record, arguments, plate, scope, state, step, statics
         )
         path = ("programs", state.declaration.name, "sites", site, "distribution")
         value = DistributionValue(
@@ -12398,19 +12401,78 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             result_type=sampleable_type(REAL),
             origin=_origin_at(self, path, "distribution", step),
             plate=plate,
+            static_arguments=tuple(
+                self._resolved_extent(size, state) for size in statics
+            ),
         )
-        value = DistributionValue(
-            family=record.id,
-            name=record.name,
-            arguments=tuple(arguments),
+        value = value.with_(
             result_type=self._read_at_codomain(
                 self._plated_type(value, scope, step), morphism, step, site
-            ),
-            origin=value.origin,
-            plate=plate,
+            )
         )
         self._value_type(value, scope.context(), step)
         return value
+
+    def _binds_statics(self: _Elaborator, name: str) -> bool:
+        """Whether a name is a declared distribution with static binders.
+
+        Parameters
+        ----------
+        name : str
+            The name a step draws from.
+
+        Returns
+        -------
+        bool
+            True when the module declares a distribution of the name whose
+            telescope binds a size.
+        """
+        return any(
+            item.name == name and item.telescope for item in self.declared_families
+        )
+
+    def _step_statics(
+        self: _Elaborator,
+        record: DistributionFamily,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+    ) -> tuple[IndexTerm, ...]:
+        """The sizes a step writes for its declared distribution's binders.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family drawn from.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+
+        Returns
+        -------
+        tuple[IndexTerm, ...]
+            One size per binder in the order of the telescope, or none when
+            the step writes none.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the step does not write one size per binder, or one is not a
+            size.
+        """
+        if not step.static_args:
+            return ()
+        telescope = record.effective_shape_signature.telescope
+        if len(step.static_args) != len(telescope):
+            self._fail(
+                step,
+                f"distribution {record.name!r} binds "
+                f"[{', '.join(binder.name for binder in telescope)}]; "
+                f"{len(step.static_args)} static argument(s) are written",
+                code="qiec-program",
+            )
+        sizes = tuple(self._static_extent(written) for written in step.static_args)
+        return tuple(
+            IndexLiteral(value=size, sort=NAT) if isinstance(size, int) else size
+            for size in sizes
+        )
 
     def _read_at_codomain(
         self: _Elaborator,
@@ -12963,6 +13025,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         scope: _Scope,
         state: _ProgramState,
         node: object,
+        statics: tuple[IndexTerm, ...],
     ) -> tuple[list[tuple[str, Value]], PlateShape]:
         """Fix the open extents of a draw's event source to its event axes.
 
@@ -12986,13 +13049,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The program's accumulating state.
         node : object
             The source node.
+        statics : tuple[IndexTerm, ...]
+            The sizes the step writes for the family's binders, if any.
 
         Returns
         -------
         tuple[list[tuple[str, Value]], PlateShape]
             The arguments and plate at every extent fixed so far.
         """
-        patterns, event = self._family_shape_patterns(record, state)
+        patterns, event = self._family_shape_patterns(record, state, statics=statics)
         actual = self._family_argument_shapes(record, arguments, scope, node)
         declared = (
             tuple(axis.size for axis in plate.event[-record.event_rank :])
@@ -13878,7 +13943,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         else f"{name}_extent{axis}",
                     )
         known = set(state.extents) | set(hints.values())
-        patterns, event_shape = self._family_shape_patterns(record, state, hints)
+        statics = self._step_statics(record, step)
+        patterns, event_shape = self._family_shape_patterns(
+            record, state, hints, statics
+        )
         # The extents this draw opened that no free name carries: only the
         # other arguments and the step's axes can fix them.
         unanchored = set(state.extents) - known
@@ -13933,6 +14001,17 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
         equations = family_shape_equations(patterns, event_shape, actual, declared)
         if not self._unify_extents(equations, scope, state):
+            conflict = (
+                static_argument_conflict(signature, statics, actual, declared)
+                if statics
+                else None
+            )
+            if conflict is not None:
+                self._fail(
+                    step,
+                    f"distribution {record.name!r}: {conflict}",
+                    code="qiec-program",
+                )
             # Preserve both-use diagnostics after a conflicting joint solve.
             # The same Nat solver projects only declared event evidence here;
             # this projection explains the failure and does not change scope.
@@ -14116,6 +14195,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         record: DistributionFamily,
         state: _ProgramState,
         hints: Mapping[str, str] | None = None,
+        statics: tuple[IndexTerm, ...] = (),
     ) -> tuple[dict[str, tuple[IndexTerm, ...]], tuple[IndexTerm, ...]]:
         """Freshen one local shape telescope into the existing extent scope.
 
@@ -14127,14 +14207,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             Existing program extent scope and solutions.
         hints : Mapping[str, str] or None
             Preferred names for dimensions inferred from free arguments.
+        statics : tuple[IndexTerm, ...]
+            The sizes the draw writes for the telescope, which stand for
+            its binders; when there are none every binder is an open extent.
 
         Returns
         -------
         tuple[dict[str, tuple[IndexTerm, ...]], tuple[IndexTerm, ...]]
-            Fresh parameter and sample-event patterns.
+            Parameter and sample-event patterns at those sizes.
         """
+        telescope = record.effective_shape_signature.telescope
+        if statics:
+            return instantiate_family_shapes(
+                record.effective_shape_signature,
+                {
+                    binder.name: size
+                    for binder, size in zip(telescope, statics, strict=True)
+                },
+            )
         indices = {}
-        for binder in record.effective_shape_signature.telescope:
+        for binder in telescope:
             name = (hints or {}).get(
                 binder.name, f"__family_shape_{len(state.extents)}_{binder.name}"
             )

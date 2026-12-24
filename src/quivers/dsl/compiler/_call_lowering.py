@@ -983,6 +983,11 @@ class _Lowering:
                 f"draws from a {value.name} law, a family the compiled "
                 "runtime has no construction for"
             )
+        if value.static_arguments:
+            raise CallNotLowered(
+                f"draws from a {value.name} law at written static arguments, "
+                "which a compiled construction does not carry"
+            )
         arguments: list[DrawArg] = []
         for parameter, argument in value.arguments:
             arguments.append(
@@ -1037,6 +1042,7 @@ class _Lowering:
             and tuple(name for name, _ in then.arguments)
             == tuple(name for name, _ in otherwise.arguments)
             and then.plate == otherwise.plate
+            and then.static_arguments == otherwise.static_arguments
         ):
             return then.with_(
                 arguments=tuple(

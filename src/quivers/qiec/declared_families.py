@@ -20,8 +20,11 @@ site, so a draw from a declared family is one site whatever its sampler
 draws inside.
 
 The static binders of the telescope are solved at each use from the
-shapes of the arguments and of the value, so every binder must occur as a
-bare extent of some parameter's type or of the value type.
+shapes of the arguments and of the value, or written there as static
+arguments, ``Placed[3](rate)``. A family's binder that is the bare extent of
+no parameter's axis or value's axis is always written. A bijector is applied
+without static arguments, so every binder of one must occur as a bare extent
+of some parameter's type or of the domain type.
 """
 
 from __future__ import annotations
@@ -308,6 +311,7 @@ def solve_binders(
     telescope: Telescope,
     types: tuple[TypeExpr, ...],
     shapes: tuple[tuple[int, ...] | None, ...],
+    written: tuple[IndexLiteral, ...] = (),
 ) -> tuple[IndexLiteral, ...]:
     """Read each static binder off the shapes of the values at one use.
 
@@ -320,6 +324,9 @@ def solve_binders(
     shapes : tuple[tuple[int, ...] | None, ...]
         The intrinsic shape of each value at this use, ``None`` for one not
         supplied.
+    written : tuple[IndexLiteral, ...]
+        The static arguments written at this use, one per binder, which the
+        shapes must agree with; empty when the shapes fix them.
 
     Returns
     -------
@@ -330,9 +337,17 @@ def solve_binders(
     ------
     ValueError
         If two values give a binder different extents, a value's rank is
-        not its type's, or no value fixes a binder.
+        not its type's, no value fixes a binder, or the written arguments
+        are not one per binder.
     """
-    solved: dict[str, int] = {}
+    if written and len(written) != len(telescope):
+        raise ValueError(
+            f"{len(written)} static argument(s) for {len(telescope)} static binder(s)"
+        )
+    solved: dict[str, int] = {
+        binder.name: int(size.value)
+        for binder, size in zip(telescope, written, strict=False)
+    }
     for type_, shape in zip(types, shapes, strict=True):
         if shape is None:
             continue

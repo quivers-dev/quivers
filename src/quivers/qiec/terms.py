@@ -354,6 +354,10 @@ class DistributionValue(QiecModel):
     plate
         The plate the distribution is constructed over; empty for one
         draw of the family.
+    static_arguments
+        The sizes written for the static binders of a declared family, in
+        the order of its telescope; empty when the shapes of the
+        parameters and of the value fix every binder.
     tag
         The serialization discriminator; always ``"distribution"``.
     """
@@ -367,6 +371,9 @@ class DistributionValue(QiecModel):
     origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     plate: PlateShape = dx.field(
         default=PlateShape(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    static_arguments: tuple[IndexTerm, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     tag: Literal["distribution"] = "distribution"
 

@@ -4305,6 +4305,36 @@ class _ProgramsMixin:
         self._lowered_value_extents[program] = extents
         return lowered
 
+    def _draws_at_statics(self, steps: tuple[ProgramStep, ...]) -> bool:
+        """Whether a body draws a declared distribution at written sizes.
+
+        The compiled runtime builds a family from its arguments, whose
+        shapes give a declared family's binders. A draw that writes the
+        binders runs as the program's checked computation, whose laws carry
+        them.
+
+        Parameters
+        ----------
+        steps : tuple[ProgramStep, ...]
+            The body, whose marginalization scopes are searched too.
+
+        Returns
+        -------
+        bool
+            Whether one does.
+        """
+        return any(
+            isinstance(step, SampleStep | ObserveStep | MarginalizeStep)
+            and (
+                bool(step.static_args)
+                and step.morphism not in self._program_templates
+                and step.morphism in self._distribution_families
+                or isinstance(step, MarginalizeStep)
+                and self._draws_at_statics(step.scope)
+            )
+            for step in steps
+        )
+
     def _draws_checked_tensors(
         self, steps: tuple[ProgramStep, ...], visited: frozenset[str]
     ) -> bool:
@@ -4350,6 +4380,8 @@ class _ProgramsMixin:
                     self._has_checked_arrow_operations(name)
                 ),
             ) or self._draws_checked_tensors(callee.draws, visited | {name}):
+                return True
+            if self._draws_at_statics(callee.draws):
                 return True
         return False
 
@@ -5723,6 +5755,7 @@ class _ProgramsMixin:
             or ranges_over_open_axis
             or decl.name in self._call_refusals
             or (_takes_positions(decl) and self._has_named_positions(decl.name))
+            or self._draws_at_statics(decl.draws)
             or self._draws_checked_tensors(decl.draws, frozenset({decl.name}))
             or _uses_checked_tensors(
                 decl,

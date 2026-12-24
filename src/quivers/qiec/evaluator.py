@@ -236,6 +236,7 @@ from quivers.qiec.types import (
     render_axis,
     EffectVariable,
     IndexLiteral,
+    IndexTerm,
     IndexVariable,
     RecordType,
     StaticArgument,
@@ -2665,6 +2666,33 @@ def trip_count(value: object) -> int:
     return value
 
 
+def _literal_size(size: IndexTerm, family: str) -> IndexLiteral:
+    """A static argument of a declared family, at evaluation time.
+
+    Parameters
+    ----------
+    size : IndexTerm
+        The argument.
+    family : str
+        The family, for the diagnostic.
+
+    Returns
+    -------
+    IndexLiteral
+        The argument, a literal.
+
+    Raises
+    ------
+    EvaluationError
+        If the argument is not a literal once every binder is instantiated.
+    """
+    if isinstance(size, IndexLiteral):
+        return size
+    raise EvaluationError(
+        f"a static argument of distribution {family!r} has no literal size"
+    )
+
+
 def _extent(axis: PlateAxis) -> int:
     """The literal extent of a plate axis.
 
@@ -4570,7 +4598,14 @@ class Evaluator:
                 backend=self.distributions
                 if declared is None or self._module is None
                 else DeclaredFamilyBackend(
-                    self._module, declared, self._evaluate_member, self.distributions
+                    self._module,
+                    declared,
+                    self._evaluate_member,
+                    self.distributions,
+                    tuple(
+                        _literal_size(size, declared.name)
+                        for size in value.static_arguments
+                    ),
                 ),
                 numbers=self.numbers,
                 family=value.name,

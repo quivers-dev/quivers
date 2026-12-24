@@ -1195,7 +1195,7 @@ def validate_declared_laws(module: QiecModule) -> None:
     ------
     KernelError
         If a role is unknown, repeated, or missing, a member's signature
-        differs from its role's, a binder is fixed by no shape, two
+        differs from its role's, a bijector's binder is fixed by no shape, two
         declarations share a name, or a bijector has a registered
         bijector's name.
     """
@@ -1221,15 +1221,6 @@ def validate_declared_laws(module: QiecModule) -> None:
                 f"distribution {family.name!r} must give log_density, and each "
                 f"member at most once, among {', '.join(FAMILY_MEMBER_ROLES)}; "
                 f"unknown {unknown}, missing {missing}",
-                "qiec-declared-law",
-            )
-        unfixed = unfixed_binders(
-            family.telescope, (*family.parameter_types, family.value_type)
-        )
-        if unfixed:
-            raise KernelError(
-                f"distribution {family.name!r} binds {', '.join(unfixed)}, which "
-                "no parameter's or value's shape fixes",
                 "qiec-declared-law",
             )
         for member in family.members:

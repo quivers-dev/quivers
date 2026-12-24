@@ -984,6 +984,7 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
     _TermGuard: frozenset({"abstract", "total"}),
     Rule: frozenset({"scopes", "views"}),
     IndexVariable: frozenset({"size_of"}),
+    DistributionValue: frozenset({"static_arguments"}),
 }
 """Default-empty additions that do not change older records' wire identities."""
 
