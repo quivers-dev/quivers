@@ -41,6 +41,20 @@ def test_a_quoted_declaration_is_rewritten_in_place() -> None:
     )
 
 
+def test_a_migrated_quotation_is_left_as_written() -> None:
+    """Contents already at the target surface have no edit, as a file has none.
+
+    The migrated declaration still parses at v0.97.0 as a file, so the rows
+    read it again; its quoted contents separate the arity by commas and
+    parse only at the target revision, so migrating them again is the
+    identity.
+    """
+    migrated = _migrate(_DECLARATION)
+    assert migrated != _DECLARATION
+
+    assert _migrate(migrated) == migrated
+
+
 def test_a_quoted_type_is_read_as_a_type() -> None:
     source = (
         b"meta define pair() : SynType !{} =\n"
@@ -100,7 +114,8 @@ def test_contents_that_do_not_parse_are_refused_at_the_quotation() -> None:
         MigrationError,
         match=(
             r"line 2, column 17: the hop reads this SynDecl quotation's contents "
-            r"as v0\.97\.0 source, and they do not parse at line 4, column 37$"
+            r"as v0\.97\.0 source, and they do not parse at line 4, column 37, "
+            r"nor at HEAD$"
         ),
     ):
         _migrate(source)

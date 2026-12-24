@@ -858,7 +858,11 @@ def collect_unit_edits(
 
 
 def rewrite_syntax(
-    features: tuple[Feature, ...], source: bytes, *, source_revision: str
+    features: tuple[Feature, ...],
+    source: bytes,
+    *,
+    source_revision: str,
+    target_revision: str,
 ) -> bytes:
     """Apply the composed syntactic edits of the given features to one file.
 
@@ -870,6 +874,10 @@ def rewrite_syntax(
         A complete file in the source revision's surface.
     source_revision : str
         The grammar revision the source is written in.
+    target_revision : str
+        The grammar revision the output must parse at; a code quotation
+        whose contents parse there and not at ``source_revision`` is left
+        as written.
 
     Returns
     -------
@@ -884,12 +892,21 @@ def rewrite_syntax(
     """
     schema = parse_validated_source(source_revision, source)
     view = SchemaView(schema, source)
-    edits = syntactic_edits(features, view, source_revision=source_revision)
+    edits = syntactic_edits(
+        features,
+        view,
+        source_revision=source_revision,
+        target_revision=target_revision,
+    )
     return apply_edits(source, (tagged.edit for tagged in edits))
 
 
 def syntactic_edits(
-    features: tuple[Feature, ...], view: SchemaView, *, source_revision: str
+    features: tuple[Feature, ...],
+    view: SchemaView,
+    *,
+    source_revision: str,
+    target_revision: str,
 ) -> tuple[TaggedEdit, ...]:
     """Every syntactic edit of one parse, the code its quotations quote included.
 
@@ -899,7 +916,9 @@ def syntactic_edits(
     quotation is checked. The collectors therefore also run on each
     quotation's contents, read in the source revision inside a carrier of
     their category, and each edit they make is moved back into the
-    quotation (`_quotation_edits`).
+    quotation (`_quotation_edits`). Contents that parse in the target
+    revision and not in the source revision are already migrated and are
+    left as written, as a whole file is.
 
     Parameters
     ----------
@@ -909,6 +928,8 @@ def syntactic_edits(
         The source-revision parse.
     source_revision : str
         The grammar revision the source is written in.
+    target_revision : str
+        The grammar revision the output must parse at.
 
     Returns
     -------
@@ -924,7 +945,13 @@ def syntactic_edits(
     edits = list(collect_edits(features, view))
     for vid in _code_quotations(view):
         edits.extend(
-            _quotation_edits(features, view, vid, source_revision=source_revision)
+            _quotation_edits(
+                features,
+                view,
+                vid,
+                source_revision=source_revision,
+                target_revision=target_revision,
+            )
         )
     found = tuple(edits)
     check_overlaps(view.source, found)
@@ -1036,6 +1063,7 @@ def _quotation_edits(
     quotation: str,
     *,
     source_revision: str,
+    target_revision: str,
 ) -> list[TaggedEdit]:
     """The edits the collectors make to one code quotation's contents.
 
@@ -1047,7 +1075,10 @@ def _quotation_edits(
     own quotations, recursively). Each edit is moved back to the bytes of
     the quotation it was made on, its new lines indented as the
     quotation's lines are and its placeholders written as the
-    antiquotations they stand for.
+    antiquotations they stand for. Contents that do not parse in the
+    source revision but parse in the target revision are already migrated:
+    they have no edit, so migrating migrated text is the identity here as
+    it is for a file.
 
     Parameters
     ----------
@@ -1059,18 +1090,21 @@ def _quotation_edits(
         The quotation vertex.
     source_revision : str
         The grammar revision the source is written in.
+    target_revision : str
+        The grammar revision the output must parse at.
 
     Returns
     -------
     list[TaggedEdit]
-        The edits, in the parse's offsets.
+        The edits, in the parse's offsets; none for contents already in
+        the target revision's surface.
 
     Raises
     ------
     MigrationError
         If a multi-line quotation has content on the line of ``[|``, if its
-        contents do not parse in their carrier, or if an edit reaches the
-        carrier or part of an antiquotation.
+        contents parse in their carrier in neither revision, or if an edit
+        reaches the carrier or part of an antiquotation.
     """
     source = view.source
     q_start, q_end = view.span(quotation)
@@ -1160,6 +1194,8 @@ def _quotation_edits(
     try:
         inner_view = SchemaView(parse_validated_source(source_revision, text), text)
     except MigrationError as error:
+        if _parses_at(target_revision, text):
+            return []
         found = _PARSE_POSITION.search(str(error))
         place = ""
         if found is not None:
@@ -1174,11 +1210,15 @@ def _quotation_edits(
                 place = f" at line {at_line}, column {at_column}"
         raise MigrationError(
             f"{where}: the hop reads this {family} quotation's contents as "
-            f"{source_revision} source, and they do not parse{place}"
+            f"{source_revision} source, and they do not parse{place}, nor at "
+            f"{target_revision}"
         ) from error
     moved: list[TaggedEdit] = []
     for tagged in syntactic_edits(
-        features, inner_view, source_revision=source_revision
+        features,
+        inner_view,
+        source_revision=source_revision,
+        target_revision=target_revision,
     ):
         edit = tagged.edit
         if edit.start < edit.end:
@@ -1220,6 +1260,28 @@ def _quotation_edits(
             )
         )
     return moved
+
+
+def _parses_at(revision: str, source: bytes) -> bool:
+    """Whether a source parses, without error vertices, at a revision.
+
+    Parameters
+    ----------
+    revision : str
+        The grammar revision.
+    source : bytes
+        The source.
+
+    Returns
+    -------
+    bool
+        True when the revision's grammar reads the source.
+    """
+    try:
+        parse_validated_source(revision, source)
+    except MigrationError:
+        return False
+    return True
 
 
 def _target_view(source: bytes, target_revision: str) -> SchemaView:
@@ -1539,7 +1601,10 @@ def migrate_unit_with(
     for item in unit.files:
         try:
             rewritten = rewrite_syntax(
-                features, item.source, source_revision=source_revision
+                features,
+                item.source,
+                source_revision=source_revision,
+                target_revision=target_revision,
             )
         except MigrationError as error:
             raise FileMigrationError.located(item.path, error) from error
