@@ -1,9 +1,10 @@
 """Generate typed finite proof queries for Boolean deductions that request them.
 
 A deduction ``D`` provides its finite witness surface, the families
-``D.Certificate``, ``D.CertificatePath`` and ``D.WitnessResult`` with the
-constructors and computations below them, only when the program names one of
-those members. Every member lies below one of the three family names, so no
+``D.Certificate``, ``D.CertificatePath``, ``D.StructuralPosition``,
+``D.StructuralSubstitution`` and ``D.WitnessResult`` with the constructors and
+computations below them, only when the program names one of those members.
+Every member lies below one of these family names, so no
 atom or constructor of ``D``, whose name is a single segment, can coincide
 with a generated name, and a deduction whose surface no one names elaborates
 to the checked core it has without the surface.

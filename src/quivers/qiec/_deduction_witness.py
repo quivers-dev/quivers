@@ -184,8 +184,23 @@ CERTIFICATE_PATH = "CertificatePath"
 WITNESS_RESULT = "WitnessResult"
 """The member name of the family of query and replay results."""
 
-WITNESS_FAMILIES = (CERTIFICATE, CERTIFICATE_PATH, WITNESS_RESULT)
-"""The generated families, whose member paths hold every other witness member."""
+STRUCTURAL_POSITION = "StructuralPosition"
+"""The member name of the family locating a subterm a structural step rewrites."""
+
+STRUCTURAL_SUBSTITUTION = "StructuralSubstitution"
+"""The member name of the family of a structural step's substitutions."""
+
+WITNESS_FAMILIES = (
+    CERTIFICATE,
+    CERTIFICATE_PATH,
+    STRUCTURAL_POSITION,
+    STRUCTURAL_SUBSTITUTION,
+    WITNESS_RESULT,
+)
+"""The families every deduction with finite witnesses generates, whose member
+paths hold every other witness member. The two structural families are the
+operands of a structural law's step; a deduction without laws has the types and
+their constructors, and its certificates record no step."""
 
 FACT = "Certificate.fact"
 LEXICAL = "Certificate.lexical"
@@ -315,7 +330,8 @@ class WitnessLayout(QiecModel):
     ----------
     families : tuple[FamilyDecl, ...]
         Declarations of the certificate, path and verdict families, then
-        of the structural step families when the presentation has laws.
+        of the structural position and substitution families, and of the
+        conversion family when the presentation has laws.
     constructors : Mapping[str, ConstructorDecl]
         Generated constructors keyed by their member paths below the deduction.
     facts : TypeApplication
@@ -538,23 +554,23 @@ def witness_layout(
         return label.split(MEMBER_SEPARATOR, 1)[1]
 
     item = adapter.item_type
-    structural: tuple[FamilyDecl, ...] = ()
+    position = family(
+        STRUCTURAL_POSITION,
+        (STEP_END, STEP_NEXT),
+        ((), (("index", INT),)),
+        recursive="tail",
+        recursive_count=(0, 1),
+    )
+    substitution = family(
+        STRUCTURAL_SUBSTITUTION,
+        (STEP_END, STEP_NEXT),
+        ((), (("variable", STRING), ("value", item))),
+        recursive="tail",
+        recursive_count=(0, 1),
+    )
+    structural: tuple[FamilyDecl, ...] = (position, substitution)
     conversion_fields: tuple[tuple[str, TypeExpr], ...] = ()
     if presentation.quotient is not None:
-        position = family(
-            "StructuralPosition",
-            (STEP_END, STEP_NEXT),
-            ((), (("index", INT),)),
-            recursive="tail",
-            recursive_count=(0, 1),
-        )
-        substitution = family(
-            "StructuralSubstitution",
-            (STEP_END, STEP_NEXT),
-            ((), (("variable", STRING), ("value", item))),
-            recursive="tail",
-            recursive_count=(0, 1),
-        )
         conversion = family(
             "StructuralConversion",
             (STEP_END, STEP_NEXT),
@@ -570,7 +586,7 @@ def witness_layout(
             recursive="tail",
             recursive_count=(0, 1),
         )
-        structural = (position, substitution, conversion)
+        structural = (*structural, conversion)
         conversion_fields = (("conversion", _type(conversion)),)
     # A lexical leaf records a lexicon entry, so only a deduction with a
     # lexicon has one.

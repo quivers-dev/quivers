@@ -64,10 +64,16 @@ from quivers.qiec._deduction_witness import (
     INCOMPLETE,
     INVALID_CERTIFICATE,
     INVALID_QUERY,
+    POSITION_END,
+    POSITION_INDEX,
     PROVED,
     QUERY_MEMBERS,
     REFUTED,
     ROOT,
+    STRUCTURAL_POSITION,
+    STRUCTURAL_SUBSTITUTION,
+    SUBSTITUTION_END,
+    SUBSTITUTION_ENTRY,
     VALID,
     WITNESS_RESULT,
 )
@@ -118,12 +124,15 @@ INTERFACE_TYPES: frozenset[str] = frozenset(
         WEIGHTED_ITEMS[0],
         CERTIFICATE,
         CERTIFICATE_PATH,
+        STRUCTURAL_POSITION,
+        STRUCTURAL_SUBSTITUTION,
         WITNESS_RESULT,
     }
 )
 """The types a member of the interface names: a family of the interface
-(the item family, the weight sort, the fact list, the certificate, path
-and verdict families) or a kernel type."""
+(the item family, the weight sort, the fact list, the certificate, path,
+structural position and substitution, and verdict families) or a kernel
+type."""
 
 type InterfacePart = Literal["weights", "facts", "witness"]
 """The part of the interface a member belongs to."""
@@ -411,6 +420,21 @@ DEDUCTION_INTERFACE: tuple[InterfaceMember, ...] = (
     _family(CERTIFICATE_PATH, "witness"),
     _constructor(ROOT, "witness", CERTIFICATE_PATH),
     _constructor(CHILD, "witness", CERTIFICATE_PATH, "Int", CERTIFICATE_PATH),
+    _family(STRUCTURAL_POSITION, "witness"),
+    _constructor(POSITION_END, "witness", STRUCTURAL_POSITION),
+    _constructor(
+        POSITION_INDEX, "witness", STRUCTURAL_POSITION, "Int", STRUCTURAL_POSITION
+    ),
+    _family(STRUCTURAL_SUBSTITUTION, "witness"),
+    _constructor(SUBSTITUTION_END, "witness", STRUCTURAL_SUBSTITUTION),
+    _constructor(
+        SUBSTITUTION_ENTRY,
+        "witness",
+        STRUCTURAL_SUBSTITUTION,
+        "String",
+        "Item",
+        STRUCTURAL_SUBSTITUTION,
+    ),
     _family(WITNESS_RESULT, "witness"),
     _constructor(PROVED, "witness", WITNESS_RESULT, CERTIFICATE),
     _constructor(REFUTED, "witness", WITNESS_RESULT),
@@ -601,6 +625,16 @@ PROGRAM_MEMBERS: Mapping[str, ProgramMember] = MappingProxyType(
                 name=CERTIFICATE_PATH,
                 namespace="type",
                 description="certificate path family",
+            ),
+            ProgramMember(
+                name=STRUCTURAL_POSITION,
+                namespace="type",
+                description="structural position family",
+            ),
+            ProgramMember(
+                name=STRUCTURAL_SUBSTITUTION,
+                namespace="type",
+                description="structural substitution family",
             ),
             ProgramMember(
                 name=WITNESS_RESULT, namespace="type", description="verdict family"

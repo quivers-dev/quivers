@@ -1860,6 +1860,7 @@ def declared_families(
     module_name: str | None = None,
     file_path: str = "<source>",
     derived_instances: frozenset[str] = frozenset(),
+    members: tuple[str, ...] = (),
 ) -> DeclaredFamilies:
     """Declare a module's families without checking any computation body.
 
@@ -1874,6 +1875,10 @@ def declared_families(
     derived_instances : frozenset[str]
         The instance computations the module's deriving clauses request,
         which `module` does not hold yet.
+    members : tuple[str, ...]
+        The families the module's deriving clauses name. A family a
+        deduction declares only for a program that names it is declared for
+        the clause, whether or not a declaration names it too.
 
     Returns
     -------
@@ -1893,6 +1898,7 @@ def declared_families(
         file_path=file_path,
         elaborate_programs=False,
         derived_instances=derived_instances,
+        members=members,
     )
     elaborator = _Elaborator(source)
     elaborator.declare_data_layer()

@@ -1079,6 +1079,13 @@ class _MetaPhase:
                 for request in self.requests
                 if request.family is not None
             ),
+            members=tuple(
+                dict.fromkeys(
+                    request.family
+                    for request in self.requests
+                    if request.family is not None
+                )
+            ),
         )
         by_family: dict[FamilyId, list[ConstructorDecl]] = {}
         for constructor in declared.constructors:

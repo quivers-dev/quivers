@@ -348,7 +348,8 @@ def test_a_bound_passes_its_deduction_on():
             "    let r <- K.Certificate.search(K.weighted_nil, x, 10, 10)\n"
             "    return true\n",
             "exports no 'Certificate': the finite witnesses (Certificate, "
-            "CertificatePath, WitnessResult and the queries Certificate.search and "
+            "CertificatePath, StructuralPosition, StructuralSubstitution, "
+            "WitnessResult and the queries Certificate.search and "
             "Certificate.check) are members of a deduction whose semiring's algebra "
             "is Boolean, and Deduction extends Steps leaves the weights abstract; "
             "bound the parameter by Deduction[W = std.semiring.Boolean] extends Steps",
