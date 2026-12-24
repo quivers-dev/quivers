@@ -37,7 +37,9 @@ import didactic.api as dx
 from quivers.dsl.ast_nodes import (
     AxisSpec,
     CallStep,
+    QiecAnnotatedValue,
     QiecBinder,
+    QiecConstructorValue,
     QiecIndexApplication,
     QiecIndexExpr,
     QiecIndexLiteral,
@@ -45,6 +47,7 @@ from quivers.dsl.ast_nodes import (
     QiecProductType,
     QiecStaticArgument,
     QiecSumType,
+    QiecTypeExpr,
     QiecTypeName,
     QiecValueParameter,
     QiecIndexBinder,
@@ -64,6 +67,8 @@ from quivers.dsl.ast_nodes import (
     LetExprNode,
     LetExprTuple,
     LetExprVar,
+    LetExprReduction,
+    LetExprTabulation,
     LetStep,
     MarginalizeStep,
     ObjectExpr,
@@ -91,6 +96,7 @@ from quivers.dsl.ast_nodes.program_steps import ApplyBinding
 from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.static_arguments import (
     StaticIndexError,
+    rename_static_argument,
     rename_template_statics,
     static_as_index,
 )
@@ -914,6 +920,26 @@ def _bound_names(steps: tuple[ProgramStep, ...]) -> list[str]:
     return unique
 
 
+def written_statics(bindings: TemplateBindings) -> dict[str, QiecStaticArgument]:
+    """What each static parameter of a program is written as in a type.
+
+    Parameters
+    ----------
+    bindings : TemplateBindings
+        What the draw's arguments substitute for the program's parameters.
+
+    Returns
+    -------
+    dict[str, QiecStaticArgument]
+        The argument of a size or type parameter, and the name of the
+        declaration an object or morphism parameter takes.
+    """
+    return {
+        name: QiecTypeName(name=target)
+        for name, target in {**bindings.objects, **bindings.morphisms}.items()
+    } | dict(bindings.statics)
+
+
 def _rename_step(
     step: ProgramStep,
     bindings: TemplateBindings,
@@ -951,6 +977,7 @@ def _rename_step(
         **bindings.objects,
     }
     values, morphisms = bindings.values, bindings.morphisms
+    statics = written_statics(bindings)
     if isinstance(step, (SampleStep, ObserveStep)):
         variables: list[str] = []
         for name in step.vars:
@@ -1013,16 +1040,27 @@ def _rename_step(
     if isinstance(step, (LetStep, ScoreStep)):
         return step.with_(
             name=rename.get(step.name, step.name),
-            value=_rename_expr(step.value, objects, values, rename),
+            value=_rename_expr(
+                _rename_expr_statics(step.value, statics), objects, values, rename
+            ),
         )
     if isinstance(step, CallStep):
         return step.with_(
             name=rename.get(step.name, step.name),
             call=step.call.with_(
+                static_arguments=tuple(
+                    rename_static_argument(argument, statics)
+                    for argument in step.call.static_arguments
+                ),
                 arguments=tuple(
-                    _rename_expr(argument, objects, values, rename)
+                    _rename_expr(
+                        _rename_expr_statics(argument, statics),
+                        objects,
+                        values,
+                        rename,
+                    )
                     for argument in step.call.arguments
-                )
+                ),
             ),
             bindings=_rename_bindings(step.bindings, objects, values, rename),
         )
@@ -1403,6 +1441,92 @@ def _rename_axes(axes: AxisSpec | None, objects: Mapping[str, str]) -> AxisSpec 
         over=tuple(objects.get(name, name) for name in axes.over),
         iid_over=tuple(objects.get(name, name) for name in axes.iid_over),
     )
+
+
+def _rename_expr_statics(
+    expr: LetExprNode, statics: Mapping[str, QiecStaticArgument]
+) -> LetExprNode:
+    """A template's let expression with its static parameters replaced.
+
+    The types an expression writes, such as the axis of ``for r : Fin R. e``
+    and the type of ``(e : Weights[R])``, may name the template's static
+    parameters. They are replaced before the caller's expressions enter, so
+    a name of the caller's is never read as a parameter.
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression as the template writes it.
+    statics : Mapping[str, QiecStaticArgument]
+        The argument each static parameter takes.
+
+    Returns
+    -------
+    LetExprNode
+        The expression over the arguments.
+
+    Raises
+    ------
+    StaticIndexError
+        If a parameter in an index position takes an argument that is no
+        size, or one in a type position takes a size.
+    """
+    if not statics:
+        return expr
+
+    def replace_type(type_expr: QiecTypeExpr) -> QiecTypeExpr:
+        """The type over the arguments.
+
+        Parameters
+        ----------
+        type_expr : QiecTypeExpr
+            The type.
+
+        Returns
+        -------
+        QiecTypeExpr
+            The type.
+        """
+        replaced = rename_static_argument(type_expr, statics)
+        if isinstance(replaced, QiecTypeExpr):
+            return replaced
+        raise StaticIndexError(
+            f"line {type_expr.line}, col {type_expr.col}: a size is substituted "
+            "where a type is expected"
+        )
+
+    def replace(node: LetExprNode) -> LetExprNode:
+        """The node with the types it writes itself over the arguments.
+
+        Parameters
+        ----------
+        node : LetExprNode
+            The node.
+
+        Returns
+        -------
+        LetExprNode
+            The node.
+        """
+        if isinstance(node, LetExprTabulation | LetExprReduction):
+            return node.with_(
+                binders=tuple(
+                    binder.with_(axis=replace_type(binder.axis))
+                    for binder in node.binders
+                )
+            )
+        if isinstance(node, QiecAnnotatedValue):
+            return node.with_(type_expr=replace_type(node.type_expr))
+        if isinstance(node, QiecConstructorValue):
+            return node.with_(
+                static_arguments=tuple(
+                    rename_static_argument(argument, statics)
+                    for argument in node.static_arguments
+                )
+            )
+        return node
+
+    return map_let_expr(expr, replace)
 
 
 def _rename_expr(

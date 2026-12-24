@@ -186,3 +186,104 @@ export applied
         ),
     ):
         loads(source)
+
+
+#: The type positions a program's let expression writes, over a size ``R``:
+#: the expression and the value it has at ``x = 2``, by the size.
+WRITTEN_TYPES = {
+    "a reduction's range": ("sum over i : Fin R. x", lambda size: 2.0 * size),
+    "a tensor's axis": ("sum(for i : Fin R. x)", lambda size: 2.0 * size),
+    "nested axes": (
+        "sum(for i : Fin R. sum(for j : Fin 2. x))",
+        lambda size: 4.0 * size,
+    ),
+    "a stated type": (
+        "sum((for i : Fin R. x : Real[Fin R]))",
+        lambda size: 2.0 * size,
+    ),
+}
+
+
+def _returned(source: str, **data: float) -> float:
+    value = loads(source).run("caller", data=data).value
+    assert isinstance(value, torch.Tensor)
+    return float(value)
+
+
+@pytest.mark.parametrize("actual", ["2", "Three"])
+@pytest.mark.parametrize("written", WRITTEN_TYPES)
+def test_a_size_reaches_the_types_an_expression_writes(
+    written: str, actual: str
+) -> None:
+    expression, value = WRITTEN_TYPES[written]
+    source = (
+        HEAD
+        + f"program inner[R : Nat](x : Real) : Row -> Out\n    let m = {expression}\n"
+        + "    return m\n"
+        + "program caller(x : Real) : Row -> Out\n"
+        + f"    let z <- program inner[{actual}](x)\n    return z\n"
+    )
+    assert _returned(source, x=2.0) == value({"2": 2, "Three": 3}[actual])
+
+
+def test_a_size_reaches_a_called_computation() -> None:
+    source = (
+        HEAD
+        + "define filled[n : Nat](x : Real) : Real[Fin n] !{} =\n"
+        + "    return for i : Fin n. x\n"
+        + "program inner[R : Nat](x : Real) : Row -> Out\n"
+        + "    let xs <- filled[R](x)\n    let m = sum(xs)\n    return m\n"
+        + "program caller(x : Real) : Row -> Out\n"
+        + "    let z <- program inner[3](x)\n    return z\n"
+    )
+    assert _returned(source, x=2.0) == 6.0
+
+
+@pytest.mark.parametrize("held", ["(Some(x) : Opt[T])", "Some[T](x)"])
+def test_a_type_argument_reaches_the_types_an_expression_writes(held: str) -> None:
+    source = (
+        HEAD
+        + "family Opt[t : Type] : Type\n    constructor No : Opt[t]\n"
+        + "    constructor Some : t -> Opt[t]\n"
+        + "program inner[T : Type](x : T) : Row -> Out\n"
+        + f"    let held = {held}\n    let one = 1.0\n    return one\n"
+        + "program caller(x : Real) : Row -> Out\n"
+        + "    let z <- program inner[Real](x)\n    return z\n"
+    )
+    assert _returned(source, x=2.0) == 1.0
+
+
+def test_nested_programs_with_one_size_name_keep_their_sizes() -> None:
+    """Both programs name their size ``R``; each type reads its own."""
+    source = (
+        HEAD
+        + "program inner[R : Nat](x : Real) : Row -> Out\n"
+        + "    let m = x + sum(for i : Fin R. 1.0)\n    return m\n"
+        + "program middle[R : Nat](x : Real) : Row -> Out\n"
+        + "    let s = sum(for i : Fin R. x)\n"
+        + "    let z <- program inner[2](s)\n    return z\n"
+        + "program caller(x : Real) : Row -> Out\n"
+        + "    let z <- program middle[5](x)\n    return z\n"
+    )
+    assert _returned(source, x=1.0) == 7.0
+
+
+@pytest.mark.parametrize("binder", ["[R : Nat](x : Real)", "(x : Real, b : Bool)"])
+def test_a_drawn_program_s_record_is_fit(binder: str) -> None:
+    """The drawing program compiles, and its density reads the field."""
+    call = "inner[2](x)" if binder.startswith("[") else "inner(x, true)"
+    source = (
+        HEAD
+        + "record Pair {a : Real, b : Real}\n"
+        + f"program inner{binder} : Row -> Out\n"
+        + "    let held : Pair = {a = x, b = x + 1.0}\n    let mean = held.b\n"
+        + "    let r <- sample Normal(loc=mean, scale=2.0)\n    return r\n"
+        + "program caller(x : Real) : Row -> Out\n"
+        + f"    let z <- program {call}\n    return z\n"
+        + "export caller\n"
+    )
+    value = torch.tensor(0.3)
+    torch.testing.assert_close(
+        _log_joint(loads(source), x=torch.tensor(2.0), z=value),
+        _normal(value, 3.0, 2.0),
+    )

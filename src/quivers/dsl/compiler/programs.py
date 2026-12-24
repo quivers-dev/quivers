@@ -1166,6 +1166,39 @@ def _uses_checked_tensors(
             isinstance(argument, QiecFinType) for argument in written.static_arguments
         ):
             return True
+    return _writes_checked_tensors(
+        decl,
+        has_finite_arrow_type=has_finite_arrow_type,
+        has_checked_arrow_operations=has_checked_arrow_operations,
+    )
+
+
+def _writes_checked_tensors(
+    decl: ProgramDecl,
+    *,
+    has_finite_arrow_type: Callable[[], bool],
+    has_checked_arrow_operations: Callable[[], bool],
+) -> bool:
+    """Whether a program's body writes a checked tensor or arrow operation.
+
+    A program that draws from this one runs its body in place, so it needs
+    the checked computation as well.
+
+    Parameters
+    ----------
+    decl : ProgramDecl
+        The program.
+    has_finite_arrow_type : callable
+        Whether ``Mor`` names the built-in finite arrow type here.
+    has_checked_arrow_operations : callable
+        Whether an overloaded spelling checked as a local arrow operation.
+
+    Returns
+    -------
+    bool
+        True for a tabulation, a reduction over named axes, or an operation
+        on finite arrows.
+    """
     for node in _authored_nodes(decl):
         if isinstance(node, LetExprTabulation | LetExprReduction):
             return True
@@ -3632,11 +3665,11 @@ class _ProgramsMixin:
                     self._program_templates.get(step.morphism)
                     or self._program_decls[step.morphism]
                 )
-                if _first_call_step(tmpl.draws) is not None:
-                    # The inlined body runs the callee's calls as compiling
-                    # the callee runs them: lowered to steps where they can
-                    # be, else refused at the call by `_instantiate_template`.
-                    tmpl = tmpl.with_(draws=self._inline_pure_calls(tmpl))
+                # The inlined body runs the callee's calls and builds its
+                # records and data values as compiling the callee does:
+                # lowered to steps where they can be, else refused at the
+                # call by `_instantiate_template`.
+                tmpl = tmpl.with_(draws=self._inline_pure_calls(tmpl))
                 try:
                     refuse_standalone_cell(tmpl, step.line)
                 except StepResolutionError as error:
@@ -4214,6 +4247,54 @@ class _ProgramsMixin:
         self._lowered_site_plates[program] = site_plates
         self._lowered_value_extents[program] = extents
         return lowered
+
+    def _draws_checked_tensors(
+        self, steps: tuple[ProgramStep, ...], visited: frozenset[str]
+    ) -> bool:
+        """Whether a program these steps draw from writes checked tensors.
+
+        ``let x <- program sub(...)`` runs ``sub``'s body in place, so the
+        drawing program runs as its checked computation when ``sub``, or a
+        program ``sub`` draws from, does.
+
+        Parameters
+        ----------
+        steps : tuple[ProgramStep, ...]
+            The body, whose marginalization scopes are searched too.
+        visited : frozenset[str]
+            The programs whose bodies enclose these steps.
+
+        Returns
+        -------
+        bool
+            Whether one does.
+        """
+        for step in steps:
+            if isinstance(step, MarginalizeStep):
+                if self._draws_checked_tensors(step.scope, visited):
+                    return True
+                continue
+            if not (
+                isinstance(step, SampleStep)
+                and step.operation == "program"
+                and step.morphism not in visited
+            ):
+                continue
+            callee = self._program_templates.get(
+                step.morphism
+            ) or self._program_decls.get(step.morphism)
+            if callee is None:
+                continue
+            name = callee.name
+            if _writes_checked_tensors(
+                callee,
+                has_finite_arrow_type=self._has_finite_arrow_type,
+                has_checked_arrow_operations=lambda name=name: (
+                    self._has_checked_arrow_operations(name)
+                ),
+            ) or self._draws_checked_tensors(callee.draws, visited | {name}):
+                return True
+        return False
 
     def _drawn_program_refusal(
         self,
@@ -5599,6 +5680,7 @@ class _ProgramsMixin:
             or parameter_law
             or decl.name in self._call_refusals
             or (_takes_positions(decl) and self._has_named_positions(decl.name))
+            or self._draws_checked_tensors(decl.draws, frozenset({decl.name}))
             or _uses_checked_tensors(
                 decl,
                 has_finite_arrow_type=self._has_finite_arrow_type,
