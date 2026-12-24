@@ -522,10 +522,37 @@ def test_required_jobs_come_from_the_members(grammars: Path) -> None:
     assert jobs == {
         "Check the workspace layout": "Check the members and list them",
         **{
-            f"Check {member} ({system})": "Check the member against its path-linked siblings"
+            f"Check {member} (ubuntu-latest)": (
+                "Check the member against its path-linked siblings"
+            )
+            for member in ("grammar", "categorial", "ccg")
+        },
+    }
+
+
+def test_checks_run_on_ubuntu_alone_unless_the_table_names_systems(
+    grammars: Path,
+) -> None:
+    assert ci.DEFAULT_SYSTEMS == ("ubuntu-latest",)
+    assert ci.CheckSettings().systems == ("ubuntu-latest",)
+    assert _config(grammars).checks.systems == ("ubuntu-latest",)
+
+
+def test_named_systems_each_require_every_source_check(grammars: Path) -> None:
+    path = grammars / ".github" / "qvr-ci.toml"
+    path.write_text(
+        path.read_text() + '\n[checks]\nsystems = ["ubuntu-latest", "macos-15"]\n'
+    )
+    config = _config(grammars)
+    assert config.checks.systems == ("ubuntu-latest", "macos-15")
+    jobs = ci.required_jobs(config, ci.source_checks(grammars, config))
+    assert set(jobs) == {
+        "Check the workspace layout",
+        *(
+            f"Check {member} ({system})"
             for member in ("grammar", "categorial", "ccg")
             for system in ("ubuntu-latest", "macos-15")
-        },
+        ),
     }
 
 
@@ -533,7 +560,7 @@ def test_required_jobs_come_from_the_members(grammars: Path) -> None:
     "drop",
     [
         None,
-        "Check ccg (macos-15)",
+        "Check ccg (ubuntu-latest)",
         "Check grammar (ubuntu-latest)",
         "Check the workspace layout",
         "step",
@@ -832,7 +859,7 @@ def test_root_package_is_a_source_check_never_published(grammars: Path) -> None:
         "ccg",
     ]
     jobs = ci.required_jobs(config, checks)
-    assert jobs["Check examples (macos-15)"] == (
+    assert jobs["Check examples (ubuntu-latest)"] == (
         "Check the member against its path-linked siblings"
     )
 

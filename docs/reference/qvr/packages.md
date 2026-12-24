@@ -1142,7 +1142,7 @@ environment = { HF_HUB_OFFLINE = "1" }  # set for every command a check runs
 
 [checks]
 workflow = "check.yml"
-systems = ["ubuntu-latest", "macos-15"]
+systems = ["ubuntu-latest"]              # the default; add "macos-15" to check on macOS
 
 [provenance]
 claims = [".github/provenance/gather-grammars.json"]
@@ -1154,6 +1154,9 @@ A single package takes its release version from its manifest and has no
 (`private`, the `examples` directory under `<source>/<package>` by default).
 `[checks]` may rename the jobs a release requires (`layout_job`, `layout_step`,
 `source_job` with `{member}` and `{system}` fields, `source_step`).
+`systems` lists the runners each source check runs on, `ubuntu-latest` alone
+by default. Listing `macos-15` as well makes every release wait on a passing
+source check on macOS runners, and the workflow's matrix must then name both.
 
 A bootstrap pin provides either one package or a whole workspace. A package
 pin's package is the directory `path` of the pinned checkout, and its manifest
