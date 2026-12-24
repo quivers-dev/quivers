@@ -42,7 +42,8 @@ family SynRow : Type
 family SynType : Type
     constructor TypeName : String -> SynType
     constructor TypeApply : String, Seq[SynStatic], Seq[SynIndex] -> SynType
-    constructor TypeProduct : Seq[SynType] -> SynType
+    constructor TypeProduct : Seq[SynStatic] -> SynType
+    constructor TypeSum : Seq[SynStatic] -> SynType
     constructor TypeFunction : SynType, SynType -> SynType
     constructor TypeEffectful : SynType, SynType, SynRow -> SynType
     constructor TypeFin : SynIndex -> SynType
@@ -372,6 +373,9 @@ define type_head(t : SynType) : String !{refusal} =
         TypeProduct(_) =>
             let refused <- refuse[String]("a product type has no instances")
             return refused
+        TypeSum(_) =>
+            let refused <- refuse[String]("a sum type has no instances")
+            return refused
         TypeFunction(_, _) =>
             let refused <- refuse[String]("a function type has no instances")
             return refused
@@ -434,8 +438,11 @@ define rename_type(t : SynType, olds : Seq[String], news : Seq[String]) : SynTyp
             let indices2 <- rename_indices(indices, olds, news)
             return TypeApply(name, statics2, indices2)
         TypeProduct(components) =>
-            let components2 <- rename_types(components, olds, news)
+            let components2 <- rename_statics(components, olds, news)
             return TypeProduct(components2)
+        TypeSum(summands) =>
+            let summands2 <- rename_statics(summands, olds, news)
+            return TypeSum(summands2)
         TypeFunction(parameter, result) =>
             let parameter2 <- rename_type(parameter, olds, news)
             let result2 <- rename_type(result, olds, news)
@@ -581,15 +588,15 @@ define parameter_instance_type(parameter : String, arity : Int, result : SynType
     if arity == 1 then
         return TypeFunction(TypeName(parameter), result)
     else
-        let components <- repeated_type(TypeName(parameter), arity)
+        let components <- repeated_static(StaticType(TypeName(parameter)), arity)
         return TypeFunction(TypeProduct(components), result)
 
-define repeated_type(t : SynType, count : Int) : Seq[SynType] !{} =
+define repeated_static(s : SynStatic, count : Int) : Seq[SynStatic] !{} =
     if count <= 0 then
         return SeqNil
     else
-        let rest <- repeated_type(t, count - 1)
-        return SeqCons(t, rest)
+        let rest <- repeated_static(s, count - 1)
+        return SeqCons(s, rest)
 
 #! The instance-function parameters of a derived instance: one per type
 #! parameter of the family, in order.
@@ -655,6 +662,15 @@ define labeled_types(entries : Seq[SynLabeled]) : Seq[SynType] !{} =
         SeqCons(LabeledType(_, t), tail) =>
             let rest <- labeled_types(tail)
             return SeqCons(t, rest)
+
+#! Types as static arguments, each one `StaticType`.
+define types_as_statics(types : Seq[SynType]) : Seq[SynStatic] !{} =
+    case types
+        SeqNil =>
+            return SeqNil
+        SeqCons(t, tail) =>
+            let rest <- types_as_statics(tail)
+            return SeqCons(StaticType(t), rest)
 
 define static_types(statics : Seq[SynStatic]) : Seq[SynType] !{} =
     case statics
@@ -924,7 +940,7 @@ define builtin_arbitrary(head : String) : SynDecl !{} =
     let value <- builtin_draw(head, integer)
     let name <- instance_name(head, "arbitrary")
     let params = SeqCons(Param("size", TypeName("Int")), SeqCons(Param("seed", TypeName("Int")), SeqNil))
-    let result = TypeProduct(SeqCons(TypeName(head), SeqCons(TypeName("Int"), SeqNil)))
+    let result = TypeProduct(SeqCons(StaticType(TypeName(head)), SeqCons(StaticType(TypeName("Int")), SeqNil)))
     let body = CompLet("bound", size, CompLet("next", next, CompReturn(ValueTuple(SeqCons(value, SeqCons(ValueVar("next"), SeqNil))))))
     return DeclComputation(name, SeqNil, params, result, RowClosed(SeqNil), body)
 

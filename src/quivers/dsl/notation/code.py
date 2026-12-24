@@ -70,6 +70,7 @@ from quivers.dsl.ast_nodes import (
     QiecPatternSynonymDecl,
     QiecPerformComputation,
     QiecProductType,
+    QiecSumType,
     QiecPureBinding,
     QiecReturnComputation,
     QiecShapeIndex,
@@ -462,7 +463,11 @@ class _Writer:
             )
         if isinstance(node, QiecProductType):
             return self.node(
-                "TypeProduct", self.seq(tuple(self.type_(c) for c in node.components))
+                "TypeProduct", self.seq(tuple(self.static(c) for c in node.components))
+            )
+        if isinstance(node, QiecSumType):
+            return self.node(
+                "TypeSum", self.seq(tuple(self.static(c) for c in node.summands))
             )
         if isinstance(node, QiecFunctionType):
             if node.row is None:

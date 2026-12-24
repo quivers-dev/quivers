@@ -17,6 +17,7 @@ antiquotation is a value of the same families.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import TypeIs
 
 from quivers.dsl.ast_nodes import Statement
 from quivers.dsl.ast_nodes.testing import TestBinder, TestDecl, TestExpect
@@ -83,6 +84,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecPatternSynonymDecl,
     QiecPerformComputation,
     QiecProductType,
+    QiecSumType,
     QiecPureBinding,
     QiecReturnComputation,
     QiecRowEntry,
@@ -124,6 +126,8 @@ from quivers.qiec.kinds import (
 )
 from quivers.qiec.axes import product_components
 from quivers.qiec.types import (
+    sum_summands,
+    EqualityType,
     FunctionType,
     IndexConstructor,
     IndexLiteral,
@@ -412,25 +416,56 @@ def _syn_written_type(
             row = _syn_written_row(universe, type_.row, written, records, bindings)
             return universe.make("TypeVariant", (row,))
         raise ReflectionError(f"the written {written.kind} checks as {type_!r}")
-    if isinstance(written, QiecProductType):
-        components = product_components(type_)
-        if components is None or len(components) != len(written.components):
-            raise ReflectionError(f"the written product checks as {type_!r}")
+    if isinstance(written, QiecProductType | QiecSumType):
+        is_sum = isinstance(written, QiecSumType)
+        parts = (
+            written.summands if isinstance(written, QiecSumType) else written.components
+        )
+        checked_parts = sum_summands(type_) if is_sum else product_components(type_)
+        if checked_parts is None or len(checked_parts) != len(parts):
+            raise ReflectionError(f"the written {written.kind} checks as {type_!r}")
+        operands: list[RuntimeConstructor] = []
+        for checked, part in zip(checked_parts, parts, strict=True):
+            if isinstance(part, QiecIndexLiteral) or not _is_type(checked):
+                raise ReflectionError(
+                    f"the written {written.kind} has a size operand where a type "
+                    "is checked"
+                )
+            operands.append(
+                universe.make(
+                    "StaticType",
+                    (_syn_written_type(universe, checked, part, records, bindings),),
+                )
+            )
         return universe.make(
-            "TypeProduct",
-            (
-                universe.seq(
-                    tuple(
-                        _syn_written_type(universe, checked, part, records, bindings)
-                        for checked, part in zip(
-                            components, written.components, strict=True
-                        )
-                    ),
-                    universe.family_type("SynType"),
-                ),
-            ),
+            "TypeSum" if is_sum else "TypeProduct",
+            (universe.seq(tuple(operands), universe.family_type("SynStatic")),),
         )
     return syn_type_of_kernel(universe, type_)
+
+
+def _is_type(argument: StaticArgument) -> TypeIs[TypeExpr]:
+    """Whether a checked static argument is a type.
+
+    Parameters
+    ----------
+    argument : StaticArgument
+        An operand of a checked product or sum.
+
+    Returns
+    -------
+    TypeIs[TypeExpr]
+        True for a type expression, false for a size or another static.
+    """
+    return isinstance(
+        argument,
+        TypeVariable
+        | TypeApplication
+        | FunctionType
+        | EqualityType
+        | RecordType
+        | VariantType,
+    )
 
 
 def _syn_written_row(
@@ -646,15 +681,20 @@ def syn_type_of_kernel(universe: MetaUniverse, type_: TypeExpr) -> RuntimeConstr
     if isinstance(type_, TypeApplication):
         constructor = type_.constructor
         components = product_components(type_)
-        if components is not None:
+        summands = sum_summands(type_)
+        if components is not None or summands is not None:
+            operands: list[RuntimeConstructor] = []
+            for operand in components if components is not None else summands or ():
+                if not _is_type(operand):
+                    raise ReflectionError(f"a {constructor.name} operand is not a type")
+                operands.append(
+                    universe.make(
+                        "StaticType", (syn_type_of_kernel(universe, operand),)
+                    )
+                )
             return universe.make(
-                "TypeProduct",
-                (
-                    universe.seq(
-                        tuple(syn_type_of_kernel(universe, c) for c in components),
-                        universe.family_type("SynType"),
-                    ),
-                ),
+                "TypeProduct" if components is not None else "TypeSum",
+                (universe.seq(tuple(operands), universe.family_type("SynStatic")),),
             )
         statics: list[RuntimeConstructor] = []
         indices: list[RuntimeConstructor] = []
@@ -937,13 +977,16 @@ def syn_type(universe: MetaUniverse, type_: QiecTypeExpr) -> RuntimeConstructor:
                 ),
             ),
         )
-    if isinstance(type_, QiecProductType):
+    if isinstance(type_, QiecProductType | QiecSumType):
+        operands = (
+            type_.summands if isinstance(type_, QiecSumType) else type_.components
+        )
         return universe.make(
-            "TypeProduct",
+            "TypeSum" if isinstance(type_, QiecSumType) else "TypeProduct",
             (
                 universe.seq(
-                    tuple(syn_type(universe, c) for c in type_.components),
-                    universe.family_type("SynType"),
+                    tuple(syn_static(universe, operand) for operand in operands),
+                    universe.family_type("SynStatic"),
                 ),
             ),
         )
@@ -1522,7 +1565,13 @@ class _Reader:
             )
         if name == "TypeProduct":
             return QiecProductType(
-                components=tuple(self.type_(c) for c in self.seq(fields[0])),
+                components=tuple(self.static(c) for c in self.seq(fields[0])),
+                line=self.line,
+                col=self.col,
+            )
+        if name == "TypeSum":
+            return QiecSumType(
+                summands=tuple(self.static(c) for c in self.seq(fields[0])),
                 line=self.line,
                 col=self.col,
             )

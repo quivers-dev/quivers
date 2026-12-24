@@ -785,7 +785,8 @@ define component(instances : Seq[String], names : Seq[String], method : String, 
 #! statics the types mention, the instance function of each type parameter
 #! among them, and the operands `t` and `u`.
 define helper_decl(method : String, name : String, scope : Seq[SynBinder], types : Seq[SynType], body : SynComp) : SynDecl !{} =
-    let binders <- mentioned_binders(scope, TypeProduct(types))
+    let type_operands <- types_as_statics(types)
+    let binders <- mentioned_binders(scope, TypeProduct(type_operands))
     let arity <- method_arity(method)
     let result <- method_result(method)
     let functions <- instance_parameters(method, arity, result, binders)
@@ -804,7 +805,8 @@ define operand_params(types : Seq[SynType], locals : Seq[String]) : Seq[SynParam
 #! A call of a helper, passing on the statics the operand types mention
 #! and the instance functions of the type parameters among them.
 define helper_call(method : String, name : String, scope : Seq[SynBinder], types : Seq[SynType], operands : Seq[SynValue]) : SynComp !{} =
-    let binders <- mentioned_binders(scope, TypeProduct(types))
+    let type_operands <- types_as_statics(types)
+    let binders <- mentioned_binders(scope, TypeProduct(type_operands))
     let statics <- binder_statics(binders)
     let functions <- instance_function_values(method, binders)
     let arguments <- seq_append[SynValue](functions, operands)
@@ -861,7 +863,8 @@ define tensor_method_decls(method : String, base : String, scope : Seq[SynBinder
                 let decl <- helper_decl(method, name, scope, types, body)
                 return SeqCons(decl, SeqNil)
             else
-                let binders <- mentioned_binders(scope, TypeProduct(types))
+                let type_operands <- types_as_statics(types)
+                let binders <- mentioned_binders(scope, TypeProduct(type_operands))
                 let statics <- binder_statics(binders)
                 let levels <- tensor_show_decls(base, binders, t, owner, field, element, axes_t)
                 let inner = CompCall(base + "_level0", statics, SeqCons(ValueVar("t"), SeqCons(ValueInt(0), SeqCons(ValueInt(0), SeqNil))))
@@ -1323,7 +1326,10 @@ define type_mentions(t : SynType, name : String) : Bool !{} =
             let in_indices <- indices_mention(indices, name)
             return in_statics || in_indices
         TypeProduct(components) =>
-            let found <- types_mention(components, name)
+            let found <- statics_mention(components, name)
+            return found
+        TypeSum(summands) =>
+            let found <- statics_mention(summands, name)
             return found
         TypeFunction(parameter, result) =>
             let left <- type_mentions(parameter, name)
@@ -1708,7 +1714,8 @@ define argument_type(types : Seq[SynType]) : SynType !{} =
         SeqCons(only, SeqNil) =>
             return only
         _ =>
-            return TypeProduct(types)
+            let type_operands <- types_as_statics(types)
+            return TypeProduct(type_operands)
 
 #! The single argument value of an algebra: `unit`, the one value, or the
 #! tuple of several.
@@ -1770,7 +1777,7 @@ define Arbitrary(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
         Desc(family, parameters, SeqNil, constructors) =>
             let names <- type_parameter_names(parameters)
             let t <- family_type(family, parameters, (SeqNil : Seq[SynIndex]))
-            let drawn_type = TypeProduct(SeqCons(t, SeqCons(TypeName("Int"), SeqNil)))
+            let drawn_type = TypeProduct(SeqCons(StaticType(t), SeqCons(StaticType(TypeName("Int")), SeqNil)))
             let name <- instance_name(family, "arbitrary")
             let functions <- arbitrary_parameters(parameters)
             let operands = SeqCons(Param("size", TypeName("Int")), SeqCons(Param("seed", TypeName("Int")), SeqNil))
@@ -1810,8 +1817,8 @@ define arbitrary_parameters(parameters : Seq[SynBinder]) : Seq[SynParam] !{} =
             return SeqNil
         SeqCons(BindType(name), tail) =>
             let local <- parameter_instance("arbitrary", name)
-            let state = TypeProduct(SeqCons(TypeName("Int"), SeqCons(TypeName("Int"), SeqNil)))
-            let drawn = TypeProduct(SeqCons(TypeName(name), SeqCons(TypeName("Int"), SeqNil)))
+            let state = TypeProduct(SeqCons(StaticType(TypeName("Int")), SeqCons(StaticType(TypeName("Int")), SeqNil)))
+            let drawn = TypeProduct(SeqCons(StaticType(TypeName(name)), SeqCons(StaticType(TypeName("Int")), SeqNil)))
             let rest <- arbitrary_parameters(tail)
             return SeqCons(Param(local, TypeFunction(state, drawn)), rest)
         SeqCons(_, tail) =>
