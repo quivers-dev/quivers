@@ -1,0 +1,119 @@
+================================================================================
+A signature family stated to be finite
+================================================================================
+
+signature Layout
+    family Row : FinSet
+    family Key[n : Nat] : FinSet
+    family State : Type
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (signature_decl
+    (identifier)
+    (family_spec
+      (identifier)
+      (qiec_finite_kind))
+    (family_spec
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_nat_sort))))
+      (qiec_finite_kind))
+    (family_spec
+      (identifier)
+      (qiec_type_kind))))
+
+================================================================================
+A program over a type at its static arguments
+================================================================================
+
+program prior[Region : Nat](x : Real) : Scan[Region] -> Parameters[Region, 3]
+    return x
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (program_decl
+    (identifier)
+    (qiec_index_binder
+      (identifier)
+      (qiec_index_sort
+        (qiec_nat_sort)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (object_features
+      (identifier)
+      (object_atom
+        (identifier)))
+    (object_features
+      (identifier)
+      (object_atom
+        (identifier))
+      (integer))
+    (return_step
+      (let_var
+        (identifier)))))
+
+================================================================================
+A program's options after an applied codomain
+================================================================================
+
+program draw(x : Real) : Line -> Option[Real] [effects = [Sample]]
+    return x
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (program_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (object_atom
+      (identifier))
+    (object_features
+      (identifier)
+      (object_atom))
+    (option_block
+      (option_entry
+        (identifier)
+        (option_list
+          (identifier))))
+    (return_step
+      (let_var
+        (identifier)))))
+
+================================================================================
+A program's options after a codomain name
+================================================================================
+
+program guide(x : Real) : Line -> Line [posterior_of=model]
+    return x
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (program_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier)))
+    (return_step
+      (let_var
+        (identifier)))))

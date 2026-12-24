@@ -7233,6 +7233,10 @@
         "required": true,
         "types": [
           {
+            "type": "qiec_finite_kind",
+            "named": true
+          },
+          {
             "type": "qiec_type_kind",
             "named": true
           }
@@ -13617,7 +13621,7 @@
     "fields": {},
     "children": {
       "multiple": false,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "identifier",
@@ -13918,6 +13922,10 @@
           },
           {
             "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "integer",
             "named": true
           },
           {
@@ -17466,6 +17474,11 @@
         ]
       }
     }
+  },
+  {
+    "type": "qiec_finite_kind",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "qiec_function_type",

@@ -104,6 +104,7 @@ module.exports = grammar({
     [$.qiec_type_name, $.option_entry],
     [$.qiec_index_name, $.object_atom],
     [$._effect_apply_args, $.qiec_index_literal],
+    [$._object_feature, $.qiec_index_literal],
     // ``let x :`` opens a let step stating its type or a draw over a plate
     // index; the ``=`` or ``<-`` after the type or index decides
     [$.let_step, $._var_pattern],
@@ -1126,6 +1127,9 @@ module.exports = grammar({
     qiec_index_telescope: $ => bracketedList($, '(', field('binders', $.qiec_index_binder), ')'),
 
     qiec_type_kind: _ => 'Type',
+
+    /* The kind of the types with finitely many values. */
+    qiec_finite_kind: _ => 'FinSet',
     qiec_row_kind: _ => 'Row',
     qiec_effect_kind: _ => 'Effect',
 
@@ -2558,7 +2562,8 @@ module.exports = grammar({
     )),
 
     /* A family specified by its kind alone (abstract), or by a type it
-     * equals (manifest): ``family T : Type`` / ``family T : Type = Real``. */
+     * equals (manifest): ``family T : Type`` / ``family T : Type = Real``.
+     * ``family T : FinSet`` specifies one whose values are finitely many. */
     family_spec: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'family',
@@ -2566,8 +2571,13 @@ module.exports = grammar({
       optional(field('parameters', $.qiec_static_telescope)),
       optional(field('indices', $.qiec_index_telescope)),
       ':',
-      field('kind', $.qiec_type_kind),
-      optional(seq('=', field('definition', $._qiec_type_expr))),
+      choice(
+        field('kind', $.qiec_finite_kind),
+        seq(
+          field('kind', $.qiec_type_kind),
+          optional(seq('=', field('definition', $._qiec_type_expr))),
+        ),
+      ),
       $._newline,
     ),
 
@@ -2607,7 +2617,7 @@ module.exports = grammar({
       field('domain', $._object_expr),
       '->',
       field('codomain', $._object_expr),
-      optional(field('options', $.option_block)),
+      optional(field('options', alias($.program_option_block, $.option_block))),
       'returns',
       field('result', $._qiec_type_expr),
       $._newline,
@@ -2930,8 +2940,9 @@ module.exports = grammar({
       $._newline,
     ),
 
-    /* A slot holds a position (``Int``), an item (``Item``), or a value of
-     * a first-order data type such as ``Formula`` or ``F.Formula``. */
+    /* A slot holds an integer (``Int``), a position (``Nat``), an item
+     * (``Item``), or a value of a first-order data type such as ``Formula``
+     * or ``F.Formula``. */
     deduction_item_slot: $ => choice('Int', 'Item', field('type', $._qiec_arity_entry)),
 
     /* ``NP[num : Num]``: an atom that carries features, each ranging over a
@@ -3826,7 +3837,7 @@ module.exports = grammar({
       field('domain', $._object_expr),
       '->',
       field('codomain', $._object_expr),
-      optional(field('options', $.option_block)),
+      optional(field('options', alias($.program_option_block, $.option_block))),
       $._newline,
       $._indent,
       repeat(choice(field('steps', choice($._program_step, $.report_step)), $._newline)),
@@ -4077,15 +4088,26 @@ module.exports = grammar({
     object_atom: $ => $.identifier,
 
     /* ``NP[sg]``, ``NP[n]``: an atom at feature values, in the categories
-     * of a refined deduction. Where an option block may follow an object
-     * (``B [learnable]``), the option block is the reading. */
+     * of a refined deduction. ``Pair[Region, 3]``, ``Option[Real]``: a type
+     * at its static arguments, in a program's header. Where an option block
+     * may follow an object (``B [learnable]``), the option block is the
+     * reading; a program's options all have values, so ``Pair[Region]`` is
+     * no option block there. */
     object_features: $ => prec.dynamic(-1, seq(
       field('atom', $.identifier),
       '[',
-      field('features', $._object_expr),
-      repeat(seq(',', field('features', $._object_expr))),
+      commaSep1(field('features', $._object_feature)),
       ']',
     )),
+
+    _object_feature: $ => choice(
+      $._object_expr,
+      $.integer,
+      alias($.object_scalar, $.object_atom),
+    ),
+
+    object_scalar: _ => choice('Real', 'Complex'),
+
     object_paren: $ => seq('(', $._object_expr, ')'),
 
     object_product: $ => prec.left(PREC.object_product, seq(
@@ -4220,6 +4242,18 @@ module.exports = grammar({
     // -----------------------------------------------------------------
 
     option_block: $ => bracketedList($, '[', $.option_entry, ']'),
+
+    /* A program's options, ``[effects = [Sample], posterior_of = m]``: each
+     * has a value. */
+    program_option_block: $ => bracketedList(
+      $, '[', alias($.program_option_entry, $.option_entry), ']',
+    ),
+
+    program_option_entry: $ => seq(
+      field('key', $.identifier),
+      '=',
+      field('value', $._option_value),
+    ),
 
     option_entry: $ => seq(
       field('key', $.identifier),
