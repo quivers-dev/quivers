@@ -18,6 +18,16 @@ def _migrate(source: bytes) -> bytes:
     return compose_migration("explicit-model-bindings", "HEAD")(source)
 
 
+def _regroup(source: bytes) -> bytes:
+    """Migrate a source past the estimator cutover to the last release.
+
+    The laws of these sources name computations the sources do not declare.
+    A later hop reads whether each law holds from the checked program, which
+    such a source has none of, so they stop at the release before it.
+    """
+    return compose_migration("explicit-model-bindings", "v0.97.0")(source)
+
+
 def test_migrated_policies_keep_the_verified_v3_module_and_order():
     """Check the v3 wire audited against the frozen predecessor output."""
     fixture = (
@@ -91,7 +101,7 @@ effect_law implicit [primal=solution, residual=residual]
 effect_law derivative [primal=solution, jvp=advance, vjp=[pull, pull]]
 effect_law completion [completion=trial, sites=["left", "right"], probabilities=[0.5, 0.5]]
 """
-    target = _migrate(source)
+    target = _regroup(source)
     assert target == source.replace(b"effect_law for [", b"effect_law for_ [")
     assert [(type(item).__name__, item.name) for item in parse(target).statements] == [
         ("QiecEffectLawDecl", "for_"),
@@ -102,7 +112,7 @@ effect_law completion [completion=trial, sites=["left", "right"], probabilities=
         ("QiecBernoulliCompletionDecl", "completion"),
     ]
     grouped_source = b'effect_law for for\n    estimator at at "coin" = score\n'
-    grouped = parse(_migrate(grouped_source))
+    grouped = parse(_regroup(grouped_source))
     assert grouped.statements[0].computation == "for_"
     assert grouped.statements[0].estimators[0].name == "at"
     assert module_to_source(parse(module_to_source(grouped))) == module_to_source(
@@ -121,7 +131,7 @@ def test_comments_docs_mixed_source_escapes_and_unterminated_crlf():
         b'effect_law for sibling\r\n    estimator policy at "seen" = score\r\n'
         b'effect_law final [computation=objective, site="final", estimator=reparam]'
     )
-    target = _migrate(source)
+    target = _regroup(source)
     assert not target.endswith(b"\n")
     assert target.count(b"\n") == target.count(b"\r\n")
     assert b"    #{ inline }#\r\n" in target
@@ -135,7 +145,7 @@ def test_comments_docs_mixed_source_escapes_and_unterminated_crlf():
         if isinstance(item, QiecSiteEstimatorsDecl)
     ]
     assert [len(group.estimators) for group in groups] == [2, 1, 1, 1]
-    assert _migrate(target) == target
+    assert _regroup(target) == target
 
 
 @pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
@@ -193,3 +203,11 @@ def test_crlf_doc_and_block_comments_keep_their_exact_bytes():
 def test_migration_refuses_malformed_predecessor_estimator_options(options):
     with pytest.raises(MigrationError, match="line 1: .*estimator"):
         _migrate(f"effect_law bad [{options}]\n".encode())
+
+
+def test_a_law_naming_no_computation_is_refused_at_the_law() -> None:
+    """A law of an absent computation is not one whose truth can be read."""
+    source = b"effect_law policy [primal=f, jvp=g]\n"
+    assert _regroup(source) == source
+    with pytest.raises(MigrationError, match="line 1, column 1: .*unknown primal"):
+        _migrate(source)
