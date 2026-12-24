@@ -26,6 +26,7 @@ from quivers.qiec.module import (
     _execution_reachability,
     _validate_named_static_scope,
 )
+from quivers.qiec.phrases import mention_type, phrase
 from quivers.qiec.rules import (
     CARTESIAN,
     InterpretationDecl,
@@ -239,9 +240,15 @@ def _scoped_carriers(
                 )
             elaborator._fail(
                 action.clause,
-                f"{message}: expected {elaborator._render(expected)}, "
-                f"got {elaborator._render(action.result)}",
+                phrase(
+                    f"{message}: expected ",
+                    mention_type(expected),
+                    ", got ",
+                    mention_type(action.result),
+                ),
                 code="qiec-interpretation",
+                expected=expected,
+                actual=action.result,
             )
     missing = [
         judgment.name

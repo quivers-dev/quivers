@@ -106,6 +106,7 @@ from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId, Han
 from quivers.qiec.kinds import DATA_ROW, NAT, TypeBinder
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
 from quivers.qiec.names import member_name, declaration_of
+from quivers.qiec.phrases import mention_type, phrase
 from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.rows import RowContainment, RowOptional, RowPredicate
 from quivers.qiec.terms import (
@@ -676,9 +677,12 @@ def _signature_records(
         if relation.layout.algebra is not MARKOV:
             elaborator._fail(
                 relation.declaration,
-                f"abstract weights {elaborator._render(relation.opaque)} need the "
-                "markov algebra, whose counts have the weights' own type; state "
-                "the weights record of a logprob relation",
+                phrase(
+                    "abstract weights ",
+                    mention_type(relation.opaque),
+                    " need the markov algebra, whose counts have the weights' own "
+                    "type; state the weights record of a logprob relation",
+                ),
                 code="qiec-relation-signature",
             )
         return (
@@ -697,8 +701,11 @@ def _signature_records(
         else:
             elaborator._fail(
                 relation.declaration,
-                f"relation weights field {field.label!r} must have scalar or "
-                f"tensor entries of type {elaborator._render(carrier)}",
+                phrase(
+                    f"relation weights field {field.label!r} must have scalar or "
+                    "tensor entries of type ",
+                    mention_type(carrier),
+                ),
                 code="qiec-relation-signature",
             )
         fields.append(RowField(label=field.label, type=type_))
@@ -836,9 +843,15 @@ def check_relation_contracts(elaborator: _Elaborator) -> None:
         if weights != actual_weights:
             elaborator._fail(
                 spec,
-                f"expected weights {elaborator._render(weights)}, "
-                f"got {elaborator._render(actual_weights)}",
+                phrase(
+                    "expected weights ",
+                    mention_type(weights),
+                    ", got ",
+                    mention_type(actual_weights),
+                ),
                 code="qiec-relation-signature",
+                expected=weights,
+                actual=actual_weights,
             )
 
 
@@ -1464,10 +1477,14 @@ def member_weights(
         ):
             elaborator._fail(
                 declaration,
-                f"weight {shown!r} names a member whose value is the arc weight, "
-                f"so it is a pure computation of no arguments returning "
-                f"{elaborator._render(carrier)}, `() : "
-                f"{elaborator._render(carrier)} !{{}}`",
+                phrase(
+                    f"weight {shown!r} names a member whose value is the arc weight, "
+                    "so it is a pure computation of no arguments returning ",
+                    mention_type(carrier),
+                    ", `() : ",
+                    mention_type(carrier),
+                    " !{}`",
+                ),
                 code="qiec-relation-declaration",
             )
         local = Local(name=f"member{position}", type=carrier)
