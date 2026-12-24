@@ -53,9 +53,14 @@ or square matrix that only the data would size takes the width, so a covariance 
 `Real 3` is three vectors of three entries. A returned value that does not fit is refused at the
 program, with `qiec-program`.
 
-A finite codomain `object X : FinSet K` holds the elements of `Fin K`, but it also names the plate
-a program's draws range over, as in `program m : Row -> Row` returning one observation per row, so
-it is not compared with the returned values. Comparing finite codomains at `Fin K` is open work. It needs a separate object for
+A finite codomain holds the elements of a finite set: `object X : FinSet K` holds those of `Fin K`,
+and a finite type the module declares, written as an object, holds that type's values. A builtin
+value type names an object only through a declaration: `object Flags : Bool` is compared as a
+declared type is, and a bare `Bool` or `Unit` where an object stands is no object. A finite codomain
+also names the plate a program's draws range over, as in `program m : Row -> Row` returning one
+observation per row, so it is not compared with the returned values. One case is refused: a value whose elements are
+positions of `Fin K`, such as a class kernel's draws, returned at a finite set whose size is known
+and is not `K`. Comparing a finite codomain with the values it holds is open work. It needs a separate object for
 each table a program returns over a plate, so that the plate and the values are no longer named by
 the same object. The refused form for other codomains:
 

@@ -209,6 +209,21 @@ $x \mapsto p_{\mathrm{Family}}(- ; \theta(x))$, so for `~ Normal` every input re
 distribution. The learnable weights $\varphi$ of $\theta$ index a family of such kernels, and
 fitting selects one.
 
+The kernel's values are values of $\sigma$, so the family's support is read at $\sigma$. The
+[registry record][quivers.qiec.families.DistributionFamily] states the readings, and the
+declaration is checked against them once:
+
+| Family's samples | Codomain | The draw |
+| --- | --- | --- |
+| reals or complex numbers | `Real n`, `Complex n` of the same number type | a vector of `n` numbers |
+| a position among `K` classes (the record's `class_count`, as for `Categorical`) | `FinSet K` | an element of `Fin K`, held as the same position |
+| reals or complex numbers | a finite set | a draw over the set as a plate, as for a finite program codomain |
+
+A literal class vector has one entry per element of the codomain. Any other declaration is
+refused at the declaration, naming the reading it would need: `Bernoulli` at `FinSet 2` would need
+the order of `Bool` on its two values, and `Poisson` at `Real 1` the embedding of the counts into
+the reals. A kernel has neither reading, so such a family is drawn from in a program step.
+
 ### 2.2 Independent coordinates
 
 Most families have a density that factors over the coordinates of the output: for an output in

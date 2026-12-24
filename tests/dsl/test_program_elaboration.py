@@ -1669,9 +1669,8 @@ export prog
 KERNEL_HEADS = """\
 object In : Real 2
 object Out : {codomain}
-object Counts : Int
 morphism kernel : In -> Out ~ {family}
-program prog : In -> {returns}
+program prog : In -> Out
     let x <- sample kernel
     return x
 export prog
@@ -1682,22 +1681,18 @@ export prog
     ("family", "codomain", "value", "site"),
     [
         ("Gamma", "Real 1", torch.tensor([1.3]), (1.3,)),
-        ("Poisson", "Real 1", torch.tensor([2.0]), (2,)),
         ("Beta", "Real 1", torch.tensor([0.4]), (0.4,)),
         ("Exponential", "Real 2", torch.tensor([0.3, 0.9]), (0.3, 0.9)),
         ("LogitNormal", "Real 2", torch.tensor([0.3, 0.9]), (0.3, 0.9)),
         ("StudentT", "Real 2", torch.tensor([0.3, -0.7]), (0.3, -0.7)),
         ("Dirichlet", "Real 3", torch.tensor([0.2, 0.5, 0.3]), (0.2, 0.5, 0.3)),
         ("Categorical", "FinSet 4", torch.tensor([2]), 2),
-        ("Bernoulli", "FinSet 2", torch.tensor([1]), True),
     ],
 )
 def test_kernel_heads_follow_the_torch_parameterization(
     family: str, codomain: str, value: torch.Tensor, site: object
 ) -> None:
-    # A count is returned at an object of integers: `Real 1` holds reals.
-    returns = "Counts" if family == "Poisson" else "Out"
-    source = KERNEL_HEADS.format(family=family, codomain=codomain, returns=returns)
+    source = KERNEL_HEADS.format(family=family, codomain=codomain)
     torch.manual_seed(4)
     program = Compiler(parse(source)).compile()
     monadic = program._morphism
@@ -1837,7 +1832,8 @@ def test_a_scan_step_program_carries_the_cells_inputs() -> None:
         ("cell_param_bias", "bias", "Real[Fin 6]"),
         ("lm_head_param_weight", "weight", "Real[Fin 5, Fin 3]"),
         ("lm_head_param_bias", "bias", "Real[Fin 5]"),
-        ("next_token", "observation", "Int"),
+        # A class kernel's draw is read at its codomain `Token`.
+        ("next_token", "observation", "Fin 5"),
     ]
     torch.manual_seed(5)
     table = torch.randn(5, 4)

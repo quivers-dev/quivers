@@ -333,7 +333,6 @@ def test_transpile_agreement_rejects_a_plan_that_misreads_a_head() -> None:
     [
         ("GaussianMarkov", "the integer structure 'rows' and 'cols'"),
         ("SarSeries", "the integer structure 'rows' and 'cols'"),
-        ("Binomial", "the integer structure 'total_count'"),
     ],
 )
 def test_structure_families_are_refused(family: str, structure: str) -> None:
@@ -343,4 +342,13 @@ def test_structure_families_are_refused(family: str, structure: str) -> None:
     assert (
         f"family {family!r} takes {structure}, which a learned kernel cannot "
         "produce" in str(raised.value)
+    )
+
+
+def test_a_count_family_is_refused_before_its_structure() -> None:
+    """Binomial's samples are integers, which a coordinate space does not hold."""
+    with pytest.raises(QiecDiagnosticError) as raised:
+        lower_qvr_to_qiec(parse(_source("Binomial", 3, "sample")))
+    assert "whose samples are Int values, at the coordinate space 'Obs'" in str(
+        raised.value
     )

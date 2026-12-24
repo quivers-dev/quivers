@@ -147,6 +147,7 @@ from quivers.qiec.checking import (
     CheckContext,
     ComputationSignature,
     KernelError,
+    class_reading,
     infer_computation,
 )
 from quivers.core.algebras import LOG_PROB
@@ -246,6 +247,7 @@ from quivers.qiec.types import (
     BOOL,
     add_indices,
     multiply_indices,
+    COMPLEX,
     INT,
     REAL,
     AxisExtent,
@@ -265,6 +267,8 @@ from quivers.qiec.types import (
     TypeExpr,
     TypeRow,
     TypeVariable,
+    fin_extent,
+    fin_type,
     product_type,
     render_static,
 )
@@ -441,10 +445,6 @@ _MAP_TRANSFORMS: Mapping[KernelTransform, Literal["identity", "exp", "exp_floor"
 type _HeadReader = Callable[
     [int, int, Literal["identity", "exp", "exp_floor"], TypeExpr], Value
 ]
-
-#: Families whose sample is an index into their own alphabet, with the
-#: argument naming the alphabet.
-_CLASS_INDEX_FAMILIES: dict[str, str] = {"Categorical": "probs"}
 
 _MATRIX_CONSTRAINTS: frozenset[str] = frozenset({"lower_cholesky", "positive_definite"})
 """Parameter constraints a matrix meets only as a whole: a broadcast scalar
@@ -676,6 +676,51 @@ A program declaration's comparison calls it once per compared factor,
 before any refusal. A value whose type mentions a
 ``Type`` binder is compared where the program is instantiated and is not
 reported."""
+
+
+class ClassDraw(dx.Model):
+    """A kernel draw read at its finite codomain as an element of ``Fin K``.
+
+    Parameters
+    ----------
+    program
+        The program's name in the elaborated program.
+    binder
+        The name the step binds.
+    step_line
+        The step's line in the elaborated program, from one.
+    step_col
+        Its column, from zero.
+    binder_line
+        The bound name's line, when the step records it, else ``None``.
+    binder_col
+        Its column, when the step records it, else ``None``.
+    morphism
+        The kernel drawn through.
+    extent
+        ``K``, when static, else ``None``.
+    """
+
+    program: str
+    binder: str
+    step_line: int
+    step_col: int
+    binder_line: int | None
+    binder_col: int | None
+    morphism: str
+    extent: int | None
+
+
+ClassDrawObserver = Callable[[ClassDraw], None]
+"""Called with each kernel draw read at its codomain as ``Fin K``."""
+
+CLASS_DRAW_OBSERVER: ContextVar[ClassDrawObserver | None] = ContextVar(
+    "CLASS_DRAW_OBSERVER", default=None
+)
+"""The observer of every kernel draw retyped to ``Fin K`` in this context.
+
+The draw typing calls it once per step whose draw is read at a finite
+codomain, and never for a draw that keeps its family's own type."""
 
 
 _CALL_LABEL_ROLES: frozenset[ParameterRole] = frozenset(
@@ -1204,7 +1249,7 @@ def _names_support(record: DistributionFamily, axis: PlateAxis) -> bool:
         axis to name, so the axis replicates the latent.
     """
     del axis
-    return record.name in _CLASS_INDEX_FAMILIES
+    return bool(record.class_count)
 
 
 def _fixed_event(record: DistributionFamily) -> bool:
@@ -1246,7 +1291,7 @@ def _enumerable(record: DistributionFamily) -> bool:
         family. A continuous family, a relaxation of a discrete one
         included, has no atoms to sum: its marginal is an integral.
     """
-    return record.finite_support is not None or record.name in _CLASS_INDEX_FAMILIES
+    return record.finite_support is not None or bool(record.class_count)
 
 
 def _bare_init_family(morphism: MorphismDecl) -> str | None:
@@ -4313,6 +4358,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 code=GAP_CODE if _is_gap(error.kinds) else "qiec-program",
             )
         self._refuse_kernel_arguments()
+        self._refuse_unread_kernel_supports()
         self._refuse_malformed_weight_options()
         self._program_latent_weight_names = frozenset(
             site
@@ -4399,6 +4445,174 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             offending, message = refusal
             node = offending if getattr(offending, "line", 0) else init
             self._fail(node, message, code="qiec-program")
+
+    def _kernel_family(
+        self: _Elaborator, morphism: MorphismDecl
+    ) -> DistributionFamily | None:
+        """The registry family a kernel declaration draws from.
+
+        Parameters
+        ----------
+        morphism : MorphismDecl
+            The declaration.
+
+        Returns
+        -------
+        DistributionFamily | None
+            The family of its ``~ Family`` initializer, when the
+            declaration is a kernel (by role, or by having no role) and
+            the family is in the registry; ``None`` otherwise.
+        """
+        role = _option_entry(morphism.options, "role")
+        if role is not None and not (
+            isinstance(role, OptionName) and role.value == "kernel"
+        ):
+            return None
+        init = morphism.init_family
+        family = (
+            init.family
+            if init is not None
+            else morphism.init_expr.name
+            if isinstance(morphism.init_expr, ExprIdent)
+            else None
+        )
+        return None if family is None else self.distribution_families.get(family)
+
+    def _refuse_unread_kernel_supports(self: _Elaborator) -> None:
+        """Refuse a kernel whose family's support has no reading at its codomain.
+
+        A kernel ``k : A -> B ~ F`` draws values of ``B``, so ``F``'s
+        support must be read at ``B``. The family's registry record states
+        its readings: a family of real or complex samples is read at a
+        coordinate space of that number type; a family whose record names
+        a class count (`DistributionFamily.class_count`) is read at a
+        finite set of as many elements as it has classes, its sample an
+        element of ``Fin K``. A finite codomain of a family of real or
+        complex samples names the plate the draw ranges over, as a finite
+        program codomain does, and is not read. A family of integers or of
+        a finite type of values has no reading at a coordinate space or at
+        a finite set.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the first kernel declaration, in declaration order, whose
+            family has no reading at its codomain, or whose literal class
+            vector has as many entries as its finite codomain has not.
+        """
+        for name, morphism in self._program_morphisms.items():
+            record = self._kernel_family(morphism)
+            codomain = morphism.codomain
+            if record is None or not isinstance(codomain, TypeName):
+                continue
+            info = self._program_objects.get(codomain.name)
+            if info is None:
+                continue
+            refusal = self._unread_support(name, record, codomain.name, info)
+            if refusal is not None:
+                self._fail(morphism, refusal, code="qiec-program")
+            if not (info.finite and record.class_count and info.extent is not None):
+                continue
+            init = morphism.init_family
+            bound = (
+                bind_family_arguments(
+                    init.family, init.args, record.parameter_names, allow_defaults=False
+                )
+                if init is not None and init.args
+                else ()
+            )
+            for parameter, value in bound:
+                if parameter not in record.class_count or not isinstance(
+                    value, DrawArgList
+                ):
+                    continue
+                if _extent(info.extent) != IndexLiteral(
+                    value=len(value.items), sort=NAT
+                ):
+                    written = next(
+                        (
+                            item
+                            for item in (init.args if init is not None else ())
+                            if isinstance(item, DrawArgNamed)
+                            and item.parameter == parameter
+                        ),
+                        morphism,
+                    )
+                    self._fail(
+                        written,
+                        f"morphism {name!r} draws among {len(value.items)} classes "
+                        f"of {record.name} {parameter}, but its codomain "
+                        f"{codomain.name!r} has {render_static(_extent(info.extent))} "
+                        "elements; give one entry per element",
+                        code="qiec-program",
+                    )
+
+    def _unread_support(
+        self: _Elaborator,
+        name: str,
+        record: DistributionFamily,
+        codomain: str,
+        info: ObjectInfo,
+    ) -> str | None:
+        """Why a kernel family's support has no reading at its codomain.
+
+        Parameters
+        ----------
+        name : str
+            The kernel.
+        record : DistributionFamily
+            Its family.
+        codomain : str
+            The codomain object's name.
+        info : ObjectInfo
+            The codomain object.
+
+        Returns
+        -------
+        str | None
+            The refusal, naming the reading the family would need, or
+            ``None`` when the family is read at the codomain.
+        """
+        element = record.element
+        numbers = element in (REAL, COMPLEX)
+        if info.coordinates is not None:
+            if element == info.coordinates:
+                return None
+            if numbers:
+                return (
+                    f"kernel {name!r} draws from {record.name}, whose samples are "
+                    f"{render_static(element)}, at the coordinate space "
+                    f"{codomain!r} of {render_static(info.coordinates)} "
+                    "coordinates; declare the codomain over "
+                    f"{render_static(element)} coordinates"
+                )
+            return (
+                f"kernel {name!r} draws from {record.name}, whose samples are "
+                f"{render_static(element)} values, at the coordinate space "
+                f"{codomain!r}; reading them as coordinates needs an embedding "
+                f"of {render_static(element)} into "
+                f"{render_static(info.coordinates)}, which a kernel does not have. "
+                "Draw from the family in a program step instead"
+            )
+        if not info.finite or info.declared_type is not None or numbers:
+            return None
+        if record.class_count:
+            return None
+        if record.finite_support is not None:
+            return (
+                f"kernel {name!r} draws from {record.name}, whose samples are "
+                f"{render_static(element)} values, at the finite set "
+                f"{codomain!r}; reading them as its elements needs "
+                f"{render_static(element)}'s order on its "
+                f"{len(record.finite_support)} values, which a kernel does not "
+                "have. Draw from the family in a program step instead"
+            )
+        return (
+            f"kernel {name!r} draws from {record.name}, whose samples are "
+            f"{render_static(element)} values, at the finite set {codomain!r}; "
+            f"a finite set does not hold {render_static(element)} values. "
+            "Draw from the family in a program step instead"
+        )
 
     def _refuse_malformed_weight_options(self: _Elaborator) -> None:
         """Refuse a declaration whose latent-weight options disagree.
@@ -9888,6 +10102,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 continue
             value = self._object_value(info, declaration)
             if value is None:
+                self._refuse_other_cardinality(declaration, paired, info)
                 continue
             if _mentions_type_binders(paired.type_, declaration):
                 # A value of a type the program is generic in is compared
@@ -10138,6 +10353,53 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if info.declared_type is not None:
             return self._declared_object_type(info.declared_type, node)
         return None
+
+    def _refuse_other_cardinality(
+        self: _Elaborator,
+        declaration: ProgramDecl,
+        paired: _ReturnedFactor,
+        info: ObjectInfo,
+    ) -> None:
+        """Refuse elements of ``Fin K`` returned at a finite set of another size.
+
+        A finite codomain is not compared with the returned values: such a
+        codomain also names the plate a program's draws range over, so a
+        table of reals, integers, or ``Bool`` observations returned there
+        is a table over that plate. One case is decided here: a value
+        whose elements are positions of ``Fin K``, such as a class kernel's
+        draws, returned at a finite set whose size is known and is not
+        ``K``, cannot be a table of the set's elements.
+
+        Parameters
+        ----------
+        declaration : ProgramDecl
+            The program.
+        paired : _ReturnedFactor
+            The returned value and its factor.
+        info : ObjectInfo
+            The factor's object.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the program, if the two sizes are known and differ.
+        """
+        if not info.finite or not isinstance(info.extent, int):
+            return
+        element = _element_type(paired.type_)
+        extent = fin_extent(element)
+        if not isinstance(extent, IndexLiteral) or extent.value == info.extent:
+            return
+        size = extent.value
+        self._fail(
+            declaration,
+            f"program {declaration.name!r} returns {paired.label} of type "
+            f"{render_static(paired.type_)}, whose elements are the {size} values "
+            f"of {render_static(element)}, at its codomain "
+            f"{_codomain_text(paired.factor, fin_type(_extent(info.extent)))}, "
+            f"a finite set of {info.extent} elements",
+            code="qiec-program",
+        )
 
     def _returns_into(
         self: _Elaborator,
@@ -11431,12 +11693,110 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             family=record.id,
             name=record.name,
             arguments=tuple(arguments),
-            result_type=self._plated_type(value, scope, step),
+            result_type=self._read_at_codomain(
+                value,
+                self._plated_type(value, scope, step),
+                morphism,
+                scope,
+                step,
+                site,
+            ),
             origin=value.origin,
             plate=plate,
         )
         self._value_type(value, scope.context(), step)
         return value
+
+    def _read_at_codomain(
+        self: _Elaborator,
+        value: DistributionValue,
+        sample_type: TypeExpr,
+        morphism: MorphismDecl | None,
+        scope: _Scope,
+        node: SampleStep | ObserveStep | MarginalizeStep,
+        site: str,
+    ) -> TypeExpr:
+        """A kernel draw's type, read at the kernel's codomain.
+
+        A kernel whose family names a class count and whose codomain is a
+        finite set of ``K`` elements draws elements of ``Fin K``
+        (`class_reading`); the declaration was checked to have that
+        reading (`_refuse_unread_kernel_supports`). Every other draw keeps
+        its family's own sample type.
+
+        Parameters
+        ----------
+        value : DistributionValue
+            The construction, with its arguments.
+        sample_type : TypeExpr
+            Its ``Sampleable`` type in the family's own element.
+        morphism : MorphismDecl | None
+            The declared morphism the step draws through, if any.
+        scope : _Scope
+            The scope.
+        node : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        site : str
+            The name the step binds, reported to `CLASS_DRAW_OBSERVER`
+            when the draw is read as ``Fin K``.
+
+        Returns
+        -------
+        TypeExpr
+            The ``Sampleable`` type of the draw.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the kernel's classes are not its codomain's elements.
+        """
+        if morphism is None or not isinstance(morphism.codomain, TypeName):
+            return sample_type
+        record = self._kernel_family(morphism)
+        info = self._program_objects.get(morphism.codomain.name)
+        if (
+            record is None
+            or not record.class_count
+            or info is None
+            or not info.finite
+            or info.declared_type is not None
+            or info.extent is None
+        ):
+            return sample_type
+        context = scope.context()
+        argument_types = {
+            name: self._value_type(argument, context, node)
+            for name, argument in value.arguments
+        }
+        reading = class_reading(record, argument_types, sample_type)
+        element = sampled_element(reading) if reading is not None else None
+        shape = tensor_shape(element) if element is not None else None
+        if reading is None or (shape[0] if shape is not None else element) != fin_type(
+            _extent(info.extent)
+        ):
+            self._fail(
+                node,
+                f"kernel {value.name!r} draws among classes that are not the "
+                f"{render_static(_extent(info.extent))} elements of its codomain "
+                f"{morphism.codomain.name!r}",
+                code="qiec-program",
+            )
+        observer = CLASS_DRAW_OBSERVER.get()
+        state = self._program_state
+        if observer is not None and state is not None:
+            observer(
+                ClassDraw(
+                    program=state.declaration.name,
+                    binder=site,
+                    step_line=node.line,
+                    step_col=node.col,
+                    binder_line=None,
+                    binder_col=None,
+                    morphism=node.morphism,
+                    extent=info.extent if isinstance(info.extent, int) else None,
+                )
+            )
+        return reading
 
     def _draws_law(
         self: _Elaborator,
@@ -15178,13 +15538,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The arguments, unchanged.
         """
         del step
-        alphabet = _CLASS_INDEX_FAMILIES.get(record.name)
-        if alphabet is None:
+        if not record.class_count:
             return arguments
         state = self._program_state
         assert state is not None
         for name, value in arguments:
-            if name != alphabet:
+            if name not in record.class_count:
                 continue
             shape = tensor_shape(self._value_type(value, scope.context(), None))
             if shape is not None and shape[1]:

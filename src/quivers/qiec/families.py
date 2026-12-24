@@ -268,6 +268,12 @@ class DistributionFamily(ValueModel):
         a mixture: scaling it scales the mass, so the measure divided by
         its mass is the family with that parameter divided by its sum.
         ``None`` for a family whose mass no parameter states this way.
+    class_count
+        The parameters whose last extent is the number of classes a sample
+        indexes, one per parameterization, for a family whose sample is a
+        position among those classes; empty otherwise. Such a family is
+        read at a finite set of that many elements: its sample is then an
+        element of ``Fin K``, held as the same position.
     """
 
     name: str
@@ -290,6 +296,7 @@ class DistributionFamily(ValueModel):
     event_offsets: tuple[int, ...] = ()
     measure: bool = False
     mass_parameter: str | None = None
+    class_count: tuple[str, ...] = ()
     shape_signature: FamilyShapeSignature | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -318,8 +325,10 @@ class DistributionFamily(ValueModel):
             If a recursive field or target spelling has the wrong type.
         ValueError
             If two parameters share a name, an event source names no
-            parameter or has a rank below the event rank, or a
-            parameter ties a dimension to one the sample does not have.
+            parameter or has a rank below the event rank, a class count
+            names no parameter with an axis or belongs to a family that
+            does not draw one integer, or a parameter ties a dimension to
+            one the sample does not have.
         """
         if self.atom_locations is not None and (
             not isinstance(self.atom_locations, tuple)
@@ -349,6 +358,17 @@ class DistributionFamily(ValueModel):
             raise ValueError(f"family {self.name!r} repeats a parameter name")
         if any(source not in names for source in self.event_sources):
             raise ValueError("family event source must name one of its parameters")
+        ranks = {parameter.name: parameter.rank for parameter in self.parameters}
+        if any(ranks.get(source, 0) < 1 for source in self.class_count):
+            raise ValueError(
+                f"family {self.name!r}: a class count must name a parameter with "
+                "an axis over the classes"
+            )
+        if self.class_count and (self.event_rank != 0 or self.element != INT):
+            raise ValueError(
+                f"family {self.name!r}: a family whose sample is a class position "
+                "draws one integer"
+            )
         if self.shape_signature is None:
             _legacy_shapes(
                 tuple((p.name, p.rank, p.event_dims) for p in self.parameters),
@@ -2062,6 +2082,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "webppl": "Categorical",
         },
         chain_messages=FiniteMessages(probabilities="probs", logits="logits"),
+        class_count=("probs", "logits"),
     ),
     DistributionFamily(
         name="Poisson",

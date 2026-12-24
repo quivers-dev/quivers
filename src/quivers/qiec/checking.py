@@ -247,6 +247,7 @@ from quivers.qiec.types import (
     TypeVariable,
     VariantType,
     fin_extent,
+    fin_type,
     guaranteed_size,
     index_sort,
     multiply_indices,
@@ -3043,6 +3044,9 @@ def _infer_distribution(
     expected = _plated_sample_type(
         value, family, argument_types, families=registry.distributions
     )
+    reading = class_reading(family, argument_types, expected)
+    if reading is not None and context.converts(value.result_type, reading):
+        expected = reading
     if not context.converts(value.result_type, expected):
         raise KernelError(
             f"family {value.name!r} produces {render_static(expected)}, not the claimed "
@@ -3052,6 +3056,60 @@ def _infer_distribution(
     registry.validate_type(expected)
     _check_static_variable_scope(expected, context, subject="distribution type")
     return expected
+
+
+def class_reading(
+    family: DistributionFamily,
+    argument_types: Mapping[str, TypeExpr],
+    sample_type: TypeExpr,
+) -> TypeExpr | None:
+    """A class family's sample type read at the finite set of its classes.
+
+    A family whose registry record names a class count
+    ([`DistributionFamily.class_count`][quivers.qiec.families.DistributionFamily])
+    draws a position among ``K`` classes, ``K`` the last extent of the
+    named parameter. Read at a finite set of ``K`` elements, the same
+    position is an element of ``Fin K``: the reading changes the type and
+    leaves the held value as it is. A construction claims the reading in
+    its ``Sampleable`` type.
+
+    Parameters
+    ----------
+    family : DistributionFamily
+        The family.
+    argument_types : Mapping[str, TypeExpr]
+        The inferred types of the supplied parameters.
+    sample_type : TypeExpr
+        The construction's ``Sampleable`` type in the family's own element,
+        from `_plated_sample_type`.
+
+    Returns
+    -------
+    TypeExpr | None
+        The ``Sampleable`` type with each element ``Fin K``, or ``None``
+        when the family names no class count or no supplied class
+        parameter has a class axis.
+    """
+    classes = next(
+        (
+            shape[1][-1]
+            for name in family.class_count
+            if name in argument_types
+            and (shape := tensor_shape(argument_types[name])) is not None
+            and shape[1]
+        ),
+        None,
+    )
+    if classes is None:
+        return None
+    element = sampled_element(sample_type)
+    if element is None:
+        return None
+    shape = tensor_shape(element)
+    reading = fin_type(classes)
+    if shape is None:
+        return sampleable_type(reading) if element == INT else None
+    return sampleable_type(tensor_type(reading, shape[1])) if shape[0] == INT else None
 
 
 def _pushed_element(
@@ -6309,6 +6367,7 @@ __all__ = [
     "check_request",
     "check_static",
     "check_type",
+    "class_reading",
     "infer_computation",
     "infer_value",
     "type_mismatch",
