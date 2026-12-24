@@ -104,7 +104,9 @@ def migrate(
         raise MigrationError(
             f"source does not parse under identity target {target_rev}: {error}"
         ) from error
-    validate_parsed_schema(schema, f"identity target {target_rev}", role="source")
+    validate_parsed_schema(
+        schema, f"identity target {target_rev}", role="source", source=source
+    )
     return source
 
 

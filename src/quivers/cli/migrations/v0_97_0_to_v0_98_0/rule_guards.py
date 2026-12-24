@@ -10,7 +10,9 @@ an atom (an unbound local), any call, and an inherited guard whose variable
 is spelled like an atom of the extending deduction. A released guard reads
 its values as it did, and the inliner returns a guard without calls as it
 is, so released source migrates unchanged, as the probes show; no name is
-added.
+added. The probes state their facts as the spans themselves, so that no
+constructor of several fields, whose arity another row rewrites, appears
+in them.
 """
 
 from __future__ import annotations
@@ -26,16 +28,14 @@ object Domain : FinSet 1
 deduction Names[W = std.semiring.Boolean] : Domain -> Domain [start=ok]
     atoms ok, Cat, span, differ
     constructor nm : Int -> Item
-    constructor word : Int * Int * Item -> Item
-    rule entry : word(I, J, F) |- span(I, J, F)
     rule apart : span(I, K, Cat(A)), span(K, J, Cat(B)) |- differ(I, J) when A != B
 
 define facts(a : Int, b : Int) : Names.WeightedItems !{} =
-    return Names.weighted_cons(Names.word(0, 1, Names.Cat(Names.nm(a))), true, Names.weighted_cons(Names.word(1, 2, Names.Cat(Names.nm(b))), true, Names.weighted_nil))
+    return Names.weighted_cons(Names.span(Names.nm(0), Names.nm(1), Names.Cat(Names.nm(a))), true, Names.weighted_cons(Names.span(Names.nm(1), Names.nm(2), Names.Cat(Names.nm(b))), true, Names.weighted_nil))
 
 define proved(a : Int, b : Int) : Bool !{} =
     let fs <- facts(a, b)
-    let found <- Names.Certificate.search(fs, Names.differ(0, 2), 10000, 1000000)
+    let found <- Names.Certificate.search(fs, Names.differ(Names.nm(0), Names.nm(2)), 10000, 1000000)
     case found
         Names.WitnessResult.Proved(_) =>
             return true
@@ -60,15 +60,13 @@ deduction Names[W = std.semiring.Boolean] : Domain -> Domain [start=ok]
     extends Distinct
     atoms ok
     constructor nm : Int -> Item
-    constructor word : Int * Int * Item -> Item
-    rule entry : word(I, J, F) |- span(I, J, F)
 
 define facts(a : Int, b : Int) : Names.WeightedItems !{} =
-    return Names.weighted_cons(Names.word(0, 1, Names.Cat(Names.nm(a))), true, Names.weighted_cons(Names.word(1, 2, Names.Cat(Names.nm(b))), true, Names.weighted_nil))
+    return Names.weighted_cons(Names.span(Names.nm(0), Names.nm(1), Names.Cat(Names.nm(a))), true, Names.weighted_cons(Names.span(Names.nm(1), Names.nm(2), Names.Cat(Names.nm(b))), true, Names.weighted_nil))
 
 define proved(a : Int, b : Int) : Bool !{} =
     let fs <- facts(a, b)
-    let found <- Names.Certificate.search(fs, Names.differ(0, 2), 10000, 1000000)
+    let found <- Names.Certificate.search(fs, Names.differ(Names.nm(0), Names.nm(2)), 10000, 1000000)
     case found
         Names.WitnessResult.Proved(_) =>
             return true

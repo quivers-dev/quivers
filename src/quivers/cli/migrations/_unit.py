@@ -247,6 +247,48 @@ class LocatedTabulation(dx.Model):
     dimensions: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
 
+class LocatedCodomain(dx.Model):
+    """A program codomain factor the compiler compared with the program's return.
+
+    Parameters
+    ----------
+    program_line : int
+        The 1-based line of the program declaration in the file.
+    position : int
+        The factor's 0-based position in the codomain.
+    factor_line : int
+        The 1-based line of the factor as written.
+    factor_column : int
+        The 1-based column of the factor as written.
+    object_name : str
+        The factor's written name.
+    returned_written : str or None
+        The written path of the returned value's type when it names a
+        declared type, else None.
+    elements : tuple[str, ...]
+        The element kind of each component of the returned value, in order:
+        ``Real``, ``Int``, ``Bool``, ``LogWeight``, ``Complex``, or
+        ``declared`` for a declared type.
+    coordinate : bool
+        Whether the factor is a coordinate space (``Real N``, ``Complex N``).
+    finite : bool
+        Whether the factor is a finite set.
+    fits : bool
+        Whether the comparison accepts the return at the factor.
+    """
+
+    program_line: int
+    position: int
+    factor_line: int
+    factor_column: int
+    object_name: str
+    returned_written: str | None
+    elements: tuple[str, ...]
+    coordinate: bool
+    finite: bool
+    fits: bool
+
+
 class CheckedFile(dx.Model):
     """What the target compiler finds when it checks one file of a unit.
 
@@ -260,6 +302,9 @@ class CheckedFile(dx.Model):
     tabulations : tuple[LocatedTabulation, ...]
         Every tabulation of the file, as each program that elaborates it
         observed it; a site may occur more than once.
+    codomains : tuple[LocatedCodomain, ...]
+        Every program codomain factor of the file the compiler compared
+        with its program's return, accepted or not.
     failure : str or None
         The compiler's diagnostic when the file's program does not check;
         the observations then cover what was elaborated before it.
@@ -278,6 +323,7 @@ class CheckedFile(dx.Model):
     tabulations: tuple[LocatedTabulation, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    codomains: tuple[LocatedCodomain, ...] = ()
     failure: str | None = None
     failure_code: str | None = None
     failure_file: str | None = None
@@ -840,6 +886,7 @@ UnitMigrator = Callable[[MigrationUnit], UnitMigration]
 __all__ = [
     "CheckedFile",
     "LocatedObservation",
+    "LocatedCodomain",
     "LocatedTabulation",
     "FileContext",
     "FileMigrationError",
