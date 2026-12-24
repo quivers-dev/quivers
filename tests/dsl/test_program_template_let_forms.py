@@ -21,17 +21,17 @@ from quivers.cli.check import check_file
 from quivers.dsl import loads, parse
 from quivers.dsl.ast_nodes import (
     CallStep,
-    DrawArgName,
     DrawArgScalar,
+    DrawStep,
     LetExprCall,
     LetExprFactor,
     LetExprLambda,
     LetExprNode,
-    LetExprUnit,
     LetExprVar,
     LetStep,
     ProgramDecl,
     ProgramStep,
+    QiecTypeName,
 )
 from quivers.dsl.compiler import Compiler, CompileError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -229,12 +229,19 @@ def test_instantiation_substitutes_through_every_let_expression_form() -> None:
     compiler = Compiler(parse(_template(EVERY_FORM_LETS)), module_name="t")
     compiler.compile()
     template = compiler._program_templates["full"]
-    call_site = LetStep(name="a", value=LetExprUnit())
+    # the draw `let a <- program full[Group](TAU)` as the compiler gives it
+    call_site = DrawStep(
+        vars=("a",),
+        morphism="full",
+        static_args=(QiecTypeName(name="Group"),),
+        args=(DrawArgScalar(value=TAU),),
+    )
     steps = compiler._instantiate_template(
         template,
         "a",
-        (DrawArgName(text="Group"), DrawArgScalar(value=TAU)),
+        call_site.args or (),
         call_site,
+        static_args=call_site.static_args,
     )
     actual = _bound_values(steps)
 
