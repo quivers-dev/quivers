@@ -650,6 +650,7 @@ def test_cli_reports_unavailable_historical_parser(
 def _args(source: Path, output: Path) -> argparse.Namespace:
     return argparse.Namespace(
         check=False,
+        roots=None,
         from_ref="v0.18.0",
         to_ref=["HEAD"],
         paths=[str(source)],

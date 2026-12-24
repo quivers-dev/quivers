@@ -252,9 +252,11 @@ class _Recorder:
 
     def __init__(self) -> None:
         self.units: list[tuple[str, ...]] = []
+        self.roots: list[tuple[str, ...]] = []
 
     def __call__(self, unit: MigrationUnit) -> UnitMigration:
         self.units.append(tuple(Path(item.path).name for item in unit.files))
+        self.roots.append(unit.roots)
         files: list[UnitFile] = []
         for item in unit.files:
             if b"refuse" in item.source:
@@ -273,6 +275,7 @@ class _Recorder:
 def _args(*paths: Path) -> argparse.Namespace:
     return argparse.Namespace(
         check=False,
+        roots=None,
         from_ref="v0.97.0",
         to_ref=["HEAD"],
         output=None,
@@ -341,6 +344,23 @@ def test_units_are_directory_arguments_named_files_and_markdown_blocks(
         assert path.read_bytes() == b"new\n"
     assert guide.read_text() == "```qvr\nnew\n```\n\n```qvr\nnew\n```\n"
     assert f"{first / 'b.qvr'}:1:1: note: review" in capsys.readouterr().out
+
+
+def test_each_root_argument_is_an_import_root_of_every_unit(
+    tmp_path: Path, recorder: _Recorder
+) -> None:
+    models = tmp_path / "models"
+    models.mkdir()
+    (models / "a.qvr").write_bytes(b"old\n")
+    guide = tmp_path / "guide.md"
+    guide.write_text("```qvr\nold\n```\n")
+    fixtures = tmp_path / "fixtures"
+    fixtures.mkdir()
+    args = _args(models, guide)
+    args.roots = [str(fixtures), str(tmp_path / "shared")]
+    assert migrate_cli.main(args) == 0
+    expected = (str(fixtures.resolve()), str((tmp_path / "shared").resolve()))
+    assert recorder.roots == [expected, expected]
 
 
 def test_the_modules_of_one_workspace_form_one_unit(

@@ -159,6 +159,7 @@ def test_a_real_hop_migrates_markdown_blocks() -> None:
 def _args(*paths: Path, dry_run: bool = False) -> argparse.Namespace:
     return argparse.Namespace(
         check=False,
+        roots=None,
         from_ref="v0.71.0",
         to_ref=["HEAD"],
         output=None,

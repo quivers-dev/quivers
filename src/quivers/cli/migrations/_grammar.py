@@ -14,6 +14,7 @@ import warnings
 from pathlib import Path
 
 import panproto
+from panproto._native import AstParserRegistry
 
 from quivers._atomic import exclusive_file_lock
 from quivers._grammar_manifest import (
@@ -28,7 +29,7 @@ from quivers.cli.migrations._assets import candidate_vcs_roots, is_packaged_vcs_
 from quivers._grammar_build import _validate_native_manifest
 
 _LIB_KEEPALIVE: dict[str, ctypes.CDLL] = {}
-_REGISTRIES: dict[str, object] = {}
+_REGISTRIES: dict[str, AstParserRegistry] = {}
 
 
 class HistoricalGrammarUnavailable(RuntimeError):
@@ -262,7 +263,7 @@ def _library_for(snapshot_dir: Path, revision: str) -> Path:
     return _compile_parser(snapshot_dir, revision)
 
 
-def registry_for(revision: str) -> object:
+def registry_for(revision: str) -> AstParserRegistry:
     """Return a panproto registry for an immutable grammar revision."""
     if revision in _REGISTRIES:
         return _REGISTRIES[revision]
@@ -294,7 +295,7 @@ def registry_for(revision: str) -> object:
     return registry
 
 
-def parse(revision: str, source: bytes) -> object:
+def parse(revision: str, source: bytes) -> panproto.Schema:
     """Parse bytes through an immutable historical grammar."""
     return registry_for(revision).lens("qvr").parse(source)
 

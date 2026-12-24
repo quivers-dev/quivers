@@ -214,7 +214,11 @@ def _walk_inputs(
 
 
 def _migrate_markdown_file(
-    path: Path, source: bytes, migrate: UnitMigrator, notes: list[MigrationNote]
+    path: Path,
+    source: bytes,
+    migrate: UnitMigrator,
+    notes: list[MigrationNote],
+    roots: tuple[str, ...] = (),
 ) -> bytes:
     """Migrate every fenced QVR block of a Markdown file, each as a unit.
 
@@ -228,6 +232,8 @@ def _migrate_markdown_file(
         The composed migration of units.
     notes : list[MigrationNote]
         Where the notes of each block's migration are appended.
+    roots : tuple[str, ...]
+        Further import roots of each block's unit.
 
     Returns
     -------
@@ -245,7 +251,7 @@ def _migrate_markdown_file(
 
     def migrate_block(block: bytes) -> bytes:
         try:
-            result = migrate(MigrationUnit.of(((f"{path}#block", block),)))
+            result = migrate(MigrationUnit.of(((f"{path}#block", block),), roots=roots))
         except FileMigrationError as error:
             raise MigrationError(str(error)) from error
         notes.extend(result.notes)
@@ -267,6 +273,7 @@ def _migrate_all(
     inputs: list[_MigrationInput],
     sources: dict[Path, bytes],
     migrate: UnitMigrator,
+    roots: tuple[str, ...] = (),
 ) -> tuple[dict[Path, bytes], list[MigrationNote]]:
     """Migrate every input before anything is written.
 
@@ -278,6 +285,8 @@ def _migrate_all(
         Each input's bytes.
     migrate : Callable[[MigrationUnit], UnitMigration]
         The composed migration of units.
+    roots : tuple[str, ...]
+        Further import roots of every unit's loose files.
 
     Returns
     -------
@@ -298,7 +307,7 @@ def _migrate_all(
         if is_markdown(item.source):
             try:
                 migrated[item.source] = _migrate_markdown_file(
-                    item.source, sources[item.source], migrate, notes
+                    item.source, sources[item.source], migrate, notes, roots
                 )
             except MigrationError as error:
                 raise FileMigrationError.located(str(item.source), error) from error
@@ -306,7 +315,9 @@ def _migrate_all(
             units.setdefault(item.unit, []).append(item.source)
     for members in units.values():
         result = migrate(
-            MigrationUnit.of((str(path), sources[path]) for path in members)
+            MigrationUnit.of(
+                ((str(path), sources[path]) for path in members), roots=roots
+            )
         )
         for path, item in zip(members, result.files, strict=True):
             migrated[path] = item.source
@@ -450,7 +461,10 @@ def main(args: argparse.Namespace) -> int:
             print(f"qvr migrate: {item.source}: {exc}", file=sys.stderr)
             return 2
     try:
-        migrated, notes = _migrate_all(inputs, sources, migrate_units)
+        roots = tuple(
+            str(Path(root).resolve(strict=False)) for root in args.roots or ()
+        )
+        migrated, notes = _migrate_all(inputs, sources, migrate_units, roots)
     except FileMigrationError as exc:
         print(f"qvr migrate: {exc.path}: {exc}", file=sys.stderr)
         return 2
