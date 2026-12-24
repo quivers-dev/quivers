@@ -45,7 +45,7 @@ from quivers.continuous.parameter_parts import (
 from quivers.continuous.program_steps import Observe
 from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.effects.base import RunContext, _handler_stack, fixed_site_values
-from quivers.effects.host_layout import guards_values, untensored_value
+from quivers.effects.host_layout import ValueRanges, untensored_value
 from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
     _canonical,
@@ -59,7 +59,7 @@ from quivers.effects.interpreter import (
     _site_carries,
     _site_morphism,
     _split_observations,
-    check_host_data,
+    checked_value_ranges,
     host_value,
     values_per_run,
 )
@@ -501,6 +501,8 @@ class ForwardPlan:
         The names of the given values standing in for let bindings.
     axis : _RunAxis
         The classification of the run's bindings before it runs.
+    ranges : ValueRanges
+        The integers the host data of the layout may hold.
     """
 
     def __init__(
@@ -512,9 +514,11 @@ class ForwardPlan:
         sites: tuple[str, ...],
         supplied: tuple[str, ...],
         axis: _RunAxis,
+        ranges: ValueRanges,
     ) -> None:
         assert compiler.result is not None
         self._program = program
+        self.ranges = ranges
         self._kernel = kernel
         self._compiler = compiler
         self._instructions = tuple(compiler.instructions)
@@ -1075,7 +1079,9 @@ def prepare_forward(
     if reason is not None:
         return reason
     sites, supplied, data = _split_observations(program, values)
-    per_run_data = check_host_data(program, data, runs=1 if x.dim() else None)
+    per_run_data, ranges = checked_value_ranges(
+        program, data, runs=1 if x.dim() else None
+    )
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, values)
     compiler = _ForwardCompiler(kernel)
@@ -1097,6 +1103,7 @@ def prepare_forward(
         tuple(sites),
         tuple(supplied),
         axis,
+        ranges,
     )
 
 
@@ -1142,12 +1149,9 @@ class _SingleRunReplay:
 
 
 def _shared_sample_layout(program: MonadicProgram) -> bool:
-    """Whether one shared row needs no data-dependent host validation."""
+    """Whether the compiled evaluator alone runs the program, unobserved."""
     return (
-        not _handler_stack()
-        and not evaluating()
-        and _program_obstacle(program) is None
-        and not guards_values(program)
+        not _handler_stack() and not evaluating() and _program_obstacle(program) is None
     )
 
 
@@ -1186,7 +1190,7 @@ class _SharedRunReplay(_SingleRunReplay):
         ):
             return None
         tensors = self.arguments(x, values)
-        if tensors is None:
+        if tensors is None or not self.plan.ranges.hold(values):
             return None
         return _GRAPHS.call_flat(
             self.plan, self.graph_key, self.mapped, tensors, physical=True
@@ -1268,7 +1272,7 @@ def compiled_forward(
         if len(prepared) >= LAYOUTS_PER_PROGRAM:
             del prepared[next(iter(prepared))]
     elif isinstance(plan, ForwardPlan):
-        recheck_host_data(program, x, values)
+        recheck_host_data(program, x, values, plan.ranges)
     prepared[signature] = plan
     return plan
 
@@ -1318,10 +1322,9 @@ def sample_program(
             and not _handler_stack()
             and not evaluating()
             and _program_obstacle(program) is None
-            and not guards_values(program)
         ):
             tensors = replay.arguments(x, values)
-            if tensors is not None:
+            if tensors is not None and replay.plan.ranges.hold(values):
                 return _GRAPHS.call_flat(
                     replay.plan, replay.key, replay.plan._flat, tensors
                 )[0]
@@ -1445,9 +1448,8 @@ def _mapped_layout(
     reason = _machine_obstacle(program) if handlers else _program_obstacle(program)
     if reason is not None:
         return reason
-    if evaluating() or handlers or guards_values(program) or not plain:
-        # Host data with value-dependent guards still pass those guards
-        # on each call. Tensor subclasses can customize the host checks.
+    if evaluating() or handlers or not plain:
+        # Tensor subclasses can customize the host checks.
         return _prepare_mapped_layout(program, x, values)
     signature = (
         _joint_signature(x, values, {}),
@@ -1461,7 +1463,7 @@ def _mapped_layout(
     entry = cached.pop(signature, None)
     if entry is not None:
         plan = entry[0]()
-        if plan is not None:
+        if plan is not None and plan.ranges.hold(values):
             cached[signature] = entry
             return plan, entry[1]
     resolved = _prepare_mapped_layout(program, x, values)

@@ -67,6 +67,7 @@ from quivers.effects.base import (
 from quivers.effects.batching import batching_obstacles, draws_at_random
 from quivers.effects.checked_program import CheckedProgram
 from quivers.effects.host_layout import (
+    ValueRanges,
     host_entry,
     nested_arrays,
     numbers_tensor,
@@ -137,6 +138,7 @@ from quivers.qiec.types import (
     RecordType,
     TypeExpr,
     evaluate_index,
+    fin_extent,
     index_variables,
     render_static,
 )
@@ -2297,6 +2299,66 @@ def check_host_data(
         families or sums does not inhabit its checked type
         (`host_argument`).
     """
+    return _checked_host_data(program, data, runs)[0]
+
+
+def checked_value_ranges(
+    program: MonadicProgram, data: Mapping[str, GivenValue], runs: int | None
+) -> tuple[dict[str, bool], ValueRanges]:
+    """Check host data, and give the ranges other values of their layout pass in.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    data : Mapping[str, GivenValue]
+        The supplied host data, by name.
+    runs : int | None
+        The length of the input batch; ``None`` admits no run axis.
+
+    Returns
+    -------
+    tuple[dict[str, bool], ValueRanges]
+        Whether each checked datum is given one value per run, as
+        `check_host_data` returns it, and the ranges of the integers.
+
+    Raises
+    ------
+    ValueError, TypeError, ExecutionFailure
+        If `check_host_data` refuses a datum.
+    """
+    per_run, sizes = _checked_host_data(program, data, runs)
+    return per_run, ValueRanges(program, data, sizes)
+
+
+def _checked_host_data(
+    program: MonadicProgram | CheckedProgram,
+    data: Mapping[str, GivenValue],
+    runs: int | None,
+) -> tuple[dict[str, bool], dict[str, int]]:
+    """Check host data as `check_host_data` does, with the extents that hold them.
+
+    Parameters
+    ----------
+    program : MonadicProgram or CheckedProgram
+        The program.
+    data : Mapping[str, GivenValue]
+        The supplied host data, by name.
+    runs : int | None
+        The length of the input batch; ``None`` admits no run axis.
+
+    Returns
+    -------
+    tuple[dict[str, bool], dict[str, int]]
+        Whether each checked datum is given one value per run, and, for
+        each datum of ``Fin n`` or with an index bound, the least extent
+        its values are below.
+
+    Raises
+    ------
+    ValueError, TypeError, ExecutionFailure
+        If a datum is refused.
+    """
     from quivers.qiec.numbers import number_kind
     from quivers.qiec.types import IndexSum
     from quivers.qiec.index_arithmetic import infer_index_extents
@@ -2304,6 +2366,7 @@ def check_host_data(
     extents: dict[str, tuple[int, str]] = {}
     affine_equations: list[tuple[IndexTerm, int]] = []
     per_run_data: dict[str, bool] = {}
+    sizes: dict[str, int] = {}
     axes: dict[str, tuple[TypeExpr, tuple[IndexTerm, ...]]] = {}
     nonnegative = (
         {
@@ -2386,6 +2449,9 @@ def check_host_data(
             )
         if value is not None and name in nonnegative and bool((value < 0).any()):
             raise ValueError(f"host datum {name!r} must be a nonnegative integer")
+        extent_term = fin_extent(element)
+        if isinstance(extent_term, IndexLiteral) and isinstance(extent_term.value, int):
+            sizes[name] = extent_term.value
         if value is not None:
             axes[name] = (
                 element,
@@ -2403,7 +2469,7 @@ def check_host_data(
             continue
         value = torch.as_tensor(data[name])
         for bound in bounds:
-            if isinstance(bound, IndexLiteral):
+            if isinstance(bound, IndexLiteral) and isinstance(bound.value, int):
                 size = bound.value
             elif isinstance(bound, IndexVariable) and bound.name in extents:
                 size = extents[bound.name][0]
@@ -2417,7 +2483,8 @@ def check_host_data(
                 raise ValueError(
                     f"index datum {name!r} must contain indices in [0, {size})"
                 )
-    return per_run_data
+            sizes[name] = min(size, sizes.get(name, size))
+    return per_run_data, sizes
 
 
 def _read_host_data(

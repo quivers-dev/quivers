@@ -10,15 +10,19 @@ of ``-1`` would then read the last entry and give a wrong density.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import pytest
 import torch
 
 from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.dsl import loads
+from quivers.effects import interpreter
 from quivers.effects.checked_program import CheckedProgram
+from quivers.effects.host_layout import ValueRanges, untensored_value
 from quivers.qiec.execution import ExecutionFailure
+from quivers.qiec.kinds import NAT
+from quivers.qiec.types import IndexVariable, TypeApplication
 
 HEAD = """\
 family Color : Type
@@ -129,6 +133,144 @@ def test_a_number_outside_fin_is_refused_after_calls_of_its_layout(
     assert raised.value.diagnostic.code == "qiec-run-argument"
     assert "parameter 'i' of program 'p'" in str(raised.value)
     assert "Fin 3, whose 3 elements are the positions 0 to 2" in str(raised.value)
+
+
+BOUNDED = (
+    HEAD
+    + """\
+program p(i : Int[Fin 4], w : Real[Fin 3]) : Row -> Out
+    let m = sum(w[i])
+    let y <- sample Normal(loc=m, scale=1.0)
+    return y
+export p
+"""
+)
+
+
+@CALLS
+@RUNS
+@pytest.mark.parametrize("place", range(4))
+@pytest.mark.parametrize("outside", [-1, 3])
+def test_an_index_out_of_bounds_is_refused_after_calls_of_its_layout(
+    call: Callable[[MonadicProgram, int, dict[str, GivenValue]], None],
+    runs: int,
+    place: int,
+    outside: int,
+) -> None:
+    program = _native(BOUNDED)
+    inside = torch.tensor([0, 1, 2, 0])
+    for turn in range(3):
+        call(program, runs, {"i": inside.roll(turn), "w": W})
+    given = inside.clone()
+    given[place] = outside
+    with pytest.raises(ValueError, match=r"must contain indices in \[0, 3\)"):
+        call(program, runs, {"i": given, "w": W})
+    call(program, runs, {"i": inside, "w": W})
+
+
+@CALLS
+@RUNS
+@pytest.mark.parametrize("outside", [-1, 3])
+@pytest.mark.parametrize("source", [ROW, BOUNDED], ids=["fin", "bound"])
+def test_a_reused_plan_refuses_as_the_first_call_does(
+    call: Callable[[MonadicProgram, int, dict[str, GivenValue]], None],
+    runs: int,
+    outside: int,
+    source: str,
+) -> None:
+    def given(index: int) -> dict[str, GivenValue]:
+        value = torch.tensor(index)
+        return {"i": torch.stack([value] * 4) if source is BOUNDED else value, "w": W}
+
+    refusals = []
+    for earlier in (0, 3):
+        program = _native(source)
+        for _ in range(earlier):
+            call(program, runs, given(1))
+        with pytest.raises((ExecutionFailure, ValueError)) as raised:
+            call(program, runs, given(outside))
+        refusals.append((raised.type, str(raised.value)))
+    assert refusals[0] == refusals[1]
+
+
+@pytest.fixture
+def full_checks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+    """The host data each full check of a call reads, by name, as they are made.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Records the calls of the check.
+
+    Returns
+    -------
+    list[tuple[str, ...]]
+        The names of each check's data, in the order of the checks.
+    """
+    made: list[tuple[str, ...]] = []
+    check = interpreter._checked_host_data
+
+    def recorded(
+        program: MonadicProgram | CheckedProgram,
+        data: Mapping[str, GivenValue],
+        runs: int | None,
+    ) -> tuple[dict[str, bool], dict[str, int]]:
+        made.append(tuple(data))
+        return check(program, data, runs)
+
+    monkeypatch.setattr(interpreter, "_checked_host_data", recorded)
+    return made
+
+
+@CALLS
+@pytest.mark.parametrize("source", [ROW, BOUNDED], ids=["fin", "bound"])
+def test_a_layout_is_checked_once_while_its_values_are_in_range(
+    full_checks: list[tuple[str, ...]],
+    call: Callable[[MonadicProgram, int, dict[str, GivenValue]], None],
+    source: str,
+) -> None:
+    program = _native(source)
+
+    def given(turn: int) -> dict[str, GivenValue]:
+        row = torch.tensor([0, 1, 2, 0]).roll(turn)
+        return {"i": row if source is BOUNDED else row[0], "w": W}
+
+    call(program, 1, given(0))
+    checked = len(full_checks)
+    assert checked
+    for turn in range(1, 4):
+        call(program, 1, given(turn))
+    assert len(full_checks) == checked
+
+
+def test_declarations_given_anew_are_read_anew() -> None:
+    program = _native(ROW)
+    structured = _native(_colored("Color")).host_data_types["c"]
+    values: dict[str, torch.Tensor] = {"w": W}
+    assert untensored_value(program, values) is None
+    program.host_data_types = {**program.host_data_types, "w": structured}
+    refusal = untensored_value(program, values)
+    assert refusal is not None and "not as a tensor" in refusal
+
+
+def test_only_integers_of_a_ranged_type_are_held_by_a_range() -> None:
+    program = _native(ROW)
+    fin = program.host_data_types["i"]
+    inside = {"i": torch.tensor(1)}
+    ranges = ValueRanges(program, inside, {"i": 3})
+    assert ranges.hold(inside)
+    assert not ranges.hold({"i": torch.tensor(3)})
+    assert not ranges.hold({"i": torch.tensor(-1)})
+    assert not ranges.hold({})
+    # a real number between two positions lies in the range and is neither
+    reals = {"i": torch.tensor(1.5)}
+    assert not ValueRanges(program, reals, {"i": 3}).hold(reals)
+    # no range describes an extent the declaration leaves open
+    assert isinstance(fin, TypeApplication)
+    program.host_data_types = {
+        "i": fin.with_(arguments=(IndexVariable(name="n", sort=NAT),))
+    }
+    assert not ValueRanges(program, inside, {"i": 3}).hold(inside)
 
 
 @pytest.mark.parametrize("index", range(3))

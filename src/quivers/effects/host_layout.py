@@ -12,6 +12,7 @@ of a compiled program decide a datum's layout here.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from weakref import WeakKeyDictionary
 
 import torch
 
@@ -34,6 +35,7 @@ from quivers.qiec.types import (
     IndexLiteral,
     IndexTerm,
     TypeExpr,
+    fin_extent,
     render_static,
 )
 
@@ -310,21 +312,133 @@ def untensored_value(
         datum of a type with no tensor form whatever it is given as; None
         when every value is a tensor the program reads as one.
     """
+    untensored = _host_declarations(program).untensored
     for name, value in values.items():
         if not isinstance(value, torch.Tensor):
             return f"{name!r} is a {type(value).__name__}, not a tensor"
-        expected = program.host_data_types.get(name)
-        if expected is not None and structured_element(expected) is not None:
-            return f"{name!r} is read at {render_static(expected)}, not as a tensor"
+        if name in untensored:
+            return (
+                f"{name!r} is read at {render_static(untensored[name])}, "
+                "not as a tensor"
+            )
     return None
 
 
-def guards_values(program: MonadicProgram) -> bool:
-    """Whether a check of the program's host data reads the data's values.
+class _HostDeclarations:
+    """What a program's declared host data settle for every call.
 
-    The layout of its host data settles whether a call may give them,
-    except for an index bound, a count held nonnegative, and an element
-    type some of whose tensors hold no element, as ``Fin n``.
+    A program is given its declarations whole, each a new object, so what
+    they settle holds for as long as the program has the same objects.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    """
+
+    def __init__(self, program: MonadicProgram) -> None:
+        self._types = program.host_data_types
+        self._bounds = program.host_index_bounds
+        self._contract = program.input_contract
+        self.untensored = {
+            name: expected
+            for name, expected in program.host_data_types.items()
+            if structured_element(expected) is not None
+        }
+        """The types of the data with no tensor form, by name."""
+        self.guarded = self._guarded_names(program)
+        """The data a check of which reads their values."""
+        self.unranged = frozenset(
+            name
+            for name, expected in program.host_data_types.items()
+            if not _ranged_element(expected)
+        )
+        """The data whose element type no range of integers describes."""
+
+    def describe(self, program: MonadicProgram) -> bool:
+        """Whether these are the program's declarations.
+
+        Parameters
+        ----------
+        program : MonadicProgram
+            The program.
+
+        Returns
+        -------
+        bool
+            False once the program is given others.
+        """
+        return (
+            self._types is program.host_data_types
+            and self._bounds is program.host_index_bounds
+            and self._contract is program.input_contract
+        )
+
+    @staticmethod
+    def _guarded_names(program: MonadicProgram) -> frozenset[str]:
+        """The data whose layout does not settle whether a call may give them.
+
+        Parameters
+        ----------
+        program : MonadicProgram
+            The program.
+
+        Returns
+        -------
+        frozenset[str]
+            The names with an index bound, held nonnegative, or of an
+            element type some of whose tensors hold no element, as
+            ``Fin n``.
+        """
+        names = set(program.host_index_bounds)
+        if program.input_contract is not None:
+            names |= {
+                parameter.name
+                for parameter in program.input_contract.parameters
+                if parameter.constraint == "nonnegative"
+            }
+        for name, expected in program.host_data_types.items():
+            split = tensor_shape(expected)
+            element = expected if split is None else split[0]
+            if element not in _SETTLED:
+                names.add(name)
+        return frozenset(names)
+
+
+_SETTLED = (REAL, INT, BOOL, COMPLEX, STRING)
+"""The element types every datum of a checked layout inhabits."""
+
+
+def _ranged_element(type_: TypeExpr) -> bool:
+    """Whether a range of integers decides which data of a layout inhabit a type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A datum's checked type.
+
+    Returns
+    -------
+    bool
+        True where the layout settles the element type, and for ``Fin n``
+        at a number ``n``.
+    """
+    split = tensor_shape(type_)
+    element = type_ if split is None else split[0]
+    if element in _SETTLED:
+        return True
+    extent = fin_extent(element)
+    return isinstance(extent, IndexLiteral) and isinstance(extent.value, int)
+
+
+_DECLARATIONS: WeakKeyDictionary[MonadicProgram, _HostDeclarations] = (
+    WeakKeyDictionary()
+)
+"""What each program's host data declarations settle."""
+
+
+def _host_declarations(program: MonadicProgram) -> _HostDeclarations:
+    """What a program's host data declarations settle, read once per program.
 
     Parameters
     ----------
@@ -333,21 +447,100 @@ def guards_values(program: MonadicProgram) -> bool:
 
     Returns
     -------
-    bool
-        True when data of a layout already checked must be checked again.
+    _HostDeclarations
+        The reading of the declarations the program has now.
     """
-    contract = program.input_contract
-    if program.host_index_bounds or (
-        contract is not None
-        and any(item.constraint == "nonnegative" for item in contract.parameters)
-    ):
+    held = _DECLARATIONS.get(program)
+    if held is None or not held.describe(program):
+        held = _HostDeclarations(program)
+        _DECLARATIONS[program] = held
+    return held
+
+
+class ValueRanges:
+    """The integers a layout of host data may hold, for a plan kept by layout.
+
+    A check of host data reads their layout and, for data with an index
+    bound, held nonnegative, or of ``Fin n``, their values. Data of a
+    layout that was checked before differ only in their values, and
+    integers are in their types and bounds exactly when they lie in a
+    range.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    data : Mapping[str, GivenValue]
+        Host data `check_host_data` accepts, by name.
+    sizes : Mapping[str, int]
+        For each integer datum held to an extent, the least one: its
+        values are from zero and below it.
+    """
+
+    def __init__(
+        self,
+        program: MonadicProgram,
+        data: Mapping[str, GivenValue],
+        sizes: Mapping[str, int],
+    ) -> None:
+        declared = _host_declarations(program)
+        guarded = declared.guarded & data.keys()
+        self._sizes = tuple((name, sizes.get(name)) for name in sorted(guarded))
+        self._ranged = declared.unranged.isdisjoint(guarded) and all(
+            _integers(data[name]) for name in guarded
+        )
+
+    def hold(self, values: Mapping[str, GivenValue]) -> bool:
+        """Whether values of the layout are known to pass the check.
+
+        Parameters
+        ----------
+        values : Mapping[str, GivenValue]
+            Values of the layout, by name.
+
+        Returns
+        -------
+        bool
+            True when every integer lies in its range. False sends the
+            values to `check_host_data`, which refuses them with their
+            diagnostic or accepts data no range describes.
+        """
+        if not self._ranged:
+            return False
+        for name, size in self._sizes:
+            value = values.get(name)
+            if not isinstance(value, torch.Tensor):
+                return False
+            if value.numel() == 0:
+                continue
+            if value.dim() == 0:
+                number = value.item()
+                if number < 0 or (size is not None and number >= size):
+                    return False
+                continue
+            least, greatest = value.aminmax()
+            if least.item() < 0 or (size is not None and greatest.item() >= size):
+                return False
         return True
-    for expected in program.host_data_types.values():
-        split = tensor_shape(expected)
-        element = expected if split is None else split[0]
-        if element not in (REAL, INT, BOOL, COMPLEX, STRING):
-            return True
-    return False
+
+
+def _integers(value: GivenValue) -> bool:
+    """Whether a datum is a tensor of integers.
+
+    Parameters
+    ----------
+    value : GivenValue
+        The datum.
+
+    Returns
+    -------
+    bool
+        False for a tensor of truth values, reals or complex numbers, and
+        for a datum that is no tensor.
+    """
+    return isinstance(value, torch.Tensor) and not (
+        value.is_floating_point() or value.is_complex() or value.dtype == torch.bool
+    )
 
 
 def numbers_tensor(value: GivenValue) -> torch.Tensor:
@@ -437,7 +630,7 @@ def rendered_shape(dimensions: tuple[IndexTerm, ...]) -> str:
 
 __all__ = [
     "Reading",
-    "guards_values",
+    "ValueRanges",
     "host_entry",
     "nested_arrays",
     "numbers_tensor",

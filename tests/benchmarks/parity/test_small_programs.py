@@ -13,7 +13,12 @@ aid, not part of the computation):
   half-Cauchy scale over eight group effects;
 - ``logistic_ode_density``: a scalar logistic growth curve integrated by
   ``std.ode.rk4`` over one hundred times and observed with normal noise; the
-  reference is the classical Runge-Kutta loop written in PyTorch.
+  reference is the classical Runge-Kutta loop written in PyTorch;
+- ``fin_index_density``: one mean of eight, read at a ``Fin 8`` datum;
+- ``index_map_density``: thirty-two rows whose means are read through an
+  index map into eight groups. The values of the integers of these two are
+  held to their range at every call, which the references do not do, so
+  they time that check with the call.
 """
 
 from __future__ import annotations
@@ -328,5 +333,91 @@ def test_logistic_ode(growth: MonadicProgram, parity: ParityRecorder) -> None:
         sizes=f"1 state, {STEPS - 1} rk4 steps, float64",
         tolerance=_VALUES,
         differentiate=("x0",),
+        gradient_tolerance=_GRADIENTS,
+    )
+
+
+# -- integer host data ----------------------------------------------------------
+
+GROUPS = 8
+MEMBERS = 32
+
+CHOSEN = f"""
+object Group : FinSet {GROUPS}
+object Member : FinSet {MEMBERS}
+object One : FinSet 1
+object Values : Real 1
+
+program chosen(group : Fin {GROUPS}) : One -> Values
+    let level : Group <- sample Normal(loc=0.0, scale=1.0)
+    let mean = level[group]
+    observe y : Member <- Normal(loc=mean, scale=0.5)
+    return y
+
+export chosen
+"""
+
+MAPPED = f"""
+object Group : FinSet {GROUPS}
+object Member : FinSet {MEMBERS}
+object One : FinSet 1
+object Values : Real 1
+
+program members(group : Int[Fin Member]) : One -> Values
+    let level : Group <- sample Normal(loc=0.0, scale=1.0)
+    let mean = level[group]
+    observe y : Member <- Normal(loc=mean, scale=0.5)
+    return y
+
+export members
+"""
+
+
+def _indexed_reference(inputs: Inputs) -> torch.Tensor:
+    """The log joint of the group levels and of the members read at them.
+
+    Parameters
+    ----------
+    inputs : Inputs
+        The levels, the group or groups, and the observations.
+
+    Returns
+    -------
+    torch.Tensor
+        The log joint, shape ``(1,)``.
+    """
+    level = inputs["level"]
+    zero = torch.zeros((), dtype=torch.float64)
+    one = torch.ones((), dtype=torch.float64)
+    prior = Normal(zero, one, validate_args=False).log_prob(level).sum()
+    observed = Normal(level[inputs["group"]], 0.5 * one, validate_args=False)
+    return (prior + observed.log_prob(inputs["y"]).sum()).reshape(1)
+
+
+@pytest.mark.parametrize(
+    ("case", "source", "group"),
+    [
+        ("fin_index_density", CHOSEN, torch.tensor(5)),
+        ("index_map_density", MAPPED, torch.arange(MEMBERS) % GROUPS),
+    ],
+    ids=["fin", "map"],
+)
+def test_integer_host_data(
+    case: str, source: str, group: torch.Tensor, parity: ParityRecorder
+) -> None:
+    program = compiled_program(source)
+    generator = torch.Generator().manual_seed(5)
+    parity.check(
+        case,
+        qvr=lambda inputs: program.log_joint(_RUN, dict(inputs)),
+        reference=_indexed_reference,
+        inputs={
+            "group": group,
+            "level": torch.randn(GROUPS, dtype=torch.float64, generator=generator),
+            "y": torch.randn(MEMBERS, dtype=torch.float64, generator=generator),
+        },
+        sizes=f"{GROUPS} groups, {MEMBERS} rows, float64",
+        tolerance=_VALUES,
+        differentiate=("level",),
         gradient_tolerance=_GRADIENTS,
     )

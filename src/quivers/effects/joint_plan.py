@@ -68,7 +68,7 @@ from quivers.effects.batching import (
     batching_obstacles,
     inner_names,
 )
-from quivers.effects.host_layout import guards_values, untensored_value
+from quivers.effects.host_layout import ValueRanges, untensored_value
 from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
     _canonical,
@@ -83,6 +83,7 @@ from quivers.effects.interpreter import (
     _site_morphism,
     _split_observations,
     check_host_data,
+    checked_value_ranges,
     host_value,
 )
 from quivers.effects.program_module import INPUT_NAME, HostStep, ProgramKernel
@@ -1097,6 +1098,8 @@ class JointPlan:
         The names of the given values standing in for let bindings.
     axis : _RunAxis
         The classification of the run's bindings before it runs.
+    ranges : ValueRanges
+        The integers the host data of the layout may hold.
     """
 
     def __init__(
@@ -1109,8 +1112,10 @@ class JointPlan:
         sites: tuple[str, ...],
         supplied: tuple[str, ...],
         axis: _RunAxis,
+        ranges: ValueRanges,
     ) -> None:
         self._program = program
+        self.ranges = ranges
         self._kernel = kernel
         self._instructions = tuple(instructions)
         self._slots = slots
@@ -1620,7 +1625,9 @@ def prepare_joint(
     if reason is not None:
         return reason
     sites, supplied, data = _split_observations(program, values)
-    per_run_data = check_host_data(program, data, runs=1 if x.dim() else None)
+    per_run_data, ranges = checked_value_ranges(
+        program, data, runs=1 if x.dim() else None
+    )
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, values)
     compiler = _Compiler(kernel)
@@ -1649,6 +1656,7 @@ def prepare_joint(
         tuple(sites),
         tuple(supplied),
         axis,
+        ranges,
     )
 
 
@@ -1811,7 +1819,10 @@ def _named_values(
 
 
 def recheck_host_data(
-    program: MonadicProgram, x: torch.Tensor, values: Mapping[str, torch.Tensor]
+    program: MonadicProgram,
+    x: torch.Tensor,
+    values: Mapping[str, torch.Tensor],
+    ranges: ValueRanges,
 ) -> None:
     """Hold the host data of one run to the checks their layout does not settle.
 
@@ -1827,13 +1838,15 @@ def recheck_host_data(
     values : Mapping[str, torch.Tensor]
         The values given at sites and the host data, by name, of a layout
         already checked.
+    ranges : ValueRanges
+        The integers the layout's host data may hold.
 
     Raises
     ------
     ValueError, ExecutionFailure
         If `check_host_data` refuses a datum.
     """
-    if guards_values(program):
+    if not ranges.hold(values):
         _, _, data = _split_observations(program, values)
         check_host_data(program, data, runs=1 if x.dim() else None)
 
@@ -1894,7 +1907,7 @@ def _scoring_plan(
         if len(prepared) >= LAYOUTS_PER_PROGRAM:
             del prepared[next(iter(prepared))]
     elif isinstance(plan, JointPlan):
-        recheck_host_data(program, x, values)
+        recheck_host_data(program, x, values, plan.ranges)
     prepared[signature] = plan
     return plan
 
