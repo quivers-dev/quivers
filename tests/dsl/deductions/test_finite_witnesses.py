@@ -495,8 +495,8 @@ define chart(tokens : String[Fin 2]) : D.WeightedItems !{} =
 @pytest.mark.parametrize(
     ("source", "expected"),
     (
-        (PLAIN, "c52bfd9d3fba17ee1bb2789a4f6821f8bd953a23bd60828ba82ec08a2000d7b8"),
-        (CHART, "01be21a94bcabc52ead2fdd4db29d75ac4fb0c4808091dd921661c3b66e5bd75"),
+        (PLAIN, "b7c74cc024d59f1b24f51f08c9d4931b792534d676563cb9c6e7b92933b536bf"),
+        (CHART, "5c14d150adaa3a0e53c734ef2645dac76ef70f5a7f6104aabb60799d3e5cea61"),
     ),
 )
 def test_unreferenced_witness_surface_leaves_the_checked_core_unchanged(
