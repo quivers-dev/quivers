@@ -38,11 +38,15 @@ def test_a_name_a_module_shares_is_refused_naming_both_declarations(
 ) -> None:
     with pytest.raises(MigrationError) as caught:
         _migrate(tmp_path / "clash.qvr", CLASH)
-    assert str(caught.value) == (
+    # The row's refusal comes first; the rows that read the file's names
+    # refuse it too, since its graph does not resolve, and are listed after.
+    message = str(caught.value)
+    assert message.startswith(
         "line 8, column 7: 'Race' names both a module, declared at line 4, and a "
         "record; the name of a module names nothing else in its scope; rename one "
-        "of the two declarations and every use of it instead"
+        "of the two declarations and every use of it instead; and "
     )
+    assert "error[module-alias-clash]" in message
 
 
 def test_distinct_names_migrate_unchanged(tmp_path: Path) -> None:
