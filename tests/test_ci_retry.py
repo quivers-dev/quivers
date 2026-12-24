@@ -73,7 +73,7 @@ def _no_log() -> str:
 
 
 def test_a_job_no_runner_acquired_failed_for_the_infrastructure() -> None:
-    job = _job("Test wheel (macos-latest)", conclusion="cancelled", runner=0)
+    job = _job("Test wheel (windows-latest)", conclusion="cancelled", runner=0)
     assert classify(job, [UNASSIGNED], _no_log) == "no runner was assigned to it"
 
 
@@ -216,7 +216,7 @@ def test_the_needs_of_the_workflow_are_closed_over() -> None:
     [
         ("Test (library 5/10)", {"test"}),
         ("Test (ArcWeight backend)", {"arcweight-backend"}),
-        ("Test wheel (macos-latest)", {"test-wheel"}),
+        ("Test wheel (windows-latest)", {"test-wheel"}),
         ("Probe (probes of Turing and Gen 1/1)", {"probe"}),
         ("CI status", {"ci-status"}),
         ("Suite coverage", {"coverage"}),
