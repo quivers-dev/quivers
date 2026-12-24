@@ -801,7 +801,7 @@ def _check_trailing_whitespace(source: bytes, output: bytes) -> None:
 
 def collect_unit_edits(
     features: tuple[Feature, ...], view: SchemaView, context: FileContext
-) -> tuple[tuple[TaggedEdit, ...], MigrationError | None]:
+) -> tuple[tuple[TaggedEdit, ...], tuple[MigrationError, ...]]:
     """Run every feature's unit collectors over one file of a unit.
 
     A collector that refuses the file is set aside, so that the edits of
@@ -819,10 +819,10 @@ def collect_unit_edits(
 
     Returns
     -------
-    tuple[tuple[TaggedEdit, ...], MigrationError | None]
+    tuple[tuple[TaggedEdit, ...], tuple[MigrationError, ...]]
         Every edit with its feature, in collection order, from the
-        collectors that did not refuse; and the first refusal, if any
-        collector refused the file as the unit holds it.
+        collectors that did not refuse; and the refusals of those that
+        refused the file as the unit holds it, in feature order.
 
     Raises
     ------
@@ -830,13 +830,13 @@ def collect_unit_edits(
         If a collector returns an edit outside the source.
     """
     collected: list[TaggedEdit] = []
-    refusal: MigrationError | None = None
+    refusals: list[MigrationError] = []
     for feature in features:
         for collector in feature.unit_collectors:
             try:
                 edits = collector(view, context)
             except MigrationError as error:
-                refusal = refusal or error
+                refusals.append(error)
                 continue
             collected.extend(
                 TaggedEdit(feature=feature.name, edit=edit) for edit in edits
@@ -848,7 +848,7 @@ def collect_unit_edits(
                 f"feature {tagged.feature!r} returned an edit ending at byte "
                 f"{tagged.edit.end}, past the end of the {size}-byte source"
             )
-    return tuple(collected), refusal
+    return tuple(collected), tuple(refusals)
 
 
 def rewrite_syntax(
@@ -931,24 +931,24 @@ def _settle(
     while True:
         pending: dict[str, tuple[TaggedEdit, ...]] = {}
         notes: list[MigrationNote] = []
-        refused: list[tuple[str, MigrationError]] = []
+        refused: list[tuple[str, tuple[MigrationError, ...]]] = []
         for item in unit.files:
             try:
                 view = _target_view(item.source, target_revision)
                 context = FileContext(unit=unit, path=item.path, notes=[])
-                edits, refusal = collect_unit_edits(readers, view, context)
+                edits, refusals = collect_unit_edits(readers, view, context)
                 check_overlaps(item.source, edits)
             except MigrationError as error:
                 raise FileMigrationError.located(item.path, error) from error
-            if refusal is not None:
-                refused.append((item.path, refusal))
+            if refusals:
+                refused.append((item.path, refusals))
             if edits:
                 pending[item.path] = edits
             notes.extend(context.notes)
         if not pending:
             if refused:
-                path, error = refused[0]
-                raise FileMigrationError.located(path, error) from error
+                path, errors = refused[0]
+                raise _joined_refusal(path, errors)
             return unit, tuple(notes)
         if rounds == bound:
             raise FileMigrationError(
@@ -968,6 +968,32 @@ def _settle(
             )
             for item in unit.files
         )
+
+
+def _joined_refusal(
+    path: str, errors: tuple[MigrationError, ...]
+) -> FileMigrationError:
+    """One refusal of a file stating every feature's refusal of it.
+
+    Parameters
+    ----------
+    path : str
+        The file the features refused.
+    errors : tuple[MigrationError, ...]
+        Their refusals, in feature order; at least one.
+
+    Returns
+    -------
+    FileMigrationError
+        The single refusal located in ``path``, or one whose message joins
+        each distinct message in order.
+    """
+    if len(errors) == 1:
+        return FileMigrationError.located(path, errors[0])
+    messages = list(dict.fromkeys(str(error) for error in errors))
+    joined = FileMigrationError(path, "; and ".join(messages))
+    joined.__cause__ = errors[0]
+    return joined
 
 
 def _name_tokens(view: SchemaView, name: str) -> list[int]:

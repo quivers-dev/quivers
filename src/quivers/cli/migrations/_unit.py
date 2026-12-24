@@ -576,12 +576,9 @@ class MigrationUnit(ValueModel):
         -------
         CheckedFile
             The file's observations, and the check's diagnostic and its
-            code when the program does not check.
-
-        Raises
-        ------
-        MigrationError
-            If the file's module graph does not load or resolve.
+            code when the program does not check; a module graph that does
+            not load or resolve is a program that does not check, with no
+            observations.
         """
         found = self.reads.get(path)
         if found is not None:
@@ -589,10 +586,16 @@ class MigrationUnit(ValueModel):
         try:
             flat = self._flat_program(path)
         except (ModuleError, PackageError, ParseError) as error:
-            raise MigrationError(
-                f"{path}: the hop reads the file's checked program, and the "
-                f"source does not resolve: {error}"
-            ) from error
+            code, failed_in, failed_at = _diagnostic(error)
+            found = CheckedFile(
+                observations=(),
+                failure=str(error),
+                failure_code=code,
+                failure_file=failed_in,
+                failure_line=failed_at,
+            )
+            self.reads[path] = found
+            return found
         seen: list[KernelCallObservation | SelectionObservation] = []
         failure: str | None = None
         code: str | None = None

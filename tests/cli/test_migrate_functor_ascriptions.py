@@ -38,20 +38,20 @@ def test_an_unapplied_functor_missing_its_ascription_is_refused_at_it(
     with pytest.raises(MigrationError) as caught:
         _migrate(tmp_path / "unmatched.qvr", cut.source)
     message = str(caught.value)
-    assert message.startswith(
+    assert (
         "line 8, column 1: a functor's body is now matched against its "
         "ascription where the functor is declared"
-    )
-    assert "signature-mismatch" in message
+    ) in message
+    assert "error[signature-mismatch]" in message
     assert "'Component' is a family, and the signature specifies a object" in message
-    assert message.endswith(
+    assert (
         "correct the body or the ascription so that they match at the "
         "parameters' signatures, or remove the ascription"
-    )
+    ) in message
 
 
 def test_a_mismatch_off_the_ascription_line_is_not_the_rows(tmp_path: Path) -> None:
-    """A module mismatch inside the functor's body is left to the compiler."""
+    """A mismatch of another module is the compiler's refusal, not the row's."""
     (cut,) = FEATURE.cuts
     source = (
         cut.source.replace(
@@ -60,13 +60,20 @@ def test_a_mismatch_off_the_ascription_line_is_not_the_rows(tmp_path: Path) -> N
         )
         + b"\nmodule Bad : Indexed\n    export object Component : {a}\n"
     )
-    assert _migrate(tmp_path / "elsewhere.qvr", source) == source
+    with pytest.raises(MigrationError) as caught:
+        _migrate(tmp_path / "elsewhere.qvr", source)
+    message = str(caught.value)
+    assert "module main.Bad does not match signature main.Indexed" in message
+    assert "a functor's body is now matched" not in message
 
 
-def test_without_the_row_the_unmatched_functor_would_migrate(tmp_path: Path) -> None:
+def test_without_the_row_the_refusal_does_not_name_the_change(tmp_path: Path) -> None:
+    """Other rows refuse the file as unread; only this one names the change."""
     (cut,) = FEATURE.cuts
     others = tuple(item for item in hop.FEATURES if item.name != FEATURE.name)
-    assert _migrate(tmp_path / "unrefused.qvr", cut.source, others) == cut.source
+    with pytest.raises(MigrationError) as caught:
+        _migrate(tmp_path / "unrefused.qvr", cut.source, others)
+    assert "a functor's body is now matched" not in str(caught.value)
 
 
 def test_the_row_rewrites_nothing() -> None:
