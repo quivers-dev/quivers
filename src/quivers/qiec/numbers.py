@@ -67,6 +67,7 @@ from quivers.qiec.types import (
     RecordType,
     TypeApplication,
     TypeExpr,
+    fin_extent,
 )
 
 type NumberKind = Literal["real", "complex", "integer", "truth"]
@@ -448,16 +449,32 @@ def number_kind(type_: TypeExpr) -> NumberKind | None:
     Returns
     -------
     NumberKind | None
-        The kind for a numeric scalar type or a tensor of one, ``None``
-        for every other type.
+        The kind for a numeric scalar type or a tensor of one, ``integer``
+        for ``Fin e`` or a tensor of it, whose elements are held as their
+        positions, ``None`` for every other type.
+    """
+    shape = tensor_shape(type_)
+    return _scalar_kind(type_ if shape is None else shape[0])
+
+
+def _scalar_kind(type_: TypeExpr) -> NumberKind | None:
+    """The kind of number a scalar type's values are held as, if any.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type that is no tensor.
+
+    Returns
+    -------
+    NumberKind | None
+        The kind of a numeric scalar type, ``integer`` for ``Fin e``, and
+        ``None`` for every other type.
     """
     kind = _KINDS.get(type_)
-    if kind is not None:
-        return kind
-    shape = tensor_shape(type_)
-    if shape is not None:
-        return _KINDS.get(shape[0])
-    return None
+    if kind is None and fin_extent(type_) is not None:
+        return "integer"
+    return kind
 
 
 def static_shape(type_: TypeExpr) -> tuple[int, ...] | None:
@@ -474,11 +491,9 @@ def static_shape(type_: TypeExpr) -> tuple[int, ...] | None:
         The dimensions when every one is a literal; ``()`` for a scalar
         type; ``None`` otherwise.
     """
-    if type_ in _KINDS:
-        return ()
     shape = tensor_shape(type_)
     if shape is None:
-        return None
+        return () if _scalar_kind(type_) is not None else None
     dimensions: list[int] = []
     for dimension in shape[1]:
         if not isinstance(dimension, IndexLiteral) or not isinstance(

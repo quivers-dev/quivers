@@ -25,7 +25,6 @@ from quivers.qiec import (
     FiniteAxisError,
     IndexLiteral,
     IndexVariable,
-    KernelError,
     KernelRegistry,
     Ordinal,
     RowField,
@@ -184,7 +183,10 @@ def test_an_injection_into_a_summand_the_sum_lacks_is_not_an_element(
     )
     with pytest.raises(FiniteAxisError) as refused:
         element_ordinal(joined, tree, TABLES)
-    assert str(refused.value) == f"inj[{summand}](true) is not an element of (Fin 2 + Bool)"
+    assert (
+        str(refused.value)
+        == f"inj[{summand}](true) is not an element of (Fin 2 + Bool)"
+    )
 
 
 def test_a_symbolic_fin_is_finite_modulo_the_abstract_families() -> None:
@@ -209,7 +211,7 @@ def test_an_element_of_a_type_built_from_an_abstract_family_has_an_ordinal(
     element = Local(name="element", type=axis)
     assert (
         infer_value(
-            Ordinal(value=Var(local=element), axis=axis),
+            Ordinal(value=Var(local=element), axis=axis, result_type=INT),
             _words_registry(),
             CheckContext().extend(element),
         )
@@ -217,13 +219,14 @@ def test_an_element_of_a_type_built_from_an_abstract_family_has_an_ordinal(
     )
 
 
-def test_an_element_of_a_type_without_an_abstract_family_has_no_ordinal() -> None:
+def test_an_element_of_a_closed_sum_has_an_ordinal() -> None:
     axis = sum_type(fin_type(_literal(2)), BOOL)
     element = Local(name="element", type=axis)
-    with pytest.raises(KernelError) as refused:
+    assert (
         infer_value(
-            Ordinal(value=Var(local=element), axis=axis),
+            Ordinal(value=Var(local=element), axis=axis, result_type=INT),
             KernelRegistry(),
             CheckContext().extend(element),
         )
-    assert refused.value.code == "qiec-axis"
+        == INT
+    )

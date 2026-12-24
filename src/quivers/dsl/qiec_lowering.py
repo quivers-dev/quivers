@@ -185,8 +185,22 @@ from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.dsl.kernel_options import literal_option
 from quivers.qiec.kernels.axis import AXIS_FORMS
 from quivers.qiec.kinds import DATA_ROW
-from quivers.qiec.tensor_kernels import KernelTypeError, KernelTyping, broadcast_batch
-from quivers.qiec.terms import Apply, KernelOptionValue, Lambda
+from quivers.qiec.tensor_kernels import (
+    KernelTypeError,
+    KernelTyping,
+    broadcast_batch,
+    dimension_type,
+)
+from quivers.qiec.terms import (
+    Apply,
+    FieldProjection,
+    FromOrdinal,
+    KernelOptionValue,
+    Lambda,
+    Ordinal,
+    RecordFieldValue,
+    RecordValue,
+)
 from quivers.qiec.module import row_theory
 from quivers.qiec.hefty import (
     HigherOrderElaboration,
@@ -194,7 +208,16 @@ from quivers.qiec.hefty import (
     elaborator_obstacle,
 )
 from quivers.qiec.tunneling import tunnel_body
-from quivers.qiec.types import COMPLEX, SCALAR_TYPES, RecordType, VariantType
+from quivers.qiec.elimination import annotated_type
+from quivers.qiec.types import (
+    COMPLEX,
+    SCALAR_TYPES,
+    RecordType,
+    RowField,
+    TypeRow,
+    VariantType,
+    fin_extent,
+)
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 import quivers.dsl.lexical.expand as lexical_expansion
 from quivers.dsl.lexical.errors import LexicalError
@@ -777,6 +800,104 @@ type _SyntaxField = (
 """A value a syntax tree's field may hold."""
 
 
+def _total(value: Value) -> bool:
+    """Whether a value is built only from steps that cannot fail.
+
+    Reading a local, a literal, a field or a component, building a record
+    or a tuple, the position of an element, and the element of a finite
+    type at a position its type keeps in range (an element of ``Fin s``,
+    which the checker admits only for ``s`` the type's size) all have a
+    value whenever their parts do.
+
+    Parameters
+    ----------
+    value : Value
+        A checked value.
+
+    Returns
+    -------
+    bool
+        Whether its evaluation cannot fail.
+    """
+    if isinstance(value, Var | LiteralValue):
+        return True
+    if isinstance(value, FieldProjection):
+        return _total(value.record)
+    if isinstance(value, Projection | Ordinal):
+        return _total(value.value)
+    if isinstance(value, RecordValue):
+        return all(_total(field.value) for field in value.fields)
+    if isinstance(value, TupleValue):
+        return all(_total(item) for item in value.items)
+    if isinstance(value, FromOrdinal):
+        held = value.value
+        position = (
+            held.local.type
+            if isinstance(held, Var)
+            else held.result_type
+            if isinstance(held, FieldProjection | Projection)
+            else None
+        )
+        if position is None:
+            return False
+        shape = tensor_shape(position)
+        element = position if shape is None else shape[0]
+        return fin_extent(element) is not None and _total(value.value)
+    return False
+
+
+def _shared_reading(value: Value) -> tuple[LetBinding, Value] | None:
+    """A value that computes one term and reads it through total steps.
+
+    Parameters
+    ----------
+    value : Value
+        A lowered value.
+
+    Returns
+    -------
+    tuple[LetBinding, Value] or None
+        The binding of the shared term and the total term over it, for a
+        ``LetValue`` of one binding whose body cannot fail and is more
+        than the bound local, or for the element of a finite type at a
+        computed position of ``Fin s``, whose position is the shared term;
+        ``None`` otherwise.
+    """
+    if (
+        isinstance(value, LetValue)
+        and len(value.bindings) == 1
+        and not isinstance(value.body, Var)
+        and _total(value.body)
+    ):
+        return value.bindings[0], value.body
+    if isinstance(value, FromOrdinal) and not isinstance(value.value, Var):
+        position_type = annotated_type(value.value)
+        if position_type is None:
+            return None
+        shared = Local(name="__position", type=position_type)
+        reading = value.with_(value=Var(local=shared))
+        if _total(reading):
+            return LetBinding(binder=shared, value=value.value), reading
+    return None
+
+
+def _positions_of(type_: TypeExpr) -> TypeExpr:
+    """The type of the positions of an element, or entrywise of a tensor.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        An element type or a tensor type.
+
+    Returns
+    -------
+    TypeExpr
+        ``Int``, or the tensor of ``Int`` of the tensor's axes.
+    """
+    split = tensor_shape(type_)
+    return INT if split is None else tensor_type(INT, tuple(split[1]))
+
+
 def _substitute_let(
     expr: surface.LetExprNode, substitution: Mapping[str, surface.LetExprNode]
 ) -> surface.LetExprNode:
@@ -1070,6 +1191,43 @@ _EXPRESSION_FORMS = {
     "LetExprFactor": "a `factor` expression",
     "LetExprMethodCall": "a method call",
 }
+
+
+def _position_hint(
+    operator: str, elements: tuple[TypeExpr, ...]
+) -> tuple[str | Mention, ...]:
+    """The hint for an operator applied to an element of ``Fin e``.
+
+    Parameters
+    ----------
+    operator : str
+        The operator.
+    elements : tuple[TypeExpr, ...]
+        The operands' element types.
+
+    Returns
+    -------
+    tuple[str | Mention, ...]
+        Phrase pieces naming ``int`` and ``from_int`` for the first operand
+        of type ``Fin e`` (``int`` alone for an equality, whose operands
+        are elements of two types), or nothing when there is none.
+    """
+    for element in elements:
+        if fin_extent(element) is not None and operator in ("==", "!="):
+            return (
+                "; elements of different finite types never compare, and "
+                "positions compare as `int(i) == int(j)`",
+            )
+        if fin_extent(element) is not None:
+            return (
+                "; an element of ",
+                mention_type(element),
+                " is not a number, and the positions are not closed under "
+                f"`{operator}`: write `int(i)` for its position, and `from_int[",
+                mention_type(element),
+                "](...)` to return to the type",
+            )
+    return ()
 
 
 class QvrQiecLowerer:
@@ -2933,6 +3091,8 @@ class _Elaborator(
         # Numbers the locals a lowering introduces to share a value, so
         # each such binder is unique across the module.
         self._shared_serial = 0
+        # The term each binder that holds a shared value is read as.
+        self._readings: dict[Local, Value] = {}
         self._authored_names = _authored_strings(source.syntax)
         self._program_state: _ProgramState | None = None
         self._program_objects: dict[str, ObjectInfo] = {}
@@ -5526,6 +5686,8 @@ class _Elaborator(
                 ),
                 None,
             )
+            if local is not None and local in self._readings:
+                return self._readings[local]
             if local is None and self._names_static_size(
                 authored.name, scope, static_bindings
             ):
@@ -5588,6 +5750,7 @@ class _Elaborator(
                         path,
                         expected,
                     )
+                self._refuse_binder_value(authored)
                 missing = unknown_symbol(self, authored.name)
                 if missing is not None:
                     self._fail(authored, missing, code="qiec-kind")
@@ -5647,6 +5810,13 @@ class _Elaborator(
             )
             left_type = self._value_type(left, context, authored.left)
             right_type = self._value_type(right, context, authored.right)
+            if authored.op in ("==", "!="):
+                left, left_type = self._literal_at_position_type(
+                    authored.left, left, left_type, right_type, context
+                )
+                right, right_type = self._literal_at_position_type(
+                    authored.right, right, right_type, left_type, context
+                )
             left, left_type = self._promoted(
                 left, left_type, right_type, authored, (*path, "left")
             )
@@ -5667,6 +5837,31 @@ class _Elaborator(
             if (
                 authored.op in ("==", "!=")
                 and context.converts(left_type, right_type)
+                and fin_extent(element) is not None
+            ):
+                # Elements of Fin e are equal exactly when their positions
+                # are, as for every finite type.
+                return self._primitive(
+                    "eq_int" if authored.op == "==" else "ne_int",
+                    (
+                        Ordinal(
+                            value=left,
+                            axis=element,
+                            result_type=_positions_of(left_type),
+                        ),
+                        Ordinal(
+                            value=right,
+                            axis=element,
+                            result_type=_positions_of(right_type),
+                        ),
+                    ),
+                    authored,
+                    path,
+                    shape,
+                )
+            if (
+                authored.op in ("==", "!=")
+                and context.converts(left_type, right_type)
                 and isinstance(element, TypeApplication)
                 and shape is None
                 and element not in _BINARY_PRIMITIVES[authored.op]
@@ -5678,6 +5873,7 @@ class _Elaborator(
                 equal = self._primitive(
                     "structural_equal", (left, right), authored, path
                 )
+                self._inspection_sites[id(equal)] = authored
                 if authored.op == "==":
                     return equal
                 return self._primitive("not", (equal,), authored, path)
@@ -6148,6 +6344,84 @@ class _Elaborator(
             name = f"__{stem}_{self._shared_serial}"
             if name not in occupied and name not in self._authored_names:
                 return Local(name=name, type=type_)
+
+    def _read_through_binder(
+        self, name: str, type_: TypeExpr, value: Value, inferred: TypeExpr
+    ) -> tuple[Local, Value]:
+        """Bind a name to a value, holding only its shared term when it has one.
+
+        A value that computes one term and reads it through steps that
+        cannot fail (`_shared_reading`) is bound by its shared term, and
+        the name is read as the total term over the binder: each read
+        computes only what it reads, and a part of the value that no read
+        takes is never computed. The value read is the same, so the name
+        keeps its type at every read.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+        type_ : TypeExpr
+            Its declared or inferred type.
+        value : Value
+            The lowered value.
+        inferred : TypeExpr
+            The value's inferred type.
+
+        Returns
+        -------
+        tuple[Local, Value]
+            The binder and the value it holds: the shared term, with the
+            name's reading recorded, when the value has one and its type is
+            the declared type; else the binder of ``type_`` and the value.
+        """
+        held, held_type, reading = self._held_part(value, type_, inferred)
+        binder = Local(name=name, type=held_type)
+        self._read_as(binder, reading)
+        return binder, held
+
+    def _held_part(
+        self, value: Value, type_: TypeExpr, inferred: TypeExpr
+    ) -> tuple[Value, TypeExpr, tuple[Local, Value] | None]:
+        """The part of a bound value a binder holds, and how the name reads it.
+
+        Parameters
+        ----------
+        value : Value
+            The lowered value.
+        type_ : TypeExpr
+            The name's declared or inferred type.
+        inferred : TypeExpr
+            The value's inferred type.
+
+        Returns
+        -------
+        tuple[Value, TypeExpr, tuple[Local, Value] | None]
+            The held term, its type, and the shared local with the total
+            term over it, for a value with a shared term (`_shared_reading`)
+            whose type is the declared one; else the value, ``type_`` and
+            ``None``.
+        """
+        reading = _shared_reading(value)
+        if reading is None or type_ != inferred:
+            return value, type_, None
+        shared, body = reading
+        return shared.value, shared.binder.type, (shared.binder, body)
+
+    def _read_as(self, binder: Local, reading: tuple[Local, Value] | None) -> None:
+        """Record what reading a binder's name denotes.
+
+        Parameters
+        ----------
+        binder : Local
+            The binder of a held part.
+        reading : tuple[Local, Value] or None
+            The shared local and the total term over it, or ``None`` for a
+            binder read as itself.
+        """
+        if reading is not None:
+            shared, body = reading
+            self._readings[binder] = _replace_locals(body, {shared: Var(local=binder)})
 
     def _let(
         self,
@@ -7732,6 +8006,7 @@ class _Elaborator(
                 admitted.extend(
                     (", ", mention_type(item)) if admitted else (mention_type(item),)
                 )
+            position = _position_hint(operator, (type_,))
             self._fail(
                 authored,
                 phrase(
@@ -7739,6 +8014,7 @@ class _Elaborator(
                     mention_type(type_),
                     "; it takes ",
                     *admitted,
+                    *position,
                 ),
                 code="qiec-primitive",
                 operand=type_,
@@ -7962,11 +8238,63 @@ class _Elaborator(
             rendered = " and ".join(self._render(item) for item in types)
             self._fail(
                 authored,
-                f"operands of `{operator}` have types {rendered}; both sides must "
-                "agree",
+                phrase(
+                    f"operands of `{operator}` have types {rendered}; both sides "
+                    "must agree",
+                    *_position_hint(operator, tuple(elements)),
+                ),
                 code="qiec-primitive",
             )
         return elements[0], shape
+
+    def _literal_at_position_type(
+        self,
+        authored: surface.LetExprNode,
+        value: Value,
+        type_: TypeExpr,
+        other: TypeExpr,
+        context: CheckContext,
+    ) -> tuple[Value, TypeExpr]:
+        """Read an integer literal compared with an element of ``Fin e`` at ``Fin e``.
+
+        A literal is checked at the type its position calls for, and the
+        other operand of an equality fixes that type: ``i == 2`` with
+        ``i : Fin 3`` compares ``i`` with the element ``2`` of ``Fin 3``.
+
+        Parameters
+        ----------
+        authored : surface.LetExprNode
+            The operand as written.
+        value : Value
+            The operand lowered on its own.
+        type_ : TypeExpr
+            Its type.
+        other : TypeExpr
+            The other operand's type.
+        context : CheckContext
+            Value bindings in scope.
+
+        Returns
+        -------
+        tuple[Value, TypeExpr]
+            The literal at the element type of ``other`` when it is
+            ``Fin e`` or a tensor of it, otherwise the operand unchanged.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the literal is not a position below ``e``.
+        """
+        split = tensor_shape(other)
+        element = other if split is None else split[0]
+        if (
+            fin_extent(element) is None
+            or not isinstance(authored, surface.LetExprLiteral)
+            or not authored.integral
+        ):
+            return value, type_
+        literal = LiteralValue(value=int(authored.value), type=element)
+        return literal, self._value_type(literal, context, authored)
 
     def _lower_gather(
         self,
@@ -8016,16 +8344,30 @@ class _Elaborator(
         )
         split = tensor_shape(source_type)
         assert split is not None, "a gather selects from a tensor"
-        observe_selection(
-            authored,
-            tuple(split[1]),
-            tuple(range(len(indices))),
-            self._fin_binders,
-        )
         index_types = tuple(
             self._value_type(index_value, context, index)
             for index_value, index in zip(indices, authored.indices, strict=True)
         )
+        if any(
+            fin_extent(item if shape is None else shape[0]) is not None
+            for item in index_types
+            for shape in (tensor_shape(item),)
+        ):
+            indices, assembled = self._select_by_position_type(
+                authored, source, source_type, indices, index_types, context, path
+            )
+            if assembled is not None:
+                return assembled
+            index_types = tuple(
+                INT if fin_extent(item) is not None else item for item in index_types
+            )
+        else:
+            observe_selection(
+                authored,
+                tuple(split[1]),
+                tuple(range(len(indices))),
+                self._fin_binder_axes(),
+            )
         if len(indices) > 1 and any(item != INT for item in index_types):
             return self._pointwise_gather(
                 source,
@@ -8075,7 +8417,7 @@ class _Elaborator(
         path: tuple[str | int, ...],
         *,
         kernel: str | None = None,
-    ) -> TensorKernel:
+    ) -> Value:
         """Lower a call of a registered tensor kernel.
 
         Positional arguments are the kernel's operands in declared order.
@@ -8103,8 +8445,10 @@ class _Elaborator(
 
         Returns
         -------
-        TensorKernel
-            The checked application.
+        Value
+            The checked application; for a kernel whose result holds
+            positions along an axis named by a type, the elements of the
+            type at those positions.
 
         Raises
         ------
@@ -8228,11 +8572,95 @@ class _Elaborator(
             )
         if applied in OBSERVED_KERNELS:
             observe_kernel_call(authored, applied, types, given)
-        return TensorKernel(
+        call = TensorKernel(
             kernel=applied,
             arguments=arguments,
             options=options,
             result_type=result,
+        )
+        if spec.positions is None:
+            return call
+        along = spec.positions(
+            KernelTyping(
+                operands=types,
+                options={option.name: option.value for option in options},
+            )
+        )
+        return self._kernel_elements(call, applied, along, context, authored)
+
+    def _kernel_elements(
+        self,
+        call: TensorKernel,
+        kernel: str,
+        along: Mapping[str, IndexTerm],
+        context: CheckContext,
+        authored: surface.LetExprCall,
+    ) -> Value:
+        """A kernel call whose positions denote elements of their axes' types.
+
+        A kernel's positions along an axis of size ``s`` are elements of
+        ``Fin s``, held as ``Int`` whatever the axis's kind. Along a
+        positional axis of extent ``s`` they are the elements themselves;
+        along an axis named by a finite type ``T`` each is projected onto
+        the element of ``T`` at it, a projection in range by its type.
+
+        Parameters
+        ----------
+        call : TensorKernel
+            The checked call.
+        kernel : str
+            The kernel applied.
+        along : Mapping[str, IndexTerm]
+            Each output holding positions, the empty label for a tensor
+            result, and the axis they run along.
+        context : CheckContext
+            Value bindings in scope.
+        authored : surface.LetExprCall
+            The call, the diagnostics' location.
+
+        Returns
+        -------
+        Value
+            The call, or the call with its positions projected onto
+            elements.
+        """
+
+        def elements(positions: TypeExpr, axis: IndexTerm) -> TypeExpr | None:
+            element = dimension_type(kernel, axis)
+            split = tensor_shape(positions)
+            if split is None:
+                return None if element == positions else element
+            if element == split[0]:
+                return None
+            return tensor_type(element, tuple(split[1])) if split[1] else element
+
+        if not isinstance(call.result_type, RecordType):
+            projected = elements(call.result_type, along[""])
+            if projected is None:
+                return call
+            return FromOrdinal(value=call, result_type=projected)
+        shared = self._shared_local(f"{kernel}_result", call.result_type, context)
+        fields: list[RecordFieldValue] = []
+        row: list[RowField] = []
+        for field in call.result_type.row.fields:
+            read: Value = FieldProjection(
+                record=Var(local=shared), label=field.label, result_type=field.type
+            )
+            projected = (
+                elements(field.type, along[field.label])
+                if field.label in along
+                else None
+            )
+            if projected is not None:
+                read = FromOrdinal(value=read, result_type=projected)
+            fields.append(RecordFieldValue(label=field.label, value=read))
+            row.append(RowField(label=field.label, type=projected or field.type))
+        body = RecordValue(
+            fields=tuple(fields),
+            result_type=RecordType(row=TypeRow(fields=tuple(row))),
+        )
+        return self._let(
+            (LetBinding(binder=shared, value=call),), body, context, authored
         )
 
     def _kernel_function(
@@ -10234,7 +10662,9 @@ class _Elaborator(
                 if authored.binder.type_expr is None
                 else self._lower_type(authored.binder.type_expr, scope, static_bindings)
             )
-            binder = Local(name=authored.binder.name, type=binder_type)
+            binder, value = self._read_through_binder(
+                authored.binder.name, binder_type, value, inferred
+            )
             return Bind(
                 binder=binder,
                 first=Return(value=value),
@@ -10703,6 +11133,18 @@ class _Elaborator(
                 f"{authored.callee!r} names a constructor, which a value reads "
                 "before a computation of that name; a constructor builds a value, "
                 f"as in `let x = {authored.callee}(...)`",
+                code="qiec-route",
+            )
+        if (
+            signature is None
+            and authored.callee == "inj"
+            and not self._constructor_candidates(authored.callee)
+            and context.local_type(authored.callee) is None
+        ):
+            self._fail(
+                authored,
+                "inj builds an element of a sum, a value, which `<-` does not "
+                "bind; write `let y : A + B = inj[k](x)`",
                 code="qiec-route",
             )
         if signature is None:

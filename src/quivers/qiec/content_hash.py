@@ -133,6 +133,7 @@ from quivers.qiec.terms import (
     ParameterName,
     SiteValue,
     Var,
+    SumBranch,
     VariantBranch,
     VariantRest,
 )
@@ -577,6 +578,7 @@ _BINDING_FORMS: dict[type[dx.Model], _BindingForm] = {
     LetValue: _BindingForm(binders="bindings", scope=("body",), sequential=True),
     Lambda: _BindingForm(binders="parameter", scope=("body",)),
     VariantBranch: _BindingForm(binders="binder", scope=("body",)),
+    SumBranch: _BindingForm(binders="binder", scope=("body",)),
     VariantRest: _BindingForm(binders="binder", scope=("body",)),
     LetRec: _BindingForm(binders="bindings", scope=("body",), recursive=True),
     Traverse: _BindingForm(binders="binder", scope=("body",)),

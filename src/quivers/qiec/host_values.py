@@ -17,6 +17,10 @@ values the reference machine holds:
 | an option-shaped family (a nullary constructor and a unary one, as ``std.data.Option``) | ``null`` for the nullary one, the payload's form otherwise | the constructor |
 | any other family without indices | ``{"Constructor": [field, ...]}`` | the constructor |
 
+A sum ``A + B`` has no JSON form yet, so a host value at a type that holds
+an element of a sum is refused (`host_sum` finds the sum); an element of a
+sum is built inside the module, as ``inj[k](x)``.
+
 The shape of a family is read off its declared constructors, never its
 name. A value already in machine form passes through. A value that does
 not read is refused with the path into the JSON value (``$.refs[2].who``)
@@ -41,7 +45,12 @@ import torch
 from quivers.qiec._json import JsonValue
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
-from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord, RuntimeVariant
+from quivers.qiec.evaluator import (
+    RuntimeConstructor,
+    RuntimeInjection,
+    RuntimeRecord,
+    RuntimeVariant,
+)
 from quivers.qiec.numbers import (
     NumberDomain,
     host_leaf_types,
@@ -56,7 +65,9 @@ from quivers.qiec.types import (
     VariantType,
     STRING,
     UNIT,
+    is_type,
     render_static,
+    sum_summands,
 )
 from quivers.qiec.canonical import tensor_shape
 
@@ -88,7 +99,13 @@ _KIND_NAMES = {
     "complex": "a complex number",
 }
 
-_MACHINE = (RuntimeRecord, RuntimeConstructor, RuntimeVariant, torch.Tensor)
+_MACHINE = (
+    RuntimeRecord,
+    RuntimeConstructor,
+    RuntimeVariant,
+    RuntimeInjection,
+    torch.Tensor,
+)
 
 
 def _json(value: object) -> str:
@@ -396,6 +413,110 @@ def _field_types(
     )
 
 
+UNSPELLED_SUM = (
+    "host values of a sum have no spelling yet; an element of a sum is built "
+    "inside the module, as inj[k](x)"
+)
+"""Why a host value at a sum type is refused."""
+
+
+def host_sum(registry: KernelRegistry, type_: TypeExpr) -> TypeApplication | None:
+    """The sum a host value at a type would hold an element of.
+
+    A host value reaches the elements of its type's records, variants,
+    products and tensors, and the fields of its families' constructors.
+    A tensor's axes are positions, not values, so an axis over a sum
+    holds no element of it.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations, which give each family's constructors.
+    type_ : TypeExpr
+        The checked type.
+
+    Returns
+    -------
+    TypeApplication or None
+        The first sum the value reaches, in the order the value is read,
+        or None when it reaches none.
+    """
+    return _reached_sum(registry, type_, frozenset())
+
+
+def _reached_sum(
+    registry: KernelRegistry, type_: TypeExpr, visiting: frozenset[TypeApplication]
+) -> TypeApplication | None:
+    """The first sum a host value at a type reaches.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations.
+    type_ : TypeExpr
+        The type.
+    visiting : frozenset[TypeApplication]
+        The family types enclosing this one, so a recursive family is read
+        once.
+
+    Returns
+    -------
+    TypeApplication or None
+        The sum, or None.
+    """
+    if isinstance(type_, TypeApplication) and sum_summands(type_) is not None:
+        return type_
+    if isinstance(type_, RecordType | VariantType):
+        parts: tuple[TypeExpr, ...] = tuple(field.type for field in type_.row.fields)
+    elif (shape := tensor_shape(type_)) is not None and shape[1]:
+        parts = (shape[0],)
+    elif isinstance(type_, TypeApplication) and type_ not in visiting:
+        reading = _family_shape(registry, type_)
+        if reading is None:
+            parts = tuple(item for item in type_.arguments if is_type(item))
+        else:
+            parts = tuple(
+                field
+                for constructor in reading[1]
+                for field in _declared_field_types(registry, constructor, type_)
+            )
+            visiting = visiting | {type_}
+    else:
+        parts = ()
+    for part in parts:
+        found = _reached_sum(registry, part, visiting)
+        if found is not None:
+            return found
+    return None
+
+
+def _declared_field_types(
+    registry: KernelRegistry, constructor: ConstructorDecl, type_: TypeApplication
+) -> tuple[TypeExpr, ...]:
+    """A constructor's field types, at the family type's arguments where it has them.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The module's declarations.
+    constructor : ConstructorDecl
+        The constructor.
+    type_ : TypeApplication
+        The family type.
+
+    Returns
+    -------
+    tuple of TypeExpr
+        Each field's type with the family's parameters substituted, or as
+        declared for an indexed family, whose fields are typed under its
+        indices.
+    """
+    family = registry.family_for_type(type_)
+    if family.indices or constructor.telescope:
+        return tuple(field.type for field in constructor.fields)
+    return _field_types(registry, constructor, type_, "$")
+
+
 def typed_host_value(
     registry: KernelRegistry,
     type_: TypeExpr,
@@ -439,6 +560,8 @@ def typed_host_value(
             raise HostValueError(path, "Unit", f"{_json(value)} is not null")
         return None
     expected = render_static(type_)
+    if sum_summands(type_) is not None:
+        raise HostValueError(path, expected, UNSPELLED_SUM)
     kind = number_kind(type_)
     if kind is not None:
         return _number(type_, kind, value, path, expected, numbers)
@@ -744,6 +867,8 @@ def stored_host_value(
         raise HostValueError(
             path, expected, "the run stopped before it gave a value of this type"
         )
+    if sum_summands(type_) is not None:
+        raise HostValueError(path, expected, UNSPELLED_SUM)
     if type_ == UNIT or type_ == STRING:
         return value
     if number_kind(type_) is not None:
@@ -965,4 +1090,11 @@ def _stored_family(
     return {constructor.name.rpartition(".")[2]: fields}
 
 
-__all__ = ["ExactJson", "HostValueError", "stored_host_value", "typed_host_value"]
+__all__ = [
+    "ExactJson",
+    "HostValueError",
+    "UNSPELLED_SUM",
+    "host_sum",
+    "stored_host_value",
+    "typed_host_value",
+]

@@ -366,8 +366,9 @@ def _literal_size(axis: AxisType, extent: IndexTerm) -> int:
     ):
         return extent.value
     raise _not_finite(
-        axis, f"its size {render_static(extent)} is not a number until its "
-        "static variables are instantiated"
+        axis,
+        f"its size {render_static(extent)} is not a number until its "
+        "static variables are instantiated",
     )
 
 
@@ -956,6 +957,170 @@ def _mixed(
             type_, part, registry, visiting
         )
     return rank
+
+
+def element_at(axis: AxisType, position: int, registry: Declarations) -> ElementTree:
+    """The element at a position in a finite type's canonical order.
+
+    The inverse of [`element_ordinal`][quivers.qiec.axes.element_ordinal]:
+    the position is split by mixed radix without listing the type's
+    elements.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A finite type or index sort.
+    position : int
+        A position, from ``0`` to the type's cardinality less one.
+    registry : Declarations
+        The declarations in scope.
+
+    Returns
+    -------
+    ElementTree
+        The element.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite or the position is outside it.
+    """
+    count = _cardinality(axis, registry, frozenset())
+    if not 0 <= position < count:
+        raise FiniteAxisError(
+            f"position {position} is outside {render_axis(axis)}, whose "
+            f"positions are 0 to {count - 1}"
+        )
+    return _element_at(axis, position, registry, frozenset())
+
+
+def _element_at(
+    axis: AxisType,
+    position: int,
+    registry: Declarations,
+    visiting: frozenset[TypeId],
+) -> ElementTree:
+    """Find the element at a position known to be in range.
+
+    Parameters
+    ----------
+    axis : AxisType
+        The type.
+    position : int
+        The position.
+    registry : Declarations
+        The declarations in scope.
+    visiting : frozenset[TypeId]
+        The families enclosing this one.
+
+    Returns
+    -------
+    ElementTree
+        The element.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite.
+    """
+    if isinstance(axis, UserIndexSort):
+        return ElementTree(kind="index", head=axis.constructors[position])
+    if axis == BOOL:
+        return ElementTree(kind="bool", head="true" if position else "false")
+    if axis == UNIT:
+        return ElementTree(kind="unit")
+    if fin_extent(axis) is not None:
+        return ElementTree(kind="position", head=str(position))
+    summands = _summand_types(axis)
+    if summands is not None:
+        for chosen, summand in enumerate(summands):
+            size = _cardinality(summand, registry, visiting)
+            if position < size:
+                return ElementTree(
+                    kind="injection",
+                    head=str(chosen),
+                    parts=(_element_at(summand, position, registry, visiting),),
+                )
+            position -= size
+    components = product_components(axis)
+    if components is not None:
+        return ElementTree(
+            kind="tuple", parts=_digits_at(components, position, registry, visiting)
+        )
+    if isinstance(axis, RecordType):
+        return ElementTree(
+            kind="record",
+            labels=axis.row.labels,
+            parts=_digits_at(
+                tuple(field.type for field in axis.row.fields),
+                position,
+                registry,
+                visiting,
+            ),
+        )
+    if isinstance(axis, VariantType):
+        for field in axis.row.fields:
+            size = _cardinality(field.type, registry, visiting)
+            if position < size:
+                return ElementTree(
+                    kind="variant",
+                    head=field.label,
+                    parts=(_element_at(field.type, position, registry, visiting),),
+                )
+            position -= size
+    if isinstance(axis, TypeApplication):
+        family = family_of(axis, registry)
+        if family is not None:
+            inner = visiting | {family.type_constructor.id}
+            for identity in family.constructors:
+                constructor = registry.constructors[identity]
+                fields = constructor_field_types(family, constructor, axis)
+                size = _product(
+                    _cardinality(field, registry, inner) for field in fields
+                )
+                if position < size:
+                    return ElementTree(
+                        kind="constructor",
+                        head=constructor.name,
+                        parts=_digits_at(fields, position, registry, inner),
+                    )
+                position -= size
+    raise _not_finite(axis, "only finite data types have positioned elements")
+
+
+def _digits_at(
+    types: tuple[TypeExpr, ...],
+    position: int,
+    registry: Declarations,
+    visiting: frozenset[TypeId],
+) -> tuple[ElementTree, ...]:
+    """The parts of a compound element at a position, the first slowest.
+
+    Parameters
+    ----------
+    types : tuple[TypeExpr, ...]
+        The parts' types.
+    position : int
+        The compound element's position.
+    registry : Declarations
+        The declarations in scope.
+    visiting : frozenset[TypeId]
+        The families enclosing the parts.
+
+    Returns
+    -------
+    tuple[ElementTree, ...]
+        Each part's element.
+    """
+    digits: list[int] = []
+    for type_ in reversed(types):
+        size = _cardinality(type_, registry, visiting)
+        digits.append(position % size)
+        position //= size
+    return tuple(
+        _element_at(type_, digit, registry, visiting)
+        for type_, digit in zip(types, reversed(digits), strict=True)
+    )
 
 
 def _not_element(axis: AxisType, tree: ElementTree) -> FiniteAxisError:
@@ -1833,6 +1998,24 @@ def positional_dimension(dimension: IndexTerm) -> IndexTerm:
     return dimension
 
 
+def _projected_element_extent(node: FromOrdinal) -> IndexTerm | None:
+    """The extent of the ``Fin e`` a projection's elements belong to.
+
+    Parameters
+    ----------
+    node : FromOrdinal
+        The projection.
+
+    Returns
+    -------
+    IndexTerm or None
+        ``e`` when the elements are those of ``Fin e``; ``None`` for any
+        other finite type.
+    """
+    shape = tensor_shape(node.result_type)
+    return fin_extent(node.result_type if shape is None else shape[0])
+
+
 def _checked_position(node: FromOrdinal, memo: dict[int, object]) -> object:
     """The first-order form of a checked projection onto ``Fin e``.
 
@@ -1852,10 +2035,8 @@ def _checked_position(node: FromOrdinal, memo: dict[int, object]) -> object:
     object
         The erased selection, of type ``Int`` or a tensor of ``Int``.
     """
-    shape = tensor_shape(node.result_type)
-    element = node.result_type if shape is None else shape[0]
-    extent = fin_extent(element)
-    assert extent is not None, "a projection's result is Fin e"
+    extent = _projected_element_extent(node)
+    assert extent is not None, "a checked position is projected onto Fin e"
     plain = cast(IndexTerm, _erase(extent, memo))
     binder = Local(name="position", type=INT)
     table = Comprehension(
@@ -1886,7 +2067,9 @@ def _erase(node: object, memo: dict[int, object]) -> object:
     -------
     object
         The node with every named extent replaced by its plain extent and
-        every ``Fin`` type by ``Int``, whose values are its positions; the
+        every ``Fin`` type by ``Int``, whose values are its positions, so
+        the position of an element of ``Fin e`` is the element and a
+        projection onto ``Fin e`` a checked selection; the
         node itself when nothing under it is named. An axis whose size
         holds the size of an abstract family has no plain extent: it stays
         an abstract extent, its axis erased, as a checking program's
@@ -1896,8 +2079,7 @@ def _erase(node: object, memo: dict[int, object]) -> object:
     ------
     TypeError
         If the node holds the size of an abstract family outside such an
-        axis, or the ordinal of an element of one, which only a checking
-        program's types reach.
+        axis, which only a checking program's types reach.
     """
     known = memo.get(id(node))
     if known is not None:
@@ -1919,15 +2101,9 @@ def _erase(node: object, memo: dict[int, object]) -> object:
         )
     elif isinstance(node, TypeApplication) and fin_extent(node) is not None:
         result = INT
-    elif isinstance(node, Ordinal):
-        if fin_extent(node.axis) is None:
-            raise TypeError(
-                f"the ordinal of an element of {render_axis(node.axis)} reaches the "
-                "first-order boundary, which only a checking program's abstract "
-                "type would"
-            )
+    elif isinstance(node, Ordinal) and fin_extent(node.axis) is not None:
         result = _erase(node.value, memo)
-    elif isinstance(node, FromOrdinal):
+    elif isinstance(node, FromOrdinal) and _projected_element_extent(node) is not None:
         result = _checked_position(node, memo)
     elif isinstance(node, tuple):
         items = tuple(_erase(item, memo) for item in node)
@@ -2035,6 +2211,7 @@ __all__ = [
     "check_axis_extent",
     "check_size_atom",
     "element_label",
+    "element_at",
     "element_ordinal",
     "erase_axes",
     "family_of",

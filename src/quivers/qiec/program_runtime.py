@@ -406,6 +406,9 @@ def _build_wrapped_module(
             structural_path=("programs", name, role, "call"),
             role="call",
             source_protocol=module.source_protocol,
+            file=computation.origin.file,
+            line=computation.origin.line,
+            column=computation.origin.column,
         ),
     )
     performed = {entry.instance for entry in computation.type.effects.entries}
@@ -514,6 +517,9 @@ def _build_wrapped_module(
             structural_path=("programs", name, role),
             role="computation",
             source_protocol=module.source_protocol,
+            file=computation.origin.file,
+            line=computation.origin.line,
+            column=computation.origin.column,
         ),
     )
     extended = module.with_(
@@ -1000,6 +1006,34 @@ def passed_data_notes(module: QiecModule, name: str) -> dict[str, str]:
                 f"`map` over it inside the computation",
             )
     return notes
+
+
+def program_computation(module: QiecModule, name: str) -> NamedComputation:
+    """The checked computation of a program.
+
+    Its parameters are the program's, at their checked types, and its
+    origin is the program's declaration, so a refusal of the program's
+    host data names a parameter and is located where the program is
+    declared.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module holding the program.
+    name : str
+        The program's name.
+
+    Returns
+    -------
+    NamedComputation
+        The computation the program's entry point runs.
+
+    Raises
+    ------
+    KeyError
+        If the module has no such program.
+    """
+    return _computation(module, program_entry(module, name).computation)
 
 
 def _refuse_unmapped_data(
@@ -1532,6 +1566,9 @@ def _build_deduction_wrapper(
             structural_path=("deductions", computation.name, "wrapper", "call"),
             role="call",
             source_protocol=module.source_protocol,
+            file=computation.origin.file,
+            line=computation.origin.line,
+            column=computation.origin.column,
         ),
     )
     wrapper_name = f"__deduction_{computation.name}"
@@ -1552,6 +1589,9 @@ def _build_deduction_wrapper(
             structural_path=("deductions", computation.name, "wrapper"),
             role="computation",
             source_protocol=module.source_protocol,
+            file=computation.origin.file,
+            line=computation.origin.line,
+            column=computation.origin.column,
         ),
     )
     extended = module.with_(
@@ -1569,6 +1609,7 @@ __all__ = [
     "deduction_item",
     "foreign_handler_configuration",
     "joint_module",
+    "program_computation",
     "program_entry",
     "run_deduction",
     "run_program",

@@ -43,6 +43,7 @@ from quivers.dsl.patterns.structures import (
     UNIT_VALUE,
     Alternative,
     MatchStructure,
+    position_alternative,
 )
 from quivers.qiec.identifiers import StaticScopeId
 from quivers.qiec.names import module_qualified, split_module
@@ -53,6 +54,8 @@ from quivers.qiec.types import (
     UNIT,
     TypeApplication,
     TypeExpr,
+    fin_extent,
+    guaranteed_size,
     render_static,
 )
 
@@ -635,9 +638,32 @@ class PatternResolver(ValueModel):
         PatternError
             If the name is no alternative of the type and no synonym, is
             both, or is given the wrong number of fields, static names, or
-            bound names.
+            bound names, or names an alternative selected by a static
+            position without writing the position.
         """
-        alternatives = self._named(structure, pattern.constructor)
+        written = (
+            f"{pattern.constructor}[{', '.join(map(str, pattern.positions))}]"
+            if pattern.positions
+            else pattern.constructor
+        )
+        alternatives = self._named(structure, written)
+        if not alternatives and not pattern.positions:
+            positional = [
+                alternative.name
+                for alternative in structure.alternatives()
+                if alternative.name.startswith(f"{pattern.constructor}[")
+            ]
+            if positional:
+                raise PatternError(
+                    pattern,
+                    f"{pattern.constructor!r} selects an alternative of "
+                    f"{render_static(type_)} by a position written in brackets, "
+                    f"one of {', '.join(positional)}, as in "
+                    f"`{positional[0]}(a)`; a name in the brackets is not a "
+                    "position",
+                    code="qiec-coverage",
+                    operand=type_,
+                )
         synonym = self.synonyms.get(pattern.constructor)
         if alternatives and synonym is not None:
             raise PatternError(
@@ -665,8 +691,7 @@ class PatternResolver(ValueModel):
         if not alternatives:
             raise PatternError(
                 pattern,
-                f"constructor {pattern.constructor!r} does not belong to "
-                f"{_type_name(type_)!r}",
+                f"constructor {written!r} does not belong to {_type_name(type_)!r}",
                 code="qiec-coverage",
                 operand=type_,
             )
@@ -748,12 +773,14 @@ class PatternResolver(ValueModel):
         Returns
         -------
         ResolvedPattern
-            A literal, or the ``Bool`` or ``Unit`` alternative it names.
+            A literal, or the ``Bool``, ``Unit`` or ``Fin n`` alternative it
+            names.
 
         Raises
         ------
         PatternError
-            If the literal does not belong to the type, or is a real
+            If the literal does not belong to the type (at ``Fin e``, a
+            position not below every size ``e`` may take), or is a real
             number, whose equality a pattern does not test.
         """
         value = pattern.value
@@ -774,6 +801,22 @@ class PatternResolver(ValueModel):
                 "real numbers for exact equality; bind a variable and compare "
                 "in a guard",
             )
+        extent = fin_extent(type_)
+        if extent is not None and isinstance(value, LetExprLiteral):
+            position = int(value.value)
+            if not 0 <= position < guaranteed_size(extent):
+                raise PatternError(
+                    pattern,
+                    f"{position} is not an element of {render_static(type_)}, whose "
+                    f"elements are the positions below {render_static(extent)}",
+                )
+            if structure.lowering == "position":
+                return RAlternative(
+                    alternative=position_alternative(position),
+                    line=pattern.line,
+                    col=pattern.col,
+                )
+            return RLiteral(value=position, line=pattern.line, col=pattern.col)
         if structure.lowering == "literal":
             if isinstance(value, LetExprLiteral) and type_ == INT:
                 return RLiteral(

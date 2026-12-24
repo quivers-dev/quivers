@@ -45,6 +45,7 @@ from quivers.qiec.terms import (
     Local,
     Mask,
     NewInstance,
+    SumCase,
     VariantCase,
     VariantSplit,
     WithTraceAddresses,
@@ -231,7 +232,7 @@ class _Tunnel:
                     for branch in term.branches
                 )
             )
-        if isinstance(term, VariantCase):
+        if isinstance(term, VariantCase | SumCase):
             return term.with_(
                 branches=tuple(
                     branch.with_(body=self.term(branch.body, handled))

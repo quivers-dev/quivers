@@ -117,6 +117,7 @@ from quivers.qiec.terms import (
     If,
     LiteralValue,
     Local,
+    Ordinal,
     Return,
     Value,
     Var,
@@ -125,6 +126,7 @@ from quivers.qiec.types import (
     BOOL,
     INT,
     REAL,
+    STRING,
     UNIT,
     EffectVariable,
     IndexVariable,
@@ -132,6 +134,7 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
     TypeVariable,
+    fin_extent,
     render_static,
 )
 
@@ -1155,6 +1158,22 @@ class _PatternElaboration:
                 return argument
             return surface.LetExprVar(
                 name=pattern.name, line=pattern.line, col=pattern.col
+            )
+        if isinstance(pattern, surface.QiecConstructorPattern) and pattern.positions:
+            return surface.QiecConstructorValue(
+                constructor=pattern.constructor,
+                static_arguments=tuple(
+                    surface.QiecIndexLiteral(
+                        value=position, line=pattern.line, col=pattern.col
+                    )
+                    for position in pattern.positions
+                ),
+                fields=tuple(
+                    self._synonym_expression(synonym, argument, environment)
+                    for argument in pattern.arguments
+                ),
+                line=pattern.line,
+                col=pattern.col,
             )
         if isinstance(pattern, surface.QiecConstructorPattern):
             return surface.LetExprCall(
@@ -2581,6 +2600,8 @@ class _PatternElaboration:
             otherwise, other_type = self._lower_node(match, arms["false"], env, region)
             self._agree(match, env, then_type, other_type)
             return If(condition=value, then=then, otherwise=otherwise), then_type
+        if structure.lowering == "position":
+            return self._lower_position_switch(match, switch, env, region, value, type_)
         if structure.lowering == "product":
             (branch,) = switch.branches
             alternative = alternatives[cast(str, branch.key)]
@@ -2655,24 +2676,79 @@ class _PatternElaboration:
         value : Value
             The value tested.
         type_ : TypeExpr
-            Its type, ``Int`` or ``String``.
+            Its type: ``Int``, ``String``, or ``Fin e``, whose literals are
+            positions and are compared with the value's position.
 
         Returns
         -------
         tuple[Computation, TypeExpr]
             The chain and the type it produces.
         """
-        primitive = "eq_int" if type_ == INT else "eq_string"
+        primitive = "eq_string" if type_ == STRING else "eq_int"
+        literal_type = STRING if type_ == STRING else INT
+        if fin_extent(type_) is not None:
+            value = Ordinal(value=value, axis=type_, result_type=INT)
         result, result_type = self._lower_node(
             match, cast(int, switch.default), env, region
         )
         for branch in reversed(switch.branches):
-            literal = LiteralValue(value=branch.literal, type=type_)
+            literal = LiteralValue(value=branch.literal, type=literal_type)
             test = self._primitive(
                 primitive,
                 (value, literal),
                 match.node,
                 (*match.path, "literal", switch.id, repr(branch.literal)),
+            )
+            then, then_type = self._lower_node(match, branch.target, env, region)
+            self._agree(match, env, then_type, result_type)
+            result = If(condition=test, then=then, otherwise=result)
+        return result, result_type
+
+    def _lower_position_switch(
+        self: _Elaborator,
+        match: _Match,
+        switch: Switch,
+        env: _Env,
+        region: _Region,
+        value: Value,
+        type_: TypeExpr,
+    ) -> tuple[Computation, TypeExpr]:
+        """Lower a test of an element of ``Fin n`` to a chain on its position.
+
+        Each branch names one position; the last arm is the default when
+        the switch has one, and otherwise the last branch, which every
+        element the earlier tests leave is, since coverage lists them all.
+
+        Parameters
+        ----------
+        match : _Match
+            The match.
+        switch : Switch
+            The switch.
+        env : _Env
+            The environment.
+        region : _Region
+            How leaves are lowered.
+        value : Value
+            The element tested.
+        type_ : TypeExpr
+            Its type, ``Fin n`` for a number ``n``.
+
+        Returns
+        -------
+        tuple[Computation, TypeExpr]
+            The chain and the type it produces.
+        """
+        position = Ordinal(value=value, axis=type_, result_type=INT)
+        branches = list(switch.branches)
+        last = switch.default if switch.default is not None else branches.pop().target
+        result, result_type = self._lower_node(match, last, env, region)
+        for branch in reversed(branches):
+            test = self._primitive(
+                "eq_int",
+                (position, LiteralValue(value=int(cast(str, branch.key)), type=INT)),
+                match.node,
+                (*match.path, "position", switch.id, str(branch.key)),
             )
             then, then_type = self._lower_node(match, branch.target, env, region)
             self._agree(match, env, then_type, result_type)

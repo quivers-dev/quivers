@@ -124,6 +124,8 @@ from quivers.qiec.terms import (
     RecordDefaults,
     RecordRestriction,
     RecordValue,
+    SumCase,
+    SumInjection,
     VariantCase,
     VariantEmbed,
     VariantInjection,
@@ -183,7 +185,7 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.axes import (
     FiniteAxisError,
-    abstract_alphabets,
+    axis_size,
     check_axes,
     permuted_axes_note,
 )
@@ -215,6 +217,8 @@ from quivers.qiec.phrases import Phrase
 from quivers.qiec.types import (
     IndexTerm,
     RowField,
+    is_type,
+    sum_summands,
     BOOL,
     COMPLEX,
     product_type,
@@ -245,6 +249,7 @@ from quivers.qiec.types import (
     fin_extent,
     guaranteed_size,
     index_sort,
+    multiply_indices,
     render_static,
     static_kind,
     validate_static_argument,
@@ -2252,7 +2257,7 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
             for branch in reversed(term.branches):
                 pending.append(branch.body)
                 scopes.append(branch.scope)
-        elif isinstance(term, VariantCase):
+        elif isinstance(term, VariantCase | SumCase):
             pending.extend(branch.body for branch in term.branches)
         elif isinstance(term, VariantSplit):
             pending.extend((term.left.body, term.right.body))
@@ -3230,6 +3235,37 @@ def _first_order_record(type_: TypeExpr) -> TypeExpr:
     return product_type(*fields)
 
 
+def _first_order_positions(type_: TypeExpr) -> TypeExpr:
+    """A kernel's positions as axis erasure writes them.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A kernel's result type.
+
+    Returns
+    -------
+    TypeExpr
+        The type with each element of ``Fin s``, alone, in a tensor, or in
+        a closed record's field, read as the ``Int`` that holds it.
+    """
+    if fin_extent(type_) is not None:
+        return INT
+    split = tensor_shape(type_)
+    if split is not None and fin_extent(split[0]) is not None:
+        return tensor_type(INT, tuple(split[1]))
+    if isinstance(type_, RecordType) and type_.row.closed:
+        return RecordType(
+            row=type_.row.with_(
+                fields=tuple(
+                    field.with_(type=_first_order_positions(field.type))
+                    for field in type_.row.fields
+                )
+            )
+        )
+    return type_
+
+
 def infer_value(
     value: Value,
     registry: KernelRegistry,
@@ -3554,9 +3590,18 @@ def infer_value(
         registry.validate_type(value.result_type)
         if context.converts(value.result_type, actual):
             return actual
-        if context.converts(value.result_type, _first_order_record(actual)):
-            # After row elimination a record result is the tuple of its
-            # fields in label order, which the machines then hold.
+        if any(
+            context.converts(value.result_type, form)
+            for form in (
+                _first_order_record(actual),
+                _first_order_positions(actual),
+                _first_order_record(_first_order_positions(actual)),
+            )
+        ):
+            # After axis erasure a kernel's positions, elements of Fin s,
+            # are the Ints that hold them; after row elimination a record
+            # result is the tuple of its fields in label order, which the
+            # machines then hold.
             return value.result_type
         raise KernelError(
             f"{value.kernel} has type {render_static(actual)}, not the claimed "
@@ -3723,7 +3768,147 @@ def infer_value(
         return _infer_ordinal(value, registry, context)
     if isinstance(value, FromOrdinal):
         return _infer_from_ordinal(value, registry, context)
+    if isinstance(value, SumInjection):
+        return _infer_sum_injection(value, registry, context)
     raise KernelError(f"unknown value term {value!r}")
+
+
+def _summands(type_: TypeExpr, subject: str) -> tuple[TypeExpr, ...]:
+    """The summand types of a positional sum.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type that must be a sum.
+    subject : str
+        What has the type, named in any diagnostic.
+
+    Returns
+    -------
+    tuple[TypeExpr, ...]
+        The summands, in the written order.
+
+    Raises
+    ------
+    KernelError
+        If the type is not a positional sum of types.
+    """
+    summands = sum_summands(type_)
+    if summands is None or not all(is_type(summand) for summand in summands):
+        raise KernelError(
+            f"{subject} has type {render_static(type_)}, not a sum `A + B`",
+            "qiec-kind",
+        )
+    return tuple(cast(TypeExpr, summand) for summand in summands)
+
+
+def _infer_sum_injection(
+    value: SumInjection, registry: KernelRegistry, context: CheckContext
+) -> TypeExpr:
+    """Type an element of a positional sum built from one summand's element.
+
+    Parameters
+    ----------
+    value : SumInjection
+        The injection.
+    registry : KernelRegistry
+        Declarations types are resolved against.
+    context : CheckContext
+        Bindings in scope.
+
+    Returns
+    -------
+    TypeExpr
+        The sum.
+
+    Raises
+    ------
+    KernelError
+        If the result is not a sum, has no summand at the position, or the
+        payload is not an element of that summand.
+    """
+    registry.validate_type(value.result_type)
+    summands = _summands(value.result_type, "an injection")
+    if not 0 <= value.position < len(summands):
+        raise KernelError(
+            f"{render_static(value.result_type)} has summands at positions 0 to "
+            f"{len(summands) - 1}, not {value.position}",
+            "qiec-kind",
+        )
+    payload = infer_value(value.payload, registry, context)
+    summand = summands[value.position]
+    if not context.converts(payload, summand):
+        raise type_mismatch(
+            f"summand {value.position} of {render_static(value.result_type)} is "
+            f"{render_static(summand)}, not {render_static(payload)}",
+            "qiec-kind",
+            expected=summand,
+            actual=payload,
+        )
+    return value.result_type
+
+
+def _infer_sum_case(
+    computation: SumCase, registry: KernelRegistry, context: CheckContext
+) -> ComputationType:
+    """Type a case on the summand of an element of a positional sum.
+
+    Parameters
+    ----------
+    computation : SumCase
+        The case.
+    registry : KernelRegistry
+        Declarations types are resolved against.
+    context : CheckContext
+        Bindings in scope.
+
+    Returns
+    -------
+    ComputationType
+        The result type and the row its branches perform.
+
+    Raises
+    ------
+    KernelError
+        If the scrutinee is not a sum, the branches are not one per
+        summand, a branch binds another type than its summand, or a
+        branch returns another type than the case's.
+    """
+    scrutinee = infer_value(computation.scrutinee, registry, context)
+    summands = _summands(scrutinee, "a case scrutinee")
+    if len(computation.branches) != len(summands):
+        raise KernelError(
+            f"a case on {render_static(scrutinee)} has one branch per summand, "
+            f"{len(summands)}, not {len(computation.branches)}",
+            "qiec-coverage",
+        )
+    registry.validate_type(computation.result_type)
+    effects = EMPTY_ROW
+    for position, (branch, summand) in enumerate(
+        zip(computation.branches, summands, strict=True)
+    ):
+        if not context.converts(branch.binder.type, summand):
+            raise type_mismatch(
+                f"summand {position} of {render_static(scrutinee)} is "
+                f"{render_static(summand)}, not {render_static(branch.binder.type)}",
+                "qiec-kind",
+                expected=branch.binder.type,
+                actual=summand,
+            )
+        body = _infer_computation(branch.body, registry, context.extend(branch.binder))
+        if not context.converts(body.result, computation.result_type):
+            raise type_mismatch(
+                f"the branch of summand {position} returns "
+                f"{render_static(body.result)}, not "
+                f"{render_static(computation.result_type)}",
+                "qiec-kind",
+                expected=computation.result_type,
+                actual=body.result,
+            )
+        effects = effects.union(body.effects)
+    return _checked_computation_type(
+        effects, computation.result_type, registry, context
+    )
 
 
 def _entrywise(type_: TypeExpr) -> tuple[TypeExpr, tuple[IndexTerm, ...] | None]:
@@ -3746,10 +3931,40 @@ def _entrywise(type_: TypeExpr) -> tuple[TypeExpr, tuple[IndexTerm, ...] | None]
     return shape[0], tuple(shape[1])
 
 
+def _finite_element(type_: TypeExpr, registry: KernelRegistry, role: str) -> None:
+    """Require a type to be finite: its elements have positions.
+
+    A type that reaches an abstract family is finite where the family is
+    realized; its elements' positions are fixed there.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The element type.
+    registry : KernelRegistry
+        The declarations in scope.
+    role : str
+        The term the type belongs to, for the refusal.
+
+    Raises
+    ------
+    KernelError
+        If the type is not finite.
+    """
+    try:
+        axis_size(type_, registry)
+    except FiniteAxisError as error:
+        raise KernelError(
+            f"{role} takes an element of a finite type, and "
+            f"{render_static(type_)} is not one: {error.message}",
+            "qiec-kind",
+        ) from error
+
+
 def _infer_ordinal(
     value: Ordinal, registry: KernelRegistry, context: CheckContext
 ) -> TypeExpr:
-    """Type the position of an element of ``Fin e`` or of an abstract type.
+    """Type the position of an element of a finite type.
 
     Parameters
     ----------
@@ -3763,14 +3978,15 @@ def _infer_ordinal(
     Returns
     -------
     TypeExpr
-        ``Int``, or the tensor of ``Int`` shaped like a tensor operand.
+        ``Int``, or the tensor of ``Int`` shaped like a tensor operand: the
+        stated result type.
 
     Raises
     ------
     KernelError
-        If the operand is not an element of the stated type, or the type is
-        a finite type whose elements the program takes apart by cases, so
-        its position is computed from its parts.
+        If the type is not finite, the operand is not an element of it or a
+        tensor of them, or the stated result type is not the ``Int`` the
+        operand's shape gives.
     """
     registry.validate_type(value.axis)
     _check_static_variable_scope(value.axis, context, subject="ordinal type")
@@ -3782,27 +3998,29 @@ def _infer_ordinal(
             expected=value.axis,
             actual=element,
         )
-    if fin_extent(value.axis) is None:
-        try:
-            abstract = bool(abstract_alphabets(value.axis, registry))
-        except FiniteAxisError as error:
-            raise KernelError(error.message, error.code) from error
-        if not abstract:
-            raise KernelError(
-                f"the position of an element of {render_static(value.axis)} is "
-                "computed from its parts; the ordinal term takes an element of "
-                "Fin n or of an abstract type",
-                "qiec-axis",
-            )
-    if dimensions is None:
-        return INT
-    return tensor_type(INT, dimensions)
+    _finite_element(value.axis, registry, "the ordinal")
+    expected = INT if dimensions is None else tensor_type(INT, dimensions)
+    if not context.converts(value.result_type, expected):
+        raise type_mismatch(
+            f"the ordinal of a {render_static(value.axis)} states the type "
+            f"{render_static(value.result_type)}, and its positions are a "
+            f"{render_static(expected)}",
+            expected=expected,
+            actual=value.result_type,
+        )
+    return expected
 
 
 def _infer_from_ordinal(
     value: FromOrdinal, registry: KernelRegistry, context: CheckContext
 ) -> TypeExpr:
-    """Type the element of ``Fin e`` at an ``Int`` position.
+    """Type the element of a finite type at a position.
+
+    The position is an ``Int``, checked when the term runs, or an element of
+    ``Fin s`` for ``s`` the type's size, in range by its type. The element
+    of a type that reaches an abstract family is typed in a program that
+    checks generic code and is never run: each instance names its
+    realization, whose elements are decoded there.
 
     Parameters
     ----------
@@ -3821,25 +4039,32 @@ def _infer_from_ordinal(
     Raises
     ------
     KernelError
-        If the result is not ``Fin e`` or a tensor of it, or the operand is
-        not an ``Int`` (or a tensor of ``Int``) of the result's shape.
+        If the result is not a finite type or a tensor of one, or the
+        operand is neither an ``Int`` nor an element of ``Fin s`` of the
+        type's size, nor a tensor of either, of the result's shape.
     """
     registry.validate_type(value.result_type)
     _check_static_variable_scope(
         value.result_type, context, subject="from-ordinal type"
     )
     element, dimensions = _entrywise(value.result_type)
-    if fin_extent(element) is None:
-        raise KernelError(
-            f"a position is projected onto Fin n, not onto {render_static(element)}",
-            "qiec-kind",
-        )
-    expected = INT if dimensions is None else tensor_type(INT, dimensions)
+    _finite_element(element, registry, "a projection from a position")
     actual = infer_value(value.value, registry, context)
-    if not context.converts(actual, expected):
+    position, held = _entrywise(actual)
+    extent = fin_extent(position)
+    in_range = extent is not None and multiply_indices(extent) == multiply_indices(
+        axis_size(element, registry)
+    )
+    as_int = actual
+    if in_range:
+        as_int = INT if held is None else tensor_type(INT, held)
+    expected = INT if dimensions is None else tensor_type(INT, dimensions)
+    if not context.converts(as_int, expected):
         raise type_mismatch(
             f"the position projected onto {render_static(element)} is a "
-            f"{render_static(actual)}, not a {render_static(expected)}",
+            f"{render_static(actual)}, not a {render_static(expected)} or the "
+            f"element of Fin {render_static(axis_size(element, registry))} "
+            "of that shape",
             expected=expected,
             actual=actual,
         )
@@ -4711,6 +4936,8 @@ def _infer_computation(
         return _infer_resume(computation, registry, context)
     if isinstance(computation, Apply | VariantCase | VariantSplit | LetRec):
         return _infer_row_or_function_computation(computation, registry, context)
+    if isinstance(computation, SumCase):
+        return _infer_sum_case(computation, registry, context)
     if isinstance(computation, Traverse):
         return _infer_traverse(computation, registry, context)
     if isinstance(computation, Loop):
@@ -5991,10 +6218,10 @@ def resumption_use(computation: Computation) -> ResumptionUse:
         # the body runs once per index, any number of times
         body = resumption_use(computation.body)
         return body.then(body)
-    if isinstance(computation, VariantCase | VariantSplit):
+    if isinstance(computation, VariantCase | VariantSplit | SumCase):
         bodies = (
             [branch.body for branch in computation.branches]
-            if isinstance(computation, VariantCase)
+            if isinstance(computation, VariantCase | SumCase)
             else [computation.left.body, computation.right.body]
         )
         result = resumption_use(bodies[0])

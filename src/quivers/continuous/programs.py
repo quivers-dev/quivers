@@ -418,6 +418,8 @@ _EVALUATOR: ProgramEvaluator | None = None
 
 if TYPE_CHECKING:
     from quivers.effects import joint_plan
+    from quivers.qiec.checking import KernelRegistry
+    from quivers.qiec.module import NamedComputation
 else:
     joint_plan = lazy_module("quivers.effects.joint_plan")
 
@@ -518,6 +520,14 @@ class MonadicProgram(ContinuousMorphism):
         For a host datum the program passes straight to a computation's
         parameter, a located note naming that call, which a refusal of
         the datum's shape carries. Filled by the DSL compiler.
+    host_entry : NamedComputation or None
+        The program's checked computation, which names and locates a
+        refusal of a host datum read at its checked type. Filled by the
+        DSL compiler; None for a program built directly.
+    host_registry : KernelRegistry or None
+        The checked module's declarations, at which a host datum of a
+        declared type is read. Filled by the DSL compiler; None for a
+        program built directly.
     site_plates : dict[str, tuple[tuple[str, int | None], ...]]
         The plates each draw or observe site ranges over, keyed by the
         site's name: one ``(plate, extent)`` pair per batch axis of the
@@ -562,6 +572,8 @@ class MonadicProgram(ContinuousMorphism):
         self.host_index_bounds: dict[str, tuple[IndexTerm, ...]] = {}
         self.host_data_shared: frozenset[str] = frozenset()
         self.host_data_notes: dict[str, str] = {}
+        self.host_entry: NamedComputation | None = None
+        self.host_registry: KernelRegistry | None = None
         self.site_plates: dict[str, tuple[tuple[str, int | None], ...]] = {}
         # The argument widths of each plated step, read from its
         # morphism's domain once: by step key, the morphism read and the

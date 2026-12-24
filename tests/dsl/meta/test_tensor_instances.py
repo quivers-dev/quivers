@@ -105,14 +105,14 @@ define flags_hash(a : Bool[World]) : Int !{} =
     Flags.hash(Flags(a))
 
 define blank_show() : String !{} =
-    Blank.show(Blank(for i : Fin 0, j : Fin 2. i + j))
+    Blank.show(Blank(for i : Fin 0, j : Fin 2. int(i) + int(j)))
 
 define hollow_show() : String !{} =
-    Blank.show(Hollow(for i : Fin 2, j : Fin 0. i + j))
+    Blank.show(Hollow(for i : Fin 2, j : Fin 0. int(i) + int(j)))
 
 define blank_hashes_differ() : Bool !{} =
-    let a <- Blank.hash(Blank(for i : Fin 0, j : Fin 2. i + j))
-    let b <- Blank.hash(Hollow(for i : Fin 2, j : Fin 0. i + j))
+    let a <- Blank.hash(Blank(for i : Fin 0, j : Fin 2. int(i) + int(j)))
+    let b <- Blank.hash(Hollow(for i : Fin 2, j : Fin 0. int(i) + int(j)))
     return a != b
 
 define rows_ord_2_3(a : Int[Fin 2], b : Int[Fin 3]) : Int !{} =
@@ -134,7 +134,7 @@ define row_show(a : Int[Fin 3]) : String !{} =
     Row.show[3](Row[3](a))
 
 define empty_rows_ord() : Int !{} =
-    Row.ord[0, 2](Row[0](for i : Fin 0. i), Row[2](for i : Fin 2. i))
+    Row.ord[0, 2](Row[0](for i : Fin 0. int(i)), Row[2](for i : Fin 2. int(i)))
 """
 """Families with tensor fields over positional, named, and mixed axes."""
 

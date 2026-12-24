@@ -274,6 +274,8 @@ def _project(model, selected, *, keep_return):
         "host_index_bounds",
         "host_data_shared",
         "host_data_notes",
+        "host_entry",
+        "host_registry",
         "site_plates",
     ):
         setattr(projected, attribute, getattr(model, attribute))

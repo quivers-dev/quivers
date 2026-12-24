@@ -142,13 +142,16 @@ from quivers.continuous.declared_bijections import declared_bijector_catalog_ent
 from quivers.continuous.declared_laws import DeclaredLawFactory
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
-from quivers.qiec.terms import PlateAxis
+from quivers.qiec.axes import erase_axes
+from quivers.qiec.elimination import nodes
+from quivers.qiec.terms import FromOrdinal, Ordinal, PlateAxis
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.axes import product_components
 from quivers.qiec.types import IndexLiteral, TypeExpr
 from quivers.qiec.entries import EntryPoint, entry_point, entry_points
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
-from quivers.qiec.program_runtime import passed_data_notes
+from quivers.qiec.module import declaration_registry
+from quivers.qiec.program_runtime import passed_data_notes, program_computation
 from quivers.qiec.relation_cascades import RelationCascadeSpec
 from quivers.qiec.relation_composition import ComposedRelationSpec
 from quivers.qiec.relation_transforms import (
@@ -606,6 +609,40 @@ class Compiler(
             has run.
         """
         return self._theory_layer
+
+    def _has_named_positions(self, program: str) -> bool:
+        """Whether a program's checked body takes positions at a type other than ``Fin``.
+
+        The position of an element of a named finite type, or the element
+        at a position, survives axis erasure, and only the checked
+        computation evaluates it: the compiled steps hold such an element
+        as given, never by its position.
+
+        Parameters
+        ----------
+        program : str
+            The program's name.
+
+        Returns
+        -------
+        bool
+            True when an ``Ordinal`` or ``FromOrdinal`` of the program's
+            checked computation survives axis erasure, which removes those
+            at ``Fin``.
+        """
+        module = self.qiec_module
+        if module is None:
+            return False
+        entry = next((item for item in module.entries if item.name == program), None)
+        if entry is None:
+            return False
+        computation = next(
+            item for item in module.computations if item.id == entry.computation
+        )
+        return any(
+            isinstance(node, Ordinal | FromOrdinal)
+            for node in nodes(erase_axes(computation.body))
+        )
 
     def _has_checked_arrow_operations(self, program: str) -> bool:
         if self._qiec_local_arrow_programs is None and self._qiec_source is not None:
@@ -1670,6 +1707,8 @@ class Compiler(
             site.name: _plate_axes(site.batch) for site in entry.sites
         }
         target.host_data_notes = passed_data_notes(module, entry.name)
+        target.host_entry = program_computation(module, entry.name)
+        target.host_registry = declaration_registry(module)
 
     def _attach_secondary_exports(self, program: "Program") -> None:
         """Expose every export after the first as a named attribute.

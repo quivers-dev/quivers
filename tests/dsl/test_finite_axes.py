@@ -194,10 +194,6 @@ def test_family_values_decode_from_their_positions() -> None:
             "written `Fin n`",
         ),
         (
-            "define f(x : Fin 3) : Real !{} =\n    return 0.0\n",
-            "positional index set",
-        ),
-        (
             "define f(t : Tensor[Real]([3])) : Real !{} =\n    return 0.0\n",
             "A\\[Fin n, Fin m\\]",
         ),
@@ -214,13 +210,6 @@ def test_family_values_decode_from_their_positions() -> None:
             WORLD + "define f(t : Real[World]) : Real !{} =\n"
             "    return median over w : World. t[w]\n",
             "'median' is not a reduction",
-        ),
-        (
-            "family Color : Type\n"
-            "    constructor Red : Color\n"
-            "    constructor Green : Color\n\n"
-            "define f(t : Real[Color], c : Color) : Real !{} =\n    return t[c]\n",
-            "read by a case analysis",
         ),
     ],
 )

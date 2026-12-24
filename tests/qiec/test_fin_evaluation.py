@@ -14,7 +14,7 @@ THREE = fin_type(IndexLiteral(value=3, sort=NAT))
 
 def test_an_element_of_fin_is_its_position() -> None:
     element = FromOrdinal(value=LiteralValue(value=2, type=INT), result_type=THREE)
-    position = Ordinal(value=element, axis=THREE)
+    position = Ordinal(value=element, axis=THREE, result_type=INT)
     assert int(Evaluator().evaluate(Return(value=position))) == 2  # type: ignore[arg-type]
 
 

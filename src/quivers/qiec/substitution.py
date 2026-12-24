@@ -33,6 +33,9 @@ from quivers.qiec.terms import (
     RecordRestriction,
     RecordValue,
     RecursiveBinding,
+    SumBranch,
+    SumCase,
+    SumInjection,
     VariantBranch,
     VariantCase,
     VariantEmbed,
@@ -1085,6 +1088,12 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             payload=substitute_value(value.payload, substitution),
             result_type=substitute_type(value.result_type, substitution),
         )
+    if isinstance(value, SumInjection):
+        return SumInjection(
+            position=value.position,
+            payload=substitute_value(value.payload, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
     if isinstance(value, VariantEmbed):
         return VariantEmbed(
             variant=substitute_value(value.variant, substitution),
@@ -1094,6 +1103,7 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
         return Ordinal(
             value=substitute_value(value.value, substitution),
             axis=substitute_type(value.axis, substitution),
+            result_type=substitute_type(value.result_type, substitution),
         )
     if isinstance(value, FromOrdinal):
         return FromOrdinal(
@@ -1242,6 +1252,7 @@ def substitute_computation(
             | Apply
             | VariantCase
             | VariantSplit
+            | SumCase
             | LetRec
             | Traverse
             | Loop
@@ -1381,6 +1392,18 @@ def substitute_computation(
             branches=tuple(
                 VariantBranch(
                     label=branch.label,
+                    binder=substitute_local(branch.binder, substitution),
+                    body=substitute_computation(branch.body, substitution),
+                )
+                for branch in computation.branches
+            ),
+            result_type=substitute_type(computation.result_type, substitution),
+        )
+    if isinstance(computation, SumCase):
+        return SumCase(
+            scrutinee=substitute_value(computation.scrutinee, substitution),
+            branches=tuple(
+                SumBranch(
                     binder=substitute_local(branch.binder, substitution),
                     body=substitute_computation(branch.body, substitution),
                 )

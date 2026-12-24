@@ -5487,6 +5487,7 @@ class _ProgramsMixin:
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
             or parameter_law
             or decl.name in self._call_refusals
+            or self._has_named_positions(decl.name)
             or _uses_checked_tensors(
                 decl,
                 has_finite_arrow_type=self._has_finite_arrow_type,
@@ -5495,8 +5496,9 @@ class _ProgramsMixin:
                 ),
             )
         ):
-            # Named calls, marginal draws, and draws whose law the compiled
-            # runtime has no steps for execute their checked computation.
+            # Named calls, marginal draws, positions at named types, and
+            # draws whose law the compiled runtime has no steps for execute
+            # their checked computation.
             self._bind_checked_program(decl, domain, codomain)
             return None
         bound_vars: dict[str, AnySpace | None] = {}
@@ -7988,6 +7990,10 @@ class _ProgramsMixin:
     @abstractmethod
     def _has_checked_arrow_operations(self, program: str) -> bool:
         """Read the checked meaning of a program's overloaded arrow spellings."""
+        ...
+
+    def _has_named_positions(self, program: str) -> bool:
+        """Read whether a program's checked body takes positions at a named type."""
         ...
 
     def _refusal(self, error: StepResolutionError, line: int, col: int) -> CompileError:

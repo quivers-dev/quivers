@@ -90,7 +90,7 @@ def test_tail_traversal_infers_the_item_shape_from_the_result(extent: str) -> No
     module = loads(
         f"""
 define row[k : Nat](x : Real) : Real[Fin k] !{{}} =
-    return for col : Fin k. x + real(col)
+    return for col : Fin k. x + real(int(col))
 
 export define rows{static_parameters}(xs : Real[Fin {extent}]) : Real[Fin {extent}, Fin k] !{{}} =
     traverse(xs, x -> row(x))

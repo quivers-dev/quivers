@@ -1168,6 +1168,28 @@ class VariantInjection(QiecModel):
     tag: Literal["variant_injection"] = "variant_injection"
 
 
+class SumInjection(QiecModel):
+    """An element of a positional sum: one summand's element, at its position.
+
+    Parameters
+    ----------
+    position
+        The summand chosen, counted from zero in the written order.
+    payload
+        The element of that summand.
+    result_type
+        The sum ``A_0 + ... + A_m``, whose summand at ``position`` is the
+        payload's type.
+    tag
+        The serialization discriminator; always ``"sum_injection"``.
+    """
+
+    position: int
+    payload: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["sum_injection"] = "sum_injection"
+
+
 class VariantEmbed(QiecModel):
     """A variant seen at a variant type of a containing row.
 
@@ -1188,15 +1210,18 @@ class VariantEmbed(QiecModel):
 
 
 class Ordinal(QiecModel):
-    """The position of an element of a finite type the program cannot take apart.
+    """The position of an element of a finite type, in the type's order.
 
-    An element of ``Fin e`` is its own position. An element of a type that
-    reaches an abstract family of a functor's parameter has the position
-    the module realizing the family fixes, which the checking program does
-    not know; there the ordinal is typed and never run. An element of
-    every other finite type is taken apart by cases, so its position is
-    computed from its parts and not by this term. Applied to a tensor of
-    elements, the ordinal is taken entrywise.
+    An element of ``Fin e`` is its own position. An element of any other
+    finite type has the position its type's canonical order gives it: an
+    index sort's constructors in declaration order, a family's
+    constructors with their fields varying lexicographically, products and
+    records lexicographically, variants label by label, and a sum summand
+    by summand. An element of a type that reaches an abstract family of a
+    functor's parameter has the position the module realizing the family
+    fixes, which the checking program does not know; there the ordinal is
+    typed and never run. Applied to a tensor of elements, the ordinal is
+    taken entrywise.
 
     Parameters
     ----------
@@ -1204,28 +1229,35 @@ class Ordinal(QiecModel):
         The element, or a tensor of elements.
     axis
         The element type.
+    result_type
+        ``Int``, or the tensor of ``Int`` shaped like a tensor operand.
     tag
         The serialization discriminator; always ``"ordinal"``.
     """
 
     value: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     axis: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["ordinal"] = "ordinal"
 
 
 class FromOrdinal(QiecModel):
-    """The element of ``Fin e`` at an ``Int`` position, checked.
+    """The element of a finite type at a position, checked.
 
-    The projection is partial: a position outside ``0`` to ``e - 1`` fails
-    the evaluation, as an out-of-range selection does. Applied to a tensor
-    of positions, it is taken entrywise.
+    The inverse of [`Ordinal`][quivers.qiec.terms.Ordinal]. A position given
+    as an ``Int`` is checked: one outside ``0`` to ``|T| - 1`` fails the
+    evaluation, as an out-of-range selection does. A position given as an
+    element of ``Fin |T|`` is in range by its type. Applied to a tensor of
+    positions, the projection is taken entrywise.
 
     Parameters
     ----------
     value
-        The position, or a tensor of positions.
+        The position, or a tensor of positions: an ``Int`` or an element of
+        ``Fin |T|``.
     result_type
-        ``Fin e``, or the tensor of ``Fin e`` shaped like the positions.
+        The finite type ``T``, or the tensor of ``T`` shaped like the
+        positions.
     tag
         The serialization discriminator; always ``"from_ordinal"``.
     """
@@ -1343,6 +1375,7 @@ type Value = (
     | RecordDefaults
     | VariantInjection
     | VariantEmbed
+    | SumInjection
     | Ordinal
     | FromOrdinal
     | Lambda
@@ -1809,6 +1842,42 @@ class VariantBranch(QiecModel):
     body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
+class SumBranch(QiecModel):
+    """One summand of a case on a positional sum.
+
+    Parameters
+    ----------
+    binder
+        The local the summand's element is bound to.
+    body
+        The computation run when the element is of this summand.
+    """
+
+    binder: Local = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class SumCase(QiecModel):
+    """Case analysis on the summand of an element of a positional sum.
+
+    Parameters
+    ----------
+    scrutinee
+        The element analyzed.
+    branches
+        One branch per summand, in the summands' order.
+    result_type
+        The type every branch returns.
+    tag
+        The serialization discriminator; always ``"sum_case"``.
+    """
+
+    scrutinee: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    branches: tuple[SumBranch, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["sum_case"] = "sum_case"
+
+
 class VariantRest(QiecModel):
     """A branch of a variant split, which receives the variant at a part's type.
 
@@ -2036,6 +2105,7 @@ type Computation = (
     | Apply
     | VariantCase
     | VariantSplit
+    | SumCase
     | LetRec
     | Traverse
     | Loop
@@ -2116,6 +2186,9 @@ __all__ = [
     "TupleValue",
     "Value",
     "Var",
+    "SumBranch",
+    "SumCase",
+    "SumInjection",
     "VariantBranch",
     "VariantCase",
     "VariantEmbed",

@@ -29,6 +29,8 @@ counted from the innermost, as the axis catalogue does.
 
 from __future__ import annotations
 
+from typing import cast
+
 from collections.abc import Callable, Mapping
 
 import torch
@@ -42,11 +44,12 @@ from quivers.qiec.tensor_kernels import (
     OperandSpec,
     OptionSpec,
     TensorKernelSpec,
-    axis_product,
+    dimension_type,
+    product_dimension,
     split_tensor,
     tensor,
 )
-from quivers.qiec.axes import dimension_size
+from quivers.qiec.axes import dimension_size, product_components
 from quivers.qiec.phrases import Mention, mention_axis, mention_size, phrase
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import (
@@ -55,6 +58,7 @@ from quivers.qiec.types import (
     IndexTerm,
     TypeExpr,
     multiply_indices,
+    product_type,
     render_static,
 )
 
@@ -127,15 +131,20 @@ def _flatten_rule(typing: KernelTyping) -> TypeExpr:
         The operand's type with the axis at ``axis`` and the next one
         replaced by their product.
 
+    The merged axis ranges over the product of the two axes' types, a
+    positional extent ``e`` ranging over ``Fin e``, so ``Real[Fin 3, Fin 2]``
+    flattens to ``Real[Fin 3 * Fin 2]`` and ``Real[A, Fin 2]`` to
+    ``Real[A * Fin 2]``.
+
     Raises
     ------
     KernelTypeError
         If the operand has fewer than two axes, ``axis`` names its last
-        axis, or the two axes mix a named and a positional extent.
+        axis, or an axis ranges over an index sort.
     """
     element, axes = split_tensor("flatten", "x", typing.operands[0], rank=2)
     position = _position("flatten", typing.options["axis"], len(axes) - 1)
-    merged = axis_product("flatten", axes[position], axes[position + 1])
+    merged = product_dimension("flatten", axes[position], axes[position + 1])
     return tensor(element, (*axes[:position], merged, *axes[position + 2 :]))
 
 
@@ -190,22 +199,27 @@ def _unflatten_rule(typing: KernelTyping) -> TypeExpr:
         The operand's type with the axis at ``axis`` replaced by the
         ``outer`` and ``inner`` axes.
 
+    A positional axis splits into two positional factors whose sizes
+    multiply to its own. An axis over a product type splits into the axes
+    over its factors, ``Fin e`` among them as the positional extent ``e``.
+
     Raises
     ------
     KernelTypeError
-        If ``axis`` names no axis, a factor is not an extent of the axis's
-        kind, or the factors' product is not the axis.
+        If ``axis`` names no axis, a positional axis is split into a named
+        factor, or the factors' product is not the axis.
     """
     element, axes = split_tensor("unflatten", "x", typing.operands[0], rank=1)
     position = _position("unflatten", typing.options["axis"], len(axes))
     split = axes[position]
     outer = _factor(typing, "outer")
     inner = _factor(typing, "inner")
-    if _named(split) != _named(outer) or _named(split) != _named(inner):
+    if not _named(split) and (_named(outer) or _named(inner)):
         raise KernelTypeError(
             "kernel:unflatten:extent",
-            f"unflatten splits {render_static(split)} into factors of its own "
-            f"kind, not {render_static(outer)} and {render_static(inner)}",
+            f"unflatten splits the positional axis {render_static(split)} into "
+            f"positional factors, not {render_static(outer)} and "
+            f"{render_static(inner)}",
         )
     if not _is_product(split, outer, inner):
         raise KernelTypeError(
@@ -252,30 +266,33 @@ def _is_product(split: IndexTerm, outer: IndexTerm, inner: IndexTerm) -> bool:
     split : IndexTerm
         The axis split.
     outer, inner : IndexTerm
-        The factors, of the axis's kind.
+        The factors.
 
     Returns
     -------
     bool
-        For positional extents, whether the size polynomials agree; for
-        named ones, whether the axis is over the product of the factors'
-        types with the product of their cardinalities.
+        For a positional axis, whether the size polynomials agree. For one
+        over a product type, whether the outer factor ranges over its first
+        component and the inner one over the rest: the second component of
+        a binary product, the product of the remaining components of a
+        longer one, whose layout is the same. A dimension's size is that
+        of the type it ranges over, so the sizes then agree.
     """
     if not _named(split):
         return multiply_indices(outer, inner) == multiply_indices(split)
+    assert isinstance(split, AxisExtent | AbstractAxisExtent)
+    if not isinstance(split.axis, TypeExpr.__value__):
+        return False
+    components = product_components(cast(TypeExpr, split.axis))
+    if components is None:
+        return False
     try:
-        product = axis_product("unflatten", outer, inner)
+        first = dimension_type("unflatten", outer)
+        second = dimension_type("unflatten", inner)
     except KernelTypeError:
         return False
-    assert isinstance(product, AxisExtent | AbstractAxisExtent)
-    assert isinstance(split, AxisExtent | AbstractAxisExtent)
-    if product.axis != split.axis:
-        return False
-    if isinstance(product, AxisExtent) and isinstance(split, AxisExtent):
-        return product.value == split.value
-    return isinstance(product, AbstractAxisExtent) == isinstance(
-        split, AbstractAxisExtent
-    )
+    rest = components[1] if len(components) == 2 else product_type(*components[1:])
+    return first == components[0] and second == rest
 
 
 def _unflatten_canonical(typing: KernelTyping) -> Mapping[str, KernelOptionValue]:

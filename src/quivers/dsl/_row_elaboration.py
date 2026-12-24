@@ -85,6 +85,7 @@ from quivers.qiec.terms import (
     FieldProjection,
     Lambda,
     LetRec,
+    LetValue,
     LiteralValue,
     Local,
     Projection,
@@ -95,6 +96,8 @@ from quivers.qiec.terms import (
     RecordValue,
     RecursiveBinding,
     Return,
+    SumBranch,
+    SumCase,
     TupleValue,
     Value,
     Var,
@@ -127,6 +130,7 @@ from quivers.qiec.types import (
     VariantType,
     product_type,
     render_static,
+    sum_summands,
 )
 
 if TYPE_CHECKING:
@@ -184,6 +188,40 @@ def _iterates_over_labels(node: dx.Model, signatures: Mapping[str, object]) -> b
             if isinstance(child, dx.Model | tuple):
                 pending.append(child)
     return False
+
+
+def _branch_name(branch: LetExprCaseBranch) -> str:
+    """A ``case`` function branch's alternative as the branch writes it.
+
+    Parameters
+    ----------
+    branch : LetExprCaseBranch
+        The branch.
+
+    Returns
+    -------
+    str
+        Its label, with the positions in brackets when it writes any.
+    """
+    if not branch.positions:
+        return branch.label
+    return f"{branch.label}[{', '.join(map(str, branch.positions))}]"
+
+
+def _branch_stem(branch: LetExprCaseBranch) -> str:
+    """The stem of the fresh name for a branch's ignored payload.
+
+    Parameters
+    ----------
+    branch : LetExprCaseBranch
+        The branch.
+
+    Returns
+    -------
+    str
+        Its label, followed by its positions when it writes any.
+    """
+    return "".join((branch.label, *map(str, branch.positions)))
 
 
 def _render_argument(static: StaticArgument) -> str:
@@ -1644,10 +1682,24 @@ class _RowElaboration:
         )
         if local is None:
             return None
-        value: Value = Var(local=local)
-        type_: TypeExpr = local.type
+        value: Value = self._readings.get(local, Var(local=local))
+        type_: TypeExpr = (
+            local.type
+            if isinstance(value, Var)
+            else self._value_type(value, context, name)
+        )
         for label in labels:
-            value, type_ = self._project(value, type_, label, context, name)
+            projection, type_ = self._project(value, type_, label, context, name)
+            value = next(
+                (
+                    field.value
+                    for field in (
+                        value.fields if isinstance(value, RecordValue) else ()
+                    )
+                    if field.label == label
+                ),
+                projection,
+            )
         return value, type_
 
     def _project(
@@ -2657,9 +2709,23 @@ class _RowElaboration:
                 authored.record, scope, context, static_bindings, (*path, "record")
             )
             record_type = self._value_type(record, context, authored.record)
-            return self._project(
+            projection, field = self._project(
                 record, record_type, authored.label, context, authored
-            )[0]
+            )
+            if isinstance(record, RecordValue):
+                # A field of a record written in place is that field's value.
+                for item in record.fields:
+                    if item.label == authored.label:
+                        return item.value
+            if isinstance(record, LetValue) and isinstance(record.body, RecordValue):
+                # A field of a record written in place is that field's
+                # value, under the bindings the record reads.
+                for item in record.body.fields:
+                    if item.label == authored.label:
+                        return LetValue(
+                            bindings=record.bindings, body=item.value, result_type=field
+                        )
+            return projection
         if isinstance(authored, LetExprInjection):
             return self._lower_injection(
                 authored, scope, context, static_bindings, path, expected
@@ -2953,6 +3019,10 @@ class _RowElaboration:
         )
         if variant is None:
             variant = self._inferred_parameter(authored, context)
+        if isinstance(variant, TypeApplication) and sum_summands(variant) is not None:
+            return self._lower_sum_case_value(
+                authored, variant, scope, context, static_bindings, path, expected
+            )
         if not isinstance(variant, VariantType):
             self._fail(
                 authored,
@@ -2986,52 +3056,15 @@ class _RowElaboration:
         try:
             for position, branch in enumerate(authored.branches):
                 payload = variant.row.lookup(branch.label)
-                if payload is None:
+                if payload is None or branch.positions:
                     self._fail(
                         branch,
-                        f"{render_static(variant)} has no alternative {branch.label!r}",
+                        f"{render_static(variant)} has no alternative "
+                        f"{_branch_name(branch)!r}",
                         code="qiec-coverage",
                     )
-                if branch.binder is None:
-                    binder_name = self._fresh_anf_name(branch.label, inner)
-                    body_syntax = branch.body
-                elif inner.local_type(branch.binder) is not None:
-                    binder_name = self._fresh_anf_name(branch.binder, inner)
-                    body_syntax = substitute_let_expr(
-                        branch.body,
-                        {
-                            branch.binder: surface.LetExprVar(
-                                name=binder_name, line=branch.line, col=branch.col
-                            )
-                        },
-                    )
-                else:
-                    binder_name = branch.binder
-                    body_syntax = branch.body
-                binder = Local(name=binder_name, type=payload)
-                branch_context = inner.extend(binder)
-                statement: surface.QiecComputation
-                if isinstance(body_syntax, surface.LetExprCall) and self._is_call(
-                    body_syntax, branch_context
-                ):
-                    statement = surface.QiecCallComputation(
-                        callee=body_syntax.func,
-                        arguments=body_syntax.args,
-                        line=body_syntax.line,
-                        col=body_syntax.col,
-                    )
-                else:
-                    statement = surface.QiecReturnComputation(
-                        value=body_syntax,
-                        line=int(getattr(body_syntax, "line", 0)),
-                        col=int(getattr(body_syntax, "col", 0)),
-                    )
-                body = self._lower_computation(
-                    statement,
-                    scope,
-                    branch_context,
-                    (*path, "branches", position),
-                    static_bindings,
+                binder, body = self._case_branch(
+                    branch, payload, inner, scope, static_bindings, path, position
                 )
                 branches.append(
                     VariantBranch(label=branch.label, binder=binder, body=body)
@@ -3061,17 +3094,217 @@ class _RowElaboration:
         self._value_type(function, context, authored)
         return function
 
-    def _branch_result(
+    def _case_branch(
         self: _Elaborator,
-        branches: list[VariantBranch],
-        context: CheckContext,
-        authored: object,
-    ) -> TypeExpr:
-        """The type the first branch of a variant case returns.
+        branch: LetExprCaseBranch,
+        payload: TypeExpr,
+        inner: CheckContext,
+        scope: Telescope,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+        position: int,
+    ) -> tuple[Local, Computation]:
+        """Lower one branch of a ``case`` function to its binder and body.
 
         Parameters
         ----------
-        branches : list[VariantBranch]
+        branch : LetExprCaseBranch
+            The branch.
+        payload : TypeExpr
+            The type of what the branch binds.
+        inner : CheckContext
+            The bindings in scope, the function's parameter among them.
+        scope : Telescope
+            Static binders in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the function.
+        position : int
+            The branch's place among the written branches.
+
+        Returns
+        -------
+        tuple[Local, Computation]
+            The local the payload is bound to, renamed apart from the
+            bindings in scope, and the branch's body.
+        """
+        if branch.binder is None:
+            binder_name = self._fresh_anf_name(_branch_stem(branch), inner)
+            body_syntax = branch.body
+        elif inner.local_type(branch.binder) is not None:
+            binder_name = self._fresh_anf_name(branch.binder, inner)
+            body_syntax = substitute_let_expr(
+                branch.body,
+                {
+                    branch.binder: surface.LetExprVar(
+                        name=binder_name, line=branch.line, col=branch.col
+                    )
+                },
+            )
+        else:
+            binder_name = branch.binder
+            body_syntax = branch.body
+        binder = Local(name=binder_name, type=payload)
+        branch_context = inner.extend(binder)
+        statement: surface.QiecComputation
+        if isinstance(body_syntax, surface.LetExprCall) and self._is_call(
+            body_syntax, branch_context
+        ):
+            statement = surface.QiecCallComputation(
+                callee=body_syntax.func,
+                arguments=body_syntax.args,
+                line=body_syntax.line,
+                col=body_syntax.col,
+            )
+        else:
+            statement = surface.QiecReturnComputation(
+                value=body_syntax,
+                line=int(getattr(body_syntax, "line", 0)),
+                col=int(getattr(body_syntax, "col", 0)),
+            )
+        body = self._lower_computation(
+            statement,
+            scope,
+            branch_context,
+            (*path, "branches", position),
+            static_bindings,
+        )
+        return binder, body
+
+    def _lower_sum_case_value(
+        self: _Elaborator,
+        authored: LetExprCaseValue,
+        sum_: TypeApplication,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+        expected: TypeExpr | None,
+    ) -> Lambda:
+        """Lower a first-class case on a positional sum, one branch per summand.
+
+        Parameters
+        ----------
+        authored : LetExprCaseValue
+            The case function, whose branches are ``inj[k](x) => e``.
+        sum_ : TypeApplication
+            The sum its branches cover.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            The bindings its branches capture.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the position.
+        expected : TypeExpr or None
+            The function type the position calls for, if any.
+
+        Returns
+        -------
+        Lambda
+            The function, whose body is a sum case on its parameter.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a branch is not an injection at one position of the sum, or
+            the branches miss or repeat a summand.
+        """
+        summands = tuple(cast(TypeExpr, item) for item in sum_summands(sum_) or ())
+        chosen: dict[int, LetExprCaseBranch] = {}
+        for branch in authored.branches:
+            if branch.label != "inj" or len(branch.positions) != 1:
+                self._fail(
+                    branch,
+                    f"a `case` function on {render_static(sum_)} has a branch "
+                    f"`inj[k](x) => ...` for each summand k, 0 to "
+                    f"{len(summands) - 1}, not {_branch_name(branch)!r}",
+                    code="qiec-coverage",
+                )
+            (position,) = branch.positions
+            if not 0 <= position < len(summands):
+                self._fail(
+                    branch,
+                    f"{render_static(sum_)} has summands at positions 0 to "
+                    f"{len(summands) - 1}, not {position}",
+                    code="qiec-coverage",
+                )
+            if position in chosen:
+                self._fail(
+                    branch,
+                    f"a `case` function repeats the summand inj[{position}]",
+                    code="qiec-coverage",
+                )
+            chosen[position] = branch
+        missing = [
+            f"inj[{position}]"
+            for position in range(len(summands))
+            if position not in chosen
+        ]
+        if missing:
+            self._fail(
+                authored,
+                f"a `case` function on {render_static(sum_)} misses "
+                f"{', '.join(missing)}",
+                code="qiec-coverage",
+            )
+        parameter = Local(name=self._fresh_anf_name("element", context), type=sum_)
+        inner = context.extend(parameter)
+        branches: list[SumBranch] = []
+        saved = self._expected_result
+        self._expected_result = (
+            expected.result if isinstance(expected, FunctionType) else None
+        )
+        try:
+            for position, summand in enumerate(summands):
+                binder, body = self._case_branch(
+                    chosen[position],
+                    summand,
+                    inner,
+                    scope,
+                    static_bindings,
+                    path,
+                    authored.branches.index(chosen[position]),
+                )
+                branches.append(SumBranch(binder=binder, body=body))
+        finally:
+            self._expected_result = saved
+        result_type = (
+            expected.result
+            if isinstance(expected, FunctionType)
+            else self._branch_result(branches, inner, authored)
+        )
+        body = SumCase(
+            scrutinee=Var(local=parameter),
+            branches=tuple(branches),
+            result_type=result_type,
+        )
+        function = Lambda(
+            code=ComputationId.derive(self.source.module_name, "function", *path),
+            name=f"__case_{authored.line}_{authored.col}",
+            parameter=parameter,
+            body=body,
+            result_type=expected
+            if isinstance(expected, FunctionType)
+            else self._synthesized_function_type(sum_, body, inner, authored),
+            origin=self._origin(authored, path, "function"),
+        )
+        self._value_type(function, context, authored)
+        return function
+
+    def _branch_result(
+        self: _Elaborator,
+        branches: list[VariantBranch] | list[SumBranch],
+        context: CheckContext,
+        authored: object,
+    ) -> TypeExpr:
+        """The type the first branch of a variant or sum case returns.
+
+        Parameters
+        ----------
+        branches : list[VariantBranch] or list[SumBranch]
             The lowered branches.
         context : CheckContext
             The bindings in scope around the case.

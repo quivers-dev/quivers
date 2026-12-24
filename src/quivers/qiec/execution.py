@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from operator import itemgetter
 from fractions import Fraction
-from functools import lru_cache
+from functools import lru_cache, partial
 
 from collections.abc import Callable, Mapping
 from importlib.metadata import entry_points
@@ -44,6 +44,7 @@ from quivers.qiec.evaluator import (
     RuntimeClosure,
     RuntimeConstructor,
     RuntimeRecord,
+    RuntimeInjection,
     RuntimeVariant,
     RuntimeClause,
     RuntimeHandler,
@@ -90,7 +91,12 @@ from quivers.qiec.deduction_outcomes import (
     outcome_grouping_handler,
     outcome_law_handler,
 )
-from quivers.qiec.host_values import HostValueError, typed_host_value
+from quivers.qiec.host_values import (
+    UNSPELLED_SUM,
+    HostValueError,
+    host_sum,
+    typed_host_value,
+)
 from quivers.qiec.linear_deduction import linear_goal_handler
 from quivers.qiec.relation_capped_path_law import CappedRelationPathLaw
 from quivers.qiec.relation_path_law import RelationPathLaw
@@ -161,6 +167,7 @@ from quivers.qiec.terms import (
     Var,
 )
 from quivers.qiec.types import (
+    sum_summands,
     render_static,
     STRING,
     UNIT,
@@ -181,6 +188,7 @@ from quivers.qiec.types import (
     SCALAR_TYPES,
     RecordType,
     VariantType,
+    fin_extent,
     product_type,
 )
 
@@ -2303,66 +2311,23 @@ def run_named(
         declarations = _REGISTRIES.get(module) or declaration_registry(module)
     except Exception:
         declarations = None
-    if declarations is not None:
-        read: list[object] = []
-        for position, (parameter, value) in enumerate(
-            zip(specialized_parameters, arguments, strict=True)
-        ):
-            try:
-                read.append(
-                    typed_host_value(
-                        declarations,
-                        parameter.type,
-                        value,
-                        f"${parameter.name}",
-                        attachments.numbers,
-                    )
-                )
-            except HostValueError as error:
-                _fail(
-                    "qiec-run-argument",
-                    f"argument {position} ({parameter.name}) does not inhabit "
-                    f"{_render_type(parameter.type)}: {error.path} does not read "
-                    f"as {error.expected}: {error.detail}",
-                    selected.name,
-                    selected.origin,
-                )
-        arguments = tuple(read)
-    arguments = tuple(
-        machine_value(parameter.type, value, attachments.numbers)
-        for parameter, value in zip(specialized_parameters, arguments, strict=True)
-    )
-    for position, (parameter, specialized_parameter, value) in enumerate(
-        zip(selected.parameters, specialized_parameters, arguments, strict=True)
+    read: list[object] = []
+    for position, (parameter, value) in enumerate(
+        zip(specialized_parameters, arguments, strict=True)
     ):
-        expected = specialized_parameter.type
-        validator = _validator_for(expected, providers)
-        if validator is None:
-            _fail(
-                "qiec-run-validator",
-                f"no configured runtime provider can validate argument "
-                f"{parameter.name!r} at type {_render_type(expected)}",
-                selected.name,
-                selected.origin,
+        read.append(
+            host_argument(
+                selected,
+                parameter.name,
+                parameter.type,
+                value,
+                declarations,
+                attachments.numbers,
+                partial(_validator_for, providers=providers),
             )
-        try:
-            accepted = validator(value)
-        except Exception as error:
-            _fail(
-                "qiec-run-argument",
-                f"validator raised for argument {parameter.name!r}: {error}",
-                selected.name,
-                selected.origin,
-            )
-        if accepted is False:
-            _fail(
-                "qiec-run-argument",
-                f"argument {position} ({parameter.name}) does not inhabit "
-                f"{_render_type(expected)}: {value!r}",
-                selected.name,
-                selected.origin,
-            )
+        )
         emit("argument.validated", {"name": parameter.name, "position": position})
+    arguments = tuple(read)
 
     try:
         registry = _registry_of(module)
@@ -3233,8 +3198,12 @@ def _core_validator(type_: TypeExpr) -> RuntimeValidator | None:
     """
     if type_ == UNIT:
         return lambda value: value is None
+    split = tensor_shape(type_)
+    extent = fin_extent(type_ if split is None else split[0])
+    if extent is not None:
+        return _position_validator(extent, () if split is None else split[1])
     kind = number_kind(type_)
-    if kind is not None and tensor_shape(type_) is None:
+    if kind is not None and split is None:
         return _number_validator(kind, ())
     if type_ == STRING:
         return lambda value: isinstance(value, str)
@@ -3302,6 +3271,35 @@ def _core_validator(type_: TypeExpr) -> RuntimeValidator | None:
                 )
 
             return product
+
+        summands = sum_summands(type_)
+        if summands is not None:
+            summand_validators = tuple(
+                _core_validator(cast(TypeExpr, summand)) for summand in summands
+            )
+
+            def injection(value: object) -> bool:
+                """Check an element of a sum's summand and its element.
+
+                Parameters
+                ----------
+                value
+                    The host value to check.
+
+                Returns
+                -------
+                bool
+                    Whether ``value`` is an injection at a position of the
+                    sum whose element passes that summand's validator.
+                """
+                if not isinstance(value, RuntimeInjection):
+                    return False
+                if not 0 <= value.position < len(summand_validators):
+                    return False
+                validator = summand_validators[value.position]
+                return validator is None or validator(value.payload) is not False
+
+            return injection
 
         def constructor(value: object) -> bool:
             """Check that a value is a runtime constructor of this type.
@@ -3384,6 +3382,49 @@ def _core_validator(type_: TypeExpr) -> RuntimeValidator | None:
     if isinstance(type_, TypeVariable):
         return None
     return None
+
+
+def _position_validator(
+    extent: IndexTerm, dimensions: tuple[IndexTerm, ...]
+) -> RuntimeValidator:
+    """Build the validator for an element of ``Fin e``, or a tensor of them.
+
+    Parameters
+    ----------
+    extent : IndexTerm
+        The extent ``e``; a run's types are closed, so it is a number.
+    dimensions : tuple[IndexTerm, ...]
+        The tensor's dimensions; empty for one element.
+
+    Returns
+    -------
+    RuntimeValidator
+        A predicate accepting an ``int64`` tensor of the dimensions whose
+        every entry is a position below ``e``.
+    """
+    integers = _number_validator("integer", dimensions)
+
+    def validate(value: object) -> bool:
+        """Check a machine value against the positions of ``Fin e``.
+
+        Parameters
+        ----------
+        value
+            The value.
+
+        Returns
+        -------
+        bool
+            Whether it is such a tensor of positions.
+        """
+        if not integers(value):
+            return False
+        assert isinstance(value, torch.Tensor)
+        if not isinstance(extent, IndexLiteral) or not isinstance(extent.value, int):
+            return False
+        return bool(((value >= 0) & (value < extent.value)).all())
+
+    return validate
 
 
 def _number_validator(
@@ -3582,6 +3623,208 @@ def _unhandled_message(
     )
 
 
+type HostEntry = Literal["computation", "program"]
+
+
+def unspelled_argument(
+    computation: NamedComputation,
+    name: str,
+    type_: TypeExpr,
+    registry: KernelRegistry,
+    entry: HostEntry = "computation",
+) -> ExecutionDiagnostic | None:
+    """The refusal of a host value for a parameter that holds an element of a sum.
+
+    A sum has no host spelling, so an entry whose caller supplies such a
+    parameter from the host refuses it where the entry is declared.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The entry's computation, whose origin locates the refusal.
+    name : str
+        The parameter's name.
+    type_ : TypeExpr
+        The parameter's checked type.
+    registry : KernelRegistry
+        The module's declarations.
+    entry : HostEntry
+        What the entry is, as the refusal names it: ``"computation"`` or
+        ``"program"``.
+
+    Returns
+    -------
+    ExecutionDiagnostic or None
+        A ``qiec-run-argument`` diagnostic naming the parameter, its type
+        and the sum it holds, at the entry's origin; None when the
+        parameter's values reach no sum.
+    """
+    found = host_sum(registry, type_)
+    if found is None:
+        return None
+    held = render_static(type_)
+    within = (
+        ""
+        if found == type_
+        else f", which holds elements of the sum {render_static(found)}"
+    )
+    return ExecutionDiagnostic(
+        code="qiec-run-argument",
+        message=(
+            f"parameter {name!r} of {entry} {computation.name!r} is "
+            f"at {held}{within}: {UNSPELLED_SUM}"
+        ),
+        computation=computation.name,
+        origin=computation.origin,
+    )
+
+
+def _host_parameter(computation: NamedComputation, name: str, entry: HostEntry) -> str:
+    """Name a parameter of an entry in a refusal of its host value.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The entry's computation.
+    name : str
+        The parameter's name.
+    entry : HostEntry
+        What the entry is. A computation takes its arguments in order, so
+        one is named by its position; a program takes its data by name.
+
+    Returns
+    -------
+    str
+        ``argument <position> (<name>)`` for a computation, ``parameter
+        '<name>' of program '<program>'`` for a program.
+
+    Raises
+    ------
+    ValueError
+        If a computation has no parameter of that name.
+    """
+    if entry == "program":
+        return f"parameter {name!r} of program {computation.name!r}"
+    position = [parameter.name for parameter in computation.parameters].index(name)
+    return f"argument {position} ({name})"
+
+
+def host_argument(
+    computation: NamedComputation,
+    name: str,
+    type_: TypeExpr,
+    value: object,
+    registry: KernelRegistry | None,
+    numbers: NumberDomain,
+    validator_for: Callable[[TypeExpr], RuntimeValidator | None] = _core_validator,
+    entry: HostEntry = "computation",
+) -> object:
+    """Read a host value for a parameter of an entry at its checked type.
+
+    This is the host boundary of every entry: a run of a computation, a
+    compiled program's data, and the data of a program that runs its
+    checked computation are all read here. The value is read from its
+    JSON form at the type (`typed_host_value`), converted to the run's
+    numbers, and held against the type's validator, so a value already
+    in machine form (a tensor, a constructor, a record) is held to the
+    type as a JSON value is: a tensor given for a family, or a
+    constructor of another family, does not inhabit it. A value refused
+    at a type that holds an element of a sum is refused as unspelled,
+    since a sum has no host spelling; an element of a sum another run
+    returned passes.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The entry's computation, which names and locates a refusal.
+    name : str
+        The parameter's name.
+    type_ : TypeExpr
+        The type the value is read at: the parameter's checked type, its
+        static extents instantiated.
+    value : object
+        The host value.
+    registry : KernelRegistry or None
+        The module's declarations, which give each family's constructors;
+        None when they failed to build, in which case the value is held
+        against the validator in the form given.
+    numbers : NumberDomain
+        The run's numbers.
+    validator_for : Callable[[TypeExpr], RuntimeValidator | None]
+        The validator of a closed type, by default the core runtime's.
+    entry : HostEntry
+        What the entry is, as a refusal names it.
+
+    Returns
+    -------
+    object
+        The value as the machine holds it.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-argument`` at the entry's origin, naming the
+        parameter and the type, when the value does not read at the type
+        or the validator refuses it; with code ``qiec-run-validator`` when
+        no validator covers the type.
+    """
+    rendered = _render_type(type_)
+    phrase = _host_parameter(computation, name, entry)
+
+    def refuse(message: str) -> NoReturn:
+        """Raise the refusal of the value, as unspelled where the type holds a sum.
+
+        Parameters
+        ----------
+        message : str
+            The refusal when the type holds no sum.
+
+        Raises
+        ------
+        ExecutionFailure
+            The refusal.
+        """
+        unspelled = (
+            None
+            if registry is None
+            else unspelled_argument(computation, name, type_, registry, entry)
+        )
+        if unspelled is not None:
+            raise ExecutionFailure(unspelled)
+        _fail("qiec-run-argument", message, computation.name, computation.origin)
+
+    read = value
+    if registry is not None:
+        try:
+            read = typed_host_value(registry, type_, value, f"${name}", numbers)
+        except HostValueError as error:
+            refuse(
+                f"{phrase} does not inhabit {rendered}: {error.path} does not "
+                f"read as {error.expected}: {error.detail}"
+            )
+    held = machine_value(type_, read, numbers)
+    validator = validator_for(type_)
+    if validator is None:
+        _fail(
+            "qiec-run-validator",
+            f"no configured runtime provider can validate {phrase} at type {rendered}",
+            computation.name,
+            computation.origin,
+        )
+    try:
+        accepted = validator(held)
+    except Exception as error:
+        _fail(
+            "qiec-run-argument",
+            f"validator raised for {phrase}: {error}",
+            computation.name,
+            computation.origin,
+        )
+    if accepted is False:
+        refuse(f"{phrase} does not inhabit {rendered}: {held!r}")
+    return held
+
+
 def _fail(
     code: str,
     message: str,
@@ -3724,6 +3967,8 @@ def _json_value(value: object) -> object:
         }
     if isinstance(value, RuntimeVariant):
         return {value.label: _json_value(value.payload)}
+    if isinstance(value, RuntimeInjection):
+        return {f"inj[{value.position}]": _json_value(value.payload)}
     if isinstance(value, Indeterminate):
         return {
             "indeterminate": {
@@ -3758,6 +4003,7 @@ __all__ = [
     "ExecutionFailure",
     "ExecutionResult",
     "HoleRun",
+    "HostEntry",
     "ExecutionTraceEvent",
     "ExecutionTraceRecorder",
     "RuntimeConfiguration",
@@ -3766,6 +4012,7 @@ __all__ = [
     "RuntimeSelection",
     "TraceObserver",
     "available_runtime_providers",
+    "host_argument",
     "load_runtime_configuration",
     "parse_static_argument",
     "parse_static_arguments",
@@ -3774,4 +4021,5 @@ __all__ = [
     "resume_run",
     "run_named",
     "runtime_configuration_from_data",
+    "unspelled_argument",
 ]

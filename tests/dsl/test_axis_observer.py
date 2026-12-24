@@ -26,9 +26,9 @@ SOURCE = """\
 object World : {here, there}
 
 define round[n : Nat, m : Nat](x : Real[Fin n, Fin m]) : Real[Fin n, Fin m] !{} =
-    return unflatten(flatten(x), inner=m)
+    return unflatten(flatten(x))
 
-define middle(x : Real[Fin 2, Fin 3, Fin 4]) : Real[Fin 6, Fin 4] !{} =
+define middle(x : Real[Fin 2, Fin 3, Fin 4]) : Real[Fin 2 * Fin 3, Fin 4] !{} =
     return flatten(x, axis=0)
 
 define joined(a : Real[Fin 2], b : Real[Fin 3]) : Real[Fin 5] !{} =
@@ -98,7 +98,7 @@ def test_each_reshaping_call_is_observed_with_its_layout_and_written_options() -
     ]
     assert calls == [
         (4, 21, "flatten", "flatten", [["n", "m"]], []),
-        (4, 11, "unflatten", "unflatten", [["nat_mul(m, n)"]], [("inner", "m")]),
+        (4, 11, "unflatten", "unflatten", [["(Fin n * Fin m)"]], []),
         (7, 11, "flatten", "flatten", [["2", "3", "4"]], [("axis", 0)]),
         (10, 11, "concat", None, [["2"], ["3"]], []),
         (13, 11, "concat", "concat_axis", [["n"], ["2"]], []),
@@ -128,7 +128,7 @@ def test_each_selection_is_observed_with_the_axis_each_index_selects() -> None:
 def test_a_kron_call_is_observed_with_its_operands_layouts() -> None:
     source = (
         "define k[n : Nat](x : Real[Fin 2, Fin n], y : Real[Fin 4, Fin 5]) "
-        ": Real[Fin 8, Fin nat_mul(n, 5)] !{} =\n"
+        ": Real[Fin 2 * Fin 4, Fin n * Fin 5] !{} =\n"
         "    return kron(x, y)\n"
     )
     _, seen = _observed(source)

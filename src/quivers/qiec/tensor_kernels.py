@@ -39,7 +39,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.axes import dimension_size, named_extent
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.kernel_functions import KernelFunction, StructureValue
-from quivers.qiec.kinds import NAT
+from quivers.qiec.kinds import NAT, UserIndexSort
 from quivers.qiec.phrases import Phrase
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import (
@@ -56,6 +56,7 @@ from quivers.qiec.types import (
     RowField,
     TypeExpr,
     TypeRow,
+    fin_type,
     multiply_indices,
     product_type,
     render_static,
@@ -425,6 +426,14 @@ class TensorKernelSpec(QiecModel):
         axes. A target without complex numbers computes such a kernel as
         real matrices, built from the declared extents, applied to the
         real and imaginary parts.
+    positions
+        For a kernel whose result holds positions along an axis of an
+        operand, maps each output that holds them (the empty label for a
+        tensor result) to that axis, given the checked call; ``None`` for
+        every other kernel. The rule types such an output's entries as
+        ``Fin s``, for ``s`` the axis's size, which is held as an ``Int``
+        whatever the axis's kind. A source call of the kernel denotes the
+        element of the axis's type at each position.
     """
 
     name: str
@@ -456,6 +465,9 @@ class TensorKernelSpec(QiecModel):
     )
     linear: bool = False
     exact: bool = False
+    positions: Callable[[KernelTyping], Mapping[str, IndexTerm]] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
     @property
     def arities(self) -> frozenset[int]:
@@ -815,52 +827,118 @@ def _positional(axis: IndexTerm) -> bool:
     )
 
 
-def axis_product(kernel: str, first: IndexTerm, second: IndexTerm) -> IndexTerm:
-    """The axis that enumerates pairs of entries of two axes, first-major.
+def dimension_type(
+    kernel: str,
+    dimension: IndexTerm,
+    use: str = "forms the type of its axes",
+    reason: str = "axis-product",
+) -> TypeExpr:
+    """The finite type a tensor dimension ranges over.
 
-    Two positional extents give the positional extent of their product, a
-    size polynomial when either is symbolic; two axes named by finite types
-    give the axis over the product type, whose canonical order is the first
-    type's major, abstract when either type reaches an abstract alphabet.
+    A dimension named by a finite type ranges over that type, and a
+    positional extent ``e`` over ``Fin e``.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel that forms a type from the dimension, for the diagnostic.
+    dimension : IndexTerm
+        The dimension.
+    use : str
+        What the kernel does with the type, for the diagnostic.
+    reason : str
+        The last part of the diagnostic's code.
+
+    Returns
+    -------
+    TypeExpr
+        The type.
+
+    Raises
+    ------
+    KernelTypeError
+        If the dimension ranges over an index sort, whose terms are the
+        elements of no type, or is a positional extent that is not a size.
+    """
+    if isinstance(dimension, AxisExtent | AbstractAxisExtent):
+        axis = dimension.axis
+        if isinstance(axis, UserIndexSort):
+            raise KernelTypeError(
+                f"kernel:{kernel}:{reason}",
+                f"{kernel} {use}, and {render_static(dimension)} ranges over the "
+                f"index sort {axis.name}: no type has the terms of an index sort "
+                "as its elements",
+            )
+        return axis
+    if not _positional(dimension):
+        raise KernelTypeError(
+            f"kernel:{kernel}:{reason}",
+            f"{kernel} {use}, and {render_static(dimension)} is not a size: write "
+            "a literal, a static Nat binder, or a sum or product of them",
+        )
+    return fin_type(dimension)
+
+
+def position_type(kernel: str, dimension: IndexTerm) -> TypeExpr:
+    """The type of a kernel's positions along a dimension.
+
+    A position along a dimension of size ``s`` is an element of ``Fin s``,
+    held as an ``Int`` whatever the dimension's kind; it denotes the
+    element of the dimension's type at that position.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel, for the diagnostic.
+    dimension : IndexTerm
+        The dimension.
+
+    Returns
+    -------
+    TypeExpr
+        ``Fin s``.
+
+    Raises
+    ------
+    KernelTypeError
+        If the dimension's elements are not values: it ranges over an index
+        sort, or is a positional extent that is not a size.
+    """
+    dimension_type(
+        kernel, dimension, "returns elements of the type of its axis", "positions"
+    )
+    return fin_type(dimension_size(dimension))
+
+
+def product_dimension(kernel: str, first: IndexTerm, second: IndexTerm) -> IndexTerm:
+    """The axis over the product of two axes' types, first-major.
+
+    Every pair of dimensions has one: the product of the finite types they
+    range over (``Fin e`` for a positional extent ``e``), whose canonical
+    order varies the first factor slowest, with the product of their sizes.
+    That order is the layout of two adjacent axes, so merging them moves no
+    entry.
 
     Parameters
     ----------
     kernel : str
         For the diagnostic.
     first, second : IndexTerm
-        The axes.
+        The dimensions, outer first.
 
     Returns
     -------
     IndexTerm
-        The product axis.
+        The product axis, abstract when its size is not a number.
 
     Raises
     ------
     KernelTypeError
-        If the axes mix a named and a positional extent.
+        If a dimension ranges over an index sort or is not a size.
     """
-    if isinstance(first, AxisExtent | AbstractAxisExtent) and isinstance(
-        second, AxisExtent | AbstractAxisExtent
-    ):
-        left, right = first.axis, second.axis
-        if isinstance(left, TypeExpr.__value__) and isinstance(
-            right, TypeExpr.__value__
-        ):
-            # The product's size is the product of its factors' sizes: a
-            # number when both are, a polynomial in their static variables
-            # and abstract families' size atoms otherwise.
-            return named_extent(
-                product_type(left, right),
-                multiply_indices(dimension_size(first), dimension_size(second)),
-            )
-    if _positional(first) and _positional(second):
-        return multiply_indices(first, second)
-    raise KernelTypeError(
-        f"kernel:{kernel}:axis-product",
-        f"{kernel} needs the product of the axes {render_static(first)} and "
-        f"{render_static(second)}, which is stated for two positional extents "
-        "or two axes named by finite types",
+    return named_extent(
+        product_type(dimension_type(kernel, first), dimension_type(kernel, second)),
+        multiply_indices(dimension_size(first), dimension_size(second)),
     )
 
 
@@ -881,11 +959,13 @@ __all__ = [
     "SCALAR_FIELDS",
     "SingularSystem",
     "TensorKernelSpec",
-    "axis_product",
     "broadcast_batch",
+    "dimension_type",
+    "position_type",
     "field_of",
     "literal_extent",
     "product",
+    "product_dimension",
     "record",
     "require_axis",
     "same_field",

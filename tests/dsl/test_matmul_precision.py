@@ -195,7 +195,7 @@ def test_checked_matmul_retains_exact_and_empty_scalar_paths(monkeypatch):
 def test_checked_partial_contraction_does_not_use_the_full_axis(monkeypatch):
     program = loads("""
 export define prefix_dot(x : Real[Fin 3], y : Real[Fin 3]) : Real !{} =
-    return sum(for i : Fin 2. x[i] * y[i])
+    return sum(for i : Fin 2. x[int(i)] * y[int(i)])
 """)
 
     def refused(*_):
@@ -219,7 +219,7 @@ def test_checked_matmul_falls_back_when_the_dense_kernel_is_unavailable(monkeypa
 def test_checked_batched_matmul_preserves_a_batch_prefix():
     program = loads("""
 export define prefix(x : Real[Fin 3, Fin 2, Fin 4], y : Real[Fin 3, Fin 4, Fin 2]) : Real[Fin 2, Fin 2, Fin 2] !{} =
-    return for i : Fin 2. matmul(x[i], y[i])
+    return for i : Fin 2. matmul(x[int(i)], y[int(i)])
 """)
     rng = torch.Generator().manual_seed(21)
     x = torch.randn(3, 2, 4, generator=rng, dtype=torch.float64)

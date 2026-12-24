@@ -677,11 +677,6 @@ def test_a_body_over_a_product_of_families_holds_at_named_realizations() -> None
     assert _computation_type(source, "):body") == "Real[Ar, Bc]"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="generic acceptance implies acceptance at a realization by `Fin n` only "
-    "once `Fin n` is a finite type whose products are axis types",
-)
 def test_a_body_over_a_product_of_families_holds_at_fin_realizations() -> None:
     source = _instance(PRODUCT_BODY, "Fin 3", "Fin 2", "", False)
     assert _computation_type(source, "):body") == "Real[Fin 3, Fin 2]"

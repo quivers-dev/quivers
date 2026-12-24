@@ -83,9 +83,9 @@ def test_a_product_with_a_fin_factor_varies_its_first_factor_slowest() -> None:
         "(2, false)",
         "(2, true)",
     ]
-    assert [element_ordinal(pair, element.tree, TABLES) for element in elements] == list(
-        range(6)
-    )
+    assert [
+        element_ordinal(pair, element.tree, TABLES) for element in elements
+    ] == list(range(6))
 
 
 def test_a_sum_lays_its_summands_out_in_written_order() -> None:
@@ -136,7 +136,9 @@ def test_a_symbolic_extent_gives_a_size_polynomial() -> None:
 
 def test_instantiating_a_symbolic_extent_gives_the_closed_axis_and_its_hash() -> None:
     generic = tensor_type(REAL, (axis_extent(product_type(fin_type(N), BOOL), TABLES),))
-    instance = substitute_type(generic, StaticSubstitution(indices=(("n", _literal(3)),)))
+    instance = substitute_type(
+        generic, StaticSubstitution(indices=(("n", _literal(3)),))
+    )
     closed = tensor_type(
         REAL, (axis_extent(product_type(fin_type(_literal(3)), BOOL), TABLES),)
     )
@@ -165,49 +167,57 @@ def test_the_first_order_boundary_reads_fin_as_int() -> None:
     pair = product_type(fin_type(_literal(3)), BOOL)
     tensor = tensor_type(fin_type(_literal(4)), (axis_extent(pair, TABLES),))
     assert erase_axes(tensor) == tensor_type(INT, (_literal(6),))
-    symbolic = tensor_type(REAL, (axis_extent(product_type(fin_type(N), BOOL), TABLES),))
+    symbolic = tensor_type(
+        REAL, (axis_extent(product_type(fin_type(N), BOOL), TABLES),)
+    )
     assert erase_axes(symbolic) == tensor_type(
         REAL, (multiply_indices(_literal(2), N),)
     )
 
 
 def test_a_literal_is_an_element_of_fin_only_below_its_least_extent() -> None:
-    assert infer_value(LiteralValue(value=2, type=fin_type(_literal(3))), KernelRegistry())
+    assert infer_value(
+        LiteralValue(value=2, type=fin_type(_literal(3))), KernelRegistry()
+    )
     with pytest.raises(KernelError, match="not an element of Fin 3"):
         infer_value(LiteralValue(value=3, type=fin_type(_literal(3))), KernelRegistry())
     with pytest.raises(KernelError, match="non-integer"):
-        infer_value(LiteralValue(value=True, type=fin_type(_literal(3))), KernelRegistry())
+        infer_value(
+            LiteralValue(value=True, type=fin_type(_literal(3))), KernelRegistry()
+        )
     assert guaranteed_size(add_indices(N, _literal(1))) == 1
     assert guaranteed_size(N) == 0
-    assert guaranteed_size(multiply_indices(_literal(2), add_indices(N, _literal(2)))) == 4
+    assert (
+        guaranteed_size(multiply_indices(_literal(2), add_indices(N, _literal(2)))) == 4
+    )
 
 
 def test_a_position_projected_onto_fin_and_back_is_typed_and_serialized() -> None:
     three = fin_type(_literal(3))
     element = FromOrdinal(value=LiteralValue(value=2, type=INT), result_type=three)
-    position = Ordinal(value=element, axis=three)
+    position = Ordinal(value=element, axis=three, result_type=INT)
     assert infer_value(element, KernelRegistry()) == three
     assert infer_value(position, KernelRegistry()) == INT
     assert loads(dumps(Return(value=position))) == Return(value=position)
 
 
-def test_an_ordinal_is_refused_where_the_position_comes_from_the_parts() -> None:
-    with pytest.raises(KernelError, match="computed from its parts"):
-        infer_value(
-            Ordinal(value=LiteralValue(value=True, type=BOOL), axis=BOOL),
-            KernelRegistry(),
-        )
-    with pytest.raises(KernelError, match="projected onto Fin n"):
-        infer_value(
-            FromOrdinal(value=LiteralValue(value=0, type=INT), result_type=BOOL),
-            KernelRegistry(),
-        )
+def test_an_element_of_every_finite_type_has_an_ordinal() -> None:
+    truth = Ordinal(
+        value=LiteralValue(value=True, type=BOOL), axis=BOOL, result_type=INT
+    )
+    assert infer_value(truth, KernelRegistry()) == INT
+    assert int(Evaluator().evaluate_checked(Return(value=truth), KernelRegistry())) == 1  # type: ignore[arg-type]
+    falsity = FromOrdinal(value=LiteralValue(value=0, type=INT), result_type=BOOL)
+    assert infer_value(falsity, KernelRegistry()) == BOOL
+    assert not Evaluator().evaluate_checked(Return(value=falsity), KernelRegistry())
 
 
-def test_the_first_order_boundary_selects_a_projected_position_from_the_positions() -> None:
+def test_the_first_order_boundary_selects_a_projected_position_from_the_positions() -> (
+    None
+):
     three = fin_type(_literal(3))
     element = FromOrdinal(value=LiteralValue(value=2, type=INT), result_type=three)
-    erased = erase_axes(Ordinal(value=element, axis=three))
+    erased = erase_axes(Ordinal(value=element, axis=three, result_type=INT))
     assert isinstance(erased, Gather)
     assert erased.result_type == INT
     assert int(Evaluator().evaluate(Return(value=erased))) == 2  # type: ignore[arg-type]

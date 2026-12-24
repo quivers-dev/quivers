@@ -150,6 +150,7 @@ from quivers.qiec.terms import (
     TupleValue,
     Value,
     Var,
+    SumBranch,
     VariantBranch,
     VariantCase,
     VariantEmbed,
@@ -587,7 +588,7 @@ def free_locals(term: object) -> tuple[Local, ...]:
             bound.add(node.parameter)
         elif isinstance(node, RecursiveBinding):
             bound.add(node.binder)
-        elif isinstance(node, VariantBranch | VariantRest):
+        elif isinstance(node, VariantBranch | VariantRest | SumBranch):
             bound.add(node.binder)
     return tuple(sorted(read - bound, key=lambda local: local.name))
 
@@ -2918,9 +2919,9 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
     if cached is not None:
         return cached
     if is_first_order(module):
-        result = Elimination(module=module, strategy=strategy)
-        translations[strategy] = result
-        return result
+        # A first-order module is its own translation; the cache keeps no
+        # entry for it, since one would hold its own key alive.
+        return Elimination(module=module, strategy=strategy)
     specializer = _Specializer(module.computations)
     computations = specializer.run()
     sources = list(specializer.sources)

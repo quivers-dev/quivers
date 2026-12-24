@@ -31,7 +31,7 @@ stated before any entry is read.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import cast
+from typing import Literal, cast
 
 import torch
 
@@ -50,6 +50,7 @@ from quivers.qiec.tensor_kernels import (
     OptionSpec,
     TensorKernelSpec,
     literal_extent,
+    position_type,
     record,
     require_axis,
     split_tensor,
@@ -582,7 +583,10 @@ _SPELLINGS: Mapping[str, Mapping[str, KernelSpelling]] = {
 # Reductions and scans along an axis
 # ---------------------------------------------------------------------------
 
-_REDUCTION_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], TypeExpr | None]] = {
+type _Result = TypeExpr | Literal["positions"] | None
+"""A result element: a type, the positions along the axis, or the operand's."""
+
+_REDUCTION_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], _Result]] = {
     "sum": (_NUMBERS, None),
     "prod": (_NUMBERS, None),
     "max": (_NUMBERS, None),
@@ -593,20 +597,21 @@ _REDUCTION_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], TypeExpr | None]] =
     "std": (frozenset({REAL}), None),
     "amax": (_NUMBERS, None),
     "amin": (_NUMBERS, None),
-    "argmax": (_NUMBERS, INT),
-    "argmin": (_NUMBERS, INT),
+    "argmax": (_NUMBERS, "positions"),
+    "argmin": (_NUMBERS, "positions"),
     "median": (frozenset({REAL}), None),
 }
-"""Each reduction's admitted elements and its result element (``None``: the operand's)."""
+"""Each reduction's admitted elements and its result element: ``"positions"``
+for positions along the axis, ``None`` for the operand's element."""
 
-_SCAN_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], TypeExpr | None]] = {
+_SCAN_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], _Result]] = {
     "cumsum": (_NUMBERS, None),
     "cumprod": (_NUMBERS, None),
     "cummax": (_NUMBERS, None),
     "cummin": (_NUMBERS, None),
     "flip": (frozenset({REAL, INT, BOOL}), None),
     "sort": (_NUMBERS, None),
-    "argsort": (_NUMBERS, INT),
+    "argsort": (_NUMBERS, "positions"),
     "softmax": (frozenset({REAL}), None),
     "softmin": (frozenset({REAL}), None),
     "log_softmax": (frozenset({REAL}), None),
@@ -654,7 +659,9 @@ def _reduction_rule(operator: str, kernel: str) -> Callable[[KernelTyping], Type
         Raises
         ------
         KernelTypeError
-            If an axis is empty and the chosen reduction has no result there.
+            If an axis is empty and the chosen reduction has no result there,
+            or the reduction returns positions along an axis over an index
+            sort, whose terms are no values.
         """
         element, axes, position = _axis_of(kernel, typing)
         _elements(kernel, "x", element, admitted)
@@ -662,6 +669,10 @@ def _reduction_rule(operator: str, kernel: str) -> Callable[[KernelTyping], Type
             raise KernelTypeError(
                 f"kernel:{kernel}:empty",
                 f"{kernel} of an empty axis has no value",
+            )
+        if result == "positions":
+            return tensor(
+                position_type(kernel, axes[position]), _without(axes, position)
             )
         return tensor(result or element, _without(axes, position))
 
@@ -743,12 +754,58 @@ def _scan_rule(operator: str, kernel: str) -> Callable[[KernelTyping], TypeExpr]
         -------
         TypeExpr
             A tensor with the same axes and the scan result element type.
+
+        Raises
+        ------
+        KernelTypeError
+            If the operation returns positions along an axis over an index
+            sort, whose terms are no values.
         """
-        element, axes, _ = _axis_of(kernel, typing)
+        element, axes, position = _axis_of(kernel, typing)
         _elements(kernel, "x", element, admitted)
+        if result == "positions":
+            return tensor(position_type(kernel, axes[position]), axes)
         return tensor(result or element, axes)
 
     return rule
+
+
+def _positions_along(
+    kernel: str, output: str
+) -> Callable[[KernelTyping], Mapping[str, IndexTerm]]:
+    """The axis a kernel's output holds positions along.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel.
+    output : str
+        The output that holds the positions, or the empty label for a
+        tensor result.
+
+    Returns
+    -------
+    Callable[[KernelTyping], Mapping[str, IndexTerm]]
+        Maps a checked call to the output and the operand's ``axis``.
+    """
+
+    def positions(typing: KernelTyping) -> Mapping[str, IndexTerm]:
+        """Locate the axis of a checked call.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The call.
+
+        Returns
+        -------
+        Mapping[str, IndexTerm]
+            The output and the axis.
+        """
+        _, axes, position = _axis_of(kernel, typing)
+        return {output: axes[position]}
+
+    return positions
 
 
 def _scan_implementation(operator: str) -> Callable[[KernelCall], KernelOutput]:
@@ -821,8 +878,13 @@ def _axis_kernel(
     Returns
     -------
     TensorKernelSpec
-        The declaration.
+        The declaration. An operation that returns positions along its axis
+        is computed by comparing entries, which the rationals order exactly,
+        so it accepts exact operands.
     """
+    positional = (_REDUCTION_ELEMENTS if reduction else _SCAN_ELEMENTS)[operator][
+        1
+    ] == "positions"
     options = [_AXIS]
     if operator in ("var", "std"):
         options.append(OptionSpec(name="correction", kind="int", default=1))
@@ -842,6 +904,8 @@ def _axis_kernel(
         gradient=gradient,
         surface=surface,
         spellings=_SPELLINGS.get(name, {}),
+        positions=_positions_along(operator, "") if positional else None,
+        exact=positional,
     )
 
 
@@ -1102,13 +1166,15 @@ def _topk_rule(typing: KernelTyping) -> TypeExpr:
     Returns
     -------
     TypeExpr
-        ``{indices : Int[...], values : T[...]}`` with the axis replaced by
-        ``Fin k``.
+        ``{indices : Fin s[...], values : T[...]}`` with the axis replaced
+        by ``Fin k``, for ``s`` the axis's size: the indices are positions
+        along it.
 
     Raises
     ------
     KernelTypeError
-        If ``k`` exceeds a statically known extent.
+        If ``k`` exceeds a statically known extent, or the axis ranges over
+        an index sort, whose terms are no values.
     """
     element, axes, position = _axis_of("topk", typing)
     _elements("topk", "x", element, _NUMBERS)
@@ -1120,7 +1186,10 @@ def _topk_rule(typing: KernelTyping) -> TypeExpr:
             f"topk keeps {known} of an axis of {available} entries",
         )
     kept = _replaced(axes, position, count)
-    return record(indices=tensor(INT, kept), values=tensor(element, kept))
+    return record(
+        indices=tensor(position_type("topk", axes[position]), kept),
+        values=tensor(element, kept),
+    )
 
 
 def _topk(call: KernelCall) -> KernelOutput:
@@ -1771,6 +1840,8 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         rule=_topk_rule,
         implementation=_topk,
         outputs=("values", "indices"),
+        positions=_positions_along("topk", "indices"),
+        exact=True,
         canonical=_canonical_axis("topk"),
         gradient="the gradient passes to the kept entries",
         example=KernelExample(

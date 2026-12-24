@@ -4796,7 +4796,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             parameters=parameters,
             body=body,
             type=ComputationType(effects=row, result=result_type),
-            origin=_origin_at(self, ("programs", declaration.name), "computation"),
+            origin=_origin_at(
+                self, ("programs", declaration.name), "computation", declaration
+            ),
         )
         context = CheckContext(locals=parameters)
         try:
@@ -4907,7 +4909,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             parameters=parameters,
             body=body,
             type=ComputationType(effects=row, result=result_type),
-            origin=_origin_at(self, ("programs", declaration.name), "computation"),
+            origin=_origin_at(
+                self, ("programs", declaration.name), "computation", declaration
+            ),
         )
 
     def _program_reports(
@@ -6718,7 +6722,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if operation is not None and expression is authored
             else self._arrow_orientation(authored, context)
         )
-        local = self._bind_step(scope, step.name, type_, Return(value=value), step)
+        held, held_type, reading = self._held_part(value, type_, type_)
+        local = self._bind_step(scope, step.name, held_type, Return(value=held), step)
+        self._read_as(local, reading)
         if arrow is not None:
             state.arrows[step.name] = (local, arrow)
         if operation is not None and operation.kind != "compose":
@@ -13988,7 +13994,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state: _ProgramState,
         node: object,
     ) -> Value:
-        """Lower ``base[i][j]`` to nested gathers.
+        """Lower ``base[i][j]`` as the let expression ``base[i][j]`` is lowered.
+
+        The base is declared as an input first when no step binds it, and
+        its indices are held to the alphabets of the steps that bind them;
+        the selection itself is the let expression's, so an index selects
+        the same axis in a draw argument as in a ``let``.
 
         Parameters
         ----------
@@ -14013,22 +14024,28 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Raises
         ------
         QiecDiagnosticError
-            If an index is unbound, or the base is unbound and its
-            alphabet cannot be read off the index.
+            If an index is unbound, the base is unbound and its alphabet
+            cannot be read off the index, the base is not a tensor, or the
+            selection is one a ``let`` refuses.
         """
-        index_values: list[Value] = []
+        line = int(getattr(node, "line", 0))
+        col = int(getattr(node, "col", 0))
+        written: list[LetExprNode] = []
         for index in indices:
-            local = scope.lookup(index)
-            if local is None:
-                if _is_number_text(index):
-                    index_values.append(LiteralValue(value=int(float(index)), type=INT))
-                    continue
+            if scope.lookup(index) is not None:
+                written.append(LetExprVar(name=index, line=line, col=col))
+            elif _is_number_text(index):
+                written.append(
+                    LetExprLiteral(
+                        value=int(float(index)), integral=True, line=line, col=col
+                    )
+                )
+            else:
                 self._fail(
                     node,
                     f"index {index!r} of {base!r} is not bound by a step",
                     code="qiec-program",
                 )
-            index_values.append(Var(local=local))
         source = scope.lookup(base)
         pinned = self._pinned_types.get(base) if source is None else None
         if pinned is not None:
@@ -14050,32 +14067,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._fail(node, mismatch, code="qiec-program")
         source = scope.lookup(base)
         assert source is not None
-        value: Value = Var(local=source)
-        context = scope.context()
-        for index_value in index_values:
-            source_type = self._value_type(value, context, node)
-            shape = tensor_shape(source_type)
-            if shape is None:
-                self._fail(
-                    node,
-                    f"{base!r} is indexed but is not a Tensor",
-                    code="qiec-program",
-                )
-            index_type = self._value_type(index_value, context, node)
-            rest = shape[1][1:]
-            if index_type == INT:
-                result: TypeExpr = shape[0] if not rest else tensor_type(shape[0], rest)
-            else:
-                index_shape = tensor_shape(index_type)
-                if index_shape is None or index_shape[0] != INT:
-                    self._fail(
-                        node,
-                        f"index into {base!r} is not an Int or a Tensor of them",
-                        code="qiec-program",
-                    )
-                result = tensor_type(shape[0], (*index_shape[1], *rest))
-            value = Gather(value=value, index=index_value, result_type=result)
-        return value
+        if tensor_shape(source.type) is None:
+            self._fail(
+                node,
+                f"{base!r} is indexed but is not a Tensor",
+                code="qiec-program",
+            )
+        selection = LetExprIndex(
+            array=LetExprVar(name=base, line=line, col=col),
+            indices=tuple(written),
+            line=line,
+            col=col,
+        )
+        statics = (*state.static_binders, *state.extents.values())
+        return self._lower_value(
+            selection,
+            statics,
+            scope.context(),
+            None,
+            ("programs", state.declaration.name, "arguments", line, col),
+        )
 
     def _list_argument(
         self: _Elaborator,

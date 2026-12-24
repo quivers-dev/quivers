@@ -37,9 +37,9 @@ from quivers._positions import demand, evaluating
 from quivers._aten_graph import recording_aten
 from quivers._traced import checked_factorization, known_lower_cholesky, opaque_call
 from quivers.qiec.tensor_kernels import (
+    HostOption,
     KernelCall,
     KernelExample,
-    HostOption,
     KernelNative,
     KernelSpelling,
     KernelTypeError,
@@ -48,8 +48,8 @@ from quivers.qiec.tensor_kernels import (
     OptionSpec,
     SingularSystem,
     TensorKernelSpec,
-    axis_product,
     broadcast_batch,
+    product_dimension,
     record,
     require_axis,
     same_field,
@@ -449,7 +449,8 @@ def _kron_rule(typing: KernelTyping) -> TypeExpr:
     same_field("kron", field, other)
     batch = broadcast_batch("kron", left_batch, right_batch)
     return tensor(
-        field, (*batch, axis_product("kron", a, c), axis_product("kron", b, d))
+        field,
+        (*batch, product_dimension("kron", a, c), product_dimension("kron", b, d)),
     )
 
 

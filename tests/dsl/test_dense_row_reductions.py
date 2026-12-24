@@ -90,7 +90,7 @@ def test_reduction_of_a_row_prefix_keeps_its_extent() -> None:
     program = loads(
         """
 export define prefix(x : Real[Fin 3, Fin 2]) : Real[Fin 2] !{} =
-    return for i : Fin 2. logsumexp(x[i])
+    return for i : Fin 2. logsumexp(x[int(i)])
 """
     )
     x = torch.arange(6, dtype=torch.float64).reshape(3, 2).requires_grad_()

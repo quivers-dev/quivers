@@ -90,6 +90,7 @@ from quivers.qiec.terms import (
     Resume,
     Return,
     Value,
+    SumCase,
     VariantCase,
     VariantSplit,
     Var,
@@ -886,7 +887,7 @@ class _Compiler:
                     for branch in term.branches
                 )
             )
-        if isinstance(term, VariantCase):
+        if isinstance(term, VariantCase | SumCase):
             return term.with_(
                 branches=tuple(
                     branch.with_(body=self._compile(branch.body, environment, fresh))

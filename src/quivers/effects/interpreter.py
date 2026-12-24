@@ -92,8 +92,9 @@ from quivers.qiec.builtins import (
     score_handler,
 )
 from quivers.qiec.effects import EffectRequest, EffectRow, HandlerDef
+from quivers.qiec.execution import host_argument
 from quivers.qiec.axes import product_components
-from quivers.qiec.numbers import NumberKind, host_index, number_kind
+from quivers.qiec.numbers import NumberDomain, NumberKind, host_index, number_kind
 from quivers.qiec.evaluator import (
     ClauseContext,
     Evaluator,
@@ -2247,6 +2248,11 @@ def check_host_data(
         or an extent variable is fixed at two different lengths.
     TypeError
         If a datum's element type is not the one its checked type names.
+    ExecutionFailure
+        With code ``qiec-run-argument``, at the program, naming the
+        parameter and its type, if a datum of records, variants, products,
+        families or sums does not inhabit its checked type
+        (`host_argument`).
     """
     from quivers.qiec.numbers import number_kind
     from quivers.qiec.types import IndexSum
@@ -2255,6 +2261,7 @@ def check_host_data(
     extents: dict[str, tuple[int, str]] = {}
     affine_equations: list[tuple[IndexTerm, int]] = []
     per_run_data: dict[str, bool] = {}
+    structured: dict[str, tuple[TypeExpr, tuple[IndexTerm, ...]]] = {}
     nonnegative = (
         {
             parameter.name
@@ -2310,6 +2317,13 @@ def check_host_data(
                 + ("" if note is None else f". {note}")
             )
         per_run_data[name] = per_run != supplied
+        if element != STRING and number_kind(element) is None:
+            run_axis = (
+                (IndexLiteral(value=runs, sort=NAT),)
+                if per_run != supplied and runs is not None
+                else ()
+            )
+            structured[name] = (element, run_axis + tuple(layout))
         dimensions = layout
         for dimension, extent in zip(dimensions, per_run):
             if isinstance(dimension, IndexSum | IndexProduct):
@@ -2335,6 +2349,8 @@ def check_host_data(
             affine_equations, {key: value for key, (value, _) in extents.items()}
         ).items():
             extents.setdefault(name, (extent, "checked affine shapes"))
+    if structured:
+        _read_structured_data(program, data, structured)
     for name, bounds in program.host_index_bounds.items():
         if name not in data:
             continue
@@ -2355,6 +2371,61 @@ def check_host_data(
                     f"index datum {name!r} must contain indices in [0, {size})"
                 )
     return per_run_data
+
+
+def _read_structured_data(
+    program: MonadicProgram | CheckedProgram,
+    data: Mapping[str, object],
+    structured: Mapping[str, tuple[TypeExpr, tuple[IndexTerm, ...]]],
+) -> None:
+    """Hold each datum of a declared type to that type at the host boundary.
+
+    A datum whose elements are records, variants, products, families or
+    sums is read at its checked type by `host_argument`, the boundary
+    every entry reads its host values at. Such a datum is a declared
+    parameter, whose type has no open extent once the program's statics
+    are bound (an extent the data fix belongs to a datum read as numbers);
+    its shape was already checked, and an axis it carries for the runs
+    of the input batch or drops for the rows of a plate is read as it is
+    given.
+
+    Parameters
+    ----------
+    program : MonadicProgram or CheckedProgram
+        The program, whose ``host_entry`` and ``host_registry`` name its
+        checked computation and declarations.
+    data : Mapping[str, object]
+        The supplied host data, by name.
+    structured : Mapping[str, tuple[TypeExpr, tuple[IndexTerm, ...]]]
+        For each such datum, its element type and the axes it is given
+        over.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-argument``, at the program, naming the
+        parameter and the type, if a datum does not inhabit its type.
+    ValueError
+        If the program has checked host data types but no checked
+        computation, which a program the DSL compiler builds always has.
+    """
+    entry, registry = program.host_entry, program.host_registry
+    if entry is None or registry is None:
+        raise ValueError(
+            "the program has checked host data types but no checked "
+            "computation to read its data at"
+        )
+    numbers = NumberDomain()
+    for name, (element, axes) in structured.items():
+        host_argument(
+            entry,
+            name,
+            tensor_type(element, axes) if axes else element,
+            data[name],
+            registry,
+            numbers,
+            entry="program",
+        )
 
 
 def _compiled_datum(

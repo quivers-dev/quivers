@@ -2453,8 +2453,10 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
     Raises
     ------
     UnsupportedConstruct
-        If the value projects a field from a nominal record, which no
-        target represents.
+        If the value projects a field from a nominal record, converts
+        between a position and an element of a named type, or builds or
+        analyzes an element of a positional sum, which no target
+        represents.
     TypeError
         If the value is of a kind the IR has no model for, or is a
         computation that states row predicates.
@@ -2849,6 +2851,19 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
         return IRQiecTensorValue(
             items=cast(tuple[IRQiecValue, ...], _convert(value.items)),
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
+        )
+    if isinstance(value, tm.Ordinal | tm.FromOrdinal):
+        # Axis erasure holds an element of Fin e as its position and drops
+        # both terms there; what remains converts between a position and an
+        # element of a named type, a value the IR has no form for.
+        raise UnsupportedConstruct(
+            "qiec-ir", ["qiec:capability:named-type-position:module"]
+        )
+    if isinstance(value, tm.SumInjection | tm.SumCase):
+        # An element of a positional sum is a summand's element with its
+        # position, a value the IR has no form for.
+        raise UnsupportedConstruct(
+            "qiec-ir", ["qiec:capability:positional-sum-value:module"]
         )
     if isinstance(value, tm.Projection):
         if isinstance(value.value, tm.Var):

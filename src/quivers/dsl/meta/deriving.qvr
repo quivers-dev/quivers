@@ -150,9 +150,10 @@ define eq_fields(instances : Seq[String], names : Seq[String], base : String, sc
 #! The entries of two tensors of one tensor type are compared element by
 #! element of the first's axes. The types may still differ in the extents
 #! of their `Fin` axes, as the fields of two values of an indexed family
-#! do, so the second tensor is read at the first's `Fin` elements clamped
-#! to its own extents, and an element of the first is common to both when
-#! its ordinal on every axis is below the second's count there. A named
+#! do, so the second tensor is read at the positions of the first's `Fin`
+#! elements clamped to its own extents, and an element of the first is
+#! common to both when its ordinal on every axis is below the second's
+#! count there. A named
 #! axis is the same type in both, and its element reads both directly.
 define tensor_read_other(axes : Seq[SynType], at : Seq[SynValue], position : Int) : Seq[SynValue] !{} =
     case (axes, at)
@@ -161,7 +162,8 @@ define tensor_read_other(axes : Seq[SynType], at : Seq[SynValue], position : Int
             let count = ValueVar("u_count" + string(position))
             case axis
                 TypeFin(_) =>
-                    let clamped = ValueCall("select", SeqCons(ValueBinary("<", element, count), SeqCons(element, SeqCons(ValueBinary("-", count, ValueInt(1)), SeqNil))))
+                    let ordinal = ValueCall("int", SeqCons(element, SeqNil))
+                    let clamped = ValueCall("select", SeqCons(ValueBinary("<", ordinal, count), SeqCons(ordinal, SeqCons(ValueBinary("-", count, ValueInt(1)), SeqNil))))
                     return SeqCons(clamped, rest)
                 _ =>
                     return SeqCons(element, rest)
