@@ -13,11 +13,16 @@ would pass even if every condition collapsed to one code.
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
+
+import quivers
 
 from quivers.dsl import parse
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
-from quivers.dsl.qiec_tooling import QIEC_DIAGNOSTIC_CODES
+from quivers.dsl.qiec_tooling import QIEC_DIAGNOSTIC_CODES, qiec_diagnostic
 
 
 _HANDLER = """effect E
@@ -122,3 +127,39 @@ def test_a_valid_module_raises_nothing() -> None:
     above fail for a reason unrelated to the code being tested.
     """
     lower_qvr_to_qiec(parse(_handler()), module_name="codes")
+
+
+def test_every_code_the_source_raises_is_published() -> None:
+    """No carried code is reclassified by its message text.
+
+    Every ``"qiec-..."`` literal in the package is a code some rejection
+    carries, so each must be in the published set; otherwise
+    `qiec_diagnostic`, and the CLI that reports through it, would print the
+    code its text suggests, such as ``qiec-handler`` for an effect law a
+    handler refutes.
+    """
+    root = Path(quivers.__file__).parent
+    raised = {
+        match
+        for path in root.rglob("*.py")
+        for match in re.findall(r'"(qiec-[a-z0-9:-]+)"', path.read_text())
+    }
+    assert raised - QIEC_DIAGNOSTIC_CODES == set()
+
+
+@pytest.mark.parametrize(
+    "code", ["qiec-effect-law", "qiec-effect-interchange", "qiec-simplex"]
+)
+def test_a_carried_code_is_reported_as_carried(code: str) -> None:
+    error = QiecDiagnosticError(
+        "effect law `swap` of instance `cell` is refuted by the listed handler "
+        "`constant`",
+        code=code,
+        file="main.qvr",
+    )
+    assert qiec_diagnostic(error).code == code
+
+
+def test_an_exception_without_a_code_is_classified_by_its_text() -> None:
+    """Control: classification remains for an exception that carries no code."""
+    assert qiec_diagnostic(ValueError("unknown handler 'h'")).code == "qiec-handler"
