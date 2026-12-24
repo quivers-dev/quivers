@@ -220,6 +220,12 @@ whichever module is the root. What lies under a declaration (a call site, a bran
 instance, a selector) belongs to the module of that declaration, not to the module of a name it
 mentions.
 
+Some entities are declared by no module: the effects a deduction runs in, the handlers that sum a
+finite choice out, and the class instances at builtin types, such as the `String.eq` a derived
+equality calls. They belong to the prelude and have one identity in every program. A declaration a
+module's own [splice](../reference/qvr/meta-and-deriving.md) generates belongs to that module,
+whatever its name.
+
 Neither a content hash nor a nominal identity holds a source position. The same is true of a
 [`fingerprint`](../api/qiec/serialization.md), the digest of a checked value's wire form that proofs
 and target receipts are bound to: it leaves out each source origin's file, line, and column and the

@@ -388,7 +388,7 @@ from quivers.dsl.step_resolution import (
     resolve_step_dist,
 )
 from quivers.dsl.deduction_interface import deduction_member_name
-from quivers.qiec.names import member_name, module_qualified
+from quivers.qiec.names import PRELUDE, member_name, module_qualified
 from quivers.qiec.phrases import (
     Mention,
     Phrase,
@@ -5028,7 +5028,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         declared_handlers: dict[str, HandlerDef] = {}
         for (grouped, reduction), name in MARGINAL_HANDLERS.items():
             declared_handlers[name] = HandlerDef(
-                id=HandlerId.owned(self.source.module_name, name, "handler", name),
+                id=HandlerId.derive(PRELUDE, "handler", name),
                 name=name,
                 effect=random.ref,
                 clauses=(
@@ -5045,9 +5045,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 foreign=Enumeration(grouped=grouped, reduction=reduction),
             )
         declared_handlers[ENUMERATE_TABLE_HANDLER] = HandlerDef(
-            id=HandlerId.derive(
-                self.source.module_name, "handler", ENUMERATE_TABLE_HANDLER
-            ),
+            id=HandlerId.derive(PRELUDE, "handler", ENUMERATE_TABLE_HANDLER),
             name=ENUMERATE_TABLE_HANDLER,
             effect=random.ref,
             clauses=(
@@ -5064,7 +5062,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             foreign=Enumeration(reduction="table"),
         )
         declared_handlers[COLLECT_HANDLER] = HandlerDef(
-            id=HandlerId.derive(self.source.module_name, "handler", COLLECT_HANDLER),
+            id=HandlerId.derive(PRELUDE, "handler", COLLECT_HANDLER),
             name=COLLECT_HANDLER,
             effect=weight_effect.apply((weight,)),
             clauses=(HandlerClauseDef(operation=add.id, grade=ResumptionGrade.LINEAR),),
@@ -6311,10 +6309,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         statics = dict(bindings.statics)
         introduced: list[str] = []
         for parameter in template.type_params or ():
-            if (
-                not isinstance(parameter, ObjectParam)
-                or parameter.universe != "FinSet"
-            ):
+            if not isinstance(parameter, ObjectParam) or parameter.universe != "FinSet":
                 continue
             argument = objects[parameter.name]
             info = self._program_objects.get(argument)

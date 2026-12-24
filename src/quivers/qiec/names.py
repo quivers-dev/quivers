@@ -36,6 +36,9 @@ from typing import Literal
 MEMBER_SEPARATOR = "."
 """Separates a declaration's name from the member path of what it generates."""
 
+PRELUDE = "prelude"
+"""The module that owns what every program may use and no module declares."""
+
 MODULE_SEPARATOR = ":"
 """Separates a module path from a declaration name in a flat program."""
 

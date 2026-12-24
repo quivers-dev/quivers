@@ -122,7 +122,9 @@ from quivers.qiec.names import (
     local_segment,
     member_name,
     source_spelling,
+    split_member,
 )
+from quivers.dsl.spaces import VALUE_TYPES
 from quivers.qiec.serialization import exported, loads
 from quivers.qiec.terms import (
     Bind,
@@ -187,6 +189,27 @@ class MetaExpansion(ValueModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     assertions: tuple[StaticAssertion, ...] = ()
+
+    def builtin_instances(self) -> frozenset[str]:
+        """The class instances at builtin types the library generated.
+
+        A builtin type is declared by no module, and neither is an instance
+        the meta-phase library supplies at one. A module's own generator may
+        write a declaration of the same form, which that module declares.
+
+        Returns
+        -------
+        frozenset[str]
+            The names of the instances, such as ``String.eq``.
+        """
+        library = meta_library().computations
+        return frozenset(
+            item.name
+            for item in self.generated
+            if item.provenance.generator in library
+            and (parts := split_member(item.name)) is not None
+            and parts[0] in VALUE_TYPES
+        )
 
     def locate(self, error: QiecDiagnosticError) -> QiecDiagnosticError:
         """Name the generator of a generated declaration a diagnostic is in.

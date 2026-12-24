@@ -311,6 +311,7 @@ from quivers.qiec.types import (
 from quivers.qiec.axes import constructor_field_types
 from quivers.dsl._signature_operations import SignatureOperations
 from quivers.qiec.names import (
+    PRELUDE,
     hidden_member_name,
     member_name,
     source_spelling,
@@ -2885,7 +2886,7 @@ class _DeductionElaboration:
                     f"effect {reserved!r} is reserved for deductions",
                     code="qiec-program",
                 )
-        settle_id = EffectId.derive(self.source.module_name, "effect", SETTLE_EFFECT)
+        settle_id = EffectId.derive(PRELUDE, "effect", SETTLE_EFFECT)
         value = TypeVariable(name="a")
         settle = EffectDef(
             ref=EffectRef(id=settle_id, name=SETTLE_EFFECT),
@@ -2906,7 +2907,7 @@ class _DeductionElaboration:
         )
         self.effects[SETTLE_EFFECT] = settle
         self.registry.register_effect(settle)
-        effect_id = EffectId.derive(self.source.module_name, "effect", SEARCH_EFFECT)
+        effect_id = EffectId.derive(PRELUDE, "effect", SEARCH_EFFECT)
         ref = EffectRef(id=effect_id, name=SEARCH_EFFECT)
         element = TypeVariable(name="a")
         extent = IndexVariable(name="n", sort=NAT)

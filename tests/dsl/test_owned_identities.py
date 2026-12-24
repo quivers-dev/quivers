@@ -9,7 +9,12 @@ import pytest
 from quivers.cli import main
 from quivers.dsl.loading import check_flat_program, load, loads
 from quivers.dsl.modules import interpret
-from quivers.dsl.modules.sources import load_file_graph
+from quivers.dsl.modules.sources import load_file_graph, load_source_graph
+from quivers.dsl.program_elaboration import (
+    COLLECT_HANDLER,
+    ENUMERATE_TABLE_HANDLER,
+    MARGINAL_HANDLERS,
+)
 from quivers.qiec import QiecModule
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -287,3 +292,103 @@ def test_a_path_names_its_declaration() -> None:
 def test_only_the_module_s_own_names_become_bare() -> None:
     assert within_module("b", "T[b:X, a.b:Y, c:Z]") == "T[X, a.b:Y, c:Z]"
     assert within_module("(M:>S)#s", "(M:>S)#s:f") == "f"
+
+
+_WALK = """object T : FinSet 2
+
+deduction Walk : T -> T [start=done]
+    atoms ready, done
+    rule finish : ready(X) |- done(X)
+"""
+
+_DERIVING = """family Tag : Type deriving (Eq)
+    constructor Named : String -> Tag
+"""
+
+
+_SPLICED = """meta define constant(name : String, value : Int) : SynDecl !{} =
+    return DeclComputation(name, SeqNil, SeqNil, TypeName("Int"), RowClosed(SeqNil), CompReturn(ValueInt(value)))
+
+$constant("Int.size", 64)
+"""
+
+
+def _computation_identities(source: str, module: str) -> dict[str, ComputationId]:
+    """Check a source under a module name and read its computations' identities.
+
+    Parameters
+    ----------
+    source : str
+        The QVR source.
+    module : str
+        The root's module name.
+
+    Returns
+    -------
+    dict[str, ComputationId]
+        Each computation's identity by its flat name.
+    """
+    flat = interpret(load_source_graph(source, label=f"{module}.qvr"))
+    core = check_flat_program(flat, module_name=module, file_path=f"{module}.qvr").core
+    return {item.name: item.id for item in core.computations}
+
+
+def test_a_builtin_type_s_instance_belongs_to_no_module() -> None:
+    first = _computation_identities(_DERIVING, "first")
+    second = _computation_identities(_DERIVING, "second")
+    assert first["String.eq"] == second["String.eq"]
+    assert first["Tag.eq"] != second["Tag.eq"]
+
+
+def test_what_a_module_s_own_generator_declares_belongs_to_the_module() -> None:
+    first = _computation_identities(_SPLICED, "first")
+    second = _computation_identities(_SPLICED, "second")
+    assert first["Int.size"] != second["Int.size"]
+
+
+_MIXTURE = """object Step : FinSet 4
+object Tau : FinSet 4
+object Val : Real 1
+
+program change : Step -> Val
+    let rate <- sample Gamma(concentration=2.0, rate=1.0)
+    let prior = factor k : Tau in 1.0 / 4.0
+    marginalize tau : Tau <- Categorical(probs=prior) [reduction=logsumexp]
+        let after = factor t : Step in real(min(max(t - tau, 0), 1))
+        let mean = 1.0 + after * rate
+        observe y : Step <- Poisson(rate=mean)
+    return rate
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "names"),
+    [
+        (_WALK, {"Search", "Settle"}),
+        (
+            _MIXTURE,
+            {
+                *MARGINAL_HANDLERS.values(),
+                ENUMERATE_TABLE_HANDLER,
+                COLLECT_HANDLER,
+            },
+        ),
+    ],
+    ids=["deduction effects", "marginalization handlers"],
+)
+def test_what_the_elaboration_supplies_belongs_to_no_module(
+    source: str, names: set[str]
+) -> None:
+    found = []
+    for module in ("first", "second"):
+        flat = interpret(load_source_graph(source, label=f"{module}.qvr"))
+        core = check_flat_program(
+            flat, module_name=module, file_path=f"{module}.qvr"
+        ).core
+        found.append(
+            {item.ref.name: item.ref.id for item in core.effects}
+            | {item.name: item.id for item in core.handlers}
+        )
+    first, second = found
+    assert names <= first.keys()
+    assert {name for name in names if first[name] != second[name]} == set()
