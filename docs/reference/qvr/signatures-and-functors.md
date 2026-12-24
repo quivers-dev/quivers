@@ -465,7 +465,9 @@ arguments (`main.Discourse(main.Parity):truth`), followed by `#` and the applica
 a generative functor (`main.Prior(main.Ints)#main.G1:draw`). A site is the binding when the
 application or sealing is the binding's whole module expression, and the binding followed by `/`
 and an index from 1 for each one written inside it, outermost first (`module Q = F(M :> S)` seals
-at `main.Q/1`). A module declared in a generative application or a sealing extends the
+at `main.Q/1`). An application written as a call's module argument has no binding, so its site is
+the module it is written in followed by `/` and the application's line and column
+(`main.Recorded(main.Exp)#main/35:19`). A module declared in a generative application or a sealing extends the
 parenthesized parent, `((main.M:>main.S)#main.P).Inner:T`. The checking program names an abstract family `F#W:World` for a functor parameter
 and `(M:>S)#site:World` for a sealed module, and a diagnostic spells it as source does: `W.World`,
 `P.World` for `module P = M :> S` (`P.Inner.T` for a module item of it), and `(M :> S).World` for a sealing inside a larger expression.
@@ -511,8 +513,13 @@ define main(n : Int) : Int !{} =
 passed (`main.describe(main.Numbers):describe`), so no compiled computation takes a module. A call
 at the same module reuses one specialization. The call may be a function value's body, as in
 `traverse(xs, x -> scale[n](R, x))`, with static arguments, and the module it passes on is matched
-there in the same way. A value where a module parameter expects a module, or a module anywhere else,
-is refused (`module-application`).
+there in the same way. A module argument is a module's name or a functor applied to module
+arguments, `run(Recorded(L), ...)` or
+`run(Recorded(Passed(L)), ...)`. Generic code may apply a functor to its own module parameter
+there, as `module M = Recorded(L)` would apply it; the application is matched against the
+parameter's signature where it is written, and an applicative functor's application at the same
+arguments is one module, so two calls at it share one specialization. A value where a module
+parameter expects a module, or a module anywhere else, is refused (`module-application`).
 
 ### Implicit module parameters
 

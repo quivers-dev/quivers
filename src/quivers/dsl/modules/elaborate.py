@@ -6778,6 +6778,7 @@ class ModuleSystem:
         nodes = tree.fields(info.vid, "parameters")
         implicit_names: list[str] = []
         explicit: dict[str, LetExprNode] = {}
+        written: dict[str, SourceLocation] = {}
         value_arguments: dict[str, LetExprNode] = {}
         for node in nodes:
             kind = tree.kind(node)
@@ -6817,18 +6818,14 @@ class ModuleSystem:
             elif kind == "qiec_module_parameter":
                 parameter = declared[name]
                 argument = explicit[name]
-                module = (
-                    self._marked.get(argument.name)
-                    if isinstance(argument, LetExprVar)
-                    else None
-                )
-                named = (
-                    self._named.get(argument.name)
-                    if isinstance(argument, LetExprVar)
-                    else None
-                )
-                if module is None and named is not None and "deduction" in named.kinds:
-                    module = NestedModule(parent=named.module, name=named.name)
+                module = self._module_argument(argument, context)
+                if not isinstance(argument, LetExprVar):
+                    # An application is matched where it is written.
+                    written[parameter.name] = self.location(
+                        context.region,
+                        argument.line - self.offsets.get(context.region.file, 0),
+                        argument.col,
+                    )
                 if module is None:
                     raise module_error(
                         "module-application",
@@ -6852,7 +6849,7 @@ class ModuleSystem:
             self.match(
                 self.value(item.module),
                 signature,
-                location,
+                written.get(parameter.name, location),
                 parameter=parameter.name,
                 binders=binders,
                 requirer=ParameterModule(functor=template, name=parameter.name),
@@ -6879,6 +6876,79 @@ class ModuleSystem:
                     )
             statics = tuple(kept)
         return instance, tuple(values), statics
+
+    def _module_argument(
+        self, argument: LetExprNode, context: Context
+    ) -> ModuleIdentity | None:
+        """The module a call's argument names, or ``None`` for a value.
+
+        A module argument is a module expression: a name of a module or a
+        deduction, or a functor applied to module arguments, such as
+        ``F(A)`` or ``F(G(A))``. An application is applied as ``module M =
+        F(A)`` would be where the call is written, so a module parameter of
+        the enclosing computation may be its argument, an applicative
+        functor's application at the same arguments is one module wherever
+        it is written, and a generative functor's is a module of its own at
+        each place it is written.
+
+        Parameters
+        ----------
+        argument : LetExprNode
+            The argument as the call writes it.
+        context : Context
+            The region instance the call is written in.
+
+        Returns
+        -------
+        ModuleIdentity | None
+            The module, or ``None`` when the argument is no module
+            expression.
+
+        Raises
+        ------
+        ModuleError
+            If an applied module is not a functor, the arity is wrong, an
+            argument of the application is not a module, or it does not
+            match its parameter's signature.
+        """
+        if isinstance(argument, LetExprVar):
+            module = self._marked.get(argument.name)
+            if module is not None:
+                return module
+            named = self._named.get(argument.name)
+            if named is not None and "deduction" in named.kinds:
+                return NestedModule(parent=named.module, name=named.name)
+            return None
+        if isinstance(argument, LetExprCall):
+            head, operands = argument.func, argument.args
+        elif isinstance(argument, QiecConstructorValue):
+            head, operands = argument.constructor, argument.fields
+        else:
+            return None
+        functor = self._marked.get(head)
+        if functor is None:
+            return None
+        location = self.location(
+            context.region,
+            argument.line - self.offsets.get(context.region.file, 0),
+            argument.col,
+        )
+        modules: list[ModuleValue] = []
+        for index, operand in enumerate(operands):
+            module = self._module_argument(operand, context)
+            if module is None:
+                raise module_error(
+                    "module-application",
+                    f"argument {index + 1} of the application of "
+                    f"{module_display(functor)} is not a module",
+                    location,
+                )
+            modules.append(self.value(module))
+        stamp = (
+            f"{module_display(context.identity)}{SITE_SEPARATOR}"
+            f"{location.line}:{location.column}"
+        )
+        return self.apply(self.value(functor), tuple(modules), stamp, location).identity
 
     def _is_template(self, identity: ModuleIdentity) -> bool:
         """Whether an identity names a computation with module parameters."""
