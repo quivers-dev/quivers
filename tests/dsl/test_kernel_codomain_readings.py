@@ -3,7 +3,8 @@
 A kernel ``k : A -> B ~ F`` draws values of ``B``. A family whose record
 names a class count is read at a finite set of as many elements: its draw
 is an element of ``Fin K``, held as the same position. A family of reals or
-complex numbers is read at a coordinate space of that number type. A
+complex numbers is read at a coordinate space of that number type. The
+readings that convert a draw are tested in ``test_kernel_conversions``. A
 family with no reading at its codomain is refused at the declaration,
 naming the reading it would need. Each refusal has a control that differs
 from it only in the refused part.
@@ -215,22 +216,23 @@ def test_integer_positions_are_read_as_classes() -> None:
         read_as_classes(sampleable_type(REAL), three)
 
 
-def test_a_finite_family_has_no_reading_at_a_finite_set() -> None:
-    error = _refused(_program("morphism kernel : In -> Two ~ Bernoulli\n", "Two"))
-    assert error.message.startswith(
-        "kernel 'kernel' draws from Bernoulli, whose samples are Bool values, at "
-        "the finite set 'Two'; reading them as its elements needs Bool's order on "
-        "its 2 values, which a kernel does not have"
+def test_a_finite_family_is_read_at_a_set_of_its_own_size() -> None:
+    error = _refused(_program("morphism kernel : In -> Three ~ Bernoulli\n", "Three"))
+    assert error.message == (
+        "kernel 'kernel' draws from Bernoulli, whose 2 values are read in Bool's "
+        "order as the elements of a finite set of 2 elements, but its codomain "
+        "'Three' has 3 elements; declare the codomain with 2 elements"
     )
     assert error.line == 7
 
 
-def test_a_count_family_has_no_reading_at_a_coordinate_space() -> None:
-    error = _refused(_program("morphism kernel : In -> Line ~ Poisson\n", "Line"))
-    assert error.message.startswith(
-        "kernel 'kernel' draws from Poisson, whose samples are Int values, at the "
-        "coordinate space 'Line'; reading them as coordinates needs an embedding "
-        "of Int into Real, which a kernel does not have"
+def test_a_truth_value_has_no_reading_at_a_coordinate_space() -> None:
+    error = _refused(_program("morphism kernel : In -> Line ~ Bernoulli\n", "Line"))
+    assert error.message == (
+        "kernel 'kernel' draws from Bernoulli, whose samples are Bool values, at "
+        "the coordinate space 'Line'; reading them as coordinates needs an "
+        "embedding of Bool into Real, which the numeric tower does not give. "
+        "Declare the codomain as an object of Bool values"
     )
     assert error.line == 7
 
@@ -252,7 +254,7 @@ def test_a_declaration_is_refused_though_no_program_draws_from_it() -> None:
     """The reading is checked once, at the declaration."""
     error = _refused(
         _HEAD
-        + "morphism kernel : In -> Line ~ Poisson\n"
+        + "morphism kernel : In -> Line ~ Bernoulli\n"
         + "program prog : In -> Line\n"
         + "    let x <- sample Normal(loc=0.0, scale=1.0)\n"
         + "    return x\n"

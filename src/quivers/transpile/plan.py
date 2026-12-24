@@ -106,6 +106,7 @@ from quivers.qiec.terms import (
     Var,
     WeightSum,
 )
+from quivers.dsl._codomain_readings import observed_through_reading
 from quivers.dsl.program_elaboration import (
     GAP_CODE,
     LEARNED_KERNEL_FAMILIES,
@@ -128,6 +129,7 @@ from quivers.qiec.elimination import (
     annotated_type,
     first_order_module,
     free_locals,
+    nodes,
     rewrite,
 )
 from quivers.dsl.qiec_lowering import (
@@ -524,6 +526,9 @@ class _ProgramWalk:
         self.factor_axes: dict[str, tuple[str, ...]] = {}
         _collect_factor_axes(program.draws, self.factor_axes)
         self.observed: dict[str, IRObserve] = {}
+        self.observed_families = {
+            site.name: site.family for site in entry.sites if site.kind == "observe"
+        }
         self.structured_inputs: dict[str, tuple[ConstraintSpec, Plate]] = {}
         self.param_map_inputs: dict[str, Plate] = {}
         self.bound_plates = ctx.bound_plates
@@ -1321,6 +1326,9 @@ class _ProgramWalk:
                 f"qvr-{self.planner.target}",
                 [f"qiec:weighted-observe:{self.program.name}"],
             )
+        through = observed_through_reading(density, self.observed_families)
+        if through is not None:
+            density = through
         if isinstance(density, LogDensity) and isinstance(density.value, Var):
             observed = self._observe_law(
                 self._resolved(density.sampleable), density.value, binder, via
@@ -4460,11 +4468,102 @@ def _target_core(module: QiecModule, target: str) -> QiecModule:
         kinds = [f"{error.kind}: {error.reason}"]
         raise UnsupportedConstruct(f"qvr-{target}", kinds) from error
     return closed_kernel_literals(
-        _real_pairs(constructed, target),
+        _draws_named_by_site(_real_pairs(constructed, target)),
         lambda kernel: isinstance(
             TENSOR_KERNELS[kernel].spelling(target), KernelNative
         ),
     )
+
+
+def _draws_named_by_site(module: QiecModule) -> QiecModule:
+    """A module in which each draw is bound under its site's name.
+
+    A target has one namespace for a program's sites and its bindings, and
+    names a draw by its site. The core keeps the two apart: a step whose
+    draw is read at another type binds the draw under a generated name and
+    the value read under the step's own, which is also the site's. Here
+    the draw's binder takes the site's name and the binding that had it a
+    fresh one. Bound names carry no meaning, so the module denotes what it
+    did.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked first-order module.
+
+    Returns
+    -------
+    QiecModule
+        The module, each computation with such a draw renamed.
+    """
+    return module.with_(
+        computations=tuple(
+            _with_draws_named(computation) for computation in module.computations
+        )
+    )
+
+
+def _with_draws_named(computation: NamedComputation) -> NamedComputation:
+    """A computation with each draw's binder named by its site.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The computation.
+
+    Returns
+    -------
+    NamedComputation
+        The computation itself when every draw's binder has its site's
+        name or no other binding has it.
+    """
+    names = _local_names(computation.body) | {
+        parameter.name for parameter in computation.parameters
+    }
+    renamed: dict[str, str] = {}
+    for node in nodes(computation.body):
+        if not isinstance(node, Bind):
+            continue
+        first = node.first
+        while isinstance(first, WithTraceAddresses):
+            first = first.body
+        if not isinstance(first, Perform) or first.request.effect.name != "Random":
+            continue
+        site = next(
+            (item for item in first.request.arguments if isinstance(item, SiteValue)),
+            None,
+        )
+        if site is None or site.label == node.binder.name or site.label not in names:
+            continue
+        fresh = f"{site.label}_read"
+        while fresh in names:
+            fresh += "_"
+        names.add(fresh)
+        renamed[node.binder.name] = site.label
+        renamed[site.label] = fresh
+    if not renamed:
+        return computation
+
+    def rule(original: object, rebuilt: object) -> object:
+        """Rename a local.
+
+        Parameters
+        ----------
+        original : object
+            The node before rewriting.
+        rebuilt : object
+            The node over its rewritten children.
+
+        Returns
+        -------
+        object
+            The renamed local, or the node.
+        """
+        if isinstance(rebuilt, Local) and rebuilt.name in renamed:
+            return rebuilt.with_(name=renamed[rebuilt.name])
+        return rebuilt
+
+    return computation.with_(body=rewrite(computation.body, rule))
 
 
 def _real_pairs(module: QiecModule, target: str) -> QiecModule:

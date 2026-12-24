@@ -50,7 +50,7 @@ from quivers.continuous.param_source import (
     SelfAttentionSource,
     function_source,
 )
-from quivers.continuous.spaces import ContinuousSpace, ProductSpace
+from quivers.continuous.spaces import ContinuousSpace, Euclidean, ProductSpace
 from quivers.core.morphisms import (
     ObservedMorphism,
     morphism as make_latent,
@@ -62,6 +62,7 @@ from quivers.core.objects import (
     FreeResiduated,
     ProductSet,
     SetObject,
+    ValueSet,
 )
 from quivers.qiec.axes import TensorAxis
 from quivers.qiec.axis_data import AxisDataError, align_axes, labeled
@@ -1382,6 +1383,11 @@ class _DeclarationsMixin:
             return
         domain = self._resolve_any_space(decl.domain)
         codomain = self._resolve_any_space(decl.codomain)
+        if isinstance(codomain, ValueSet):
+            # An object of one value of the family's own element type,
+            # which the module check has required: the kernel draws that
+            # value once, its parameters laid out as at one coordinate.
+            codomain = Euclidean(name=codomain.name, dim=1)
         explicit_args = decl.init_family.args if decl.init_family is not None else ()
         refusal = kernel_argument_refusal(name, family, explicit_args)
         if refusal is not None:

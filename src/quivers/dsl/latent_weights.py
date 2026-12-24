@@ -616,6 +616,39 @@ def _object_widths(module: Module) -> tuple[dict[str, int], dict[str, int]]:
     return real, finite
 
 
+def _value_objects(module: Module) -> frozenset[str]:
+    """The objects a module declares as one value of a declared type.
+
+    An object written ``object X : T`` for a name ``T`` that no object
+    declared before it bears holds one value of the type ``T``, as the
+    program elaborator's object table reads it.
+
+    Parameters
+    ----------
+    module : Module
+        The parsed module.
+
+    Returns
+    -------
+    frozenset[str]
+        The names of those objects.
+    """
+    objects: set[str] = set()
+    values: set[str] = set()
+    for statement in module.statements:
+        if not isinstance(statement, ObjectDecl):
+            continue
+        expr = getattr(statement.init, "expr", None)
+        if (
+            isinstance(expr, TypeName)
+            and not expr.name.isdigit()
+            and expr.name not in objects
+        ):
+            values.update(statement.names)
+        objects.update(statement.names)
+    return frozenset(values)
+
+
 def network_shape(
     name: str,
     morphism: MorphismDecl,
@@ -671,6 +704,7 @@ def _output_rows(
     morphism: MorphismDecl,
     real: Mapping[str, int],
     finite: Mapping[str, int],
+    values: frozenset[str],
     heads: Collection[str],
 ) -> int:
     """The output layer's height for a function or a family kernel.
@@ -685,6 +719,8 @@ def _output_rows(
         The real width of each ``Real N`` object.
     finite : Mapping[str, int]
         The extent of each ``FinSet N`` object.
+    values : frozenset[str]
+        The objects of one value of a declared type (`_value_objects`).
     heads : Collection[str]
         The families whose parameters a kernel's network may supply.
 
@@ -736,6 +772,7 @@ def _output_rows(
             family,
             coordinates=_real_width(codomain, real),
             classes=classes,
+            single=isinstance(codomain, TypeName) and codomain.name in values,
             event=None,
             options=options,
         )
@@ -772,9 +809,10 @@ def latent_weight_layout(
         If a network's shape cannot be read off its declaration.
     """
     real, finite = _object_widths(module)
+    values = _value_objects(module)
     layout: dict[str, tuple[tuple[str, str, int, int], ...]] = {}
     for name, morphism in latent_morphisms(module).items():
-        rows = _output_rows(name, morphism, real, finite, heads)
+        rows = _output_rows(name, morphism, real, finite, values, heads)
         shapes = network_shape(name, morphism, rows, real)
         sites = weight_site_names(name, len(shapes) - 1)
         layout[name] = tuple(

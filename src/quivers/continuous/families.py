@@ -210,6 +210,42 @@ def _positive_tril(entries: torch.Tensor, size: int) -> torch.Tensor:
     return lower.tril(-1) + torch.diag_embed(diagonal)
 
 
+def embedded_log_prob(dist: D.Distribution, y: torch.Tensor) -> torch.Tensor:
+    """Score coordinates under an integer law pushed forward into the reals.
+
+    A discrete family of integers drawn at real coordinates is read by
+    the embedding of the integers into the reals, which is injective, so
+    the law at the coordinates is the pushforward: a coordinate is scored
+    at the integer it equals, and a coordinate equal to no ``int64``
+    integer has density zero. A sample is in the image when every one of
+    its event's entries is.
+
+    Parameters
+    ----------
+    dist : torch.distributions.Distribution
+        The family's law over integers.
+    y : torch.Tensor
+        Real coordinates, the event's entries last.
+
+    Returns
+    -------
+    torch.Tensor
+        The log density, negative infinity for a sample off the image,
+        shaped as ``dist.log_prob`` shapes it.
+    """
+    entries = (
+        torch.isfinite(y)
+        & (y.abs() < 2.0**63)
+        & (y == torch.trunc(torch.where(torch.isfinite(y), y, torch.zeros_like(y))))
+    )
+    member = entries
+    for _ in dist.event_shape:
+        member = member.all(dim=-1)
+    safe = torch.where(entries, y, torch.zeros_like(y))
+    density = dist.log_prob(safe)
+    return torch.where(member, density, torch.full_like(density, -math.inf))
+
+
 class _IndependentConditional(ContinuousMorphism):
     """Generic conditional morphism for per-dimension-independent distributions.
 
@@ -293,6 +329,8 @@ class _IndependentConditional(ContinuousMorphism):
             dist.support, (_constraints._Boolean, _constraints._OneHot)
         )
         y_typed = y.float() if self._discrete and floating_support else y
+        if self._discrete and not floating_support and y_typed.is_floating_point():
+            return embedded_log_prob(dist, y_typed).sum(dim=-1)
         return dist.log_prob(y_typed).sum(dim=-1)
 
     def rsample(

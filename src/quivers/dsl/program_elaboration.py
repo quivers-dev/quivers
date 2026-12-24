@@ -339,6 +339,15 @@ from quivers.dsl.program_templates import (
     static_program_parameters,
     template_bindings,
 )
+from quivers.dsl._codomain_readings import (
+    ORDERED_VALUES,
+    DrawReading,
+    draw_reading,
+    indicator_weight,
+    observed_point,
+    read_drawn,
+    with_element,
+)
 from quivers.dsl.pure_builtins import (
     _REDUCTIONS,
     _ROWWISE,
@@ -4550,9 +4559,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         finite set of as many elements as it has classes, its sample an
         element of ``Fin K``. A finite codomain of a family of real or
         complex samples names the plate the draw ranges over, as a finite
-        program codomain does, and is not read. A family of integers or of
-        a finite type of values has no reading at a coordinate space or at
-        a finite set.
+        program codomain does, and is not read. Two conversions read the
+        rest (`draw_reading`): a finite support listed in its element
+        type's order, as Bernoulli's is in ``Bool``'s, is read at a finite
+        set of as many elements by that order, and a discrete family's
+        numbers are read at wider coordinates by the numeric tower's
+        embedding. A family of rank-zero samples is read at an object of
+        one value of its own element type.
 
         Raises
         ------
@@ -4570,7 +4583,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             info = self._program_objects.get(codomain.name)
             if info is None:
                 continue
-            refusal = self._unread_support(name, record, codomain.name, info)
+            refusal = self._unread_support(name, record, morphism, codomain.name, info)
             if refusal is not None:
                 self._fail(morphism, refusal, code="qiec-program")
             if not (info.finite and record.class_count and info.extent is not None):
@@ -4624,6 +4637,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self: _Elaborator,
         name: str,
         record: DistributionFamily,
+        morphism: MorphismDecl,
         codomain: str,
         info: ObjectInfo,
     ) -> Phrase | None:
@@ -4635,6 +4649,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The kernel.
         record : DistributionFamily
             Its family.
+        morphism : MorphismDecl
+            Its declaration, at which a declared type is resolved.
         codomain : str
             The codomain object's name.
         info : ObjectInfo
@@ -4645,9 +4661,41 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Phrase | None
             The refusal, naming the reading the family would need, or
             ``None`` when the family is read at the codomain.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the codomain is an object of a declared type that names no
+            type.
         """
         element = record.element
         numbers = element in (REAL, COMPLEX)
+        if draw_reading(record, info) is not None:
+            return None
+        if info.declared_type is not None:
+            declared = self._declared_object_type(info.declared_type, morphism)
+            if declared == element and record.event_rank == 0:
+                return None
+            if declared == element:
+                return phrase(
+                    f"kernel {name!r} draws from {record.name}, whose samples are "
+                    f"tensors of rank {record.event_rank} of ",
+                    mention_static(element),
+                    f", at {codomain!r}, an object of one ",
+                    mention_static(declared),
+                    " value; declare the codomain as a space with an axis for "
+                    "each entry of a sample",
+                )
+            return phrase(
+                f"kernel {name!r} draws from {record.name}, whose samples are ",
+                mention_static(element),
+                f" values, at {codomain!r}, an object of one ",
+                mention_static(declared),
+                " value; declare the codomain as "
+                + ("a coordinate space of " if numbers else "an object of "),
+                mention_static(element),
+                " coordinates" if numbers else " values",
+            )
         if info.coordinates is not None:
             if element == info.coordinates:
                 return None
@@ -4670,30 +4718,39 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 mention_static(element),
                 " into ",
                 mention_static(info.coordinates),
-                ", which a kernel does not have. "
-                "Draw from the family in a program step instead",
+                ", which the numeric tower does not give. Declare the codomain "
+                "as an object of ",
+                mention_static(element),
+                " values",
             )
-        if not info.finite or info.declared_type is not None or numbers:
+        if not info.finite or numbers or record.class_count:
             return None
-        if record.class_count:
-            return None
-        if record.finite_support is not None:
+        ordered = ORDERED_VALUES.get(element)
+        if (
+            record.finite_support is not None
+            and ordered is not None
+            and record.finite_support == ordered[0]
+            and info.extent is not None
+        ):
             return phrase(
-                f"kernel {name!r} draws from {record.name}, whose samples are ",
+                f"kernel {name!r} draws from {record.name}, whose "
+                f"{len(record.finite_support)} values are read in ",
                 mention_static(element),
-                " values, at the finite set "
-                f"{codomain!r}; reading them as its elements needs ",
-                mention_static(element),
-                "'s order on its "
-                f"{len(record.finite_support)} values, which a kernel does not "
-                "have. Draw from the family in a program step instead",
+                "'s order as the elements of a finite set of "
+                f"{len(record.finite_support)} elements, but its codomain "
+                f"{codomain!r} has ",
+                mention_static(_extent(info.extent)),
+                f" elements; declare the codomain with {len(record.finite_support)} "
+                "elements",
             )
         return phrase(
             f"kernel {name!r} draws from {record.name}, whose samples are ",
             mention_static(element),
             f" values, at the finite set {codomain!r}; a finite set does not hold ",
             mention_static(element),
-            " values. Draw from the family in a program step instead",
+            " values. Declare the codomain as an object of ",
+            mention_static(element),
+            " values",
         )
 
     def _refuse_malformed_weight_options(self: _Elaborator) -> None:
@@ -5947,7 +6004,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 event=event_axes,
             )
         )
-        local = self._bind_step(scope, name, sampled, Perform(request=request), step)
+        local = self._read_draw(
+            scope,
+            name,
+            sampled,
+            Perform(request=request),
+            step,
+            ("programs", state.declaration.name, "sites", name, "reading"),
+        )
         plate = distribution.plate
         if len(plate.batch) == len(plate.event) == 1:
             row, column = plate.batch[0], plate.event[0]
@@ -5959,8 +6023,86 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 arrow = _FiniteArrow(
                     self._arrow_endpoint(row), self._arrow_endpoint(column)
                 )
-                if sampled == arrow.tensor:
+                if local.type == arrow.tensor:
                     state.arrows[name] = (local, arrow)
+
+    def _draw_reading_of(
+        self: _Elaborator,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        scope: _Scope,
+    ) -> DrawReading | None:
+        """The conversion reading a step's kernel draw at the kernel's codomain.
+
+        Parameters
+        ----------
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        scope : _Scope
+            The scope, in which a law bound by name shadows a morphism.
+
+        Returns
+        -------
+        DrawReading | None
+            The reading (`draw_reading`), or ``None`` when the step draws
+            through no declared kernel or its family's values are the
+            codomain's own.
+        """
+        if self._draws_law(step, scope):
+            return None
+        morphism = self._program_morphisms.get(step.morphism)
+        if morphism is None or not isinstance(morphism.codomain, TypeName):
+            return None
+        record = self._kernel_family(morphism)
+        info = self._program_objects.get(morphism.codomain.name)
+        if record is None or info is None:
+            return None
+        return draw_reading(record, info)
+
+    def _read_draw(
+        self: _Elaborator,
+        scope: _Scope,
+        name: str,
+        sampled: TypeExpr,
+        computation: Computation,
+        step: SampleStep | MarginalizeStep,
+        path: tuple[str | int, ...],
+    ) -> Local:
+        """Bind a step's draw, read at its kernel's codomain, to its name.
+
+        The draw is performed at the family's own type, which is the type
+        of the site a run supplies or a trace records. When the kernel's
+        family is read at its codomain by a conversion
+        (`_draw_reading_of`), the draw is bound unnamed and the name is
+        bound to the value converted.
+
+        Parameters
+        ----------
+        scope : _Scope
+            The scope receiving the bindings.
+        name : str
+            The name the step binds.
+        sampled : TypeExpr
+            The family's sample type.
+        computation : Computation
+            The draw.
+        step : SampleStep | MarginalizeStep
+            The step.
+        path : tuple[str | int, ...]
+            The structural path of the conversion.
+
+        Returns
+        -------
+        Local
+            The binder of the name.
+        """
+        reading = self._draw_reading_of(step, scope)
+        if reading is None:
+            return self._bind_step(scope, name, sampled, computation, step)
+        drawn = self._bind_step(scope, None, sampled, computation, step)
+        value, value_type = read_drawn(
+            self, reading, Var(local=drawn), sampled, step, path
+        )
+        return self._bind_step(scope, name, value_type, Return(value=value), step)
 
     def _elaborate_program_draw(
         self: _Elaborator, step: SampleStep, scope: _Scope, state: _ProgramState
@@ -6629,7 +6771,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         batch_axes, event_axes = distribution_axes(
             distribution, families=self.distribution_families
         )
-        observed_type = self._sampled_type(distribution)
+        sampled = self._sampled_type(distribution)
+        reading = self._draw_reading_of(step, scope)
+        observed_type = (
+            sampled if reading is None else with_element(sampled, reading.element)
+        )
         if state.markov_row_cell[0] is not None and name == state.markov_entry_cell[0]:
             # The row of a marginalized chain's cell scores the entry it
             # reads as the observation its next state emits.
@@ -6668,15 +6814,43 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
         from quivers.dsl._observation_lowering import recorded_density
 
+        path = ("programs", state.declaration.name, "sites", name, "reading")
+        point: Value = Var(local=observed)
+        indicator: Value | None = None
+        if reading is not None:
+            point, indicator = observed_point(
+                self, reading, point, observed_type, step, path
+            )
         density: Value = recorded_density(
             self,
             distribution,
-            Var(local=observed),
+            point,
             step,
             scope,
             state,
             families=self.distribution_families,
         )
+        if indicator is not None:
+            # The pushforward along the embedding: the family's density at
+            # the preimage, and none off the image.
+            extents = tuple(axis.size for axis in batch_axes)
+            density = self._primitive(
+                "add_weight",
+                (
+                    density,
+                    indicator_weight(
+                        self,
+                        indicator,
+                        with_element(observed_type, REAL),
+                        extents,
+                        step,
+                        path,
+                    ),
+                ),
+                step,
+                (*path, "density"),
+                extents or None,
+            )
         density = self._weighted_observation(
             density, PlateShape(batch=batch_axes, event=event_axes), step, scope, state
         )
@@ -10730,7 +10904,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     def _declared_object_type(
         self: _Elaborator,
         written: str,
-        node: ObjectExpr | ProgramDecl | SampleStep | CallStep,
+        node: ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl,
     ) -> TypeExpr:
         """The value type of an object declared by a declared type.
 
@@ -10738,7 +10912,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         ----------
         written : str
             The type as the object declaration writes it.
-        node : ObjectExpr | ProgramDecl | SampleStep | CallStep
+        node : ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl
             The source node a diagnostic is located at.
 
         Returns
@@ -11009,8 +11183,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 event=distribution.plate.event,
             )
         )
-        latent = Local(name=latent_name, type=sampled)
-        inner.locals[latent_name] = latent
+        reading = self._draw_reading_of(step, scope)
+        if reading is None:
+            latent = Local(name=latent_name, type=sampled)
+            inner.locals[latent_name] = latent
+        else:
+            # The handler enumerates the family's values; each is read at
+            # the codomain before the scope's steps see it.
+            latent = self._shared_local("step", sampled, inner.context())
+            read, read_type = read_drawn(
+                self, reading, Var(local=latent), sampled, step, (*path, "reading")
+            )
+            self._bind_step(inner, latent_name, read_type, Return(value=read), step)
         self._elaborate_steps(remaining, inner, state)
         if not inner.weights_added_cell[0]:
             # A scope adding nothing still performs on its instance, so
@@ -11493,7 +11677,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 event=distribution.plate.event,
             )
         )
-        self._bind_step(scope, latent_name, sampled, Perform(request=request), step)
+        self._read_draw(
+            scope,
+            latent_name,
+            sampled,
+            Perform(request=request),
+            step,
+            ("programs", state.declaration.name, "sites", latent_name, "reading"),
+        )
         self._elaborate_steps(step.scope, scope, state)
 
     def _local_instance(
@@ -15980,6 +16171,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 record.name,
                 coordinates=coordinates,
                 classes=classes,
+                single=info is not None and info.declared_type is not None,
                 event=event,
                 options=options,
             )

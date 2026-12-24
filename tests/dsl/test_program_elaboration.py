@@ -1687,6 +1687,8 @@ export prog
         ("StudentT", "Real 2", torch.tensor([0.3, -0.7]), (0.3, -0.7)),
         ("Dirichlet", "Real 3", torch.tensor([0.2, 0.5, 0.3]), (0.2, 0.5, 0.3)),
         ("Categorical", "FinSet 4", torch.tensor([2]), 2),
+        ("Poisson", "Real 1", torch.tensor([2.0]), (2,)),
+        ("Bernoulli", "FinSet 2", torch.tensor([1]), True),
     ],
 )
 def test_kernel_heads_follow_the_torch_parameterization(

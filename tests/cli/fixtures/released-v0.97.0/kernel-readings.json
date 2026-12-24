@@ -1,0 +1,44 @@
+{
+  "package": "quivers 0.97.0",
+  "domain": [
+    0.3,
+    -0.2
+  ],
+  "weight": [
+    [
+      0.4,
+      -0.3
+    ]
+  ],
+  "bias": [
+    0.2
+  ],
+  "cases": [
+    {
+      "family": "Bernoulli",
+      "codomain": "FinSet 2",
+      "observed": [
+        1.0
+      ],
+      "compiled": -0.521089494228363,
+      "reference": -0.5210896138659374
+    },
+    {
+      "family": "Bernoulli",
+      "codomain": "FinSet 2",
+      "observed": [
+        0.0
+      ],
+      "compiled": -0.9010896682739258,
+      "reference": -0.9010896138659374
+    },
+    {
+      "family": "Poisson",
+      "codomain": "Real 1",
+      "observed": [
+        2.0
+      ],
+      "compiled": -1.8025377871217358
+    }
+  ]
+}
