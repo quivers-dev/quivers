@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -108,22 +109,108 @@ def test_cumulative_blocks_migrate_in_the_context_of_earlier_blocks() -> None:
     assert [o.status for o in result.outcomes] == ["migrated", "migrated"]
 
 
-def test_cumulative_blocks_that_cannot_be_separated_are_refused() -> None:
-    def rewrite_earlier(source: bytes) -> bytes:
+def test_cumulative_blocks_migrate_once_as_the_module_they_tangle_into() -> None:
+    seen: list[bytes] = []
+
+    def header_for_b(source: bytes) -> bytes:
+        seen.append(source)
         return b"# header\n" + source if b"object B" in source else source
 
     text = (
         "<!-- compile: cumulative -->\n```qvr\nobject A : FinSet 2\n```\n\n"
+        "<!-- compile: cumulative -->\n```qvr\nobject B : FinSet 3\n```\n\n"
+        "<!-- compile: cumulative -->\n```qvr\n```\n\n"
+        "<!-- compile: cumulative -->\n```qvr\nobject C : FinSet 4\n```\n"
+    )
+    result = migrate_markdown(
+        text,
+        header_for_b,
+        path=REPO_ROOT / "x.md",
+        literate=False,
+        migrate_package=_no_package,
+    )
+    boundary = "# qvr migrate: the boundary of a cumulative block\n"
+    assert seen == [
+        (
+            "object A : FinSet 2\n"
+            + boundary
+            + "object B : FinSet 3\n"
+            + boundary
+            + boundary
+            + "object C : FinSet 4\n"
+        ).encode()
+    ]
+    assert result.text == text.replace("```qvr\nobject A", "```qvr\n# header\nobject A")
+    assert [o.status for o in result.outcomes] == [
+        "migrated",
+        "unchanged",
+        "unchanged",
+        "unchanged",
+    ]
+
+
+def test_a_boundary_the_blocks_spell_is_numbered_past_them() -> None:
+    seen: list[bytes] = []
+
+    def identity(source: bytes) -> bytes:
+        seen.append(source)
+        return source
+
+    spelled = "# qvr migrate: the boundary of a cumulative block 2\n"
+    text = (
+        "<!-- compile: cumulative -->\n```qvr\n"
+        + spelled
+        + "object A : FinSet 2\n```\n\n"
         "<!-- compile: cumulative -->\n```qvr\nobject B : FinSet 3\n```\n"
     )
-    with pytest.raises(MigrationError, match="changes an earlier block"):
+    result = migrate_markdown(
+        text,
+        identity,
+        path=REPO_ROOT / "x.md",
+        literate=False,
+        migrate_package=_no_package,
+    )
+    assert seen == [
+        (
+            spelled + "object A : FinSet 2\n"
+            "# qvr migrate: the boundary of a cumulative block 3\nobject B : FinSet 3\n"
+        ).encode()
+    ]
+    assert result.text == text
+
+
+@pytest.mark.parametrize(
+    "rewrite",
+    (
+        lambda source: source.replace(b"block\nobject B", b"block object B"),
+        lambda source: source.replace(b"# qvr migrate", b"# qvr migrated"),
+        lambda source: source + b"# qvr migrate: the boundary of a cumulative block\n",
+        lambda source: source.replace(
+            b"FinSet 3", b"FinSet 3 # qvr migrate: the boundary of a cumulative block"
+        ),
+    ),
+    ids=("joined", "respelled", "added", "glued"),
+)
+def test_cumulative_blocks_that_cannot_be_separated_are_refused(
+    rewrite: Callable[[bytes], bytes],
+) -> None:
+    text = (
+        "<!-- compile: cumulative -->\n```qvr\nobject A : FinSet 2\n```\n\n"
+        "<!-- compile: cumulative -->\n```qvr\nobject B : FinSet 3\n```\n"
+    )
+    with pytest.raises(MigrationError) as raised:
         migrate_markdown(
             text,
-            rewrite_earlier,
+            rewrite,
             path=REPO_ROOT / "x.md",
             literate=False,
             migrate_package=_no_package,
         )
+    assert str(raised.value) == (
+        "cumulative blocks at lines 2, 7: migrating the module they tangle into "
+        "rewrites a boundary between two of them, so the blocks cannot be "
+        "separated; merge them or mark them standalone"
+    )
 
 
 def test_literate_modules_tangle_unmarked_blocks() -> None:

@@ -231,8 +231,9 @@ def _migrate_markdown_file(
 ) -> bytes:
     """Migrate the fenced QVR blocks of a Markdown file, each block a unit.
 
-    The document's ``compile: file`` blocks are one unit together, each at
-    its package path below a root named for the document.
+    The document's cumulative blocks are one unit together, the module they
+    tangle into, and its ``compile: file`` blocks are one unit together,
+    each at its package path below a root named for the document.
 
     Parameters
     ----------
@@ -312,7 +313,7 @@ class _RunItem(dx.Model):
     files : tuple[Path, ...]
         The unit's files, in walk order.
     markdown : bool
-        Whether the unit is one Markdown file, migrated block by block.
+        Whether the unit is one Markdown file, migrated by its blocks.
     dependency : bool
         Whether the unit is a module of a package outside the run that a
         unit of the run reads: it is migrated in memory, so that its
