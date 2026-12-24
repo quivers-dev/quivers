@@ -401,6 +401,70 @@ def test_an_object_of_a_builtin_type_holds_only_its_values() -> None:
     )
 
 
+_SCALAR_OBJECTS = (
+    "object Out : Real 1\nobject Flags : Bool\nobject Counts : Int\n"
+    "object Words : String\nobject Weights : LogWeight\nobject Units : Unit\n"
+)
+"""An object declared by each builtin value type, and a coordinate space."""
+
+_HOLDS = {
+    "Flags": "Bool",
+    "Counts": "Int",
+    "Words": "String",
+    "Weights": "LogWeight",
+    "Units": "Unit",
+    "Out": "Real",
+}
+"""Each codomain and the type of the values it holds."""
+
+_HELD = {"Nat": "Int"}
+"""A runtime `Nat` parameter is held as an `Int`."""
+
+
+@pytest.mark.parametrize("codomain", list(_HOLDS))
+@pytest.mark.parametrize(
+    "parameter", ["Int", "Real", "Bool", "Nat", "String", "LogWeight", "Unit"]
+)
+def test_a_scalar_is_returned_only_at_a_codomain_of_its_type(
+    codomain: str, parameter: str
+) -> None:
+    """Every scalar type against every scalar codomain, by one rule.
+
+    A returned value fits a codomain exactly when the type it is held at is
+    the type the codomain holds; each refused pair has, in the same row,
+    the accepted pair that returns the codomain's own type.
+    """
+    source = _program(_SCALAR_OBJECTS, codomain, "    return w\n", f"(w : {parameter})")
+    held = _HELD.get(parameter, parameter)
+    if held == _HOLDS[codomain]:
+        loads(source)
+        return
+    message = _refusal(source)
+    assert message.startswith(
+        f"program 'p' returns 'w' of type {held} at its codomain `{codomain}`"
+    )
+
+
+@pytest.mark.parametrize(("codomain", "parameter"), [("Bool", "Int"), ("Unit", "Real")])
+def test_a_finite_type_written_as_an_object_is_an_uncompared_finite_codomain(
+    codomain: str, parameter: str
+) -> None:
+    """The open gap: `Bool` or `Unit` as a codomain is a finite codomain.
+
+    A finite type written as an object is the finite set of its values, and
+    a finite codomain also names the plate a program's draws range over
+    (`Unit` is the one-point plate), so it is not compared: a value of
+    another type returned there is accepted and no factor is observed.
+    Comparing it needs a plate object separate from the value object; this
+    test pins the gap so that work changes it deliberately.
+    """
+    source = (
+        f"program step(w : {parameter}) : {codomain} -> {codomain}\n"
+        "    return w\n\nexport step\n"
+    )
+    assert _observed(source) == []
+
+
 def _observed(source: str) -> list[CodomainFactor]:
     records: list[CodomainFactor] = []
     token = CODOMAIN_OBSERVER.set(records.append)
