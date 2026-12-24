@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import math
+import sys
 from types import MappingProxyType
 from typing import Literal
 
@@ -379,6 +380,33 @@ def _partial(name: str, function: Callable[..., torch.Tensor]) -> Implementation
         return _refuse_new_nan(name, function(*arguments), *arguments)
 
     return apply
+
+
+def _worker_product(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
+    """Replay the operand checks under the current gradient mode.
+
+    Parameters
+    ----------
+    left, right
+        Two real operands of a multiplication.
+
+    Returns
+    -------
+    torch.Tensor
+        The elementwise product.
+    """
+    if (
+        type(left) is not torch.Tensor
+        or type(right) is not torch.Tensor
+        or left.ndim < 2
+        or right.ndim != left.ndim
+        or left.numel() * right.numel() < (1 << 23)
+    ):
+        return torch.mul(left, right)
+    from quivers._traced import opaque_call
+    from quivers.qiec.axis_kernels import _bounded_product
+
+    return opaque_call(_bounded_product, left, right)
 
 
 def _total(function: Callable[..., torch.Tensor]) -> Implementation:
@@ -1886,7 +1914,12 @@ _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
         "sub_real", (REAL, REAL), REAL, "arithmetic", _total(torch.sub), total=True
     ),
     _signature(
-        "mul_real", (REAL, REAL), REAL, "arithmetic", _total(torch.mul), total=True
+        "mul_real",
+        (REAL, REAL),
+        REAL,
+        "arithmetic",
+        _total(_worker_product if sys.platform == "emscripten" else torch.mul),
+        total=True,
     ),
     _signature("div_real", (REAL, REAL), REAL, "arithmetic", _quotient),
     _signature(

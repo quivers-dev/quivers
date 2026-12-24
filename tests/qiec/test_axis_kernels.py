@@ -29,6 +29,30 @@ def _data(*shape: int, seed: int = 0) -> torch.Tensor:
     return torch.randn(*shape, generator=generator, dtype=torch.float64)
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_tiled_product_keeps_broadcast_reduction_and_two_derivatives(reverse):
+    x = _data(1, 7, 5).requires_grad_()
+    factor = _data(3, 1, 5)
+    operands = (factor, x) if reverse else (x, factor)
+    actual = K._bounded_product(*operands, limit=3 * 2 * 5 * 8)
+    expected = torch.mul(*operands)
+    assert actual.grad_fn is not None
+    assert type(actual.grad_fn).__name__ == "_BroadcastProductBackward"
+
+    def check(y):
+        (first,) = torch.autograd.grad(y.sin().sum(), x, create_graph=True)
+        (second,) = torch.autograd.grad(first.sum(), x)
+        return y, first, second
+
+    torch.testing.assert_close(check(actual), check(expected))
+    factor.requires_grad_()
+    both = K._bounded_product(*operands, limit=1)
+    torch.testing.assert_close(
+        torch.autograd.grad(both.sum(), operands),
+        torch.autograd.grad(torch.mul(*operands).sum(), operands),
+    )
+
+
 def _close(actual: torch.Tensor, expected: np.ndarray) -> None:
     np.testing.assert_allclose(actual.detach().numpy(), expected, rtol=0, atol=ATOL)
 
