@@ -392,10 +392,14 @@ class MigrationUnit(ValueModel):
     roots : tuple[str, ...]
         Further import roots of the unit's loose files, searched after a
         file's own directory, as ``qvr check --root`` searches them.
+    context : tuple[UnitFile, ...]
+        Files of the unit already written at the target surface: their
+        modules are read with the unit's, and they are not migrated.
     """
 
     files: tuple[UnitFile, ...]
     roots: tuple[str, ...] = ()
+    context: tuple[UnitFile, ...] = ()
     memo: dict[str, tuple[TensorSite, ...]] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -418,14 +422,18 @@ class MigrationUnit(ValueModel):
         ValueError
             If two files share a path.
         """
-        paths = [item.path for item in self.files]
+        paths = [item.path for item in (*self.files, *self.context)]
         repeated = sorted({path for path in paths if paths.count(path) > 1})
         if repeated:
             raise ValueError(f"a migration unit names {repeated!r} more than once")
 
     @classmethod
     def of(
-        cls, files: Iterable[tuple[str, bytes]], *, roots: tuple[str, ...] = ()
+        cls,
+        files: Iterable[tuple[str, bytes]],
+        *,
+        roots: tuple[str, ...] = (),
+        context: Iterable[tuple[str, bytes]] = (),
     ) -> MigrationUnit:
         """Build a unit from paths and sources.
 
@@ -435,6 +443,9 @@ class MigrationUnit(ValueModel):
             Each file's path and source.
         roots : tuple[str, ...]
             Further import roots of its loose files.
+        context : Iterable[tuple[str, bytes]]
+            Each path and source of a file already at the target surface,
+            read with the unit and not migrated.
 
         Returns
         -------
@@ -444,6 +455,9 @@ class MigrationUnit(ValueModel):
         return cls(
             files=tuple(UnitFile(path=path, source=source) for path, source in files),
             roots=roots,
+            context=tuple(
+                UnitFile(path=path, source=source) for path, source in context
+            ),
             memo={},
             builds={},
             graphs={},
@@ -451,7 +465,7 @@ class MigrationUnit(ValueModel):
         )
 
     def with_sources(self, files: Iterable[tuple[str, bytes]]) -> MigrationUnit:
-        """A unit of new sources under this unit's import roots.
+        """A unit of new sources under this unit's import roots and context.
 
         Parameters
         ----------
@@ -463,7 +477,11 @@ class MigrationUnit(ValueModel):
         MigrationUnit
             The unit, with nothing resolved yet.
         """
-        return MigrationUnit.of(files, roots=self.roots)
+        return MigrationUnit.of(
+            files,
+            roots=self.roots,
+            context=((item.path, item.source) for item in self.context),
+        )
 
     def source(self, path: str) -> bytes:
         """The source of one file of the unit.
@@ -483,7 +501,7 @@ class MigrationUnit(ValueModel):
         MigrationError
             If the unit has no such file.
         """
-        for item in self.files:
+        for item in (*self.files, *self.context):
             if item.path == path:
                 return item.source
         raise MigrationError(f"{path} is not a file of the migration unit")
@@ -544,7 +562,7 @@ class MigrationUnit(ValueModel):
     def _overlay(self, workspace: Workspace) -> dict[str, str]:
         """The unit's modules of one workspace, by module path."""
         overlay: dict[str, str] = {}
-        for item in self.files:
+        for item in (*self.files, *self.context):
             found = _package_module(item.path)
             if found is not None and found[0].root == workspace.root:
                 overlay[found[1]] = item.source.decode("utf-8")
@@ -562,7 +580,7 @@ class MigrationUnit(ValueModel):
         modules: dict[str, str] = {}
         labels: dict[str, str] = {}
         for directory in directories:
-            for item in self.files:
+            for item in (*self.files, *self.context):
                 candidate = Path(item.path)
                 if candidate.suffix != ".qvr" or not candidate.is_relative_to(
                     directory

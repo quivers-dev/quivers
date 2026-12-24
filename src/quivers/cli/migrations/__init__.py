@@ -72,7 +72,7 @@ from quivers.cli.migrations import v0_83_0_to_v0_84_0 as _hop_83_84
 from quivers.cli.migrations import v0_85_0_to_v0_86_0 as _hop_85_86
 from quivers.cli.migrations import v0_89_0_to_v0_90_0 as _hop_89_90
 from quivers.cli.migrations import v0_96_0_to_v0_97_0 as _hop_96_97
-from quivers.cli.migrations._common import MigrationError
+from quivers.cli.migrations._common import MigrationError, parse_validated_source
 from quivers.cli.migrations._features import Feature
 from quivers.cli.migrations._unit import (
     FileMigrationError,
@@ -726,7 +726,12 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
         A rewrite of every file of a unit from ``from_ref``'s grammar to
         ``to_ref``'s. A hop of `UNIT_MIGRATORS` reads the unit as the
         earlier hops left it; every other hop rewrites each file alone.
-        The notes of every hop are kept, in hop order.
+        A file that does not parse at ``from_ref`` but parses at
+        ``to_ref`` is already migrated: it is left as written, read with
+        the unit as context, and noted. The notes of every hop are kept,
+        in hop order, after those notes. The migrator raises
+        `FileMigrationError` for a file that parses at neither revision,
+        giving both failures.
 
     Raises
     ------
@@ -749,15 +754,86 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
     ]
 
     def _composite(unit: MigrationUnit) -> UnitMigration:
-        notes: list[MigrationNote] = []
-        files = unit.files
-        for step in steps:
-            result = step(unit.with_sources((item.path, item.source) for item in files))
-            files = result.files
-            notes.extend(result.notes)
-        return UnitMigration(files=files, notes=tuple(notes))
+        pending: list[UnitFile] = []
+        settled: list[UnitFile] = []
+        for item in unit.files:
+            if _at_target(item, from_ref, to_ref):
+                settled.append(item)
+            else:
+                pending.append(item)
+        notes: list[MigrationNote] = [
+            MigrationNote(
+                path=item.path,
+                line=1,
+                column=1,
+                message=(
+                    f"already migrated: the source parses at {to_ref} and not at "
+                    f"{from_ref}, so it is left as written"
+                ),
+            )
+            for item in settled
+        ]
+        files = tuple(pending)
+        context = (
+            *((item.path, item.source) for item in unit.context),
+            *((item.path, item.source) for item in settled),
+        )
+        if files:
+            for step in steps:
+                result = step(
+                    MigrationUnit.of(
+                        ((item.path, item.source) for item in files),
+                        roots=unit.roots,
+                        context=context,
+                    )
+                )
+                files = result.files
+                notes.extend(result.notes)
+        migrated = {item.path: item for item in (*files, *settled)}
+        return UnitMigration(
+            files=tuple(migrated[item.path] for item in unit.files),
+            notes=tuple(notes),
+        )
 
     return _composite
+
+
+def _at_target(item: UnitFile, from_ref: str, to_ref: str) -> bool:
+    """Whether a unit's file is already written at the target surface.
+
+    Parameters
+    ----------
+    item : UnitFile
+        The file.
+    from_ref : str
+        The source revision.
+    to_ref : str
+        The target revision.
+
+    Returns
+    -------
+    bool
+        False when the file parses at ``from_ref``, so it is migrated;
+        True when it does not but parses at ``to_ref``, so it is left as
+        written.
+
+    Raises
+    ------
+    FileMigrationError
+        If the file parses at neither revision; the message gives both
+        failures.
+    """
+    try:
+        parse_validated_source(from_ref, item.source)
+    except MigrationError as at_source:
+        try:
+            parse_validated_source(to_ref, item.source)
+        except MigrationError as at_target:
+            raise FileMigrationError(
+                item.path, f"{at_source}; and {at_target}"
+            ) from at_target
+        return True
+    return False
 
 
 def available_targets(from_ref: str) -> tuple[str, ...]:

@@ -693,3 +693,63 @@ def test_a_package_that_does_not_resolve_migrates_below_its_import_roots(
     assert migrate_cli.main(rooted) == 0
     assert durations.read_text() == _DURATIONS.replace("Real * Real", "Real, Real")
     assert widths.read_text() == importer
+
+
+# ---------------------------------------------------------------------------
+# Files already at the target surface
+# ---------------------------------------------------------------------------
+
+_RELEASED_ARITY = b"family Pair : Type\n    constructor Both : Real * Real -> Pair\n"
+_TARGET_ARITY = b"family Pair : Type\n    constructor Both : Real, Real -> Pair\n"
+
+
+def test_a_file_already_at_the_target_is_left_and_noted() -> None:
+    migrate = compose_unit_migration("v0.97.0", "HEAD")
+    result = migrate(
+        MigrationUnit.of((("old.qvr", _RELEASED_ARITY), ("new.qvr", _TARGET_ARITY)))
+    )
+    assert [item.source for item in result.files] == [_TARGET_ARITY, _TARGET_ARITY]
+    assert [note.format() for note in result.notes] == [
+        "new.qvr:1:1: note: already migrated: the source parses at HEAD and not "
+        "at v0.97.0, so it is left as written"
+    ]
+
+
+def test_a_unit_of_settled_files_is_returned_as_written() -> None:
+    migrate = compose_unit_migration("v0.97.0", "HEAD")
+    result = migrate(MigrationUnit.of((("new.qvr", _TARGET_ARITY),)))
+    assert result.files == (UnitFile(path="new.qvr", source=_TARGET_ARITY),)
+
+
+def test_a_settled_file_is_read_as_context_by_the_files_that_migrate(
+    tmp_path: Path,
+) -> None:
+    """The importer's check reads its sibling at the target, from the unit."""
+    used = tmp_path / "dur.qvr"
+    user = tmp_path / "use.qvr"
+    settled = _DURATIONS.split("```qvr\n")[1].split("```")[0].replace(
+        "Real * Real", "Real, Real"
+    )
+    importer = _WIDTHS.split("```qvr\n")[1].split("```")[0]
+    used.write_text(_DURATIONS.split("```qvr\n")[1].split("```")[0])
+    user.write_text(importer)
+    migrate = compose_unit_migration("v0.97.0", "HEAD")
+    result = migrate(
+        MigrationUnit.of(
+            ((str(used), settled.encode()), (str(user), importer.encode()))
+        )
+    )
+    assert [item.source.decode() for item in result.files] == [settled, importer]
+
+
+def test_a_file_that_parses_at_neither_revision_is_refused_with_both_failures() -> None:
+    mixed = _TARGET_ARITY + (
+        b"\ntheory Pointed\n    sorts W\n    operations\n        zero : -> W\n"
+    )
+    migrate = compose_unit_migration("v0.97.0", "HEAD")
+    with pytest.raises(FileMigrationError) as raised:
+        migrate(MigrationUnit.of((("mixed.qvr", mixed),)))
+    assert raised.value.path == "mixed.qvr"
+    message = str(raised.value)
+    assert message.startswith("source does not parse under v0.97.0: ")
+    assert "; and source does not parse under HEAD: " in message
