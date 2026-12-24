@@ -21,7 +21,7 @@ object Values : Real 1
 program p(x_seen:Real[Fin Seen],y:Real[Fin Row],order:Int[Fin Row],a:Real,b:Real):Row->Values
     observe x_seen:Seen <- Normal(loc=a,scale=1.2)
     let x_missing:Missing <- sample Normal(loc=a,scale=1.2)
-    let packed = concat(x_seen,x_missing)
+    let packed = reindex_axis[Fin 4](concat(x_seen,x_missing))
     let x = factor i:Row in packed[order[i]]
     let mu=b*x
     observe y:Row <- Normal(loc=mu,scale=0.7)
