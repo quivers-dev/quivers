@@ -44,6 +44,7 @@ from quivers.cli.migrations._common import (
     SchemaView,
     parse_validated_source,
 )
+from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
 from quivers.dsl.parser import ParseError
 from quivers.dsl.parser.core import file_names, parse_tree
 
@@ -682,6 +683,24 @@ def _document_order(view: SchemaView) -> list[str]:
     return [vid for _start, _end, vid in keyed]
 
 
+def _collector_fault(feature: Feature, error: Exception) -> str:
+    """The refusal of a source a collector fails on.
+
+    Parameters
+    ----------
+    feature : Feature
+        The collector's feature.
+    error : Exception
+        What the collector raised.
+
+    Returns
+    -------
+    str
+        The feature, and the error's type and message.
+    """
+    return f"feature {feature.name!r} fails on this source: {type(error).__name__}: {error}"
+
+
 def collect_edits(
     features: tuple[Feature, ...], view: SchemaView
 ) -> tuple[TaggedEdit, ...]:
@@ -702,7 +721,8 @@ def collect_edits(
     Raises
     ------
     MigrationError
-        If a collector refuses the source or returns an edit outside it.
+        If a collector refuses the source, fails on it, or returns an edit
+        outside it.
     """
     collected: list[TaggedEdit] = []
     order = _document_order(view)
@@ -712,14 +732,28 @@ def collect_edits(
                 collector = feature.vertex_collectors.get(view.kind(vid))
                 if collector is None:
                     continue
+                try:
+                    edits = collector(view, vid)
+                except MigrationError, HistoricalGrammarUnavailable:
+                    raise
+                except Exception as error:
+                    line, column = line_column(view.source, view.span(vid)[0])
+                    raise MigrationError(
+                        f"line {line}, column {column}: "
+                        f"{_collector_fault(feature, error)}"
+                    ) from error
                 collected.extend(
-                    TaggedEdit(feature=feature.name, edit=edit)
-                    for edit in collector(view, vid)
+                    TaggedEdit(feature=feature.name, edit=edit) for edit in edits
                 )
         for file_collector in file_collectors_of(feature):
+            try:
+                edits = file_collector(view)
+            except MigrationError, HistoricalGrammarUnavailable:
+                raise
+            except Exception as error:
+                raise MigrationError(_collector_fault(feature, error)) from error
             collected.extend(
-                TaggedEdit(feature=feature.name, edit=edit)
-                for edit in file_collector(view)
+                TaggedEdit(feature=feature.name, edit=edit) for edit in edits
             )
     size = len(view.source)
     for tagged in collected:
@@ -820,7 +854,8 @@ def collect_unit_edits(
 
     A collector that refuses the file is set aside, so that the edits of
     the others are still collected: a refusal may read a state of the unit
-    that another feature's pending edit changes.
+    that another feature's pending edit changes. A collector that fails on
+    the file refuses it too.
 
     Parameters
     ----------
@@ -851,6 +886,13 @@ def collect_unit_edits(
                 edits = collector(view, context)
             except MigrationError as error:
                 refusals.append(error)
+                continue
+            except HistoricalGrammarUnavailable:
+                raise
+            except Exception as error:
+                fault = MigrationError(_collector_fault(feature, error))
+                fault.__cause__ = error
+                refusals.append(fault)
                 continue
             collected.extend(
                 TaggedEdit(feature=feature.name, edit=edit) for edit in edits
@@ -1377,8 +1419,9 @@ def _settle(
                 raise FileMigrationError.located(item.path, error) from error
         if not pending:
             if refused:
-                path, errors = refused[0]
-                raise _joined_refusal(path, errors)
+                raise FileMigrationError.joined(
+                    [_joined_refusal(path, errors) for path, errors in refused]
+                )
             return unit, tuple(notes)
         if rounds == bound:
             raise FileMigrationError(
@@ -1475,15 +1518,19 @@ def _joined_refusal(
     Returns
     -------
     FileMigrationError
-        The single refusal located in ``path``, or one whose message joins
-        each distinct message in order.
+        The single refusal, or one whose message joins each distinct
+        message located in ``path`` in order; refusals located in other
+        files are carried in its ``others``.
     """
-    if len(errors) == 1:
-        return FileMigrationError.located(path, errors[0])
-    messages = list(dict.fromkeys(str(error) for error in errors))
-    joined = FileMigrationError(path, "; and ".join(messages))
-    joined.__cause__ = errors[0]
-    return joined
+    located = [FileMigrationError.located(path, error) for error in errors]
+    own = [error for error in located if error.path == path]
+    elsewhere = [error for error in located if error.path != path]
+    if len(own) > 1:
+        messages = list(dict.fromkeys(str(error) for error in own))
+        joined = FileMigrationError(path, "; and ".join(messages))
+        joined.__cause__ = own[0]
+        own = [joined]
+    return FileMigrationError.joined([*own, *elsewhere])
 
 
 def _name_tokens(view: SchemaView, name: str) -> list[int]:
@@ -1666,6 +1713,7 @@ def migrate_unit_with(
         target revision; the error names the file.
     """
     staged: list[tuple[str, bytes]] = []
+    unread: list[FileMigrationError] = []
     for item in unit.files:
         try:
             rewritten = rewrite_syntax(
@@ -1675,8 +1723,11 @@ def migrate_unit_with(
                 target_revision=target_revision,
             )
         except MigrationError as error:
-            raise FileMigrationError.located(item.path, error) from error
+            unread.append(FileMigrationError.located(item.path, error))
+            continue
         staged.append((item.path, rewritten))
+    if unread:
+        raise FileMigrationError.joined(unread)
     rewritten_unit = unit.with_sources(staged)
     finished = rewritten_unit
     notes: tuple[MigrationNote, ...] = ()

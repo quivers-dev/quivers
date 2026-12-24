@@ -90,11 +90,11 @@ class MigrateError(Exception):
     """Raised by the migrate CLI on a recoverable user-facing error."""
 
 
-class _ReadsUnmigrated(Exception):
+class _ReadsUnmigrated(BaseException):
     """Raised to abandon a unit whose module graph loads an unmigrated unit."""
 
 
-class _ReopensMigrated(Exception):
+class _ReopensMigrated(BaseException):
     """Raised to abandon a unit that found a fact about a migrated unit's file."""
 
 
@@ -581,6 +581,7 @@ def _migrate_all(
     read_by: dict[int, frozenset[Path]] = {}
     active: list[int] = []
     reasons: dict[int, Path] = {}
+    refused: dict[int, FileMigrationError] = {}
 
     def reopen(files: frozenset[Path]) -> None:
         """Migrate files again under the facts a unit found about them.
@@ -643,6 +644,10 @@ def _migrate_all(
     def finish(index: int) -> None:
         """Migrate a unit once every unit it reads is migrated.
 
+        A unit that does not migrate is recorded in ``refused`` with its
+        refusal, and a unit that reads one with the refusal of what it
+        reads; the run goes on to the others.
+
         Parameters
         ----------
         index : int
@@ -700,17 +705,25 @@ def _migrate_all(
                         "argument",
                     )
                 reasons[index] = path
-                finish(other)
+                if other not in refused:
+                    finish(other)
+                if other in refused:
+                    active.pop()
+                    refused[index] = refused[other]
+                    return
         active.pop()
         item = items[index]
         if failure is not None and item.dependency:
-            raise FileMigrationError(
+            refused[index] = FileMigrationError(
                 str(item.files[0]),
                 "a module a file of the run imports, migrated in memory and "
                 f"never written, does not migrate: {failure}",
-            ) from failure
+            )
+            refused[index].__cause__ = failure
+            return
         if failure is not None:
-            raise failure
+            refused[index] = FileMigrationError.located(str(item.files[0]), failure)
+            return
         outputs[index] = output
         notes[index] = found
         reviews[index] = listed
@@ -718,8 +731,12 @@ def _migrate_all(
 
     written = range(len(items))
     with findings_of_run(findings):
-        while unfinished := [index for index in written if index not in outputs]:
+        while unfinished := [
+            index for index in written if index not in outputs and index not in refused
+        ]:
             finish(unfinished[0])
+    if refused:
+        raise FileMigrationError.joined(tuple(refused.values()))
     undecided = findings.settle(lambda path: owners[path] in written)
     for index in outputs:
         if index in written:
@@ -912,7 +929,8 @@ def main(args: argparse.Namespace) -> int:
         )
         migrated, notes = _migrate_all(inputs, sources, migrate_units, roots)
     except FileMigrationError as exc:
-        print(f"qvr migrate: {exc.path}: {exc}", file=sys.stderr)
+        for error in exc.each():
+            print(f"qvr migrate: {error.path}: {error}", file=sys.stderr)
         return 2
     except (
         HistoricalGrammarUnavailable,

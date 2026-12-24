@@ -27,13 +27,14 @@ imports among the unit's files and then beside itself.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Sequence
 from pathlib import Path
 
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.cli.migrations._common import MigrationError
+from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
 from quivers.dsl._axis_elaboration import (
     AXIS_OBSERVER,
     TABULATION_OBSERVER,
@@ -174,11 +175,57 @@ class FileMigrationError(MigrationError):
         The file whose source the hop refused.
     message : str
         The refusal, as the hop gave it.
+    others : tuple[FileMigrationError, ...]
+        The refusals of the other files of the run, in the order they were
+        read.
     """
 
-    def __init__(self, path: str, message: str) -> None:
+    def __init__(
+        self,
+        path: str,
+        message: str,
+        others: tuple[FileMigrationError, ...] = (),
+    ) -> None:
         super().__init__(message)
         self.path = path
+        self.others = others
+
+    def each(self) -> tuple[FileMigrationError, ...]:
+        """This refusal and the ones it carries, once each.
+
+        Returns
+        -------
+        tuple[FileMigrationError, ...]
+            The refusals, the first with this file and message first.
+        """
+        found: dict[tuple[str, str], FileMigrationError] = {
+            (self.path, str(self)): self
+        }
+        for other in self.others:
+            for error in other.each():
+                found.setdefault((error.path, str(error)), error)
+        return tuple(found.values())
+
+    @classmethod
+    def joined(cls, errors: Sequence[FileMigrationError]) -> FileMigrationError:
+        """One refusal carrying every refusal of a run.
+
+        Parameters
+        ----------
+        errors : Sequence[FileMigrationError]
+            The refusals, in the order they were read; at least one.
+
+        Returns
+        -------
+        FileMigrationError
+            The first refusal, the rest in its ``others``.
+        """
+        if len(errors) == 1:
+            return errors[0]
+        first = errors[0]
+        joined = cls(first.path, str(first), (*first.others, *errors[1:]))
+        joined.__cause__ = first
+        return joined
 
     @classmethod
     def located(cls, path: str, error: MigrationError) -> FileMigrationError:
@@ -202,6 +249,41 @@ class FileMigrationError(MigrationError):
         located = cls(path, str(error))
         located.__cause__ = error
         return located
+
+
+def compiler_fault(path: str, error: Exception, reached: int = 0) -> str:
+    """The refusal of a file the target compiler fails on.
+
+    A fault is an error the compiler does not raise to refuse a program, so
+    it says nothing about the source, and the hop cannot read there what
+    the file's sites mean.
+
+    Parameters
+    ----------
+    path : str
+        The file read.
+    error : Exception
+        What the compiler raised.
+    reached : int
+        The last 1-based line of the file at which the compiler reported a
+        site before it failed, or 0 when it reported none.
+
+    Returns
+    -------
+    str
+        The refusal, opening with the place a located diagnostic among the
+        error's causes gives in the file, else with the line reached.
+    """
+    _code, file, line, column = _diagnostic(error)
+    place = ""
+    if line and file is not None and _same_file(file, path):
+        place = f"line {line}, column {column + 1}: "
+    elif reached:
+        place = f"after line {reached}: "
+    return (
+        f"{place}the target compiler fails on this file, so the hop cannot read "
+        f"what its sites mean: {type(error).__name__}: {error}"
+    )
 
 
 class UnitFile(dx.Model):
@@ -509,6 +591,10 @@ class CheckedFile(dx.Model):
         Its 1-based line, or 0 when it is not located.
     failure_column : int
         Its 0-based character column, or 0 when it is not located.
+    fault : str or None
+        The refusal of a file the compiler failed on with an error that is
+        no refusal of a program (`compiler_fault`); such a check is never
+        handed to a feature.
     """
 
     observations: tuple[LocatedObservation, ...] = dx.field(
@@ -526,6 +612,7 @@ class CheckedFile(dx.Model):
     failure_file: str | None = None
     failure_line: int = 0
     failure_column: int = 0
+    fault: str | None = None
 
 
 class UnitReading(ValueModel):
@@ -1024,15 +1111,39 @@ class MigrationUnit(ValueModel):
             code when the program does not check; a module graph that does
             not load or resolve is a program that does not check, with no
             observations.
+
+        Raises
+        ------
+        FileMigrationError
+            If the compiler fails on the file with an error that is no
+            refusal of a program, on every read of the file.
         """
         found = self.reads.get(path)
-        if found is not None:
-            return found
+        if found is None:
+            found = self._check(path)
+            self.reads[path] = found
+        if found.fault is not None:
+            raise FileMigrationError(path, found.fault)
+        return found
+
+    def _check(self, path: str) -> CheckedFile:
+        """Check one file afresh, as `checked` describes.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+
+        Returns
+        -------
+        CheckedFile
+            What the check found, a compiler fault included.
+        """
         try:
             flat = self.flat_program(path)
         except COMPILER_REFUSALS as error:
             code, failed_in, failed_at, failed_column = _diagnostic(error)
-            found = CheckedFile(
+            return CheckedFile(
                 observations=(),
                 failure=str(error),
                 failure_code=code,
@@ -1040,8 +1151,10 @@ class MigrationUnit(ValueModel):
                 failure_line=failed_at,
                 failure_column=failed_column,
             )
-            self.reads[path] = found
-            return found
+        except MigrationError, HistoricalGrammarUnavailable:
+            raise
+        except Exception as error:
+            return CheckedFile(observations=(), fault=compiler_fault(path, error))
         seen: list[KernelCallObservation | SelectionObservation] = []
         failure: str | None = None
         code: str | None = None
@@ -1074,6 +1187,28 @@ class MigrationUnit(ValueModel):
         except COMPILER_REFUSALS as error:
             failure = str(error)
             code, failed_in, failed_at, failed_column = _diagnostic(error)
+        except MigrationError, HistoricalGrammarUnavailable:
+            raise
+        except Exception as error:
+            places = [
+                flat.source_map.locate(line, col)
+                for line, col in (
+                    *((item.line, item.col) for item in seen),
+                    *((draw.step_line, draw.step_col) for draw in drawn),
+                    *((line, col) for line, col, _binders, _dimensions in tabulated),
+                )
+            ]
+            reached = max(
+                (
+                    place.line
+                    for place in places
+                    if place is not None and _same_file(place.file, path)
+                ),
+                default=0,
+            )
+            return CheckedFile(
+                observations=(), fault=compiler_fault(path, error, reached)
+            )
         finally:
             DRAW_OBSERVER.reset(site_token)
             CLASS_DRAW_OBSERVER.reset(draw_token)
@@ -1137,7 +1272,7 @@ class MigrationUnit(ValueModel):
             located.append(
                 LocatedObservation(line=place.line, column=item.col, observation=item)
             )
-        found = CheckedFile(
+        return CheckedFile(
             observations=tuple(located),
             tabulations=tuple(tabulations),
             codomains=tuple(codomains),
@@ -1150,8 +1285,6 @@ class MigrationUnit(ValueModel):
             failure_line=failed_at,
             failure_column=failed_column,
         )
-        self.reads[path] = found
-        return found
 
     def referent(self, path: str, offset: int) -> Referent | None:
         """The module-level declaration the name token at an offset names.

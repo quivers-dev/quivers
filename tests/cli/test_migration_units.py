@@ -18,6 +18,9 @@ from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
     Edit,
     Feature,
+    _target_view,
+    collect_edits,
+    collect_unit_edits,
     migrate_unit_with,
     migrate_with,
     replace_span,
@@ -1124,3 +1127,162 @@ def test_a_root_that_is_also_the_directory_argument_is_one_provider(
     args.roots = [str(tmp_path)]
     assert migrate_cli.main(args) == 0
     assert (tmp_path / "use.qvr").read_text() == _qvr_block(_WIDTHS)
+
+
+_CLASS_DRAWS = """\
+object Label : FinSet 3
+object Row : Real 1
+
+program p(w : Real[Fin 3]) : Row -> Row
+    let k : Label <- sample Categorical(probs=[0.2, 0.3, 0.5])
+    let m = w[k]
+    observe y <- Normal(loc=m, scale=1.0)
+    return y
+
+export p
+"""
+
+
+def _fail_on(monkeypatch: pytest.MonkeyPatch, name: str, error: Exception) -> list[str]:
+    """Make the target compiler's check fail on the files of one name.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Restores the check.
+    name : str
+        The file name.
+    error : Exception
+        What the check raises, after it has checked the file.
+
+    Returns
+    -------
+    list[str]
+        The files checked, as they are checked.
+    """
+    check = unit_module.check_flat_program
+    seen: list[str] = []
+
+    def failing(
+        flat: FlatProgram, *, module_name: str, file_path: str
+    ) -> CheckedFlatProgram:
+        """The check, failing on the named files once it has read them."""
+        seen.append(Path(file_path).name)
+        found = check(flat, module_name=module_name, file_path=file_path)
+        if Path(file_path).name == name:
+            raise error
+        return found
+
+    monkeypatch.setattr(unit_module, "check_flat_program", failing)
+    return seen
+
+
+def _unit_features() -> tuple[Feature, ...]:
+    """The latest hop's features that read the unit."""
+    return tuple(item for item in latest_hop.FEATURES if item.unit_collectors)
+
+
+@pytest.mark.parametrize("feature", _unit_features(), ids=lambda item: item.name)
+def test_no_unit_collector_lets_a_compiler_fault_through(
+    feature: Feature, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every row reading the check returns edits or refuses; none crashes."""
+    _fail_on(monkeypatch, "a.qvr", ValueError("a broken invariant"))
+    source = _CLASS_DRAWS.encode()
+    unit = MigrationUnit.of((("a.qvr", source),))
+    context = FileContext(unit=unit, path="a.qvr", notes=[])
+    _edits, refusals = collect_unit_edits(
+        (feature,), _target_view(source, latest_hop.TARGET_REVISION), context
+    )
+    for refusal in refusals:
+        assert "ValueError: a broken invariant" in str(refusal)
+
+
+def test_a_compiler_fault_refuses_its_file_and_the_run_reads_the_others(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The fault is reported once, at its file, and nothing is written."""
+    for directory in ("one", "two"):
+        (tmp_path / directory).mkdir()
+        for name in ("bad.qvr", "good.qvr"):
+            (tmp_path / directory / name).write_text(_CLASS_DRAWS)
+    seen = _fail_on(monkeypatch, "bad.qvr", ValueError("a broken invariant"))
+    args = _args(tmp_path / "one", tmp_path / "two")
+    assert migrate_cli.main(args) == 2
+    reported = capsys.readouterr().err.splitlines()
+    assert len(reported) == 2
+    for directory, line in zip(("one", "two"), reported, strict=True):
+        assert str(tmp_path / directory / "bad.qvr") in line
+        assert re.search(r"after line \d+: the target compiler fails", line)
+        assert line.endswith("ValueError: a broken invariant")
+    assert seen.count("good.qvr") >= 2
+    assert (tmp_path / "one" / "good.qvr").read_text() == _CLASS_DRAWS
+
+
+def test_a_failing_check_runs_once_for_every_row_reading_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fault is kept as any other result of the check is."""
+    seen = _fail_on(monkeypatch, "a.qvr", ValueError("a broken invariant"))
+    unit = MigrationUnit.of((("a.qvr", _CLASS_DRAWS.encode()),))
+    for _ in range(3):
+        with pytest.raises(FileMigrationError, match="a broken invariant") as raised:
+            unit.checked("a.qvr")
+        assert raised.value.path == "a.qvr"
+    assert seen == ["a.qvr"]
+
+
+def test_a_failing_collector_refuses_the_file_at_its_construct() -> None:
+    """A syntactic or a unit collector's own failure is a refusal."""
+
+    def on_vertex(view: SchemaView, vid: str) -> list[Edit]:
+        """Fail on every program."""
+        raise KeyError("lost")
+
+    def on_file(view: SchemaView) -> list[Edit]:
+        """Fail on every file."""
+        raise KeyError("lost")
+
+    def on_unit(view: SchemaView, context: FileContext) -> list[Edit]:
+        """Fail on every file of a unit."""
+        raise KeyError("lost")
+
+    schema = _target_view(_CLASS_DRAWS.encode(), latest_hop.TARGET_REVISION)
+    vertex = Feature(name="v", vertex_collectors={"program_decl": on_vertex})
+    with pytest.raises(MigrationError, match=r"line 4, column 1: feature 'v' .*lost"):
+        collect_edits((vertex,), schema)
+    with pytest.raises(MigrationError, match=r"feature 'f' .*KeyError: 'lost'"):
+        collect_edits((Feature(name="f", file_collectors=(on_file,)),), schema)
+    reader = Feature(name="u", unit_collectors=(on_unit,), site_bound=lambda view: 0)
+    with pytest.raises(FileMigrationError, match=r"feature 'u'.*KeyError: 'lost'") as e:
+        _migrate((("a.qvr", _program(1)), ("b.qvr", _program(2))), reader)
+    assert [error.path for error in e.value.each()] == ["a.qvr", "b.qvr"]
+
+
+def test_a_refusal_located_in_another_file_keeps_that_file() -> None:
+    """A file's own refusal is not joined with one a collector found elsewhere."""
+
+    def refuse_here(view: SchemaView, context: FileContext) -> list[Edit]:
+        """Refuse the first file."""
+        if context.path == "a.qvr":
+            raise MigrationError("line 1, column 1: here")
+        return []
+
+    def refuse_there(view: SchemaView, context: FileContext) -> list[Edit]:
+        """Refuse the second file from the first."""
+        if context.path == "a.qvr":
+            raise FileMigrationError("b.qvr", "line 2, column 1: there")
+        return []
+
+    readers = [
+        Feature(name=name, unit_collectors=(collector,), site_bound=lambda view: 0)
+        for name, collector in (("here", refuse_here), ("there", refuse_there))
+    ]
+    with pytest.raises(FileMigrationError) as raised:
+        _migrate((("a.qvr", _program(1)), ("b.qvr", _program(2))), *readers)
+    assert [(error.path, str(error)) for error in raised.value.each()] == [
+        ("a.qvr", "line 1, column 1: here"),
+        ("b.qvr", "line 2, column 1: there"),
+    ]
