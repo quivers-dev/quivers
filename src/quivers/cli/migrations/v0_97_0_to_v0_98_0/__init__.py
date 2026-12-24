@@ -42,6 +42,12 @@ FEATURES = discover_features(__name__, __path__)
 SOURCE_RULE_COVERAGE: frozenset[str] = frozenset().union(
     *(feature.source_rule_coverage for feature in FEATURES)
 )
+"""The v0.97.0 rules translated by some feature's collectors."""
+
+SEMANTIC_REASONS: dict[str, str] = {
+    feature.name: feature.semantic for feature in FEATURES if feature.semantic
+}
+"""Each feature whose rewrites change checked meaning, with the reason."""
 
 
 def migrate(source: bytes) -> bytes:
