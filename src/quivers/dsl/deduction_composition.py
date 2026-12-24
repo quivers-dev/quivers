@@ -1326,6 +1326,43 @@ def _resolved_condition(
     return substitute_let_expr(condition, values, callees=callees)
 
 
+def _matched_variables(rule: SequentRule, atoms: frozenset[str]) -> dict[str, None]:
+    """The variables a rule's patterns bind, in the order its telescope binds them.
+
+    A variable is bound where it first occurs, reading the premises and
+    then the conclusion left to right: a variable written alone, the
+    variable of an offset ``K + 1``, and the variable of an instantiation
+    ``M[x]`` before its values. A guard's parameters take this order,
+    which is the order of the rule's telescope.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The rule.
+    atoms : frozenset[str]
+        The deduction's atoms and binders, which are no variables.
+
+    Returns
+    -------
+    dict of str to None
+        The variables, in order, each once.
+    """
+    variables: dict[str, None] = {}
+    pending: list[ObjectExpr] = list(reversed((*rule.premises, rule.conclusion)))
+    while pending:
+        pattern = pending.pop()
+        if isinstance(pattern, TypeName) and is_pattern_variable(pattern, atoms):
+            variables.setdefault(pattern.name)
+        elif isinstance(pattern, ObjectOffset):
+            variables.setdefault(pattern.variable)
+        elif isinstance(pattern, ObjectInstantiation):
+            variables.setdefault(pattern.variable)
+            pending.extend(reversed(pattern.values))
+        else:
+            pending.extend(reversed(pattern_arguments(pattern)))
+    return variables
+
+
 def _lower_inline_guards(
     deduction: DeductionDecl,
     kinds: Mapping[str, Mapping[str, str | None]],
@@ -1379,14 +1416,7 @@ def _lower_inline_guards(
                 rule.col,
             )
         positions = rule_position_variables(deduction, slots, rule)
-        variables: dict[str, None] = {}
-        pending = list(reversed((*rule.premises, rule.conclusion)))
-        while pending:
-            pattern = pending.pop()
-            if isinstance(pattern, TypeName) and is_pattern_variable(pattern, atoms):
-                variables[pattern.name] = None
-            else:
-                pending.extend(reversed(pattern_arguments(pattern)))
+        variables = _matched_variables(rule, atoms)
         condition = _resolved_condition(deduction, rule.guard, frozenset(variables))
         guard = member_name(deduction.name, f"when_{rule.name}")
         parameters = tuple(
