@@ -230,8 +230,29 @@ def _scoped_roots(
         )
 
 
+class _BinderDomains(_SchemaChecker):
+    """The relation check's reading of schema binder domains and dimensions.
+
+    A binder's domain and an axis's dimension read the module's objects and
+    nothing of the relation's tapes, so the reading holds for a relation over
+    numbered alphabets, which the schema check of abstract alphabets does not
+    take.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, its data layer declared.
+    declaration : QiecRelationDecl
+        The relation.
+    """
+
+    def __init__(self, elaborator: _Elaborator, declaration: QiecRelationDecl) -> None:
+        self.elaborator = elaborator
+        self.declaration = declaration
+
+
 def _weight_dimensions(
-    checker: _SchemaChecker,
+    checker: _BinderDomains,
     item: QiecRelationArc | QiecRelationMark,
     env: dict[str, _Domain],
 ) -> tuple[tuple[bool, ...], tuple[IndexTerm, ...]] | None:
@@ -239,8 +260,8 @@ def _weight_dimensions(
 
     Parameters
     ----------
-    checker : _SchemaChecker
-        The relation's checker, which reads each domain.
+    checker : _BinderDomains
+        The relation's reading of each domain.
     item : QiecRelationArc or QiecRelationMark
         An entry of the relation.
     env : dict[str, _Domain]
@@ -291,11 +312,11 @@ def _relation_weights(
     Raises
     ------
     QiecDiagnosticError
-        If a tape's alphabet or a binder's domain does not resolve, as the
+        If a binder's domain does not resolve, as the
         relation's check refuses it.
     """
     try:
-        checker = _SchemaChecker(elaborator, declaration)
+        checker = _BinderDomains(elaborator, declaration)
         pending: list[tuple[QiecRelationItem, dict[str, _Domain]]] = [
             (item, {}) for item in declaration.body
         ]

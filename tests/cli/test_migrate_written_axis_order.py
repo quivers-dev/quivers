@@ -138,7 +138,7 @@ _RELEASED_VALUES = (
     (136, "hardest", (_SCORES,), [4.0, 5.0, 6.0]),
     (136, "bo", (_SCORES,), 2.0),
     (
-        233,
+        286,
         "marginal",
         (torch.tensor([[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8]], dtype=_D),),
         [1.0, 2.6],
@@ -224,6 +224,28 @@ def test_a_relation_weight_is_written_in_the_released_layout(tmp_path: Path) -> 
     released = _relation("in", "emit[x, y]", "keep[k, x]")
     expected = _relation(":", "emit[y, x]", "keep[x, k]")
     assert _migrate(tmp_path / "weights.qvr", released) == expected
+
+
+_NUMBERED = """object Symbols : FinSet 2
+
+relation counts [algebra=markov, states=2]
+    input Symbols
+    initial 0 [weight=1.0]
+    for i BINDS 0..2, j BINDS 0..3
+        arc 0 -> 1 [labels=(i), weight=pair[j, i]]
+    final 1 [weight=1.0]
+"""
+"""A relation over a numbered alphabet, whose tapes are no enumerated object."""
+
+
+def test_a_relation_over_a_numbered_alphabet_reads_its_weight_axes(
+    tmp_path: Path,
+) -> None:
+    """Positional axes kept their written order, so the weight is unchanged."""
+    released = _NUMBERED.replace("BINDS", "in").encode()
+    assert _migrate(tmp_path / "numbered.qvr", released) == (
+        _NUMBERED.replace("BINDS", ":").encode()
+    )
 
 
 def test_without_the_row_a_relation_weight_keeps_its_written_order(
