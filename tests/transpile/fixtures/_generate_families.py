@@ -94,7 +94,8 @@ _INLINE_OBSERVE: dict[str, str] = {
 _SPECIAL_SOURCES: dict[str, str] = {
     "ComplexNormal": """object Dim : FinSet 2
 object Obs : Real 2
-program complexnormal_fixture : Obs -> Obs
+object Values : Complex 2
+program complexnormal_fixture : Obs -> Values
     let mu = [complex(0.0, 1.0), complex(1.0, -0.5)]
     let z <- sample ComplexNormal(loc=mu, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=Dim]
     return z
@@ -103,7 +104,8 @@ export complexnormal_fixture
     "ComplexWishart": """object Row : FinSet 2
 object Col : FinSet 2
 object Obs : Real 4
-program complexwishart_fixture : Obs -> Obs
+object Values : Complex 2
+program complexwishart_fixture : Obs -> Values
     let w <- sample ComplexWishart(df=3.0, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=[Row, Col]]
     return w
 export complexwishart_fixture
@@ -431,7 +433,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "# Hand-written InverseWishart fixture (matrix family).\n"
         "object Row : FinSet 3\n"
         "object Col : FinSet 3\n"
-        "object Obs : Real 9\n"
+        "object Obs : Real 3\n"
         "program inversewishart_fixture : Obs -> Obs\n"
         "    let sigma <- sample InverseWishart(df=4.0, scale_tril=[[1.0, 0.0, 0.0], [0.5, 1.0, 0.0], [0.0, 0.5, 1.0]]) [over=[Row, Col]]\n"
         "    return sigma\n"
@@ -477,14 +479,14 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Cls : FinSet 4\n"
         "object Obs : Real 4\n"
         "program relaxedonehotcategorical_fixture : Obs -> Obs\n"
-        "    let z <- sample RelaxedOneHotCategorical(temperature=0.5, probs=[0.0, 0.0, 0.0, 0.0]) [over=Cls]\n"
+        "    let z <- sample RelaxedOneHotCategorical(temperature=0.5, probs=[0.25, 0.25, 0.25, 0.25]) [over=Cls]\n"
         "    return z\n"
         "export relaxedonehotcategorical_fixture\n"
     ),
     "Wishart": (
         "# Hand-written Wishart fixture (matrix family).\n"
         "object Dim : FinSet 3\n"
-        "object Obs : Real 9\n"
+        "object Obs : Real 3\n"
         "program wishart_fixture : Obs -> Obs\n"
         "    let sigma <- sample Wishart(df=4.0, scale_tril=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]) [over=[Dim, Dim]]\n"
         "    return sigma\n"

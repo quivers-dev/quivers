@@ -8,6 +8,9 @@ numbers and on the compiled runtime; it is never divided by its sum. The
 floating tolerance is the bound `quivers._simplex` derives for a vector
 normalized in the run's precision, pinned here, so a ``float32`` softmax
 row of 280 entries passes and a vector just outside the bound does not.
+The vectors here are bound to names, so they reach the run; a vector
+written as literals in the argument is judged when the module is checked
+(``tests/dsl/test_literal_simplex.py``).
 
 The ``weights`` of ``MixtureNormal`` are nonnegative, not a simplex point:
 the mixture is the measure of its weights, with density the weighted sum
@@ -41,7 +44,8 @@ _DOMAINS = (
 
 _SINGLE = """\
 define mass() : Real !{} =
-    return exp(weight_value(log_prob(Categorical(probs=[0.25, 0.125, 0.125]), 0)))
+    let law = [0.25, 0.125, 0.125]
+    return exp(weight_value(log_prob(Categorical(probs=law), 0)))
 
 define normalized_mass() : Real !{} =
     return exp(weight_value(log_prob(Categorical(probs=[0.5, 0.25, 0.25]), 0)))
@@ -50,19 +54,23 @@ define normalized_log_mass() : LogWeight !{} =
     return log_mass(Categorical(probs=[0.5, 0.25, 0.25]))
 
 define truncated_log_mass() : LogWeight !{} =
-    return log_mass(Categorical(probs=[0.25, 0.125, 0.125]))
+    let law = [0.25, 0.125, 0.125]
+    return log_mass(Categorical(probs=law))
 
 define soft(x : Real[Fin 280], k : Int) : Real !{} =
     return weight_value(log_prob(Categorical(probs=softmax(x)), k))
 
 define counts() : Real !{} =
-    return weight_value(log_prob(Multinomial(total_count=2, probs=[0.25, 0.25]), [1, 1]))
+    let law = [0.25, 0.25]
+    return weight_value(log_prob(Multinomial(total_count=2, probs=law), [1, 1]))
 
 define one_hot() : Real !{} =
-    return weight_value(log_prob(OneHotCategorical(probs=[0.25, 0.25]), [1, 0]))
+    let law = [0.25, 0.25]
+    return weight_value(log_prob(OneHotCategorical(probs=law), [1, 0]))
 
 define relaxed() : Real !{} =
-    return weight_value(log_prob(RelaxedOneHotCategorical(temperature=0.5, probs=[0.25, 0.25]), [0.5, 0.5]))
+    let law = [0.25, 0.25]
+    return weight_value(log_prob(RelaxedOneHotCategorical(temperature=0.5, probs=law), [0.5, 0.5]))
 """
 
 _MARGINAL = """\

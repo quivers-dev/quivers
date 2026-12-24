@@ -1669,8 +1669,9 @@ export prog
 KERNEL_HEADS = """\
 object In : Real 2
 object Out : {codomain}
+object Counts : Int
 morphism kernel : In -> Out ~ {family}
-program prog : In -> Out
+program prog : In -> {returns}
     let x <- sample kernel
     return x
 export prog
@@ -1694,7 +1695,9 @@ export prog
 def test_kernel_heads_follow_the_torch_parameterization(
     family: str, codomain: str, value: torch.Tensor, site: object
 ) -> None:
-    source = KERNEL_HEADS.format(family=family, codomain=codomain)
+    # A count is returned at an object of integers: `Real 1` holds reals.
+    returns = "Counts" if family == "Poisson" else "Out"
+    source = KERNEL_HEADS.format(family=family, codomain=codomain, returns=returns)
     torch.manual_seed(4)
     program = Compiler(parse(source)).compile()
     monadic = program._morphism

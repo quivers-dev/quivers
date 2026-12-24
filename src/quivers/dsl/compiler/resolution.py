@@ -37,11 +37,24 @@ from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.spaces import SPACES, SpaceSpec, space_spec
 from quivers.qiec.axes import FiniteAxisError, axis_elements
 from quivers.qiec.axis_data import ModuleDeclarations
-from quivers.qiec.types import AxisType, TypeApplication
+from quivers.qiec.canonical import LOG_WEIGHT
+from quivers.qiec.types import BOOL, INT, STRING, UNIT, AxisType, TypeApplication
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import QvrQiecSource
     from quivers.qiec.module import QiecModule
+
+
+_BUILTIN_VALUE_TYPES: dict[str, AxisType] = {
+    "Bool": BOOL,
+    "Unit": UNIT,
+    "Int": INT,
+    "String": STRING,
+    "LogWeight": LOG_WEIGHT,
+}
+"""The builtin value types an object may be declared by, as in
+``object Flags : Bool``. ``Real`` and ``Complex`` are the coordinate types
+of the coordinate spaces ``Real n`` and ``Complex n`` instead."""
 
 
 def _prod(xs: list[int]) -> int:
@@ -237,7 +250,7 @@ class _ResolutionMixin:
         return None
 
     def _declared_axis(self, name: str) -> AxisType | None:
-        """The type a name declares in the module's checked core.
+        """The value type a name is: a builtin, or one the module declares.
 
         Parameters
         ----------
@@ -247,12 +260,17 @@ class _ResolutionMixin:
         Returns
         -------
         AxisType or None
-            The index sort, or the application of the family without
-            parameters or indices, the name declares; None otherwise.
+            The builtin value type the name is (``Bool``, ``Unit``,
+            ``Int``, ``String``, ``LogWeight``), or the index sort or the
+            application of the family without parameters or indices the
+            name declares; None otherwise.
         """
         module = self.qiec_module if self._qiec_source is not None else None
         if module is None:
             return None
+        builtin = _BUILTIN_VALUE_TYPES.get(name)
+        if builtin is not None:
+            return builtin
         axis: AxisType | None = next(
             (sort for sort in module.index_sorts if sort.name == name), None
         )

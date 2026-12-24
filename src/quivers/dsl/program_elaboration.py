@@ -25,6 +25,7 @@ import didactic.api as dx
 
 import math
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from math import prod
 from types import MappingProxyType
@@ -168,6 +169,7 @@ from quivers.qiec.identifiers import (
     HandlerId,
     SiteProvenance,
     SourceOrigin,
+    TypeId,
 )
 from quivers.qiec.kinds import NAT, IndexBinder, TypeBinder, TelescopeBinder
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
@@ -244,6 +246,7 @@ from quivers.qiec.types import (
     ShapeIndex,
     StaticArgument,
     TypeApplication,
+    TypeConstructorRef,
     TypeExpr,
     TypeRow,
     TypeVariable,
@@ -273,7 +276,12 @@ from quivers.continuous.deterministic import learned_function_draw_message
 from quivers.continuous.param_source import attention_draw_message
 from quivers.structural.decoder import decoder_draw_message
 from quivers.structural.encoder import encoder_draw_message
-from quivers.dsl.draw_args import bind_family_arguments, kernel_argument_refusal
+from quivers.dsl.draw_args import (
+    bind_family_arguments,
+    is_literal,
+    kernel_argument_refusal,
+)
+from quivers.dsl.literal_simplex import SIMPLEX_CODE, draw_literal_rows, off_simplex
 from quivers.continuous.family_spec import FAMILY_REGISTRY, KernelTransform
 from quivers.core._util import EPS
 from quivers.dsl.kernel_heads import (
@@ -335,6 +343,7 @@ from quivers.dsl.sequence_functions import (
     _SequenceFunctionElaboration,
     sequence_source_kind,
 )
+from quivers.dsl.spaces import coordinate_width, space_spec
 from quivers.dsl.step_resolution import (
     ResolvedDist,
     SourceLocated,
@@ -536,24 +545,122 @@ class ObjectInfo(QiecModel):
         coordinate count when continuous. An object parameter of a
         program template has an index variable for its size, bound by
         the template's telescope.
-    real_width
-        The width of a ``Real N`` object, whose values are real vectors.
+    width
+        The number of coordinates of a coordinate space (``Real N``,
+        ``Complex N``), whose values are vectors of that many numbers.
+    coordinates
+        The number type of a coordinate space's coordinates, ``Real`` or
+        ``Complex``, read from the space's row of the
+        [space catalogue][quivers.dsl.spaces.SPACES].
     finite
         Whether the object is a finite set.
     arrow_factors
         Ordered nominal factors when this object is an explicit finite product.
+    declared_type
+        For an object declared by a declared type of values
+        (``object Proofs : Meaning.Proofs``), the type as written; the
+        elaborator resolves it to the object's value type.
     """
 
     extent: int | IndexTerm | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
-    real_width: int | IndexVariable | None = dx.field(
+    width: int | IndexVariable | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    coordinates: TypeExpr | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     finite: bool = False
     arrow_factors: tuple[PlateAxis, ...] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
+    declared_type: str | None = None
+
+    @property
+    def real_width(self) -> int | IndexVariable | None:
+        """The width of a ``Real N`` object, whose values are real vectors.
+
+        Returns
+        -------
+        int | IndexVariable | None
+            The coordinate width when the coordinates are real; ``None``
+            for every other object, a ``Complex N`` one included.
+        """
+        return self.width if self.coordinates == REAL else None
+
+
+class CodomainFactor(dx.Model):
+    """One codomain factor a program declaration compares, as observed.
+
+    Parameters
+    ----------
+    program
+        The program's flat name.
+    program_line
+        The program declaration's line in the elaborated program.
+    program_col
+        Its column.
+    position
+        The factor's position in the codomain, from zero.
+    factor_line
+        The factor's line as written.
+    factor_col
+        Its column.
+    object_name
+        The object the factor names, or ``None`` for a factor written
+        otherwise.
+    returned
+        The name the factor receives its value from; several names, joined
+        by ``", "``, when their count does not match the factors'.
+    returned_type
+        The returned value's type, rendered with its flat names.
+    returned_type_written
+        The returned value's element type as the root module writes it,
+        when its element is a declared type the root can name, else
+        ``None``.
+    element
+        Each returned component's element kind, in order: a builtin's
+        name (``"Real"``, ``"Int"``, ``"Bool"``, ``"LogWeight"``,
+        ``"Complex"``), or ``"declared"`` for a declared type. A single
+        value has one entry; a product, one per component.
+    coordinate
+        The factor's coordinate type, ``"Real"`` or ``"Complex"``, for a
+        coordinate space, else ``None``.
+    number
+        The width of a coordinate space when static, else ``None``.
+    fits
+        Whether the returned value is a table of the factor's values.
+    """
+
+    program: str
+    program_line: int
+    program_col: int
+    position: int
+    factor_line: int
+    factor_col: int
+    object_name: str | None
+    returned: str
+    returned_type: str
+    returned_type_written: str | None
+    element: tuple[str, ...]
+    coordinate: str | None
+    number: int | None
+    fits: bool
+
+
+CodomainObserver = Callable[[CodomainFactor], None]
+"""Called with each codomain factor a program declaration compares."""
+
+CODOMAIN_OBSERVER: ContextVar[CodomainObserver | None] = ContextVar(
+    "CODOMAIN_OBSERVER", default=None
+)
+"""The observer of every codomain factor compared in this context, if any.
+
+A program declaration's comparison calls it once per compared factor,
+before any refusal. A value whose type mentions a
+``Type`` binder is compared where the program is instantiated and is not
+reported."""
 
 
 _CALL_LABEL_ROLES: frozenset[ParameterRole] = frozenset(
@@ -2754,6 +2861,10 @@ def _elaborate_gaussian_chain(
         for name, expression in quantities
     )
     row_name = chain_row_program(state.declaration.name, node.name)
+    # The row returns one value per quantity: the transition's location is
+    # a state, and every other quantity is a table of reals, a value of
+    # `Real 1` over its plates.
+    reals = ContinuousConstructor(constructor="Real", args=("1",), line=line, col=col)
     # The row keeps the cell's static binders, which the tables the
     # scanning program passes fix, as they fix a finite chain's.
     row_decl = ProgramDecl(
@@ -2762,7 +2873,9 @@ def _elaborate_gaussian_chain(
         type_params=cell_decl.type_params,
         binders=cell_decl.binders,
         domain=ObjectProduct(components=(cell.entry_object, cell.state_object)),
-        codomain=cell.state_object,
+        codomain=ObjectProduct(
+            components=(cell.state_object, *(reals for _ in quantities[1:]))
+        ),
         draws=tuple(draws),
         return_vars=tuple(name for name, _ in quantities),
         line=cell_decl.line,
@@ -4506,7 +4619,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for site in state.sites
             if site.kind == "sample" and site.name in scope.locals
         }
-        self._unify_result_extents(declaration, scope, state)
+        self._compare_codomain(declaration, scope, state)
         result, result_type = self._program_return(declaration, scope, state)
         body = self._fold_steps(scope, Return(value=result))
         reported = self._program_reports(declaration, scope, state)
@@ -4838,8 +4951,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     )
                     continue
                 info = self._object_info(factor, declaration)
-                if info.real_width is not None:
-                    type_: TypeExpr = tensor_type(REAL, (_extent(info.real_width),))
+                value = self._object_value(info, factor)
+                if value is not None:
+                    type_: TypeExpr = value
                 elif info.finite:
                     type_ = INT
                     if info.extent is not None:
@@ -4865,8 +4979,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     continue
                 info = self._program_objects.get(factor.name)
                 name = factor.name.lower()
-                if info is not None and info.real_width is not None:
-                    type_ = tensor_type(REAL, (_extent(info.real_width),))
+                if (
+                    info is not None
+                    and info.coordinates is not None
+                    and info.width is not None
+                ):
+                    type_ = tensor_type(info.coordinates, (_extent(info.width),))
                 elif info is not None and info.finite and name in scanned:
                     type_ = INT
                 else:
@@ -5032,7 +5150,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             variable = IndexVariable(name=parameter.name, sort=NAT)
             state.extents[parameter.name] = IndexBinder(name=parameter.name, sort=NAT)
             if parameter.universe == "Space":
-                info = ObjectInfo(extent=variable, real_width=variable)
+                info = ObjectInfo(extent=variable, width=variable, coordinates=REAL)
             else:
                 info = ObjectInfo(
                     extent=variable, finite=parameter.universe == "FinSet"
@@ -5822,6 +5940,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 self._elaborate_steps(steps, scope, state)
             finally:
                 scope.barriers.remove(barrier)
+            self._compare_instance_codomain(
+                template, binders, expected_objects, node, scope, state
+            )
         finally:
             for name in introduced:
                 self._program_objects.pop(name, None)
@@ -9383,15 +9504,33 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for name in set(elements) | set(axes)
         }
 
-    def _unify_result_extents(
+    def _compare_codomain(
         self: _Elaborator, declaration: ProgramDecl, scope: _Scope, state: _ProgramState
     ) -> None:
-        """Fix the open extents of a returned value to the program's codomain.
+        """Compare the returned values with the program's codomain.
 
-        A program declared ``p : A -> D`` with ``D`` a ``Real N`` object
-        returns a value of ``D``: each axis of a returned real vector, or
-        of a returned square matrix, whose extent only the data would fix,
-        such as a draw whose mean is a host vector, has ``N`` entries.
+        A program ``p : A -> D`` returns a table of values of ``D`` over
+        its plates, plates leading. A product codomain ``D1 * ... * Dk``
+        returning ``k`` names compares each name with its factor, and one
+        that returns several names at a codomain of one compared factor is
+        refused. A factor is compared by its value type:
+
+        - a coordinate space (``Real N``, ``Complex N``) holds vectors of
+          ``N`` numbers of its coordinate type: a returned value has that
+          number type, and when ``N`` exceeds one its trailing axis has
+          ``N`` entries. At width one the trailing axis may be written or
+          left out (``Real`` and ``Real[Fin 1]`` are both one value of
+          ``Real 1``). A returned vector, or a square matrix, whose axes
+          only data would size has those axes sized by ``N``: the square
+          matrix reading, so ``Covariance``-shaped draws at ``Real 3``
+          are three vectors of three;
+        - a declared type of values holds exactly that type's values, so
+          the returned type must equal it.
+
+        A finite codomain is not compared here. A returned value whose type
+        mentions a ``Type`` binder of the program is compared at each
+        instantiation instead (`_compare_instance_codomain`); the other
+        factors of its codomain are compared here.
 
         Parameters
         ----------
@@ -9401,28 +9540,444 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The body's scope.
         state : _ProgramState
             The program's accumulating state.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the program, if a returned value is not a value of its
+            codomain factor, or several names are returned at a codomain of
+            one compared factor.
         """
-        if len(declaration.return_vars) != 1:
-            return
-        local = scope.lookup(declaration.return_vars[0])
-        info = _object_expr_info(declaration.codomain, self._program_objects)
-        if local is None or info is None or info.real_width is None:
-            return
-        shape = tensor_shape(local.type)
-        if shape is None or shape[0] != REAL:
-            return
-        own = [self._resolved_extent(item, state) for item in shape[1]]
-        if len(own) > 2 or (len(own) == 2 and own[0] != own[1]):
-            # A ``Real N`` codomain sizes a vector, or a square matrix over
-            # it; it says nothing of a matrix of two shapes.
-            return
-        width = _extent(info.real_width)
-        open_sizes = [
-            size
-            for size in (self._resolved_extent(item, state) for item in shape[1])
-            if isinstance(size, IndexVariable) and size.name in state.open_extents
+        for paired in self._returned_factors(
+            declaration,
+            declaration.codomain,
+            declaration.return_vars,
+            self._program_objects,
+            scope,
+            declaration,
+        ):
+            info = _object_expr_info(paired.factor, self._program_objects)
+            if info is None:
+                continue
+            value = self._object_value(info, declaration)
+            if value is None:
+                continue
+            if _mentions_type_binders(paired.type_, declaration):
+                # A value of a type the program is generic in is compared
+                # where its binders are fixed (`_compare_instance_codomain`).
+                continue
+            fits = self._returns_into(paired.type_, info, value, scope, state)
+            self._observe_codomain(declaration, paired, info, fits)
+            if not fits:
+                self._fail(
+                    declaration,
+                    f"program {declaration.name!r} returns {paired.label} of type "
+                    f"{render_static(paired.type_)} at its codomain "
+                    f"{_codomain_text(paired.factor, value)}, whose values are "
+                    f"{_codomain_values(info, value)}; return such a value, or "
+                    "declare the codomain as an object of the returned values",
+                    code="qiec-program",
+                )
+
+    def _returned_factors(
+        self: _Elaborator,
+        program: ProgramDecl,
+        codomain: ObjectExpr,
+        names: tuple[str, ...],
+        objects: Mapping[str, ObjectInfo],
+        scope: _Scope,
+        node: ProgramDecl | SampleStep | CallStep,
+    ) -> tuple[_ReturnedFactor, ...]:
+        """Pair each factor of a codomain with the value it receives.
+
+        A codomain of ``k`` factors receives ``k`` returned names, one per
+        factor, or one name whose type is a product of ``k`` components,
+        one per factor. Any other count is refused when a factor states a
+        value type to compare with.
+
+        Parameters
+        ----------
+        program : ProgramDecl
+            The program.
+        codomain : ObjectExpr
+            Its codomain.
+        names : tuple[str, ...]
+            The names that hold the returned values.
+        objects : Mapping[str, ObjectInfo]
+            The objects the codomain names.
+        scope : _Scope
+            The scope the names are bound in.
+        node : ProgramDecl | SampleStep | CallStep
+            Where a refusal is located: the program declaration itself
+            when it is compared there, otherwise the draw of an instance.
+
+        Returns
+        -------
+        tuple[_ReturnedFactor, ...]
+            Each factor with the value it receives.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the values cannot be paired with the factors and a factor is
+            compared.
+        """
+        factors = _factors(codomain)
+        locals_ = [scope.lookup(name) for name in names]
+        types = tuple(local.type for local in locals_ if local is not None)
+        if len(types) != len(names):
+            return ()
+        if len(factors) == len(names):
+            return tuple(
+                _ReturnedFactor(
+                    factor=factor, position=position, name=name, type_=type_
+                )
+                for position, (factor, name, type_) in enumerate(
+                    zip(factors, names, types, strict=True)
+                )
+            )
+        components = product_components(types[0]) if len(names) == 1 else None
+        if components is not None and len(components) == len(factors):
+            return tuple(
+                _ReturnedFactor(
+                    factor=factor,
+                    position=position,
+                    name=names[0],
+                    type_=type_,
+                    component=position,
+                )
+                for position, (factor, type_) in enumerate(
+                    zip(factors, components, strict=True)
+                )
+            )
+        compared = [
+            (position, factor, info, value)
+            for position, factor in enumerate(factors)
+            if (info := _object_expr_info(factor, objects)) is not None
+            and (value := self._object_value(info, node)) is not None
         ]
-        self._unify_extents([(size, width) for size in open_sizes], scope, state)
+        if not compared:
+            return ()
+        if any(_mentions_type_binders(type_, program) for type_ in types):
+            if node is program:
+                # The count is compared where the binders are fixed.
+                return ()
+        returned = ", ".join(names)
+        together = types[0] if len(types) == 1 else product_type(*types)
+        if node is program:
+            for position, factor, info, _value in compared:
+                self._observe_codomain(
+                    program,
+                    _ReturnedFactor(
+                        factor=factor, position=position, name=returned, type_=together
+                    ),
+                    info,
+                    False,
+                )
+        if len(factors) == 1:
+            _position, factor, _info, value = compared[0]
+            self._fail(
+                node,
+                f"program {program.name!r} returns {len(names)} values "
+                f"({returned}) at its codomain {_codomain_text(factor, value)}, "
+                "which holds one value; declare a product codomain with one "
+                "factor per returned value",
+                code="qiec-program",
+            )
+        self._fail(
+            node,
+            f"program {program.name!r} returns {len(names)} value(s) ({returned}) "
+            f"of type(s) {', '.join(render_static(item) for item in types)} at a "
+            f"codomain of {len(factors)} factors; return one value per factor, "
+            "or one product with a component per factor",
+            code="qiec-program",
+        )
+
+    def _observe_codomain(
+        self: _Elaborator,
+        program: ProgramDecl,
+        paired: _ReturnedFactor,
+        info: ObjectInfo,
+        fits: bool,
+    ) -> None:
+        """Tell the codomain observer, if any, about one compared factor.
+
+        Parameters
+        ----------
+        program : ProgramDecl
+            The program declaration compared.
+        paired : _ReturnedFactor
+            The factor and the value it receives.
+        info : ObjectInfo
+            The factor's shape.
+        fits : bool
+            Whether the value is a table of the factor's values.
+        """
+        observer = CODOMAIN_OBSERVER.get()
+        if observer is None:
+            return
+        components = product_components(paired.type_) or (paired.type_,)
+        elements = tuple(_element_type(item) for item in components)
+        declared = [item for item in elements if not _is_builtin_type(item)]
+        width = None if info.width is None else _fixed_extent(_extent(info.width))
+        observer(
+            CodomainFactor(
+                program=program.name,
+                program_line=program.line,
+                program_col=program.col,
+                position=paired.position,
+                factor_line=getattr(paired.factor, "line", 0),
+                factor_col=getattr(paired.factor, "col", 0),
+                object_name=(
+                    paired.factor.name if isinstance(paired.factor, TypeName) else None
+                ),
+                returned=paired.name,
+                returned_type=render_static(paired.type_),
+                returned_type_written=(
+                    self._written_type(declared[0]) if len(declared) == 1 else None
+                ),
+                element=tuple(
+                    item.constructor.name
+                    if isinstance(item, TypeApplication) and _is_builtin_type(item)
+                    else "declared"
+                    for item in elements
+                ),
+                coordinate=(
+                    None
+                    if info.coordinates is None
+                    else render_static(info.coordinates)
+                ),
+                number=width,
+                fits=fits,
+            )
+        )
+
+    def _written_type(self: _Elaborator, type_: TypeExpr) -> str | None:
+        """A declared type as the root module writes it.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            A declared type, without arguments.
+
+        Returns
+        -------
+        str | None
+            The root's own name for a type the root declares, the root's
+            spelling of an imported one, or ``None`` for a type the root
+            cannot name, such as one applied to arguments.
+        """
+        if not isinstance(type_, TypeApplication) or type_.arguments:
+            return None
+        flat = type_.constructor.name
+        if _declaring_module(flat) is None:
+            return flat
+        for spelling in self.source.spellings:
+            if spelling.flat == flat:
+                return spelling.written
+        return None
+
+    def _object_value(
+        self: _Elaborator,
+        info: ObjectInfo,
+        node: ObjectExpr | ProgramDecl | SampleStep | CallStep,
+    ) -> TypeExpr | None:
+        """The value type of an object, where the object states one.
+
+        The same value type types a program's input at a domain factor
+        and is compared with what it returns at a codomain factor.
+
+        Parameters
+        ----------
+        info : ObjectInfo
+            The factor's shape.
+        node : ObjectExpr | ProgramDecl | SampleStep | CallStep
+            The source node a diagnostic is located at.
+
+        Returns
+        -------
+        TypeExpr | None
+            ``Real[Fin N]`` or ``Complex[Fin N]`` for a coordinate space,
+            the declared type for an object of a declared type, and
+            ``None`` for any other object, such as a finite set.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an object of a declared type names no type.
+        """
+        if info.coordinates is not None and info.width is not None:
+            return tensor_type(info.coordinates, (_extent(info.width),))
+        if info.declared_type is not None:
+            return self._declared_object_type(info.declared_type, node)
+        return None
+
+    def _returns_into(
+        self: _Elaborator,
+        returned: TypeExpr,
+        info: ObjectInfo,
+        value: TypeExpr,
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> bool:
+        """Whether a returned type is a table of a codomain factor's values.
+
+        Sizing the data-sized axes of a returned coordinate vector is part
+        of the judgement, so a returned value that fits leaves them unified
+        with the factor's width.
+
+        Parameters
+        ----------
+        returned : TypeExpr
+            The returned name's type.
+        info : ObjectInfo
+            The factor's shape.
+        value : TypeExpr
+            The factor's value type, from `_object_value`.
+        scope : _Scope
+            The body's scope.
+        state : _ProgramState
+            The program's accumulating state.
+
+        Returns
+        -------
+        bool
+            Whether the returned type fits the factor.
+        """
+        if info.coordinates is None or info.width is None:
+            return _element_type(returned) == value
+        shape = tensor_shape(returned)
+        element, axes = shape if shape is not None else (returned, ())
+        if element != info.coordinates:
+            return False
+        width = _extent(info.width)
+        own = [self._resolved_extent(item, state) for item in axes]
+        if len(own) == 1 or (len(own) == 2 and own[0] == own[1]):
+            # A vector, or a square matrix over the width: every axis only
+            # data would size has the width's entries.
+            self._unify_extents(
+                [
+                    (size, width)
+                    for size in own
+                    if isinstance(size, IndexVariable)
+                    and size.name in state.open_extents
+                ],
+                scope,
+                state,
+            )
+            own = [self._resolved_extent(item, state) for item in axes]
+        if width == IndexLiteral(value=1, sort=NAT):
+            return True
+        trailing = own[-1] if own else None
+        if isinstance(trailing, IndexVariable) and trailing.name in state.open_extents:
+            self._unify_extents([(trailing, width)], scope, state)
+            return True
+        return trailing == width
+
+    def _compare_instance_codomain(
+        self: _Elaborator,
+        template: ProgramDecl,
+        binders: tuple[str, ...],
+        objects: Mapping[str, ObjectInfo],
+        node: SampleStep | CallStep,
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> None:
+        """Compare an instance's returned values with its program's codomain.
+
+        A program generic in a ``Type`` binder leaves the returned values
+        whose types mention the binder uncompared at its declaration. Each
+        draw fixes the binders, so the values the draw binds have the
+        instance's types, and each is compared with its codomain factor by
+        the judgement `_compare_codomain` applies. A top-level application
+        and a host application both elaborate such a draw.
+
+        Parameters
+        ----------
+        template : ProgramDecl
+            The program drawn from.
+        binders : tuple[str, ...]
+            The caller's names for the program's returned values.
+        objects : Mapping[str, ObjectInfo]
+            The objects the program's codomain names, its object parameters
+            bound to the draw's arguments.
+        node : SampleStep | CallStep
+            The draw.
+        scope : _Scope
+            The caller's scope after the draw.
+        state : _ProgramState
+            The caller's state.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the draw, if an instance's returned value is not a value of
+            its codomain factor.
+        """
+        if not any(isinstance(binder, QiecTypeBinder) for binder in template.binders):
+            return
+        for paired in self._returned_factors(
+            template, template.codomain, binders, objects, scope, node
+        ):
+            info = _object_expr_info(paired.factor, objects)
+            if info is None:
+                continue
+            value = self._object_value(info, node)
+            if value is None:
+                continue
+            if not self._returns_into(paired.type_, info, value, scope, state):
+                self._fail(
+                    node,
+                    f"program {template.name!r}, instantiated here, returns "
+                    f"{paired.label} of type {render_static(paired.type_)} at its "
+                    f"codomain {_codomain_text(paired.factor, value)}, whose values "
+                    f"are {_codomain_values(info, value)}; instantiate it at a "
+                    "type whose values its codomain holds, or declare the "
+                    "codomain as an object of the returned values",
+                    code="qiec-program",
+                )
+
+    def _declared_object_type(
+        self: _Elaborator,
+        written: str,
+        node: ObjectExpr | ProgramDecl | SampleStep | CallStep,
+    ) -> TypeExpr:
+        """The value type of an object declared by a declared type.
+
+        Parameters
+        ----------
+        written : str
+            The type as the object declaration writes it.
+        node : ObjectExpr | ProgramDecl | SampleStep | CallStep
+            The source node a diagnostic is located at.
+
+        Returns
+        -------
+        TypeExpr
+            The declared type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the name is neither an object nor a type of the module.
+        """
+        try:
+            return self._lower_type(
+                QiecTypeName(
+                    name=written,
+                    line=getattr(node, "line", 0),
+                    col=getattr(node, "col", 0),
+                ),
+                (),
+            )
+        except QiecDiagnosticError as error:
+            self._fail(
+                node,
+                f"an object declared by {written!r} denotes the values of a "
+                f"type, but {written!r} names neither an object nor a type: "
+                f"{error.message}",
+                code="qiec-program",
+            )
 
     def _program_return(
         self: _Elaborator, declaration: ProgramDecl, scope: _Scope, state: _ProgramState
@@ -11796,6 +12351,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         except TypeError as error:
             self._fail(step, str(error), code="qiec-program")
+        self._refuse_literals_off_simplex(record, surface_family, tuple(raw), bound)
 
         pairs: list[tuple[FamilyParameter, DrawArg | str | float | _Spread]] = []
         for parameter_name, source_argument in bound:
@@ -11821,6 +12377,66 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         return self._lower_family_parameters(
             record, pairs, step, plate, scope, state, via, group
         )
+
+    def _refuse_literals_off_simplex(
+        self: _Elaborator,
+        record: DistributionFamily,
+        surface_family: str,
+        raw: tuple[DrawArg, ...],
+        bound: tuple[tuple[str, DrawArg], ...],
+    ) -> None:
+        """Refuse a written probability vector that is not on the simplex.
+
+        A parameter whose constraint is ``simplex`` takes a point of the
+        probability simplex, and a vector written as literals is judged
+        exactly (`quivers.dsl.literal_simplex`). A vector the program
+        computes is checked when it runs.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family.
+        surface_family : str
+            The family as written.
+        raw : tuple[DrawArg, ...]
+            The arguments as written, for their locations.
+        bound : tuple[tuple[str, DrawArg], ...]
+            The arguments bound to the family's parameters.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            ``qiec-simplex``, at the argument, if a literal vector has a
+            negative entry or a row whose sum is not one.
+        """
+        for parameter_name, value in bound:
+            if not isinstance(value, DrawArgList) or not is_literal(value):
+                continue
+            try:
+                parameter = _semantic_family_parameter(
+                    record, parameter_name, surface_family
+                )
+            except KeyError:
+                continue
+            if parameter.constraint != "simplex":
+                continue
+            rows = draw_literal_rows(value)
+            refusal = (
+                None
+                if rows is None
+                else off_simplex(surface_family, parameter_name, rows)
+            )
+            if refusal is not None:
+                written = next(
+                    (
+                        item
+                        for item in raw
+                        if isinstance(item, DrawArgNamed)
+                        and item.parameter == parameter_name
+                    ),
+                    value,
+                )
+                self._fail(written, refusal, code=SIMPLEX_CODE)
 
     def _lower_family_parameters(
         self: _Elaborator,
@@ -13594,6 +14210,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         except TypeError as error:
             self._fail(node, str(error), code="qiec-program")
+        self._refuse_literals_off_simplex(record, argument.family, argument.args, bound)
         reserve = reserved_batch_ndims
         if record.name == "Independent":
             from quivers._independent import independent_ndims
@@ -13936,6 +14553,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             except TypeError as error:
                 self._fail(node, str(error), code="qiec-program")
+            self._refuse_literals_off_simplex(record, init.family, init.args, bound)
             arguments = []
             for parameter_name, parameter_argument in bound:
                 parameter = _semantic_family_parameter(
@@ -16025,6 +16643,158 @@ def _extent(size: int | IndexTerm) -> IndexTerm:
     return size
 
 
+def _mentions_type_binders(type_: TypeExpr, declaration: ProgramDecl) -> bool:
+    """Whether a type mentions a ``Type`` binder of a program.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+    declaration : ProgramDecl
+        The program whose binders are asked about.
+
+    Returns
+    -------
+    bool
+        Whether substituting the program's ``Type`` binders changes the
+        type, that is, whether one of them occurs in it.
+    """
+    names = tuple(
+        binder.name
+        for binder in declaration.binders
+        if isinstance(binder, QiecTypeBinder)
+    )
+    if not names:
+        return False
+    marker = TypeVariable(name="$instantiated")
+    substitution = StaticSubstitution(types=tuple((name, marker) for name in names))
+    return substitute_type(type_, substitution) != type_
+
+
+class _ReturnedFactor(QiecModel):
+    """A codomain factor and the returned value it receives.
+
+    Parameters
+    ----------
+    factor
+        The factor as written.
+    position
+        Its position in the codomain, from zero.
+    name
+        The name holding the value.
+    type_
+        The value's type.
+    component
+        For a factor paired with a component of one returned product, the
+        component's position; ``None`` when the name is the factor's own.
+    """
+
+    factor: ObjectExpr
+    position: int
+    name: str
+    type_: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    component: int | None = None
+
+    @property
+    def label(self) -> str:
+        """The returned value as a diagnostic quotes it.
+
+        Returns
+        -------
+        str
+            ``'x'``, or ``component i of 'x'`` for a product's component.
+        """
+        if self.component is None:
+            return repr(self.name)
+        return f"component {self.component} of {self.name!r}"
+
+
+def _element_type(type_: TypeExpr) -> TypeExpr:
+    """The element type of a table, or the type itself when it is no table.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    TypeExpr
+        ``T`` for ``T[...]``, ``type_`` otherwise.
+    """
+    shape = tensor_shape(type_)
+    return type_ if shape is None else shape[0]
+
+
+def _is_builtin_type(type_: TypeExpr) -> bool:
+    """Whether a type is a builtin's application.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    bool
+        Whether its constructor is in the ``builtin`` namespace.
+    """
+    return isinstance(type_, TypeApplication) and type_.constructor.id == (
+        TypeId.derive("builtin", type_.constructor.name)
+    )
+
+
+def _codomain_text(expr: ObjectExpr, value: TypeExpr) -> str:
+    """How a diagnostic names a compared codomain factor.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The factor as written.
+    value : TypeExpr
+        Its value type.
+
+    Returns
+    -------
+    str
+        ```D` (`T`)`` for a named object with value type ``T``, ```T```
+        otherwise.
+    """
+    spelled = f"`{render_static(value)}`"
+    if isinstance(expr, TypeName):
+        return f"`{expr.name}` ({spelled})"
+    return spelled
+
+
+def _codomain_values(info: ObjectInfo, value: TypeExpr) -> str:
+    """The values a compared codomain factor holds, for a diagnostic.
+
+    Parameters
+    ----------
+    info : ObjectInfo
+        The factor's shape.
+    value : TypeExpr
+        Its value type.
+
+    Returns
+    -------
+    str
+        Single numbers at width one, vectors whose trailing axis has the
+        width over any leading plates otherwise, and the declared type's
+        values for an object of a declared type.
+    """
+    if info.coordinates is None or info.width is None:
+        return f"values of `{render_static(value)}`"
+    number = render_static(info.coordinates)
+    width = _extent(info.width)
+    if width == IndexLiteral(value=1, sort=NAT):
+        return f"single numbers (`{number}`, or `{number}[Fin 1]`, over any plates)"
+    return (
+        f"vectors of {render_static(width)} entries "
+        f"(`{render_static(value)}`, over any plates)"
+    )
+
+
 def _fixed_extent(size: int | IndexTerm) -> int | None:
     """An extent as a cardinality, when it has one.
 
@@ -16342,19 +17112,26 @@ def _object_expr_info(
         sizes = [_size_argument(item, table) for item in expr.args]
         if any(size is None for size in sizes):
             return None
+        spec = space_spec(expr.constructor)
+        coordinates = (
+            None
+            if spec is None or spec.coordinates is None
+            else TypeApplication(
+                constructor=TypeConstructorRef.builtin(spec.coordinates)
+            )
+        )
         if len(sizes) == 1 and isinstance(sizes[0], IndexVariable):
             return ObjectInfo(
                 extent=sizes[0],
-                real_width=sizes[0] if expr.constructor == "Real" else None,
+                width=sizes[0] if coordinates is not None else None,
+                coordinates=coordinates,
             )
         if any(isinstance(size, IndexVariable) for size in sizes):
             return None
-        extents = [cast(int, size) for size in sizes]
-        if expr.constructor == "Real":
-            width = 1
-            for size in extents:
-                width *= size
-            return ObjectInfo(extent=width, real_width=width)
+        extents = tuple(cast(int, size) for size in sizes)
+        width = coordinate_width(expr.constructor, extents)
+        if width is not None:
+            return ObjectInfo(extent=width, width=width, coordinates=coordinates)
         return ObjectInfo(extent=extents[0])
     if isinstance(expr, ObjectProduct):
         factors = _factors(expr)
@@ -16445,6 +17222,15 @@ def _object_table(statements: Sequence[object]) -> dict[str, ObjectInfo]:
                     )
                 continue
             info = _object_expr_info(expr, table)
+            if (
+                info is None
+                and isinstance(expr, TypeName)
+                and not expr.name.isdigit()
+                and expr.name not in table
+            ):
+                # A name that is no object declared before is a declared
+                # type of values, which the elaborator resolves on use.
+                info = ObjectInfo(declared_type=expr.name)
         if info is None:
             continue
         for name in statement.names:

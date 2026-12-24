@@ -109,7 +109,7 @@ may take four other forms:
 | `{e_1, ..., e_n}` | the finite set of the labels $e_1, \dots, e_n$, in that order (class `EnumSet`) |
 | `FreeMonoid(G, max_length = n)` | the words over $G$ of length at most $n$ (§3) |
 | `FreeResiduated(G, depth = d, ops = [...])` | the categorial types over the atoms $G$ of depth at most $d$ ([Schemas §4](schemas.md#4-the-free-residuated-universe)) |
-| `T`, a declared type of values | the set of the values of $T$: the [`EnumSet`][quivers.core.objects.EnumSet] of its elements when they are finitely many, otherwise a [`ValueSet`][quivers.core.objects.ValueSet] |
+| `T`, a value type: declared, or one of the builtins `Bool`, `Unit`, `Int`, `String`, `LogWeight` | the set of the values of $T$: the [`EnumSet`][quivers.core.objects.EnumSet] of its elements when they are finitely many, otherwise a [`ValueSet`][quivers.core.objects.ValueSet] |
 
 An object of a declared type and the type are two names for one set of values, and each name has
 its own uses. In
@@ -124,7 +124,9 @@ codomain, or of a product of objects. The type `Meaning.Proofs` may stand wherev
 in a binder (`rows : Meaning.Proofs`), a computation's signature, or a tensor's element type.
 Neither stands for the other, so `program p : Token -> Meaning.Proofs` is refused, since a program's
 domain and codomain name objects only, and `x : Proofs` is refused, since `Proofs` is not a type.
-An object whose type
+A program that returns at `Proofs` returns values of type `Meaning.Proofs`, over its plates, and
+one that returns at `object Flags : Bool` returns booleans. `Real` and `Complex` declare no such
+object: their values are the coordinates of the spaces `Real n` and `Complex n`. An object whose type
 has unboundedly many values is never an axis: it has no cardinality, so a plate over it is refused.
 
 A set given by enumeration is determined by its labels: two such sets with the same number of

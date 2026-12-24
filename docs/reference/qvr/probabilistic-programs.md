@@ -34,6 +34,60 @@ draws the latent sites from their priors and scores the observations under the d
 posterior is computed by an [inference driver](../../guides/inference-foundations.md#conditioning-on-observations)
 [@gelman2013bayesian].
 
+### The returned value and the codomain
+
+A program `p : A -> D` returns a table of values of `D` over its plates, the plates leading. Each
+factor of a product codomain `D1 * ... * Dk` receives one returned name, so a program returning
+three names declares three factors; a single returned name whose value is a product of `k`
+components gives each factor its component instead. A factor is compared with the value it
+receives by the factor's value type:
+
+| Codomain factor | Its values | A returned name fits when |
+| --- | --- | --- |
+| `Real N`, `Complex N` | vectors of `N` real or complex numbers, `Real[Fin N]` or `Complex[Fin N]` | its numbers are of that type and, for `N > 1`, its trailing axis has `N` entries |
+| an object of a value type, `object P : T`, declared (`Meaning.Proofs`) or builtin (`Bool`, `Int`, `LogWeight`, `String`, `Unit`) | the values of `T` | its entries are of type `T` |
+
+At width one the trailing axis may be written or left out: `Real` and `Real[Fin 1]` are each one
+value of `Real 1`, and `Real[Fin G]` is `G` such values over a plate. An axis of a returned vector
+or square matrix that only the data would size takes the width, so a covariance draw returned at
+`Real 3` is three vectors of three entries. A returned value that does not fit is refused at the
+program, with `qiec-program`.
+
+A finite codomain `object X : FinSet K` holds the elements of `Fin K`, but it also names the plate
+a program's draws range over, as in `program m : Row -> Row` returning one observation per row, so
+it is not compared with the returned values. Comparing finite codomains at `Fin K` is open work. It needs a separate object for
+each table a program returns over a plate, so that the plate and the values are no longer named by
+the same object. The refused form for other codomains:
+
+<!-- compile: refused "program 'p' returns 'z' of type" -->
+```qvr
+object Class : FinSet 3
+object Row : FinSet 4
+object Val : Real 1
+
+program p : Row -> Val
+    let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])
+    return z
+
+export p
+```
+
+The class codes `z` are integers, not values of `Real 1`. An object of a value type takes values
+no coordinate space holds, such as flags (`object Flags : Bool`) or the proof rows of a
+deduction:
+
+```text
+object Proofs : Meaning.Proofs
+
+export program proof_rows : Token -> Proofs
+    let proofs = parse_proofs(Meaning, sentence, 64)
+    return proofs
+```
+
+A program's domain and codomain name objects only, so the type `Meaning.Proofs` is not written
+there; [Types and spaces §2.1](../../semantics/types-and-spaces.md#21-object-declarations) says what
+the object and the type may each be used for.
+
 ## Step reference
 
 | Step | Checked meaning |
@@ -553,7 +607,8 @@ entries about $3.3 \times 10^{-5}$.
 <!-- compile: qiec -->
 ```qvr
 define truncated() : Real !{} =
-    return exp(weight_value(log_prob(Categorical(probs=[0.25, 0.125, 0.125]), 0)))
+    let weights = [0.25, 0.125, 0.125]
+    return exp(weight_value(log_prob(Categorical(probs=weights), 0)))
 
 define normalized() : Real !{} =
     let weights = [0.25, 0.125, 0.125]
@@ -562,6 +617,17 @@ define normalized() : Real !{} =
 
 Running `truncated` is refused: `Categorical probs must be a point of the probability simplex: its
 entries sum to 0.5`. `normalized` divides the weights by their sum and returns `0.5`.
+
+A vector written as literals in the argument itself is judged when the module is checked, and
+exactly: each decimal is the rational it writes, as in an exact run, so `[0.1, 0.2, 0.7]` is a
+point of the simplex though its `float64` entries do not add to one. A literal vector with a
+negative entry or a row whose sum is not one is refused at the argument, with `qiec-simplex`:
+
+<!-- compile: refused "Categorical probs must be a point of the probability simplex: its entries sum to 0.5 (exactly 1/2)" -->
+```qvr
+define truncated() : Real !{} =
+    return exp(weight_value(log_prob(Categorical(probs=[0.25, 0.125, 0.125]), 0)))
+```
 
 The `weights` of `Mixture` and `MixtureNormal` are finite nonnegative numbers, not all zero, and
 need not sum to one. A mixture is the measure $\sum_k w_k \mu_k$ of its components $\mu_k$: its

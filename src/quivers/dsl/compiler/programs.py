@@ -9796,9 +9796,17 @@ class _ProgramsMixin:
             return Euclidean(name=f"_{var_names[0]}", dim=width)
         elif family == "Categorical":
             values = argument_by_name.get("probs", argument_by_name.get("logits"))
+            checked = (
+                self._value_extents_stack[-1].get(values.text)
+                if isinstance(values, DrawArgName) and self._value_extents_stack
+                else None
+            )
             if isinstance(values, DrawArgList) and values.items:
                 cardinality = len(values.items)
-            elif isinstance(program_codomain, SetObject):
+            elif checked:
+                # The checked program fixed the vector's classes.
+                cardinality = checked[-1]
+            elif isinstance(program_codomain, FinSet):
                 cardinality = int(program_codomain.cardinality)
             else:
                 cardinality = 2

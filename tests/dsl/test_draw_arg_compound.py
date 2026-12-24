@@ -230,31 +230,17 @@ def test_family_arg_parameterization_error_for_incomplete_schema():
     assert any(d.severity == "error" for d in target)
 
 
-def test_simplex_literal_sum_warning():
-    src = """
-        object X : FinSet 3
-        program p : X -> X
-            let y : X <- sample Categorical(probs=[0.1, 0.2, 0.3])
-            return y
-    """
-    module = _parse(src)
-    diags = validate_family_arg_shapes(module)
-    sim = [d for d in diags if d.code == "family-arg-shape" and d.severity == "warning"]
-    assert sim, f"expected simplex-sum warning, got {diags!r}"
-
-
-def test_simplex_literal_valid_no_warning():
-    src = """
-        object X : FinSet 3
-        program p : X -> X
-            let y : X <- sample Categorical(probs=[0.1, 0.2, 0.7])
-            return y
-    """
-    module = _parse(src)
-    diags = validate_family_arg_shapes(module)
-    assert all(
-        d.code != "family-arg-shape" or d.severity != "warning" for d in diags
-    ), f"unexpected warning: {diags!r}"
+def test_a_simplex_literal_is_left_to_the_checker():
+    """The shape validator raises no simplex warning; the checker refuses exactly."""
+    for probs in ("[0.1, 0.2, 0.3]", "[0.1, 0.2, 0.7]"):
+        src = f"""
+            object X : FinSet 3
+            program p : X -> X
+                let y : X <- sample Categorical(probs={probs})
+                return y
+        """
+        diags = validate_family_arg_shapes(_parse(src))
+        assert all(d.code != "family-arg-shape" for d in diags), diags
 
 
 def test_param_source_model_does_not_abort_source_shape_validation():

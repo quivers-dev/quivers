@@ -55,10 +55,12 @@ def test_returned_input_and_duplicate_return_values(
     returned: str, pattern: str, result: object
 ) -> None:
     output = "(a, b)" if pattern == "(a, b)" else "y"
+    # A pair is returned at a product codomain, one factor per component.
+    codomain = "Out" if returned == "x" else "Out * Out"
     source = (
         HEAD
-        + f"program sub(x : Real) : Row -> Out\n    let z = x + 1.0\n    return {returned}\n"
-        + f"program main : Row -> Out\n    let {pattern} <- program sub(2.0)\n    return {output}\nexport main\n"
+        + f"program sub(x : Real) : Row -> {codomain}\n    let z = x + 1.0\n    return {returned}\n"
+        + f"program main : Row -> {codomain}\n    let {pattern} <- program sub(2.0)\n    return {output}\nexport main\n"
     )
     run = run_program(_module(source), "main", data={}, sites={})
     assert host_value(run.value) == result
@@ -254,9 +256,12 @@ def test_fractional_static_natural_is_refused_before_substitution() -> None:
         )
 
 
+COUNTS = HEAD + "object Count : Int\n"
+"""A natural number is returned at an object of integers."""
+
 NAT_SOURCE = (
-    HEAD
-    + """program main(n : Nat) : Row -> Out
+    COUNTS
+    + """program main(n : Nat) : Row -> Count
     return n
 export main
 """
@@ -294,10 +299,10 @@ def test_runtime_nat_accepts_natural_host_values(value: int) -> None:
 @pytest.mark.parametrize("actual", ["-1", "1.5"])
 def test_runtime_nat_refuses_invalid_literal_actuals(actual: str) -> None:
     source = (
-        HEAD
-        + f"""program sub(n : Nat) : Row -> Out
+        COUNTS
+        + f"""program sub(n : Nat) : Row -> Count
     return n
-program main : Row -> Out
+program main : Row -> Count
     let y <- program sub({actual})
     return y
 export main
@@ -309,10 +314,10 @@ export main
 
 def test_runtime_nat_refuses_a_local_integer_without_a_nonnegative_proof() -> None:
     source = (
-        HEAD
-        + """program sub(n : Nat) : Row -> Out
+        COUNTS
+        + """program sub(n : Nat) : Row -> Count
     return n
-program main : Row -> Out
+program main : Row -> Count
     let count <- sample Poisson(rate=1.0)
     let y <- program sub(count)
     return y
@@ -325,13 +330,13 @@ export main
 
 def test_forwarded_nat_constraint_is_preserved() -> None:
     source = (
-        HEAD
-        + """program sub(n : Nat) : Row -> Out
+        COUNTS
+        + """program sub(n : Nat) : Row -> Count
     return n
-program outer(input : Nat) : Row -> Out
+program outer(input : Nat) : Row -> Count
     let z <- program sub(input)
     return z
-program main : Row -> Out
+program main : Row -> Count
     let y <- program outer(count)
     return y
 export main
@@ -417,7 +422,11 @@ export main
             "sub[Real](2.0)",
             2.0,
         ),
-        ("program sub(flag : Bool) : Row -> Out\n    return flag\n", "sub(true)", True),
+        (
+            "object Flags : Bool\nprogram sub(flag : Bool) : Row -> Flags\n    return flag\n",
+            "sub(true)",
+            True,
+        ),
         (
             "program sub[A : FinSet](x : Real[Fin A]) : Row -> Out\n    let doubled = x + x\n    return doubled\n",
             "sub[Row]([1.0, 2.0, 3.0])",
@@ -428,10 +437,11 @@ export main
 def test_runtime_arguments_use_declared_value_types(
     subprogram: str, application: str, expected: object
 ) -> None:
+    codomain = "Flags" if "Flags" in subprogram else "Out"
     source = (
         HEAD
         + subprogram
-        + f"program main : Row -> Out\n    let y <- program {application}\n    return y\nexport main\n"
+        + f"program main : Row -> {codomain}\n    let y <- program {application}\n    return y\nexport main\n"
     )
     assert (
         host_value(run_program(_module(source), "main", data={}, sites={}).value)

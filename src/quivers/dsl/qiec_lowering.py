@@ -82,6 +82,11 @@ from quivers.qiec.canonical import (
 from quivers.qiec.builtins import BUILTIN_EFFECTS
 from quivers.qiec.bijectors import find_bijector
 from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
+from quivers.dsl.literal_simplex import (
+    SIMPLEX_CODE,
+    expression_literal_rows,
+    off_simplex,
+)
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec._closed_interpretation_binding import ClosedInterpretationBinding
 from quivers.qiec._packed_boolean_interpretation import (
@@ -7023,6 +7028,42 @@ class _Elaborator(
         except (KeyError, TypeError) as error:
             self._fail(authored, str(error), code="qiec-distribution")
 
+    def _refuse_literal_off_simplex(
+        self,
+        authored: surface.LetExprCall,
+        parameter: FamilyParameter,
+        argument: surface.LetExprList,
+    ) -> None:
+        """Refuse a written probability vector that is not on the simplex.
+
+        A literal vector given for a ``simplex`` parameter is judged
+        exactly (`quivers.dsl.literal_simplex`); a computed one is checked
+        when the program runs.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The family application.
+        parameter : FamilyParameter
+            The parameter the argument is given for.
+        argument : surface.LetExprList
+            The written vector.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            ``qiec-simplex``, at the vector, if it has a negative entry or
+            a row whose sum is not one.
+        """
+        if parameter.constraint != "simplex":
+            return
+        rows = expression_literal_rows(argument)
+        refusal = (
+            None if rows is None else off_simplex(authored.func, parameter.name, rows)
+        )
+        if refusal is not None:
+            self._fail(argument, refusal, code=SIMPLEX_CODE)
+
     def _lower_family_application(
         self,
         authored: surface.LetExprCall,
@@ -7153,6 +7194,7 @@ class _Elaborator(
             elif (parameter.rank > 0 or reserve is not None and numeric) and isinstance(
                 argument, surface.LetExprList
             ):
+                self._refuse_literal_off_simplex(authored, parameter, argument)
                 value: Value = self._lower_tensor_literal(
                     argument,
                     scope,
