@@ -646,6 +646,21 @@ class SignatureOperations:
 
     # -- registration ----------------------------------------------------
 
+    def identity(self, name: str) -> ComputationId:
+        """The identity of a computation generated for the signature.
+
+        Parameters
+        ----------
+        name : str
+            The computation's name, as `op` builds it.
+
+        Returns
+        -------
+        ComputationId
+            The identity its declaration has.
+        """
+        return ComputationId.owned(self.module, name, "computation", name)
+
     def declare(
         self,
         name: str,
@@ -672,7 +687,7 @@ class SignatureOperations:
         if name in self.provided:
             return
         signature = ComputationSignature(
-            id=ComputationId.owned(self.module, name, "computation", name),
+            id=self.identity(name),
             name=name,
             telescope=(),
             parameters=parameters,

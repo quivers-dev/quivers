@@ -981,11 +981,13 @@ def supports_boolean_chart(presentation: RulePresentation) -> bool:
     -------
     bool
         Whether every rule uses the unit weight and ordinary premises, and
-        has no side condition, no scope and no view.
+        has no side condition, no scope and no view, and no item slot
+        reads its terms by normal form.
     """
     return not (
         presentation.conditions
         or presentation.equations
+        or presentation.normal_forms
         or any(
             rule.weight is not None
             or rule.side_condition is not None

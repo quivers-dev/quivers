@@ -48,6 +48,7 @@ from quivers.dsl.ast_nodes import (
     LexiconEntry as _LexiconEntryAst,
 )
 from quivers.dsl.ast_nodes._shared import OptionName as _OptionName
+from quivers.dsl._deduction_normal_forms import reads_normal_forms
 from quivers.dsl.deduction_schemata import (
     SHARED_OPTION,
     USES_OPTION,
@@ -1936,6 +1937,11 @@ class _DeductionsMixin:
             run_refusal = (
                 f"{budget_reason}; a chart run supplies no budget, so only its "
                 "certificate queries, which take one, run it"
+            )
+        if run_refusal is None and reads_normal_forms(decl):
+            run_refusal = (
+                "its item slots read terms by normal form, which the module's "
+                "generated normalizers compute, so its queries run it"
             )
         for presented_rule in (
             () if is_schematic(presented.presentation) else presented.rules

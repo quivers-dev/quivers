@@ -199,15 +199,27 @@ When an equation of the syntax acts on a sort that a slot's terms contain,
 terms built differently may be equal, so the item constructor states how its
 slots tell them apart, in an option block after the arity:
 
+<!-- compile: false, because its lines belong to a deduction's body, shown outside the deduction that would hold them -->
 ```qvr
 constructor check : Lambda.Term -> Item [terms=built]
+constructor seen : Lambda.Term -> Item [terms=normalized]
 ```
 
-Under `terms=built`, items are one when their terms are built alike, in the
-free term algebra, whatever the equations say of them. This is the reading of
-a deduction that inspects how a term is built, such as a checker of annotated
-terms, whose rules match a redex as written. The option applies to every slot
-of its constructor whose sort an equation reaches.
+| Reading | Items are one when | Use |
+| --- | --- | --- |
+| `terms=built` | their terms are built alike, in the free term algebra | a deduction that inspects how a term is built, such as a checker of annotated terms, which matches a redex as written |
+| `terms=normalized` | their terms have one normal form | a deduction that reasons modulo the equations; each term entering the slot, from a fact, a query or a rule's conclusion, is replaced by its normal form under the syntax's generated normalizer |
+
+`normalized` needs every equation of the syntax oriented (`~>`); the syntax's
+check already requires its rules to terminate, by proof or by `assume
+terminating`, and to be confluent, so a normal form is unique. The option
+applies to every slot of its constructor whose sort an equation reaches.
+
+A rule's pattern matches the stored normal form, so a premise that writes a
+redex matches no item of a normalized slot. The chart queries, the queries
+over facts and the certificate queries run a deduction with normalized
+slots. The agenda engine, `parse_linear`, and the queries that list
+derivations or outcomes refuse it.
 
 A rule, a view's template, and the image of an equation a view sends all
 read a constructor in the module that writes them. A constructor that module
@@ -241,7 +253,8 @@ name two opens bring into scope is.
 | any other capitalized name, in a rule | a pattern variable |
 
 Two items are one exactly when they are built alike: the same constructors,
-the same numbers, and equal strings. The chart, the closure, the weighted
+the same numbers, and equal strings, after each term in a `terms=normalized`
+slot is replaced by its normal form. The chart, the closure, the weighted
 goals, finite certificates, and the agenda engine all key items this way.
 `G.show` renders an item with each data constructor labelled by its family,
 as `hyp(Formula::Conj(Formula::Atom("p"),Formula::Atom("q")))`, and each
@@ -252,7 +265,9 @@ so two items render alike exactly when they are one.
 | --- | --- |
 | `Real` | `... has type Real, which a deduction's item cannot hold: its equality is not reflexive (NaN differs from itself), so it cannot decide which items are one; a real payload belongs in the item's weight` |
 | `Bool` | `... has type Bool, which a deduction's item cannot hold: it is a primitive value, not a constructor; declare a family with two constructors for the same data` |
-| a sort whose terms contain terms of a sort an equation of the syntax acts on, with no `terms` option | ``... which a slot cannot hold as it stands: its terms contain terms of Propositional.Formula, on which an equation of syntax 'Propositional' acts, so terms built differently may be equal. State how the slot tells its terms apart after the arity: `[terms=built]` tells them apart by how they are built`` |
+| a sort whose terms contain terms of a sort an equation of the syntax acts on, with no `terms` option | ``... which a slot cannot hold as it stands: its terms contain terms of Propositional.Formula, on which an equation of syntax 'Propositional' acts, so terms built differently may be equal. State how the slot tells its terms apart after the arity: `[terms=built]` tells them apart by how they are built; `[terms=normalized]` tells them apart by their normal forms under the syntax's oriented equations`` |
+| `terms=normalized` over an equation written with `=` | ``item constructor 'hyp' states `terms=normalized`, and syntax 'Propositional' states the equation(s) 'swap' with `=`, which give a term no normal form; ...`` |
+| `terms=normalized` in a deduction whose rule concludes a variable no premise binds | ``item constructor 'hyp' states `terms=normalized`, and rule 'intro' concludes a term its premises do not bind, whose instances the search finds by unification; ...`` |
 | a `terms` option on a constructor no equation reaches | ``item constructor 'typed' states `terms=built`, and no slot of it holds terms of a sort an equation of its syntax reaches, ...`` |
 | a string in a slot of another type | `the string "true" is written where a value of Formula is expected` |
 | a variable in slots of two types | `variable 'N' holds both a string and a value of Formula` |

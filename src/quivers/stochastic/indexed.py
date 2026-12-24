@@ -571,7 +571,7 @@ class IndexedChart:
         self._tries_by_family: dict[FamilyId, list[tuple[ConstructorId, int, int]]] = {}
         self._orders: dict[tuple[ConstructorId, int], tuple[str, ...]] = {}
         self.quotient = presentation.quotient
-        self.items = ItemTable(self.quotient)
+        self.items = ItemTable(self.quotient, presentation)
         self._members: dict[FamilyId, list[Item]] = {}
         self._indexes: dict[
             tuple[FamilyId, tuple[int, ...]], dict[tuple[Ground, ...], list[Item]]
@@ -1079,6 +1079,9 @@ class IndexedChart:
                 conclusion = tuple(
                     evaluate_index(argument, binding)
                     for argument in rule.conclusion.arguments
+                )
+                conclusion = self.presentation.normal_arguments(
+                    rule.conclusion.family, conclusion
                 )
                 if self.quotient is not None:
                     conclusion = canonical_arguments(self.quotient, conclusion)

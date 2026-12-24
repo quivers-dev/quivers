@@ -289,6 +289,7 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.evidence import BranchGiven, Reflexivity
 from quivers.qiec._deduction_guards import _TermGuard
+from quivers.qiec._slot_normal_forms import SlotNormalForms
 from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
@@ -925,6 +926,7 @@ _NODE_CLASSES = (
     Rule,
     AxiomSlot,
     RulePresentation,
+    SlotNormalForms,
     Item,
     AxiomOccurrence,
     Hole,
@@ -976,7 +978,7 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
     QiecModule: frozenset(
         {"declared_families", "declared_bijectors", "checking", "abstract"}
     ),
-    RulePresentation: frozenset({"laws", "abstract", "total"}),
+    RulePresentation: frozenset({"laws", "abstract", "total", "normal_forms"}),
     _TermGuard: frozenset({"abstract", "total"}),
     Rule: frozenset({"scopes", "views"}),
     IndexVariable: frozenset({"size_of"}),

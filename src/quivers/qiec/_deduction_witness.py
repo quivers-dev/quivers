@@ -74,6 +74,7 @@ from quivers.qiec.rules import (
     schematic_variables,
 )
 from quivers.qiec._schematic_search import SchematicSearch, SchematicSorts
+from quivers.qiec._slot_normalizer import normalizing
 from quivers.qiec.serialization import fingerprint
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Value
 from quivers.qiec.types import (
@@ -788,7 +789,10 @@ class _ItemBridge:
             name = "_term"
         if name not in self.forms:
             raise _Malformed(f"{ground!r} is not a judgment of this deduction")
-        item = Item(family=self.forms[name], arguments=arguments)
+        item = Item(
+            family=self.forms[name],
+            arguments=self.presentation.normal_arguments(self.forms[name], arguments),
+        )
         try:
             _item_type(self.presentation, item)
         except (RuleError, dx.ValidationError) as error:
@@ -1069,13 +1073,16 @@ def _rule_step(
             evaluate_index(term, binding) for term in rule.conclusion.arguments
         ),
     )
+    # The kernel checks the rule's own instance, and the goal is compared
+    # with that instance as its item slots store it.
+    stored = presentation.normal_arguments(actual.family, actual.arguments)
     quotient = presentation.quotient
     if quotient is None:
-        concluded = actual.arguments
+        concluded = stored
     elif normal is None:
-        concluded = canonical_arguments(quotient, actual.arguments)
+        concluded = canonical_arguments(quotient, stored)
     else:
-        term: Ground = (ITEM_ROOT, *actual.arguments)
+        term: Ground = (ITEM_ROOT, *stored)
         for step in normal:
             try:
                 term = cast(Ground, quotient.apply_step(term, step))
@@ -1276,8 +1283,11 @@ class _WitnessQuery:
         quotient = self.quotient
         assert quotient is not None
         conclusion = inference.rule.conclusion
-        arguments = tuple(
-            evaluate_index(term, inference.binding) for term in conclusion.arguments
+        arguments = self.bridge.presentation.normal_arguments(
+            conclusion.family,
+            tuple(
+                evaluate_index(term, inference.binding) for term in conclusion.arguments
+            ),
         )
         return quotient.normalization((ITEM_ROOT, *arguments))
 
@@ -2245,7 +2255,8 @@ def witness_handler(
         query = _WitnessQuery(adapter, layout, bridge, context)
         quotient = bridge.presentation.quotient
         with (
-            nullcontext() if quotient is None else quotient.metered(context.spend_step)
+            normalizing(bridge.presentation, bridge.terms, context),
+            nullcontext() if quotient is None else quotient.metered(context.spend_step),
         ):
             return _answer(query, request.arguments)
 

@@ -29,6 +29,7 @@ import didactic.api as dx
 
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl._deduction_outcomes import _register_query_handler
+from quivers.dsl._deduction_normal_forms import NORMAL_FORM
 from quivers.dsl.compiler._deduction_positions import SPAN_SYMBOL
 from quivers.dsl.deduction_interface import FACT_QUERIES, fact_list_names
 from quivers.qiec.canonical import tensor_type
@@ -471,8 +472,10 @@ class _Chart:
     ) -> Computation:
         """Merge a contribution into the entry for its item's class.
 
-        Without structural laws the item is its own class; under them the
-        entry is kept under the class's canonical member.
+        An item whose slots read terms by normal form is stored with their
+        normal forms. Without structural laws the item is then its own
+        class; under them the entry is kept under the class's canonical
+        member.
 
         Parameters
         ----------
@@ -490,16 +493,39 @@ class _Chart:
         Computation
             The chart with the contribution merged.
         """
-        quotient = self.s.quotient_cell[0]
-        if quotient is None:
-            return self.call("chart_add", chart, item, weight, count)
+
+        def merge(stored: Value) -> Computation:
+            """Merge the contribution under the item's class.
+
+            Parameters
+            ----------
+            stored : Value
+                The item with its slots normalized.
+
+            Returns
+            -------
+            Computation
+                The chart with the contribution merged.
+            """
+            quotient = self.s.quotient_cell[0]
+            if quotient is None:
+                return self.call("chart_add", chart, stored, weight, count)
+            return self.c.bind(
+                "canonical",
+                self.s.item,
+                self.query(quotient.canonical, (stored,), "canonical"),
+                lambda canonical: self.call(
+                    "chart_add", chart, Var(local=canonical), weight, count
+                ),
+            )
+
+        if not self.s.normal_forms:
+            return merge(item)
         return self.c.bind(
-            "canonical",
+            "stored",
             self.s.item,
-            self.query(quotient.canonical, (item,), "canonical"),
-            lambda canonical: self.call(
-                "chart_add", chart, Var(local=canonical), weight, count
-            ),
+            self.call(NORMAL_FORM, item),
+            lambda stored: merge(Var(local=stored)),
         )
 
     def read(self, position: Value, chart: Value, *inputs: Value) -> Computation:

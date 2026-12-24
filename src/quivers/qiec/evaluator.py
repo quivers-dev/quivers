@@ -2070,6 +2070,62 @@ class ClauseContext:
             delimiter,
         )
 
+    def call(
+        self, computation: ComputationId, arguments: tuple[HeldValue, ...]
+    ) -> object:
+        """Run a computation of the running module on values, in the outer context.
+
+        A foreign handler that needs what a module computes, such as the
+        normal form of a term, runs the module's computation here, as a
+        call would: its parameters are bound to the values, and a
+        delimiter keeps the run inside the handler, as in `evaluate`.
+
+        Parameters
+        ----------
+        computation : ComputationId
+            A computation of the running module with no static
+            parameters.
+        arguments : tuple[HeldValue, ...]
+            One value per parameter.
+
+        Returns
+        -------
+        object
+            What the computation produced.
+
+        Raises
+        ------
+        UnknownComputationError
+            If the running module has no such computation.
+        EvaluationError
+            If it takes static arguments or another number of values.
+        """
+        callee = self._evaluator._computations.get(computation)
+        if callee is None:
+            raise UnknownComputationError(
+                f"a handler calls computation {computation}, which this "
+                "evaluator has no body for"
+            )
+        if callee.telescope:
+            raise EvaluationError(
+                f"a handler calls {callee.name!r}, which takes static arguments"
+            )
+        if len(arguments) != len(callee.parameters):
+            raise EvaluationError(
+                f"a handler supplies {len(arguments)} arguments to "
+                f"{callee.name!r}, which takes {len(callee.parameters)}"
+            )
+        delimiter = _DelimiterFrame()
+        stack = [*self._outer_stack, delimiter]
+        return self._evaluator._evaluate_delimited(
+            callee.body,
+            Scope(zip(callee.parameters, arguments, strict=True)),
+            stack,
+            self._outer_stack,
+            self._resumption_path,
+            delimiter,
+        )
+
     def attach(
         self,
         value: object,

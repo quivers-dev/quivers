@@ -195,18 +195,28 @@ class DataRefusal(dx.Model):
         Why no slot holds it without a reading.
     syntax : str
         The syntax whose equations reach the family's sort.
+    unoriented : tuple[str, ...]
+        The syntax's equations stated with ``=`` rather than ``~>``, which
+        give no normal form, so a ``normalized`` reading is refused while
+        any is stated.
     """
 
     family: str
     reason: str
     syntax: str = ""
+    unoriented: tuple[str, ...] = ()
 
 
 TERMS_OPTION = "terms"
 """The item-constructor option that states how a slot tells terms apart."""
 
+NORMALIZED = "normalized"
+"""The reading whose slots replace each term by its normal form."""
+
 TERM_READINGS: Mapping[str, str] = {
     "built": "tells them apart by how they are built",
+    NORMALIZED: "tells them apart by their normal forms under the syntax's "
+    "oriented equations",
 }
 """Each value of the ``terms`` option, with how a slot reads its terms."""
 
@@ -494,6 +504,11 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                     f"equation of syntax {syntax.name!r} acts, so terms built "
                     "differently may be equal",
                     syntax=syntax.name,
+                    unoriented=tuple(
+                        equation.name
+                        for equation in syntax.equations
+                        if not equation.oriented
+                    ),
                 )
             )
         variable = (
@@ -746,6 +761,19 @@ class _Describer:
                 "its terms apart by how they are built; remove the option",
                 *located,
             )
+        if reading == NORMALIZED:
+            for refusal in reached:
+                if refusal.unoriented:
+                    names = ", ".join(repr(name) for name in refusal.unoriented)
+                    raise DataTypeError(
+                        f"item constructor {constructor.name!r} states "
+                        f"`{TERMS_OPTION}={NORMALIZED}`, and syntax "
+                        f"{refusal.syntax!r} states the equation(s) {names} with "
+                        "`=`, which give a term no normal form; orient them with "
+                        "`~>` (with the syntax terminating) or read the slot "
+                        f"`[{TERMS_OPTION}=built]`",
+                        *located,
+                    )
 
     def view_codomains(self, deduction: DeductionDecl) -> None:
         """Describe the codomain of each view through which a slot's values are read.

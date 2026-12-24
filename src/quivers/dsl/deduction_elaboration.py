@@ -91,6 +91,13 @@ from quivers.dsl.deduction_interface import (
     deduction_member_name,
     vocabulary_refusal,
 )
+from quivers.dsl._deduction_normal_forms import (
+    NORMAL_FORM,
+    attach_normal_forms,
+    elaborate_normal_form,
+    normalized_types,
+    reads_normal_forms,
+)
 from quivers.dsl._deduction_witness import (
     Query as WitnessQuery,
     elaborate_witness,
@@ -187,6 +194,7 @@ from quivers.qiec._deduction_guards import GuardScope
 from quivers.qiec._deduction_witness import CERTIFICATE
 from quivers.qiec._deduction_terms import DeductionTerms
 from quivers.qiec._schematic_search import SchematicSorts, schematic_refusal
+from quivers.qiec._slot_normal_forms import SlotNormalForms
 from quivers.qiec.rules import (
     ComputedRuleWeight,
     Ground,
@@ -1150,6 +1158,19 @@ class _System(QiecModel):
         """
         data = self.data_of(type_)
         return self.name(suffix) if data is None else self.data_name(data, suffix)
+
+    @property
+    def normal_forms(self) -> SlotNormalForms:
+        """The item slots that read terms by normal form, and by what.
+
+        Returns
+        -------
+        SlotNormalForms
+            The presentation's record, which is false when no slot does.
+        """
+        presented = self.presentation_cell[0]
+        assert presented is not None
+        return presented.presentation.normal_forms
 
     @property
     def by_yield(self) -> bool:
@@ -2237,6 +2258,23 @@ class _DeductionElaboration:
                             "use checked scalar parse, item outcomes, or proof queries with guards",
                             code="qiec-deduction-rule-guard",
                         )
+            if system.normal_forms:
+                for listed in (
+                    linear_calls.get(declaration.name),
+                    boolean_calls.get(declaration.name),
+                    outcome_calls.get(declaration.name),
+                    proof_calls.get(declaration.name),
+                ):
+                    if listed is not None:
+                        self._fail(
+                            listed,
+                            "this query lists the derivations of items as their "
+                            "rules build them, and item constructor "
+                            f"{system.normal_forms.normalized[0]!r} reads its terms "
+                            "by normal form; use `parse`, the queries over facts, "
+                            "or certificates",
+                            code="qiec-program",
+                        )
             if any(item[0] is declaration for item in schema_parsers):
                 # A schema parser's ``depth`` bounds its category algebra,
                 # not its derivation. A root-to-leaf path of a tree over a
@@ -2265,6 +2303,7 @@ class _DeductionElaboration:
                 )
             if not defer_guards:
                 self._declare_item_family(system)
+            attach_normal_forms(self, system)
             if (linear := linear_calls.get(declaration.name)) is not None:
                 self._linear_goal_queries[declaration.name] = self._declare_linear_goal(
                     system, linear
@@ -3168,6 +3207,13 @@ class _DeductionElaboration:
             # class, which the chart matches.
             system.unsearchable_cell[0] = (
                 "its items are taken modulo structural laws, which the chart matches"
+            )
+        elif system.entries and reads_normal_forms(declaration):
+            # A search derives an item from the items it needs, and the
+            # items whose rules build a term with a given normal form are
+            # not read off the rules; the chart normalizes what each builds.
+            system.unsearchable_cell[0] = (
+                "its item slots read terms by normal form, which the chart computes"
             )
         return system
 
@@ -4643,6 +4689,15 @@ class _DeductionElaboration:
                 )
                 for data in system.data.values()
             )
+        normal_forms = tuple(
+            (
+                type_,
+                declare(
+                    system.term_names(type_, NORMAL_FORM), (), (type_,), type_, pure
+                ),
+            )
+            for type_ in normalized_types(system)
+        )
         normalizers: list[tuple[ComputationSignature, ProductionGroup]] = []
         queries: tuple[tuple[str, OutcomeQuery | None, TypeExpr], ...] = (
             (
@@ -4761,6 +4816,10 @@ class _DeductionElaboration:
                     context.depth_measure(signature, data.type)
                     for data, signature in data_depths
                 )
+            computations.extend(
+                elaborate_normal_form(context, signature, type_)
+                for type_, signature in normal_forms
+            )
             if system.chained:
                 computations.append(
                     context.chain_count(signatures[system.name("count")])

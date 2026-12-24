@@ -19,6 +19,7 @@ certificate step whose view image does not match is refused.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 
 import didactic.api as dx
@@ -27,12 +28,12 @@ import torch
 
 from quivers.dsl import loads
 from quivers.dsl.meta import expand_meta
-from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.modules import MappingLoader, interpret_source
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import _deduction_guards, dumps
 from quivers.qiec import loads as restored
-from quivers.qiec.foreign import DeductionWitness
 from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.foreign import DeductionWitness
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.program_runtime import deduction_item, run_deduction
 from quivers.qiec.rules import (
@@ -258,6 +259,28 @@ def test_the_calculus_decides_each_sequent_alike(language: str, written: str) ->
     outcomes = _outcomes(source + _tests(language, language if viewed else "Written"))
     expected = sum(3 if not derives else 2 for *_, derives in CASES)
     assert len(outcomes) == expected
+    assert set(outcomes.values()) == {"passed"}, outcomes
+
+
+@pytest.mark.parametrize("language", sorted(LANGUAGES))
+def test_the_schematic_search_decides_each_sequent_alike(language: str) -> None:
+    """One rule whose conclusion leaves a formula open sends every query to
+    the search over items with metavariables, which reads the views itself.
+    Its items hold a position, so they share no judgment form with the items
+    whose formulas the views read."""
+    source = _viewed(language).replace(
+        "        rule axiom :",
+        "        constructor maybe : Nat, F.Formula -> Item\n"
+        "        rule guess : sub(hyp(A)) |- maybe(0, B)\n        rule axiom :",
+    )
+    text = _tests(language, language)
+    text = "".join(
+        block
+        for block in re.split(r"(?m)^(?=test |define )", text)
+        if " by closure" not in block and not block.startswith("define closed")
+    )
+    outcomes = _outcomes(source + text)
+    assert len(outcomes) == sum(2 if not derives else 1 for *_, derives in CASES)
     assert set(outcomes.values()) == {"passed"}, outcomes
 
 

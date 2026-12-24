@@ -103,6 +103,9 @@ class _StructuralSignature(QiecModel):
         The generated term operations of a term signature.
     normalizer
         The generated normalizer of its oriented rules, if it has any.
+    normalizer_refusal
+        Why equations with no generated normalizer have none; empty for a
+        syntax with a normalizer or without equations.
     theory
         The checked theory of its equations, if it declares any.
     """
@@ -124,6 +127,7 @@ class _StructuralSignature(QiecModel):
     normalizer: SignatureNormalizer | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    normalizer_refusal: str = ""
     theory: SignatureTheory | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -470,11 +474,17 @@ class _StructuralElaboration:
             self._fail(
                 error if error.line else declaration, error.message, code="qiec-kind"
             )
-        if theory is not None and theory.rules.rules and operations.comparable:
-            try:
-                normalizer = SignatureNormalizer(operations, theory)
-            except NormalizerRefusal:
-                normalizer = None
+        normalizer_refusal = ""
+        if theory is not None:
+            if not theory.rules.rules:
+                normalizer_refusal = "none of its equations is oriented with `~>`"
+            elif not operations.comparable:
+                normalizer_refusal = "the terms of one of its sorts cannot be compared"
+            else:
+                try:
+                    normalizer = SignatureNormalizer(operations, theory)
+                except NormalizerRefusal as refusal:
+                    normalizer_refusal = str(refusal)
         if normalizer is not None:
             for sort in operations.sorts:
                 step = normalizer.step_family(sort)
@@ -501,6 +511,7 @@ class _StructuralElaboration:
             families=families,
             operations=operations,
             normalizer=normalizer,
+            normalizer_refusal=normalizer_refusal,
             theory=theory,
         )
 

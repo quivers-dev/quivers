@@ -45,6 +45,7 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._ground_values import Ground, ground_text, text_ground
 from quivers.qiec._models import QiecModel
+from quivers.qiec._slot_normal_forms import SlotNormalForms, active_normalizer
 from quivers.core.laws import (
     ClaimSubject,
     Law,
@@ -469,11 +470,25 @@ class ItemTable:
     quotient : StructuralQuotient or None
         The structural laws items are taken modulo, whose canonical forms
         are interned; None for items compared as built.
+    presentation : RulePresentation or None
+        The presentation whose normalized item slots replace each term by
+        its normal form before it is interned
+        (`RulePresentation.normal_arguments`); None when every slot reads
+        its terms as built.
     """
 
-    def __init__(self, quotient: StructuralQuotient | None = None) -> None:
+    def __init__(
+        self,
+        quotient: StructuralQuotient | None = None,
+        presentation: RulePresentation | None = None,
+    ) -> None:
         self._items: dict[tuple[FamilyId, tuple[Ground, ...]], Item] = {}
         self.quotient = quotient
+        self.presentation = (
+            presentation
+            if presentation is not None and presentation.normal_forms
+            else None
+        )
 
     def intern(self, family: FamilyId, arguments: tuple[Ground, ...]) -> Item:
         """The one item of a family with these arguments.
@@ -484,7 +499,8 @@ class ItemTable:
             The judgment form.
         arguments : tuple of Ground
             The ground arguments; under structural laws, any member of
-            their class.
+            their class, and in a normalized slot, any term with the
+            slot's normal form.
 
         Returns
         -------
@@ -492,6 +508,8 @@ class ItemTable:
             The same object for equal family and arguments, or under
             structural laws for equal family and classes of arguments.
         """
+        if self.presentation is not None:
+            arguments = self.presentation.normal_arguments(family, arguments)
         if self.quotient is not None:
             arguments = canonical_arguments(self.quotient, arguments)
         key = (family, arguments)
@@ -1965,6 +1983,10 @@ class RulePresentation(QiecModel):
         computation they reach, each proved total by the size-change
         check (`quivers.qiec.totality`); every reader decides a condition
         with them (`guard_evaluator`).
+    normal_forms : SlotNormalForms
+        The item constructors whose slots read terms by their normal forms,
+        and the module's computations that normalize them. The default has
+        none: every slot reads its terms as built.
 
     Raises
     ------
@@ -2007,6 +2029,38 @@ class RulePresentation(QiecModel):
     total: tuple[NamedComputation, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    normal_forms: SlotNormalForms = dx.field(
+        default=SlotNormalForms(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    def normal_arguments(
+        self, family: FamilyId, arguments: tuple[Ground, ...]
+    ) -> tuple[Ground, ...]:
+        """An item's arguments as its normalized slots store them.
+
+        Parameters
+        ----------
+        family : FamilyId
+            The item's judgment form.
+        arguments : tuple of Ground
+            Its ground arguments.
+
+        Returns
+        -------
+        tuple of Ground
+            The arguments with each term in a ``terms=normalized`` slot
+            replaced by its normal form, evaluated by the run's active
+            normalizer (`quivers.qiec._slot_normal_forms`); the arguments
+            themselves when no slot normalizes.
+
+        Raises
+        ------
+        quivers.qiec._slot_normal_forms.InactiveNormalForms
+            If slots normalize and no run evaluates their normalizers.
+        """
+        if not self.normal_forms:
+            return arguments
+        return active_normalizer(self.normal_forms).arguments(family, arguments)
 
     @cached_property
     def quotient(self) -> StructuralQuotient | None:
@@ -5153,7 +5207,7 @@ class ReferenceInterpretation:
     ) -> None:
         self.presentation = presentation
         self.axioms = tuple(axioms)
-        self.items = ItemTable(presentation.quotient)
+        self.items = ItemTable(presentation.quotient, presentation)
         self.item_limit = item_limit
         self._leaves: dict[Item, list[Derivation]] = {}
         self._instances: dict[Item, list[tuple[Rule, Binding, tuple[Item, ...]]]] = {}
