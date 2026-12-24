@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from quivers.qiec.elimination import EliminationError, first_order_module
+from quivers.qiec.elimination import EliminationError, first_order_module, nodes
 from quivers.dsl.ast_nodes import (
     CallStep,
     DrawArg,
@@ -1283,6 +1283,63 @@ def _checked_bindings(body: Computation | None) -> dict[str, tuple[Local, Comput
     return bindings
 
 
+def _builds_family_value(binding: tuple[Local, Computation] | None) -> bool:
+    """Whether a let's checked value builds a value of a declared family.
+
+    The compiled runtime holds such a value as the constructor applied to
+    its fields, which only the checked value states, so the let is lowered
+    from its checked form wherever the surface writes it: a constructor,
+    a constructor applied to fields, or a tuple holding either.
+
+    Parameters
+    ----------
+    binding : tuple[Local, Computation] | None
+        The let's checked binder and defining computation, if any.
+
+    Returns
+    -------
+    bool
+        Whether the defining computation returns a value with a
+        constructor in it.
+    """
+    return (
+        binding is not None
+        and isinstance(binding[1], Return)
+        and any(isinstance(node, ConstructorValue) for node in nodes(binding[1].value))
+    )
+
+
+def builds_family_values(module: QiecModule, program: str) -> bool:
+    """Whether a program has a let that builds a value of a declared family.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    program : str
+        The program's name.
+
+    Returns
+    -------
+    bool
+        Whether a let of the program's checked computation returns a value
+        with a constructor in it, which the let is lowered from.
+    """
+    entry = next((item for item in module.entries if item.name == program), None)
+    computation = next(
+        (
+            item
+            for item in module.computations
+            if entry is not None and item.id == entry.computation
+        ),
+        None,
+    )
+    return computation is not None and any(
+        _builds_family_value(binding)
+        for binding in _checked_bindings(computation.body).values()
+    )
+
+
 def _reads_path(node: LetExprNode) -> bool:
     """Whether a node is a projection, read with its whole path at once.
 
@@ -1376,7 +1433,7 @@ def _draw_reads_records(step: ProgramStep, heads: frozenset[str]) -> bool:
         return False
     return any(
         "." in name and name.partition(".")[0] in heads
-        for argument in (*(step.args or ()), *step.static_args)
+        for argument in step.args or ()
         for name in _draw_names(argument)
     )
 
@@ -1747,6 +1804,9 @@ class CallLowering:
         )
         self.sampleables: dict[Local, Value] = {}
         self.laws: dict[str, Value] = {}
+        # a traverse of a computation returning a law binds one law per
+        # iteration: the plate it runs along and the law of one iteration
+        self.plated_laws: dict[str, tuple[_Plate, Value]] = {}
 
     def body(self, steps: tuple[ProgramStep, ...]) -> tuple[ProgramStep, ...]:
         """Lower every call a body makes, searching marginalization scopes.
@@ -1771,6 +1831,7 @@ class CallLowering:
         """
         outer_sampleables = dict(self.sampleables)
         outer_laws = dict(self.laws)
+        outer_plated_laws = dict(self.plated_laws)
         out: list[ProgramStep] = []
         for step in steps:
             if isinstance(
@@ -1824,6 +1885,7 @@ class CallLowering:
                 _structural_query(step.value)
                 or _reads_records(step.value, self.heads)
                 or _applies_kernel_options(step.value)
+                or (isinstance(step, LetStep) and _builds_family_value(binding))
                 or (
                     _folds(step.value)
                     and binding is not None
@@ -1895,6 +1957,7 @@ class CallLowering:
                 out.append(step)
         self.sampleables = outer_sampleables
         self.laws = outer_laws
+        self.plated_laws = outer_plated_laws
         return tuple(out)
 
     def draws_law(self, step: SampleStep | ObserveStep | MarginalizeStep) -> bool:
@@ -1908,13 +1971,19 @@ class CallLowering:
         Returns
         -------
         bool
-            Whether it names a law bound earlier in the program, or a
-            computation whose checked call bound the law ``site$law``.
+            Whether it names a law, or a traverse's tensor of laws, bound
+            earlier in the program, or a computation whose checked call
+            bound the law ``site$law``.
         """
         if isinstance(step, SampleStep) and step.operation != "sample":
             return False
-        return step.morphism in self.laws or (
-            f"{_site(step)}$law" in self.bindings and step.morphism in self.computations
+        return (
+            step.morphism in self.laws
+            or step.morphism in self.plated_laws
+            or (
+                f"{_site(step)}$law" in self.bindings
+                and step.morphism in self.computations
+            )
         )
 
     def law_draw(
@@ -1928,7 +1997,9 @@ class CallLowering:
         ``site$law$label``; a call the checked program runs once per
         coordinate of the draw's batch axis is inlined once per
         iteration, so each argument of the construction is one entry
-        per row of the draw's plate.
+        per row of the draw's plate. A tensor of laws a traverse bound
+        is drawn from the same way, one law per row, along an axis with
+        as many elements as the traverse ran iterations.
 
         Parameters
         ----------
@@ -1949,7 +2020,30 @@ class CallLowering:
         site = _site(step)
         law = self.laws.get(step.morphism)
         plate: _Plate | None = None
-        if law is None:
+        plated = self.plated_laws.get(step.morphism)
+        if plated is not None:
+            traversed, law = plated
+            if not (
+                isinstance(step.index, TypeName)
+                and self.cards.get(step.index.name) == traversed.extent
+            ):
+                raise CallNotLowered(
+                    f"draws from {traversed.extent} traversed laws along an axis "
+                    f"that does not run over their {traversed.extent} iterations"
+                )
+            lowering = _Lowering(
+                self.computations,
+                self.cards,
+                self.occupied,
+                self.program,
+                step,
+                _Plate(step.index.name, traversed.extent, traversed.index),
+                self.site_plates,
+                self.extents,
+                families=self.families,
+                declared=self.declared,
+            )
+        elif law is None:
             _, computation = self.bindings[f"{site}$law"]
             if isinstance(computation, Traverse):
                 if isinstance(computation.body, Traverse):
@@ -2295,8 +2389,7 @@ class CallLowering:
             return argument
 
         drawn = step.with_(
-            args=None if step.args is None else tuple(map(rewrite, step.args)),
-            static_args=tuple(map(rewrite, step.static_args)),
+            args=None if step.args is None else tuple(map(rewrite, step.args))
         )
         return (*lets, drawn)
 
@@ -2434,7 +2527,9 @@ class CallLowering:
         item and names bound before the traverse, so the runs are
         independent: a pure ``f`` maps over the items as a comprehension,
         and each site ``f`` draws is one plated draw over the axis ``xs``
-        runs along, named ``ys$label``.
+        runs along, named ``ys$label``. When ``f`` returns a law, ``ys``
+        is one law per item, and a draw from ``ys`` is one plated draw
+        from them.
 
         Parameters
         ----------
@@ -2582,13 +2677,18 @@ class CallLowering:
             callee, tuple(arguments), callee.type.result, step.name, ()
         )
         assert result_type is not None
-        lowering.let(
-            step.name,
-            Comprehension(
-                binder=index, extent=plate.size, body=result, result_type=result_type
-            ),
-            result_type,
+        laws = Comprehension(
+            binder=index, extent=plate.size, body=result, result_type=result_type
         )
+        if sampled_element(callee.type.result) is not None:
+            # laws are held as their constructions, one per iteration,
+            # which each draw from them and each reading of them takes in
+            # place, as a single law a call returns is held
+            assert binding is not None
+            self.sampleables[binding[0]] = laws
+            self.plated_laws[step.name] = (plate, result)
+            return tuple(lowering.steps)
+        lowering.let(step.name, laws, result_type)
         return tuple(lowering.steps)
 
 

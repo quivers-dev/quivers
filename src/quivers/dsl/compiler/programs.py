@@ -113,10 +113,21 @@ from quivers.core.objects import FinSet, ProductSet, SetObject
 from quivers.core.wiring import EinsumWiring
 from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
 from quivers.dsl.program_templates import (
+    TemplateBindings,
     instantiate_tied,
+    static_argument_source,
     static_program_parameters,
 )
-from quivers.dsl.ast_nodes.qiec import QiecTypeApplication
+from quivers.dsl.static_arguments import rename_static_argument, static_as_index
+from quivers.dsl.ast_nodes.qiec import (
+    QiecIndexApplication,
+    QiecIndexExpr,
+    QiecIndexLiteral,
+    QiecIndexName,
+    QiecShapeIndex,
+    QiecStaticArgument,
+    QiecTypeApplication,
+)
 from quivers.dsl.ast_nodes.axes import (
     LetExprReduction,
     LetExprTabulation,
@@ -166,6 +177,7 @@ from quivers.dsl.ast_nodes import (
     CallStep,
     ScoreStep,
     MarginalizeStep,
+    QiecCallComputation,
     Module,
     GroupedMarginalizeStep,
     MorphismParam,
@@ -177,6 +189,7 @@ from quivers.dsl.ast_nodes import (
     ProgramStep,
     QiecAnnotatedValue,
     QiecIndexBinder,
+    QiecTypeExpr,
     QiecTypeName,
     QiecValueParameter,
     SampleStep,
@@ -209,6 +222,7 @@ from quivers.dsl.compiler._deduction_terms import (
     substitute,
 )
 from quivers.dsl.compiler._call_lowering import (
+    builds_family_values,
     draws_a_law,
     draws_a_parameter_law,
     has_structural_lets,
@@ -224,6 +238,7 @@ from quivers.transpile._pure_calls import (
     LOOP_CALL,
     VALUE_CALL,
     FUNCTION_CALL,
+    CONSTRUCTOR_CALL,
 )
 from quivers.dsl.compiler.sugar import desugar_step
 from quivers.dsl.draw_value_calls import hoist_value_calls
@@ -274,7 +289,7 @@ from quivers.dsl.step_resolution import (
     resolve_step_dist,
 )
 from quivers.dsl.family_schemas import FAMILY_ALIASES, PARAMETER_ALIASES
-from quivers.dsl.pure_builtins import EAGER_BUILTINS
+from quivers.dsl.pure_builtins import EAGER_BUILTINS, PURE_BUILTINS
 from quivers.dsl.kernel_options import literal_option
 from quivers._traced import opaque_call
 from quivers.qiec._distribution_axes import native_event_rank
@@ -307,6 +322,10 @@ from quivers.qiec import (
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.terms import Call as CheckedCall, Computation, Local
+from quivers.qiec.terms import ConstructorValue as CheckedConstructor
+from quivers._values import HeldValue
+from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.serialization import loads as load_term
 from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.family_catalog import FamilyCatalog
@@ -947,6 +966,89 @@ def _fresh_name(base: str, occupied: set[str]) -> str:
     return candidate
 
 
+def _hoist_computation_calls(
+    steps: tuple[ProgramStep, ...], computations: frozenset[str]
+) -> tuple[ProgramStep, ...]:
+    """Bind each computation call inside a let or score expression as a step.
+
+    A call ``f(a, b)`` written inside the expression of a ``let`` or
+    ``score`` step, where ``f`` names a computation of the checked module
+    and no builtin, family or name the program binds earlier, becomes the
+    step ``let fresh <- f(a, b)`` before it, innermost first, and the
+    expression reads ``fresh``: the form the checked elaboration gives the
+    same expression, which the call lowering then reads as it reads a
+    written call step. A call under a ``factor`` or lambda binder may read
+    the bound names, so its expression is left as written.
+
+    Parameters
+    ----------
+    steps : tuple[ProgramStep, ...]
+        The body, whose marginalization scopes are searched too.
+    computations : frozenset[str]
+        The names of the checked module's computations.
+
+    Returns
+    -------
+    tuple[ProgramStep, ...]
+        The body with every such call bound by a step of its own.
+    """
+    occupied = _names_in(steps)
+
+    def visit(
+        body: tuple[ProgramStep, ...], bound: frozenset[str]
+    ) -> tuple[ProgramStep, ...]:
+        local = set(bound)
+        out: list[ProgramStep] = []
+
+        def hoisted(node: LetExprNode) -> bool:
+            return (
+                isinstance(node, LetExprCall)
+                and not node.arg_names
+                and node.func in computations
+                and node.func not in local
+                and node.func not in PURE_BUILTINS
+                and node.func not in FAMILIES
+            )
+
+        def hoist(node: LetExprNode) -> LetExprNode:
+            if not hoisted(node):
+                return node
+            assert isinstance(node, LetExprCall)
+            name = _fresh_name(f"{node.func.replace('.', '_')}__call", occupied)
+            out.append(
+                CallStep(
+                    name=name,
+                    call=QiecCallComputation(
+                        callee=node.func,
+                        arguments=node.args,
+                        line=node.line,
+                        col=node.col,
+                    ),
+                    line=node.line,
+                    col=node.col,
+                )
+            )
+            return LetExprVar(name=name, line=node.line, col=node.col)
+
+        for step in body:
+            if isinstance(step, MarginalizeStep):
+                step = step.with_(
+                    scope=visit(step.scope, frozenset(local | {step.var}))
+                )
+            elif isinstance(step, LetStep | ScoreStep) and not any(
+                hoisted(item)
+                for binder in walk_let_expr(step.value)
+                if isinstance(binder, LetExprFactor | LetExprLambda)
+                for item in walk_let_expr(binder)
+            ):
+                step = step.with_(value=map_let_expr(step.value, hoist))
+            out.append(step)
+            local |= _bound_names(step)
+        return tuple(out)
+
+    return visit(steps, frozenset())
+
+
 def _calls_a_computation(
     steps: tuple[ProgramStep, ...],
     deductions: Mapping[str, DeductionSystem] | None = None,
@@ -1442,6 +1544,7 @@ type LetValue = (
     | Morphism
     | ContinuousMorphism
     | FamilyCatalog
+    | RuntimeConstructor
     | Callable[[dict[str, "LetValue"]], "LetValue"]
 )
 
@@ -1569,6 +1672,7 @@ _LET_SPECIAL_CALLS: frozenset[str] = frozenset(
         LOOP_CALL,
         VALUE_CALL,
         FUNCTION_CALL,
+        CONSTRUCTOR_CALL,
     }
 )
 
@@ -1714,6 +1818,34 @@ def _divide(left: torch.Tensor | float, right: torch.Tensor | float) -> torch.Te
     if _integral(left) and _integral(right):
         return torch.div(left, right, rounding_mode="trunc")
     return cast("torch.Tensor", left / right)
+
+
+def _annotated_number_kind(
+    type_expr: QiecTypeExpr,
+) -> Literal["Real", "Complex"] | None:
+    """The number kind an annotation widens a value's numbers to.
+
+    The checker lowers ``(e : T)`` with ``T`` expected, so an integer
+    literal checked at ``Real`` is a real number and a real one checked at
+    ``Complex`` a complex number; every other value already has the
+    annotated type and keeps its host form.
+
+    Parameters
+    ----------
+    type_expr : QiecTypeExpr
+        The annotated type.
+
+    Returns
+    -------
+    Literal["Real", "Complex"] | None
+        ``Real`` or ``Complex`` when the annotation, or the element type of
+        an annotated tensor, is that number type; ``None`` otherwise.
+    """
+    if isinstance(type_expr, QiecTensorType):
+        return _annotated_number_kind(type_expr.element)
+    if isinstance(type_expr, QiecTypeName) and type_expr.name in ("Real", "Complex"):
+        return "Complex" if type_expr.name == "Complex" else "Real"
+    return None
 
 
 def _real_tensor(value: float, *meets: object) -> torch.Tensor:
@@ -2797,9 +2929,8 @@ class _ProgramsMixin:
             return BindStep(
                 vars=step.vars,
                 morphism=step.morphism,
-                args=(*step.static_args, *(step.args or ()))
-                if step.static_args
-                else step.args,
+                static_args=step.static_args,
+                args=step.args,
                 index=step.index,
                 mode="sample",
                 axes=step.axes,
@@ -2841,9 +2972,8 @@ class _ProgramsMixin:
             return BindStep(
                 vars=step.vars,
                 morphism=step.morphism,
-                args=(*step.static_args, *(step.args or ()))
-                if step.static_args
-                else step.args,
+                static_args=step.static_args,
+                args=step.args,
                 index=step.index,
                 mode="score",
                 weights=_observation_weights(step.options, step.line, step.col),
@@ -2865,9 +2995,8 @@ class _ProgramsMixin:
             return BindStep(
                 vars=(step.var,),
                 morphism=step.morphism,
-                args=(*step.static_args, *(step.args or ()))
-                if step.static_args
-                else step.args,
+                static_args=step.static_args,
+                args=step.args,
                 index=step.index,
                 mode="marginal",
                 scope=tuple(
@@ -2913,12 +3042,19 @@ class _ProgramsMixin:
                 # bodies that synthesized internal steps directly).
                 out.append(step)
                 continue
+            # Only a program takes static arguments, and a program draw is
+            # refused under an index annotation where it is written and is no
+            # `marginalize` form, so only a plain draw carries them.
+            assert not step.static_args or (
+                step.index is None and step.mode != "marginal"
+            ), step
             if step.mode == "sample":
                 if step.index is None:
                     out.append(
                         DrawStep(
                             vars=step.vars,
                             morphism=step.morphism,
+                            static_args=step.static_args,
                             args=step.args,
                             is_observed=False,
                             axes=step.axes,
@@ -2964,6 +3100,7 @@ class _ProgramsMixin:
                         DrawStep(
                             vars=step.vars,
                             morphism=step.morphism,
+                            static_args=step.static_args,
                             args=step.args,
                             is_observed=True,
                             weights=step.weights,
@@ -3422,9 +3559,13 @@ class _ProgramsMixin:
                 except StepResolutionError as error:
                     raise CompileError(error.detail, step.line, step.col) from error
                 bind_name = step.vars[0] if len(step.vars) == 1 else step.vars
-                args = step.args or ()
                 inst = self._instantiate_template(
-                    tmpl, bind_name, args, step, preserve_names=preserve_names
+                    tmpl,
+                    bind_name,
+                    step.args or (),
+                    step,
+                    static_args=step.static_args,
+                    preserve_names=preserve_names,
                 )
                 # Recursively expand any nested template calls in the
                 # inlined body.
@@ -3447,14 +3588,7 @@ class _ProgramsMixin:
 
     def _validate_template_static_types(self, template, bindings, node) -> None:
         """Check categorical static actuals against their declared carriers."""
-        types: dict[str, ObjectExpr] = {
-            name: TypeName(name=actual) for name, actual in bindings.objects.items()
-        }
-        for name, argument in bindings.statics.items():
-            if isinstance(argument, DrawArgScalar):
-                types[name] = TypeName(name=str(int(argument.value)))
-            elif isinstance(argument, DrawArgName) and argument.text in self._objects:
-                types[name] = TypeName(name=argument.text)
+        types = self._static_types(template, bindings)
         for parameter in template.type_params or ():
             if isinstance(parameter, ObjectParam):
                 actual = self._resolve_any_space(types[parameter.name])
@@ -3507,13 +3641,154 @@ class _ProgramsMixin:
                         node.col,
                     )
 
+    def _static_types(
+        self, template: ProgramDecl, bindings: TemplateBindings
+    ) -> dict[str, ObjectExpr]:
+        """The object each static parameter of an application stands for.
+
+        An object parameter, and any static binder whose argument names a
+        declared object, stands for that object. An index binder whose
+        argument's size is a number here stands for the numeral of the
+        size. Any other binder stands for no object.
+
+        Parameters
+        ----------
+        template : ProgramDecl
+            The program applied.
+        bindings : TemplateBindings
+            Its application.
+
+        Returns
+        -------
+        dict[str, ObjectExpr]
+            The object of each such parameter.
+        """
+        types: dict[str, ObjectExpr] = {
+            name: TypeName(name=actual) for name, actual in bindings.objects.items()
+        }
+        indices = {
+            binder.name
+            for binder in template.binders
+            if isinstance(binder, QiecIndexBinder)
+        }
+        for name, argument in bindings.statics.items():
+            if isinstance(argument, QiecTypeName) and argument.name in self._objects:
+                types[name] = TypeName(name=argument.name)
+                continue
+            size = self._static_size(argument) if name in indices else None
+            if size is not None:
+                types[name] = TypeName(name=str(size))
+        return types
+
+    def _static_name(
+        self,
+        argument: QiecStaticArgument,
+        template: ProgramDecl,
+        call_site: DrawStep | ExprMorphismCall,
+    ) -> DrawArgName:
+        """A static argument that names an object or a morphism.
+
+        Parameters
+        ----------
+        argument : QiecStaticArgument
+            The argument.
+        template : ProgramDecl
+            The program it is passed to, for the diagnostic.
+        call_site : DrawStep or ExprMorphismCall
+            The draw or application, for the location.
+
+        Returns
+        -------
+        DrawArgName
+            The name, as the positional parameters of a program with no
+            static binders read it.
+
+        Raises
+        ------
+        CompileError
+            If the argument is not a name.
+        """
+        if not isinstance(argument, QiecTypeName):
+            raise CompileError(
+                f"program {template.name!r} takes objects and morphisms as its "
+                f"static arguments, each by name, not "
+                f"{static_argument_source(argument)}",
+                call_site.line,
+                call_site.col,
+            )
+        return DrawArgName(text=argument.name, line=argument.line, col=argument.col)
+
+    def _static_size(self, argument: QiecStaticArgument) -> int | None:
+        """The number a static argument met by an index binder denotes.
+
+        A literal is its value, a name of a finite-set object its
+        cardinality, and a sum or product the sum or product of its
+        operands' numbers.
+
+        Parameters
+        ----------
+        argument : QiecStaticArgument
+            A size argument that `validate_program_application` admitted.
+
+        Returns
+        -------
+        int or None
+            The number, or ``None`` when a name in it is not a declared
+            finite set, such as an index binder of the enclosing program,
+            whose value the steps read at run time.
+        """
+        return self._index_size(static_as_index(argument))
+
+    def _index_size(self, term: QiecIndexExpr) -> int | None:
+        """The number an index term built from sizes denotes here.
+
+        Parameters
+        ----------
+        term : QiecIndexExpr
+            A literal, a name, or a ``nat_add`` or ``nat_mul`` of such
+            terms.
+
+        Returns
+        -------
+        int or None
+            The number, or ``None`` when a name in it is not a declared
+            finite set.
+
+        Raises
+        ------
+        CompileError
+            If the term applies an index constructor other than the two
+            size formers, which no static size argument does.
+        """
+        if isinstance(term, QiecIndexLiteral):
+            return term.value
+        if isinstance(term, QiecIndexName):
+            target = self._objects.get(term.name)
+            return int(target.size) if isinstance(target, SetObject) else None
+        if (
+            isinstance(term, QiecIndexApplication)
+            and term.constructor in ("nat_add", "nat_mul")
+            and len(term.arguments) == 2
+        ):
+            left, right = (self._index_size(item) for item in term.arguments)
+            if left is None or right is None:
+                return None
+            return left + right if term.constructor == "nat_add" else left * right
+        assert isinstance(term, QiecIndexApplication | QiecShapeIndex)
+        raise CompileError(
+            "a static size is a literal, a name, or a sum or product of them",
+            term.line,
+            term.col,
+        )
+
     def _instantiate_template(
         self,
         tmpl: ProgramDecl,
         bind_name: str | tuple[str, ...],
         args: tuple,
-        call_site: ProgramStep,
+        call_site: DrawStep,
         *,
+        static_args: tuple[QiecStaticArgument, ...] = (),
         preserve_names: bool = False,
     ) -> tuple[ProgramStep, ...]:
         """Realise one call site of a parametric program template.
@@ -3537,7 +3812,7 @@ class _ProgramsMixin:
             self._refuse_computation_calls(tmpl.name, tmpl.draws)
         # The draw's bindings of the program's input labels: each free name
         # the program reads is the caller's name or number the draw binds.
-        labels = call_site.bindings if isinstance(call_site, DrawStep) else ()
+        labels = call_site.bindings
         if (
             tmpl.value_parameters
             or tmpl.binders
@@ -3553,7 +3828,6 @@ class _ProgramsMixin:
                 template_bindings,
             )
 
-            static_count = len(static_program_parameters(tmpl))
             arguments = tuple(
                 argument
                 if isinstance(argument, DrawArg)
@@ -3564,37 +3838,39 @@ class _ProgramsMixin:
             )
             bound = {
                 argument.text: LetExprVar(name=argument.text)
-                for argument in arguments[static_count:]
+                for argument in arguments
                 if isinstance(argument, DrawArgName)
             }
             try:
                 bindings = template_bindings(
                     tmpl,
-                    arguments[static_count:],
+                    arguments,
                     bound,
-                    static_arguments=arguments[:static_count],
+                    static_arguments=static_args,
                     labels=labels,
                 )
                 self._validate_template_static_types(tmpl, bindings, call_site)
                 objects = dict(bindings.objects)
                 for parameter, argument in zip(
-                    static_program_parameters(tmpl),
-                    arguments[:static_count],
-                    strict=True,
+                    static_program_parameters(tmpl), static_args, strict=True
                 ):
-                    if isinstance(parameter, QiecIndexBinder) and isinstance(
-                        argument, DrawArgScalar
+                    if not isinstance(parameter, QiecIndexBinder):
+                        continue
+                    if (
+                        isinstance(argument, QiecTypeName)
+                        and argument.name in self._objects
                     ):
-                        object_name = f"__qvr_static${tmpl.name}${prefix}${parameter.name}${int(argument.value)}"
+                        objects[parameter.name] = argument.name
+                        continue
+                    size = self._static_size(argument)
+                    if size is not None:
+                        object_name = (
+                            f"__qvr_static${tmpl.name}${prefix}${parameter.name}${size}"
+                        )
                         self._objects[object_name] = FinSet(
-                            name=object_name, cardinality=int(argument.value)
+                            name=object_name, cardinality=size
                         )
                         objects[parameter.name] = object_name
-                    elif isinstance(parameter, QiecIndexBinder) and isinstance(
-                        argument, DrawArgName
-                    ):
-                        if argument.text in self._objects:
-                            objects[parameter.name] = argument.text
                 # Capture actuals once before substitution. Apart from preserving
                 # argument evaluation, aliases make indexed tensor inputs usable
                 # without copying or repeatedly evaluating their expressions.
@@ -3627,10 +3903,16 @@ class _ProgramsMixin:
 
         assert isinstance(bind_name, str)
         type_params = tmpl.type_params or ()
-        if len(args) != len(type_params):
+        # A program with no static binders takes objects and morphisms as
+        # its statics, each by name, positionally before its values.
+        positional = (
+            *(self._static_name(argument, tmpl, call_site) for argument in static_args),
+            *args,
+        )
+        if len(positional) != len(type_params):
             raise CompileError(
                 f"template {tmpl.name!r} expects {len(type_params)} arguments, "
-                f"got {len(args)}",
+                f"got {len(positional)}",
                 call_site.line,
                 call_site.col,
             )
@@ -3640,7 +3922,6 @@ class _ProgramsMixin:
             TemplateError,
         )
 
-        static_count = len(static_program_parameters(tmpl))
         actuals = tuple(
             argument
             if isinstance(argument, DrawArg)
@@ -3652,9 +3933,9 @@ class _ProgramsMixin:
         try:
             checked_bindings = template_bindings(
                 tmpl,
-                actuals[static_count:],
+                actuals,
                 {},
-                static_arguments=actuals[:static_count],
+                static_arguments=static_args,
                 labels=labels,
             )
         except TemplateError as error:
@@ -3668,7 +3949,7 @@ class _ProgramsMixin:
             else cast(LetExprLiteral, binding.value).value
             for binding in labels
         }
-        for param, arg in zip(type_params, args):
+        for param, arg in zip(type_params, positional):
             if isinstance(param, ObjectParam):
                 # `DrawArgName` carries the identifier text; a bare
                 # `str` remains admissible for legacy synthetic
@@ -3795,7 +4076,9 @@ class _ProgramsMixin:
 
         A let that builds a record or reads a field of a bound record is
         lowered from its checked form too, which holds the record as the
-        product of its fields.
+        product of its fields, and so is a let that builds a value of a
+        declared family, which the compiled runtime holds as the
+        constructor applied to its fields.
 
         Parameters
         ----------
@@ -3813,13 +4096,20 @@ class _ProgramsMixin:
             parameter.name for parameter in decl.value_parameters
         ) | frozenset(decl.params or ())
         module = self._available_qiec_module()
+        if module is not None and not module.gap:
+            steps = _hoist_computation_calls(
+                steps, frozenset(item.name for item in module.computations)
+            )
         if (
             not _calls_a_computation(steps, getattr(self, "_deductions", None))
             and not has_structural_lets(steps, parameters)
             and (
                 module is None
-                or not draws_a_law(
-                    steps, frozenset(item.name for item in module.computations)
+                or not (
+                    draws_a_law(
+                        steps, frozenset(item.name for item in module.computations)
+                    )
+                    or builds_family_values(module, program)
                 )
             )
         ):
@@ -4105,6 +4395,7 @@ class _ProgramsMixin:
             return DrawStep(
                 vars=new_vars,
                 morphism=new_morph,
+                static_args=_rename_statics(step.static_args, type_subst, step),
                 args=self._rename_args(step.args, value_subst, rename),
                 is_observed=step.is_observed,
                 weights=_rename_observation_weights(step.weights, value_subst, rename),
@@ -4550,9 +4841,15 @@ class _ProgramsMixin:
                         "requires a nonnegative integer"
                     )
             normalized = tuple(str(a) if not isinstance(a, str) else a for a in ordered)
+            statics: tuple[QiecStaticArgument, ...] = tuple(
+                QiecIndexLiteral(value=int(a), line=tmpl.line, col=tmpl.col)
+                if isinstance(a, Integral) and not isinstance(a, bool)
+                else QiecTypeName(name=str(a), line=tmpl.line, col=tmpl.col)
+                for a in ordered[: len(static_parameters)]
+            )
             call_expr = ExprMorphismCall(
                 callee=name,
-                static_args=normalized[: len(static_parameters)],
+                static_args=statics,
                 args=normalized[len(static_parameters) :],
                 line=tmpl.line,
                 col=tmpl.col,
@@ -4568,7 +4865,7 @@ class _ProgramsMixin:
         self,
         expr: ExprMorphismCall,
         template: ProgramDecl,
-        static_arguments: tuple[DrawArg, ...],
+        static_arguments: tuple[QiecStaticArgument, ...],
         arguments: tuple[DrawArg, ...],
     ):
         """Compile a typed application through its checked wrapper computation."""
@@ -4577,14 +4874,7 @@ class _ProgramsMixin:
         bindings = template_bindings(
             template, arguments, {}, static_arguments=static_arguments
         )
-        object_substitution: dict[str, ObjectExpr] = {
-            name: TypeName(name=actual) for name, actual in bindings.objects.items()
-        }
-        for name, actual in bindings.statics.items():
-            if isinstance(actual, DrawArgScalar):
-                object_substitution[name] = TypeName(name=str(int(actual.value)))
-            elif isinstance(actual, DrawArgName) and actual.text in self._objects:
-                object_substitution[name] = TypeName(name=actual.text)
+        object_substitution = self._static_types(template, bindings)
         base = f"__tmpl_apply${expr.callee}${expr.line}${expr.col}"
         unique_name = base
         suffix = 0
@@ -4673,7 +4963,7 @@ class _ProgramsMixin:
             except ValueError:
                 return DrawArgName(text=text, line=expr.line, col=expr.col)
 
-        static_arguments = tuple(argument(text) for text in expr.static_args)
+        static_arguments = expr.static_args
         runtime_arguments = tuple(argument(text) for text in expr.args)
         try:
             validate_program_application(
@@ -4703,7 +4993,10 @@ class _ProgramsMixin:
                 expr, tmpl, static_arguments, runtime_arguments
             )
         type_params = tmpl.type_params or ()
-        args = (*expr.static_args, *expr.args)
+        args = (
+            *(self._static_name(a, tmpl, expr).text for a in expr.static_args),
+            *expr.args,
+        )
         if len(args) != len(type_params):
             raise CompileError(
                 f"template {expr.callee!r} expects {len(type_params)} "
@@ -10167,6 +10460,7 @@ class _ProgramsMixin:
         * `LetExprMethodCall`: dispatch on receiver type.
         * `LetExprCall`: built-in or constructor mode.
         * `LetExprIndex`: tensor gather.
+        * `QiecAnnotatedValue`: the value at its annotated type.
         """
         if isinstance(node, LetExprLiteral):
             # An integral literal is an integer tensor, so integer
@@ -10207,6 +10501,31 @@ class _ProgramsMixin:
                 return torch.complex(torch.zeros_like(part), part)
 
             return _imaginary
+        if isinstance(node, QiecAnnotatedValue):
+            inner = _ProgramsMixin._compile_let_expr(node.value, globals_=globals_)
+            widened = _annotated_number_kind(node.type_expr)
+            if widened is None:
+                return inner
+
+            def _annotated(env: dict) -> "LetValue":
+                # The checker lowered the value at the annotated type, so
+                # a number literal under a real or complex annotation is
+                # that real or complex number.
+                value = inner(env)
+                if not isinstance(value, torch.Tensor):
+                    return value
+                floating = tuple(
+                    item
+                    for item in env.values()
+                    if isinstance(item, torch.Tensor) and item.is_floating_point()
+                )
+                if not value.is_floating_point() and not value.is_complex():
+                    value = value.to(_real_tensor(0.0, *floating[:1]).dtype)
+                if widened == "Complex" and not value.is_complex():
+                    value = torch.complex(value, torch.zeros_like(value))
+                return value
+
+            return _annotated
         if isinstance(node, LetExprString):
             val = node.value
 
@@ -10521,6 +10840,29 @@ class _ProgramsMixin:
 
                 return _loop
 
+            if func_name == CONSTRUCTOR_CALL:
+                # A constructor value, which has no tensor form, held as the
+                # checked machine holds it, over the fields computed here.
+                text = node.args[0]
+                if not isinstance(text, LetExprString):
+                    raise CompileError("a constructor value names its occurrence")
+                term = load_term(text.value)
+                assert isinstance(term, CheckedConstructor)
+                if len(term.fields) != len(arg_fns) - 1:
+                    raise CompileError(
+                        "a constructor value is called on each of its fields"
+                    )
+                field_fns = tuple(arg_fns[1:])
+
+                def _constructor(env: dict) -> LetValue:
+                    return RuntimeConstructor(
+                        constructor=term.constructor,
+                        static_arguments=term.static_arguments,
+                        fields=tuple(cast(HeldValue, read(env)) for read in field_fns),
+                        result_type=term.result_type,
+                    )
+
+                return _constructor
             if func_name in (VALUE_CALL, FUNCTION_CALL):
                 # A pure value or function compiled once to torch code: a
                 # comprehension is batched over its axis, a sum of products
@@ -11108,3 +11450,45 @@ class _ProgramsMixin:
 
 
 __all__ = []
+
+
+def _rename_statics(
+    statics: tuple[QiecStaticArgument, ...],
+    type_subst: Mapping[str, ObjectExpr],
+    step: DrawStep,
+) -> tuple[QiecStaticArgument, ...]:
+    """Substitute a program's object parameters into a draw's statics.
+
+    Parameters
+    ----------
+    statics : tuple[QiecStaticArgument, ...]
+        The draw's static arguments.
+    type_subst : Mapping[str, ObjectExpr]
+        The object each object parameter of the enclosing program takes.
+    step : DrawStep
+        The draw, for the location.
+
+    Returns
+    -------
+    tuple[QiecStaticArgument, ...]
+        The statics with every object parameter replaced by its object.
+
+    Raises
+    ------
+    CompileError
+        If a parameter's object is not a declared name, which a static
+        argument cannot spell.
+    """
+    if not statics:
+        return statics
+    names: dict[str, QiecStaticArgument] = {}
+    for name, target in type_subst.items():
+        if not isinstance(target, TypeName):
+            raise CompileError(
+                f"object parameter {name!r} takes an object that is not a declared "
+                "name, which the static arguments of a draw cannot spell",
+                step.line,
+                step.col,
+            )
+        names[name] = QiecTypeName(name=target.name, line=step.line, col=step.col)
+    return tuple(rename_static_argument(argument, names) for argument in statics)

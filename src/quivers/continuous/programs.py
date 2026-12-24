@@ -505,6 +505,11 @@ class MonadicProgram(ContinuousMorphism):
         checked elaboration; a run refuses a supplied datum whose shape
         or element type does not inhabit its entry. Empty for a program
         built directly, whose data carry no checked contract.
+    host_output_types : tuple[tuple[str, TypeExpr], ...]
+        The checked type of each name the program returns, in return
+        order. The DSL compiler fills it from the program's checked
+        elaboration, and a host run refuses an output with no tensor form.
+        Empty for a program built directly.
     host_data_shared : frozenset[str]
         The host data whose checked type leads with the plate of the
         draw they fill; each may also be supplied without that axis, as
@@ -551,6 +556,7 @@ class MonadicProgram(ContinuousMorphism):
         # downstream inference / dispatch code.
         self.effect_set: frozenset[str] | None = effect_set
         self.host_data_types: dict[str, TypeExpr] = {}
+        self.host_output_types: tuple[tuple[str, TypeExpr], ...] = ()
         self._observed_host_inputs: frozenset[str] = frozenset()
         self.input_contract: ProgramEntry | None = None
         self.host_index_bounds: dict[str, tuple[IndexTerm, ...]] = {}

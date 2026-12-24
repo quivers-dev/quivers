@@ -2504,66 +2504,6 @@ class WebPPLRenderer(RendererBase):
     # ------------------------------------------------------------------
 
 
-def _free_names_in_let_expr(expr: LetExprNode) -> tuple[str, ...]:
-    """Return the variable names referenced anywhere in ``expr``, in
-    left-to-right pre-order.
-
-    Reads bare-name `LetExprVar` nodes plus the function-name of
-    `LetExprCall`. Lambda parameters bound inside the expression do
-    not occur as free names by construction here (the renderer's
-    upstream let-binding semantics rebind every name through
-    `IRDeterministic`).
-    """
-    out: list[str] = []
-    _collect_free_names(expr, out)
-    return tuple(out)
-
-
-def _collect_free_names(expr: LetExprNode, out: list[str]) -> None:
-    """Walk ``expr`` adding each `LetExprVar` name to ``out``."""
-    if isinstance(expr, LetExprVar):
-        out.append(expr.name)
-        return
-    if isinstance(expr, LetExprLiteral):
-        return
-    if isinstance(expr, LetExprString):
-        return
-    if isinstance(expr, LetExprBinOp):
-        _collect_free_names(expr.left, out)
-        _collect_free_names(expr.right, out)
-        return
-    if isinstance(expr, LetExprUnaryOp):
-        _collect_free_names(expr.operand, out)
-        return
-    if isinstance(expr, LetExprCall):
-        for a in expr.args:
-            _collect_free_names(a, out)
-        return
-    if isinstance(expr, LetExprIndex):
-        _collect_free_names(expr.array, out)
-        for idx in expr.indices:
-            _collect_free_names(idx, out)
-        return
-    if isinstance(expr, LetExprList):
-        for item in expr.items:
-            _collect_free_names(item, out)
-        return
-    if isinstance(expr, LetExprLambda):
-        _collect_free_names(expr.body, out)
-        return
-    if isinstance(expr, LetExprMethodCall):
-        _collect_free_names(expr.receiver, out)
-        for a in expr.args:
-            _collect_free_names(a, out)
-        return
-    if isinstance(expr, LetExprFactor):
-        if expr.body is not None:
-            _collect_free_names(expr.body, out)
-        for case in expr.cases:
-            _collect_free_names(case.value, out)
-        return
-
-
 # ---------------------------------------------------------------------------
 # Vectorised arithmetic for array-valued deterministic bindings.
 #

@@ -37,18 +37,11 @@ import panproto
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl.ast_nodes.let_expressions import (
-    LetExprBinOp,
-    LetExprCall,
-    LetExprFactor,
-    LetExprIndex,
-    LetExprList,
     LetExprNode,
-    LetExprUnaryOp,
     LetExprVar,
 )
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
-from quivers.dsl.let_expr_traversal import substitute_let_expr
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
+from quivers.dsl.let_expr_traversal import substitute_let_expr, walk_let_expr
 from quivers.transpile._builtin_spellings import _probability_builtins_used
 
 from quivers.transpile._api import UnsupportedConstruct
@@ -2340,28 +2333,9 @@ def _collect_let_expr_names(expr: LetExprNode, names: set[str]) -> None:
     names : set[str]
         The names found so far.
     """
-    if isinstance(expr, LetExprVar):
-        names.add(expr.name)
-    elif isinstance(expr, LetExprBinOp):
-        _collect_let_expr_names(expr.left, names)
-        _collect_let_expr_names(expr.right, names)
-    elif isinstance(expr, LetExprUnaryOp):
-        _collect_let_expr_names(expr.operand, names)
-    elif isinstance(expr, LetExprCall):
-        for argument in expr.args:
-            _collect_let_expr_names(argument, names)
-    elif isinstance(expr, LetExprIndex):
-        _collect_let_expr_names(expr.array, names)
-        for index in expr.indices:
-            _collect_let_expr_names(index, names)
-    elif isinstance(expr, LetExprList):
-        for item in expr.items:
-            _collect_let_expr_names(item, names)
-    elif isinstance(expr, LetExprFactor):
-        if expr.body is not None:
-            _collect_let_expr_names(expr.body, names)
-        for case in expr.cases:
-            _collect_let_expr_names(case.value, names)
+    names.update(
+        node.name for node in walk_let_expr(expr) if isinstance(node, LetExprVar)
+    )
 
 
 def _rename_marginal_refs(
@@ -2457,7 +2431,6 @@ def _rename_let_expr(expr: LetExprNode, renames: dict[str, str]) -> LetExprNode:
     return substitute_let_expr(
         expr,
         {name: LetExprVar(name=replacement) for name, replacement in renames.items()},
-        extension=AFFINE_EXPRESSION,
     )
 
 

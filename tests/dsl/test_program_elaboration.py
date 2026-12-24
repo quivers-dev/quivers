@@ -615,7 +615,7 @@ def test_a_template_over_a_morphism_draws_through_the_morphism_it_is_given() -> 
     with pytest.raises(QiecDiagnosticError) as captured:
         _module(
             _MORPHISM_TEMPLATE.replace(
-                "with_prior[Subj, my_prior]()", "with_prior[Subj, 2.0]()"
+                "with_prior[Subj, my_prior]()", "with_prior[Subj, 2]()"
             )
         )
     assert "takes a declared morphism" in captured.value.message
@@ -624,7 +624,7 @@ def test_a_template_over_a_morphism_draws_through_the_morphism_it_is_given() -> 
 def test_a_template_draw_with_the_wrong_arguments_is_reported() -> None:
     source = _TEMPLATE.replace(
         "let theta <- program school_effects[School](0.6)",
-        "let theta <- program school_effects[0.6](School)",
+        "let theta <- program school_effects[2](School)",
     )
     with pytest.raises(QiecDiagnosticError) as captured:
         _module(source)

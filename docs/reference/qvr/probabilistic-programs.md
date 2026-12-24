@@ -386,10 +386,12 @@ by the body. Later parameter types may refer to earlier static parameters, so a
 signature can express that two inputs have the same shape. A typed value
 parameter is not by itself a request to specialize a template.
 
-A static `Nat` is an index extent, not a runtime integer term. A family
-argument such as `Binomial(total_count=n, probs=p)` thus needs
-`n` as a runtime value, for instance `(n : Nat)`. The checker
-does not implicitly convert `[n : Nat]` into a scalar value for that call.
+A static `Nat` is an index extent, and read where a value belongs it is the
+`Int` it counts: `Binomial(total_count=n, probs=p)` in a program `[n : Nat]` draws
+`n` trials, and `2 * n + 1` is integer arithmetic on it. The value is the size the
+static argument gives at the call, so `trials[2 * 3](p)` reads `n` as `6`. A static
+binder of a user index sort has no value, since no type has an index sort's terms
+as its elements.
 
 For instance, `program model[Row : FinSet](x : Real[Fin Row]) : Row -> Out`
 abstracts over a finite row object and receives a tensor over that object.

@@ -17,6 +17,7 @@ from quivers._family_schemas import (
     family_parameter_names,
 )
 from quivers.dsl.ast_nodes import MorphismInitFamily
+from quivers.dsl.let_expr_traversal import walk_let_expr
 from quivers.transpile._builtin_spellings import _probability_builtins_used
 
 from quivers.transpile._api import UnsupportedConstruct
@@ -54,13 +55,8 @@ from quivers.transpile.renderers._python_helpers import (
 from quivers.transpile.family_meta import FAMILY_META, FamilyMeta
 from quivers.transpile.family_spelling import helper_roots
 from quivers.dsl.ast_nodes.let_expressions import (
-    LetExprBinOp,
-    LetExprCall,
-    LetExprFactor,
     LetExprIndex,
-    LetExprList,
     LetExprNode,
-    LetExprUnaryOp,
     LetExprVar,
 )
 from quivers.transpile.ir import (
@@ -1537,38 +1533,29 @@ def _walk_let_expr_for_indices(
     host_ints: frozenset[str],
     found: set[str],
 ) -> None:
-    if isinstance(expr, LetExprIndex):
-        for idx in expr.indices:
-            # An index is the input itself (`a[idx]`) or an entry of it
-            # (`M[r_idx[n], c_idx[n]]`, a pairwise subscript unrolled).
-            root = idx
+    """Add the host integer inputs a let expression subscripts with.
+
+    An index is the input itself (`a[idx]`) or an entry of it
+    (`M[r_idx[n], c_idx[n]]`, a pairwise subscript unrolled).
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression.
+    host_ints : frozenset[str]
+        The host integer inputs.
+    found : set[str]
+        The inputs found so far.
+    """
+    for node in walk_let_expr(expr):
+        if not isinstance(node, LetExprIndex):
+            continue
+        for index in node.indices:
+            root = index
             while isinstance(root, LetExprIndex):
                 root = root.array
             if isinstance(root, LetExprVar) and root.name in host_ints:
                 found.add(root.name)
-            _walk_let_expr_for_indices(idx, host_ints, found)
-        _walk_let_expr_for_indices(expr.array, host_ints, found)
-        return
-    if isinstance(expr, LetExprFactor):
-        if expr.body is not None:
-            _walk_let_expr_for_indices(expr.body, host_ints, found)
-        for case in expr.cases:
-            _walk_let_expr_for_indices(case.value, host_ints, found)
-        return
-    if isinstance(expr, LetExprBinOp):
-        _walk_let_expr_for_indices(expr.left, host_ints, found)
-        _walk_let_expr_for_indices(expr.right, host_ints, found)
-        return
-    if isinstance(expr, LetExprUnaryOp):
-        _walk_let_expr_for_indices(expr.operand, host_ints, found)
-        return
-    if isinstance(expr, LetExprCall):
-        for a in expr.args:
-            _walk_let_expr_for_indices(a, host_ints, found)
-        return
-    if isinstance(expr, LetExprList):
-        for item in expr.items:
-            _walk_let_expr_for_indices(item, host_ints, found)
 
 
 def _arg_ref_vid(pctx: _PyroCtx, arg: IRArgRef) -> str:

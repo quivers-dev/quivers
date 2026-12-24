@@ -50,7 +50,6 @@ from quivers.transpile.renderers._bugs_helpers import (
 )
 from quivers.transpile.renderers._julia_helpers import _substitute as julia_substitute
 from quivers.transpile.renderers.gen import _rename_let_expr
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile.renderers._stan_helpers import (
     _substitute_let_expr,
 )
@@ -385,7 +384,7 @@ def test_index_replacement_cannot_be_captured_by_an_enclosing_binder():
     assert free_let_names(result) == ("a", "j")
 
 
-def test_affine_extension_preserves_layout_and_uses_canonical_capture_avoidance():
+def test_an_affine_map_preserves_layout_and_uses_canonical_capture_avoidance():
     expression = LetExprAffineMap(
         weight=LetExprIndex(
             array=LetExprVar(name="w"), indices=(LetExprVar(name="v"),)
@@ -413,10 +412,8 @@ def test_affine_extension_preserves_layout_and_uses_canonical_capture_avoidance(
     assert result.sources[0].value.body == LetExprVar(name="j")
     assert (result.row_offset, result.rows, result.transform) == (2, 4, "exp")
     assert result.sources[0].width == 3
-    assert free_let_names(result, extension=AFFINE_EXPRESSION) == ("w", "j")
-    assert (
-        map_let_expr(result, lambda node: node, extension=AFFINE_EXPRESSION) == result
-    )
+    assert free_let_names(result) == ("w", "j")
+    assert map_let_expr(result, lambda node: node) == result
 
 
 @pytest.mark.parametrize(

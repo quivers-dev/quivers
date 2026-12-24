@@ -1629,6 +1629,7 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
                 step.args,
                 (),
                 indent,
+                static_args=step.static_args,
             )
         ]
     if isinstance(step, PlateDrawStep):
@@ -1687,6 +1688,7 @@ def _emit_bind_step(step: BindStep, indent: int) -> list[str]:
                 step.args,
                 (),
                 indent,
+                static_args=step.static_args,
             )
         ]
     if step.mode == "score":
@@ -1699,6 +1701,7 @@ def _emit_bind_step(step: BindStep, indent: int) -> list[str]:
                 step.args,
                 (),
                 indent,
+                static_args=step.static_args,
             )
         ]
     if not step.scope:
@@ -1712,6 +1715,7 @@ def _emit_bind_step(step: BindStep, indent: int) -> list[str]:
             step.args,
             (),
             indent,
+            static_args=step.static_args,
         )
     ]
     for inner in step.scope:

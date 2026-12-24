@@ -78,6 +78,8 @@ define keep_padded[n : Nat](
 The checker folds closed additions, flattens nested sums, and preserves
 nominal variable identities. Thus the two types above agree before `n`
 is specialized. A static `n=2` gives a vector of length three.
+Read where a value belongs, a `Nat` binder is the `Int` it counts, so
+`return 2 * n + 1` in a computation `[n : Nat]` returns five at `n=2`.
 A program header may use the same shape relation; binding can infer `n`
 from exact tensor-length evidence. Coupled equations such as
 `n + m = 5` and `n + 2m = 8` determine both extents, while one equation

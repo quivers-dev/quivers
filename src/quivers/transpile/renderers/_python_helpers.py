@@ -44,7 +44,6 @@ from quivers.dsl.pure_builtins import EAGER_BUILTIN_NAMES
 from quivers.dsl.let_expr_traversal import let_expr_children
 from quivers.qiec.names import target_identifier
 from quivers.transpile._pure_calls import INDEX_FOLD_CALL, NATIVE_LOOP_TARGETS
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile._python_calls import LET_CALL_SYMBOLS
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile.family_meta import FAMILY_META, marginalize_support
@@ -567,7 +566,7 @@ def folds_natively(body: tuple[IRNode, ...]) -> bool:
             and expression.func == SPELLED_INDEX_FOLD
         ):
             return True
-        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
+        pending.extend(let_expr_children(expression))
     return False
 
 

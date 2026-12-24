@@ -19,7 +19,6 @@ from quivers.dsl.let_expr_traversal import let_expr_children
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._builtin_spellings import kernel_native, require_kernel_ranks
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile.ir import ConstraintSpec, IRDataInput, event_dim_of
 
 from collections.abc import Mapping
@@ -610,7 +609,7 @@ def kernel_call_inside_an_expression(ir: IRProgram) -> str | None:
             continue
         if isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS:
             return expression.func
-        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
+        pending.extend(let_expr_children(expression))
     return None
 
 
@@ -635,7 +634,7 @@ def tensor_kernels_called(ir: IRProgram) -> frozenset[str]:
             continue
         if isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS:
             found.add(expression.func)
-        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
+        pending.extend(let_expr_children(expression))
     return frozenset(found)
 
 
@@ -699,7 +698,7 @@ def refuse_unbatched_kernel_calls(ir: IRProgram, target: str) -> None:
                 )
         if isinstance(expression, IRQiecValueExpr):
             continue
-        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
+        pending.extend(let_expr_children(expression))
 
 
 __all__ = [

@@ -60,7 +60,6 @@ from quivers.dsl.ast_nodes import (
     LetFactorCase,
 )
 from quivers.transpile._api import UnsupportedConstruct
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile._builtin_spellings import native_path
 from quivers.transpile.ir import (
     affine_column_offsets,
@@ -1595,7 +1594,6 @@ def _substitute(expr: LetExprNode, env: dict[str, int]) -> LetExprNode:
     return substitute_let_expr(
         expr,
         {name: LetExprLiteral(value=value) for name, value in env.items()},
-        extension=AFFINE_EXPRESSION,
     )
 
 
@@ -1816,9 +1814,7 @@ def _collect_bare_var_plates(
             out.append(plate)
         return
     children = (
-        expr.indices
-        if isinstance(expr, LetExprIndex)
-        else let_expr_children(expr, extension=AFFINE_EXPRESSION)
+        expr.indices if isinstance(expr, LetExprIndex) else let_expr_children(expr)
     )
     for child in children:
         _collect_bare_var_plates(child, decl_plates, out)
@@ -1826,7 +1822,7 @@ def _collect_bare_var_plates(
 
 def collect_letexpr_vars(expr: LetExprNode) -> frozenset[str]:
     """Collect free variable names through the canonical binder-aware traversal."""
-    return frozenset(free_let_names(expr, extension=AFFINE_EXPRESSION))
+    return frozenset(free_let_names(expr))
 
 
 def collect_irargref_names(args: tuple[IRArg, ...]) -> frozenset[str]:
@@ -1955,7 +1951,6 @@ def hoist_list_operands(
     rewritten = map_let_expr(
         node.expr,
         bind,
-        extension=AFFINE_EXPRESSION,
         descend=lambda expr: not isinstance(expr, LetExprList),
     )
     return tuple(hoisted), IRDeterministic(
@@ -2221,7 +2216,6 @@ def _index_letexpr_refs_inner(
     return map_let_expr(
         expr,
         rewrite,
-        extension=AFFINE_EXPRESSION,
         # Factors are unrolled by their renderer before their local indices
         # are resolved; lambda expressions have no BUGS/JAGS expression form;
         # a reduction indexes its own operand.
@@ -2412,7 +2406,7 @@ def inline_letexpr(expr: LetExprNode, bindings: dict[str, LetExprNode]) -> LetEx
     """
     if not bindings:
         return expr
-    return substitute_let_expr(expr, bindings, extension=AFFINE_EXPRESSION)
+    return substitute_let_expr(expr, bindings)
 
 
 def irarg_letexpr(

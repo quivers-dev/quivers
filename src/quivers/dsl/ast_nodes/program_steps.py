@@ -477,11 +477,13 @@ class BindStep(ProgramStep):
 
     Synthesized from surface `SampleStep` / `ObserveStep`
     / `MarginalizeStep` during template instantiation. The
-    surface AST never carries this shape directly.
+    surface AST never carries this shape directly. A bind from a
+    program keeps its static arguments apart from its runtime ones.
     """
 
     vars: tuple[str, ...]
     morphism: str
+    static_args: tuple[QiecStaticArgument, ...] = ()
     args: tuple[DrawArg, ...] | None = None
     index: ObjectExpr | None = None
     mode: Literal["sample", "score", "marginal"] = "sample"
@@ -506,11 +508,13 @@ class DrawStep(ProgramStep):
     Synthesised from a `SampleStep`/`ObserveStep` with
     no index annotation; ``is_observed`` distinguishes sample
     (``False``) from score (``True``). A draw from a program keeps
-    its bindings of the program's input labels.
+    its static arguments apart from its runtime ones, and its bindings of
+    the program's input labels.
     """
 
     vars: tuple[str, ...]
     morphism: str
+    static_args: tuple[QiecStaticArgument, ...] = ()
     args: tuple[DrawArg, ...] | None = None
     is_observed: bool = False
     axes: AxisSpec | None = None

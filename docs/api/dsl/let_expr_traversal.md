@@ -5,9 +5,12 @@ traversal identifies the free names of a
 [let-expression](../../reference/qvr/types-and-indexed-families.md#pure-expressions) and tracks
 binders when it substitutes, thereby avoiding [variable capture](../qiec/substitution.md).
 
-`LetExprExtension` lets a downstream IR expose additional binder-free nodes through the same
-operations. Its adapter provides children and reconstruction; canonical traversal retains control
-of scope and capture avoidance. `substitute_let_expr` can also use a separate replacement in direct
+A binder-free node of a downstream IR takes part in the same operations by implementing
+`SelfTraversingExpression`: it lists its expression children and rebuilds itself over rewritten
+ones, and canonical traversal keeps control of scope and capture avoidance. The renderer's affine
+map lists its weight, bias and sources. A checked QIEC value left in a let expression lists a
+variable for each local it reads free, so a substitution may rename those reads but not replace
+them by another expression. `substitute_let_expr` can also use a separate replacement in direct
 index positions, so a target's index origin does not require another substitution implementation.
 
 `map_let_expr` also accepts a `descend` predicate for target-specific traversal boundaries. A

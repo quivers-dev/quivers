@@ -263,6 +263,11 @@ VALUE_CALL = "$value"
 #: function value with: ``$function(term, a0, a1, ...)``, where ``term`` is
 #: the serialized lambda and ``a0, a1, ...`` are the locals it captures.
 FUNCTION_CALL = "$function"
+#: The internal let function the compiled runtime builds a constructor
+#: value with: ``$constructor(term, f0, f1, ...)``, where ``term`` is the
+#: serialized constructor occurrence, which names the constructor, its
+#: static arguments and its type, and ``f0, f1, ...`` are its fields.
+CONSTRUCTOR_CALL = "$constructor"
 
 
 #: Primitives that are conversions the target's arithmetic performs on
@@ -1459,6 +1464,19 @@ def _expression(
         raise UnsupportedConstruct(
             f"qvr-{target}",
             [f"qiec:expression:log_density:{program}"],
+        )
+    if isinstance(value, ConstructorValue) and target == RUNTIME_TARGET:
+        # The compiled runtime holds a constructor value as the checked
+        # machine does, its fields computed as the model body's values.
+        return LetExprCall(
+            func=CONSTRUCTOR_CALL,
+            args=(
+                LetExprString(value=serialized(value)),
+                *(
+                    _expression(field, cards, target, program, families=families)
+                    for field in value.fields
+                ),
+            ),
         )
     if isinstance(value, ConstructorValue | TupleValue):
         # A constructor value and a tuple reach a callee through the target's

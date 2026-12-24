@@ -34,6 +34,7 @@ from quivers._family_schemas import (
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl.static_arguments import StaticIndexError, static_as_index
 from quivers.dsl._import_scope import ImportScope, ScopedNames, in_own_module
 from quivers.dsl.ast_nodes.module import ImportedCode
 from quivers.dsl._declared_laws import declare_laws, with_declared_members
@@ -5093,24 +5094,39 @@ class _Elaborator(
         )
 
     def _type_syntax_as_index(
-        self, authored: surface.QiecTypeExpr
+        self, authored: surface.QiecStaticArgument
     ) -> surface.QiecIndexExpr:
-        """Read type syntax in an index position.
+        """Read a static argument in an index position.
 
         The surface writes a type application and an index application
         alike, so a name in an index position arrives as type syntax and
-        is reinterpreted here rather than being rejected.
+        is reinterpreted here rather than being rejected. A sum or product
+        of sizes is the ``nat_add`` or ``nat_mul`` of its operands, nested
+        as written, and a literal stays a literal.
 
         Parameters
         ----------
-        authored : object
-            Type syntax to reinterpret.
+        authored : surface.QiecStaticArgument
+            The argument to reinterpret.
 
         Returns
         -------
-        IndexTerm or None
-            The index, or None when the syntax cannot be read as one.
+        surface.QiecIndexExpr
+            The index.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the argument is type syntax with no reading as a size.
         """
+        if isinstance(
+            authored,
+            surface.QiecIndexLiteral | surface.QiecSumType | surface.QiecProductType,
+        ):
+            try:
+                return static_as_index(authored)
+            except StaticIndexError as error:
+                self._fail(authored, str(error), code="qiec-index")
         if isinstance(authored, surface.QiecTypeName):
             return surface.QiecIndexName(
                 name=authored.name, line=authored.line, col=authored.col
@@ -5500,6 +5516,21 @@ class _Elaborator(
                 ),
                 None,
             )
+            if local is None and self._names_static_size(
+                authored.name, scope, static_bindings
+            ):
+                return self._extent_value(
+                    self._lower_index(
+                        surface.QiecIndexName(
+                            name=authored.name, line=authored.line, col=authored.col
+                        ),
+                        NAT,
+                        scope,
+                        static_bindings,
+                    ),
+                    context,
+                    (*path, authored.name),
+                )
             if local is None:
                 candidates, synonym = self._value_name_candidates(authored.name)
                 if candidates and synonym is not None:
@@ -5976,6 +6007,83 @@ class _Elaborator(
             f"argument {position + 1} of {authored.func!r} must be a lambda",
             code="qiec-primitive",
         )
+
+    def _names_static_size(
+        self,
+        name: str,
+        scope: Telescope,
+        static_bindings: Mapping[str, StaticArgument] | None,
+    ) -> bool:
+        """Whether a name is a static ``Nat`` binder, a size read as a value.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+        scope : Telescope
+            Static binders in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+
+        Returns
+        -------
+        bool
+            ``True`` when the innermost static binder of the name is a
+            ``Nat`` index, so the value it denotes is the ``Int`` it counts.
+        """
+        bound = (static_bindings or {}).get(name)
+        if bound is not None:
+            return (
+                isinstance(
+                    bound,
+                    IndexVariable
+                    | IndexLiteral
+                    | IndexConstructor
+                    | IndexSum
+                    | IndexProduct
+                    | ShapeIndex,
+                )
+                and index_sort(bound) == NAT
+            )
+        binder = next((item for item in reversed(scope) if item.name == name), None)
+        return isinstance(binder, IndexBinder) and isinstance(binder.sort, NatSort)
+
+    def _extent_value(
+        self,
+        extent: IndexTerm,
+        context: CheckContext,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """The number an extent counts, as an ``Int`` value.
+
+        A literal extent is its number. Any other extent counts its own
+        axis, the sum of one per position, which is the extent once the
+        static arguments fix it.
+
+        Parameters
+        ----------
+        extent : IndexTerm
+            A ``Nat`` index term or the dimension of an axis.
+        context : CheckContext
+            Value typing context.
+        path : tuple[str | int, ...]
+            Structural path naming the counting binder.
+
+        Returns
+        -------
+        Value
+            The ``Int`` the extent counts.
+        """
+        if isinstance(extent, IndexLiteral):
+            return LiteralValue(value=int(extent.value), type=INT)
+        index = Local(name=self._fresh_collection_index(context, path), type=INT)
+        ones = Comprehension(
+            binder=index,
+            extent=extent,
+            body=LiteralValue(value=1, type=INT),
+            result_type=tensor_type(INT, (extent,)),
+        )
+        return Reduction(operator="sum", value=ones, result_type=INT)
 
     def _fresh_collection_index(
         self,
@@ -6621,22 +6729,7 @@ class _Elaborator(
                     f"{self._render(source_type)}",
                     code="qiec-primitive",
                 )
-            extent = shape[1][0]
-            if isinstance(extent, IndexLiteral):
-                return LiteralValue(value=int(extent.value), type=INT)
-            # an extent that is an index term counts its own axis: the sum
-            # of one per index, an Int that is the extent once it is known
-            index = Local(
-                name=self._fresh_collection_index(context, (*path, "length")),
-                type=INT,
-            )
-            ones = Comprehension(
-                binder=index,
-                extent=extent,
-                body=LiteralValue(value=1, type=INT),
-                result_type=tensor_type(INT, (extent,)),
-            )
-            return Reduction(operator="sum", value=ones, result_type=INT)
+            return self._extent_value(shape[1][0], context, (*path, "length"))
         if authored.func in ("fold", "scan"):
             return self._lower_index_iteration(
                 authored, scope, context, static_bindings, path, expected

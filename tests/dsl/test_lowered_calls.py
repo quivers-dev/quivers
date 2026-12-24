@@ -9,7 +9,8 @@ a fixed chain of steps:
 * a callee whose only requests are the program's ``Random`` and
   ``Score`` runs in place, its sites named ``binder$label``;
 * ``traverse`` maps a pure callee as a comprehension and a drawing
-  callee as one plated draw per site.
+  callee as one plated draw per site, and a draw from the laws a
+  traverse returns is one plated draw from them.
 
 Every newly fit form is checked against a float64 oracle written here
 by hand: the reference machine at rel 1e-9, the compiled runtime at rel
@@ -36,6 +37,7 @@ from quivers.dsl.compiler._prelude import CompileError
 from quivers.effects.checked_program import CheckedProgram
 from quivers.inference import MCMC, NUTSKernel
 from quivers.inference.trace import trace
+from quivers.modeling import Model
 from quivers.qiec.execution import ExecutionFailure
 
 _F64 = torch.float64
@@ -763,6 +765,89 @@ def test_nuts_recovers_the_posterior_through_a_drawing_traverse() -> None:
     # sum(y)/2/3, which the bound rejects.
     shared = float(y.to(_F64).sum()) / 6.0
     assert abs(float(result.samples["a"].to(_F64).mean()) - shared) > bound
+
+
+# ---------------------------------------------------------------------------
+# traverse over a computation returning a law
+# ---------------------------------------------------------------------------
+
+TRAVERSED_LAWS = """
+object Obs : FinSet 4
+
+module Laws
+    export define law(rate : Real) : Sampleable[Real] !{} =
+        return Gamma(concentration=2.0, rate=rate)
+
+program raced(rates : Real[Fin 4]) : Obs -> Obs
+    let laws <- traverse(rates, r -> Laws.law(r))
+    observe y : Obs <- laws
+    return y
+
+export raced
+"""
+
+TRAVERSED_RECORD_LAWS = """
+object Obs : FinSet 4
+
+module Laws
+    record Rate {shape : Real, rate : Real}
+    export family Params : Type = Rate
+    export define law(p : Params) : Sampleable[Real] !{} =
+        return Gamma(concentration=p.shape, rate=p.rate)
+
+program raced(p : Laws.Params[Fin 4]) : Obs -> Obs
+    let laws <- traverse(p, q -> Laws.law(q))
+    observe y : Obs <- laws
+    return y
+
+export raced
+"""
+
+_SHAPES = (2.0, 1.0, 4.5, 3.0)
+_RATES = (3.0, 0.5, 6.0, 1.5)
+_TIMES = (0.4, 1.3, 0.9, 2.2)
+
+
+def _traversed_laws_oracle(shapes: tuple[float, ...], shared: bool) -> torch.Tensor:
+    """The raced program's joint; ``shared`` draws every row from the first law."""
+    shape = torch.tensor(shapes, dtype=_F64)
+    rate = torch.tensor(_RATES, dtype=_F64)
+    if shared:
+        shape, rate = shape[:1].expand(4), rate[:1].expand(4)
+    law = torch.distributions.Gamma(shape, rate)
+    return law.log_prob(torch.tensor(_TIMES, dtype=_F64)).sum()
+
+
+def test_a_draw_from_traversed_laws_agrees_with_the_oracle_on_both_paths() -> None:
+    oracle = float(_traversed_laws_oracle((2.0,) * 4, False))
+    program = loads(TRAVERSED_LAWS)
+    assert isinstance(program.morphism, MonadicProgram)
+    reference = program.run("raced", _RATES, data={"y": _TIMES}, seed=0)
+    times = torch.tensor(_TIMES)
+    native = (
+        Model(TRAVERSED_LAWS)
+        .bind({"rates": torch.tensor(_RATES), "y": times})
+        .trace({})
+    )
+    assert native.log_joint is not None
+    assert float(reference.log_joint) == pytest.approx(oracle, rel=1e-9)
+    assert float(native.log_joint.sum()) == pytest.approx(oracle, rel=1e-5)
+    shared = float(_traversed_laws_oracle((2.0,) * 4, True))
+    assert float(native.log_joint.sum()) != pytest.approx(shared, rel=1e-3)
+
+
+def test_a_draw_from_traversed_laws_of_records_is_fit() -> None:
+    program = loads(TRAVERSED_RECORD_LAWS)
+    assert isinstance(program.morphism, MonadicProgram)
+    rates = [
+        {"shape": shape, "rate": rate}
+        for shape, rate in zip(_SHAPES, _RATES, strict=True)
+    ]
+    reference = program.run("raced", rates, data={"y": _TIMES}, seed=0)
+    oracle = float(_traversed_laws_oracle(_SHAPES, False))
+    assert float(reference.log_joint) == pytest.approx(oracle, rel=1e-9)
+    shared = float(_traversed_laws_oracle(_SHAPES, True))
+    assert oracle != pytest.approx(shared, rel=1e-3)
 
 
 # ---------------------------------------------------------------------------

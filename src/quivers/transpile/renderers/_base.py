@@ -25,7 +25,6 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprNode,
 )
 from quivers.transpile._api import UnsupportedConstruct
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile.family_meta import FAMILY_META, marginalize_support
 from quivers.transpile.ir import (
     ConstraintSpec,
@@ -1057,7 +1056,6 @@ def _substitute_latent_expr(expr: IRExpr, latent: str, value: IRArgNumber) -> IR
                 value=value.value, integral=isinstance(value.value, int)
             )
         },
-        extension=AFFINE_EXPRESSION,
     )
 
     def simplify(node: LetExprNode) -> LetExprNode:
@@ -1071,7 +1069,7 @@ def _substitute_latent_expr(expr: IRExpr, latent: str, value: IRArgNumber) -> IR
             return node.args[1] if node.args[0].value != 0 else node.args[2]
         return node
 
-    return map_let_expr(replaced, simplify, extension=AFFINE_EXPRESSION)
+    return map_let_expr(replaced, simplify)
 
 
 # ---------------------------------------------------------------------------

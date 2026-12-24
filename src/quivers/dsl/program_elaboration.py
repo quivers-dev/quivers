@@ -48,6 +48,7 @@ from quivers.dsl._deduction_outcomes import (
 )
 from quivers.qiec.foreign import DEDUCTION_OUTCOME_KEYS
 from quivers.dsl.ast_nodes.program_steps import ApplyBinding
+from quivers.dsl.static_arguments import StaticIndexError, static_as_index
 from quivers.dsl.ast_nodes import (
     CallStep,
     CompositionDecl,
@@ -100,7 +101,11 @@ from quivers.dsl.ast_nodes import (
     QiecTypeExpr,
     QiecTypeName,
     QiecValueParameter,
+    QiecIndexApplication,
+    QiecIndexExpr,
     QiecIndexLiteral,
+    QiecIndexName,
+    QiecStaticArgument,
     QiecIndexBinder,
     QiecNatSort,
     QiecTypeBinder,
@@ -155,6 +160,7 @@ from quivers.qiec.effects import (
     RowEntry,
     instantiate_effect,
     render_instance,
+    render_row,
 )
 from quivers.qiec.discharge import clause_requests
 from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
@@ -231,6 +237,8 @@ from quivers.qiec.terms import (
 from quivers.qiec.index_arithmetic import infer_index_extents, solve_extent
 from quivers.qiec.types import (
     BOOL,
+    add_indices,
+    multiply_indices,
     INT,
     REAL,
     AxisExtent,
@@ -1549,18 +1557,47 @@ def _unknown_call(
         reduction, a last-axis operation, a family, or a macro.
     """
     for node in walk_let_expr(expr):
-        if not isinstance(node, LetExprCall):
-            continue
-        if (
-            node.func not in PURE_BUILTINS
-            and node.func not in families
-            and node.func not in macros
-            and node.func not in _CHART_BUILTINS
-            and node.func != "site"
-            and (known is None or not known(node))
+        if isinstance(node, LetExprCall) and not _pure_layer_call(
+            node, macros, families, known=known
         ):
             return node.func
     return None
+
+
+def _pure_layer_call(
+    call: LetExprCall,
+    macros: Mapping[str, object],
+    families: Mapping[str, DistributionFamily] = FAMILIES,
+    *,
+    known: Callable[[LetExprCall], bool] | None = None,
+) -> bool:
+    """Whether the pure layer defines what a call names.
+
+    Parameters
+    ----------
+    call : LetExprCall
+        The call.
+    macros : Mapping[str, object]
+        The lambda-bound names in scope.
+    families : Mapping[str, DistributionFamily]
+        The distribution families in scope.
+    known : Callable[[LetExprCall], bool] or None
+        Further calls the caller defines, such as constructor calls.
+
+    Returns
+    -------
+    bool
+        Whether the call is a builtin, a reduction, a last-axis
+        operation, a family, a macro, a site, or one ``known`` accepts.
+    """
+    return (
+        call.func in PURE_BUILTINS
+        or call.func in families
+        or call.func in macros
+        or call.func in _CHART_BUILTINS
+        or call.func == "site"
+        or (known is not None and known(call))
+    )
 
 
 def _chart_construct(
@@ -4609,6 +4646,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._program_state = state
         scope = _Scope()
         self._program_parameters(declaration, scope, state)
+        self._bind_static_sizes(declaration, scope)
         state.input_shapes.update(self._infer_input_shapes(declaration))
         state.tables.update(_gathered_tables(declaration.draws))
         state.table_events.update(self._table_event_ranks(declaration, state.tables))
@@ -5397,6 +5435,44 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     code="qiec-program",
                 )
 
+    def _bind_static_sizes(
+        self: _Elaborator, declaration: ProgramDecl, scope: _Scope
+    ) -> None:
+        """Bind each static ``Nat`` binder the steps read to the ``Int`` it counts.
+
+        A static size is a number at every instance of the program, so the
+        steps may read it as a value; it is bound once, before the first
+        step, and every read sees that binding.
+
+        Parameters
+        ----------
+        declaration : ProgramDecl
+            The program.
+        scope : _Scope
+            The body's scope, which gains one binding per size read.
+        """
+        for parameter in declaration.binders:
+            if not (
+                isinstance(parameter, QiecIndexBinder)
+                and isinstance(parameter.sort, QiecNatSort)
+                and reads_name(declaration, parameter.name)
+            ):
+                continue
+            path = ("programs", declaration.name, "statics", parameter.name)
+            self._bind_step(
+                scope,
+                parameter.name,
+                INT,
+                Return(
+                    value=self._extent_value(
+                        IndexVariable(name=parameter.name, sort=NAT),
+                        scope.context(),
+                        path,
+                    )
+                ),
+                parameter,
+            )
+
     def _bind_step(
         self: _Elaborator,
         scope: _Scope,
@@ -5608,6 +5684,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     ) -> tuple[TemplateBindings, tuple[str, ...]]:
         """Give a supplied natural extent an object name inside an inlined body.
 
+        The name of an object stands for itself; any other
+        size is read by :meth:`_static_extent` and named afresh.
+
         Parameters
         ----------
         template : ProgramDecl
@@ -5621,6 +5700,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         -------
         tuple[TemplateBindings, tuple[str, ...]]
             Substitution extended with static axes and their introduced names.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a size argument is not a size here.
         """
         objects = dict(bindings.objects)
         introduced: list[str] = []
@@ -5630,16 +5714,108 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             ):
                 continue
             argument = bindings.statics[parameter.name]
-            if isinstance(argument, DrawArgName):
-                objects[parameter.name] = argument.text
-            elif isinstance(argument, DrawArgScalar):
-                name = f"__qvr_static${template.name}${prefix}${parameter.name}${int(argument.value)}"
-                self._program_objects[name] = ObjectInfo(
-                    extent=int(argument.value), finite=True
-                )
-                objects[parameter.name] = name
-                introduced.append(name)
+            if (
+                isinstance(argument, QiecTypeName)
+                and argument.name in self._program_objects
+            ):
+                objects[parameter.name] = argument.name
+                continue
+            size = self._static_extent(argument)
+            spelled = size if isinstance(size, int) else render_static(size)
+            name = f"__qvr_static${template.name}${prefix}${parameter.name}${spelled}"
+            self._program_objects[name] = ObjectInfo(extent=size, finite=True)
+            objects[parameter.name] = name
+            introduced.append(name)
         return bindings.with_(objects=objects), tuple(introduced)
+
+    def _static_extent(
+        self: _Elaborator, argument: QiecStaticArgument
+    ) -> int | IndexTerm:
+        """The extent a static size argument gives an index binder here.
+
+        A literal is its value and a name its finite object's extent, which
+        for a static binder of the enclosing program is the binder itself,
+        so a sum or product of them is the size sum or product of their
+        extents: a number when every extent is one, an index term over the
+        enclosing program's static extents otherwise.
+
+        Parameters
+        ----------
+        argument : QiecStaticArgument
+            A size argument the application admitted at an index binder.
+
+        Returns
+        -------
+        int or IndexTerm
+            The extent.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the argument is not size syntax, or a name in it is not a
+            finite object or static extent of this program.
+        """
+        try:
+            term = static_as_index(argument)
+        except StaticIndexError as error:
+            self._fail(argument, str(error), code="qiec-program")
+        return self._index_extent(term)
+
+    def _index_extent(self: _Elaborator, term: QiecIndexExpr) -> int | IndexTerm:
+        """The extent an index term built from sizes denotes here.
+
+        Parameters
+        ----------
+        term : QiecIndexExpr
+            A literal, a name, or a ``nat_add`` or ``nat_mul`` of such
+            terms.
+
+        Returns
+        -------
+        int or IndexTerm
+            The extent.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a name is not a finite object or static extent of this
+            program, or the term applies another index constructor.
+        """
+        if isinstance(term, QiecIndexLiteral):
+            return term.value
+        if isinstance(term, QiecIndexName):
+            info = self._program_objects.get(term.name)
+            if info is None or not info.finite or info.extent is None:
+                self._fail(
+                    term,
+                    f"`{term.name}` is not a size here: a static size is a number, a "
+                    "finite object, a static extent of the program, or a sum or "
+                    "product of them",
+                    code="qiec-program",
+                )
+            return info.extent
+        if (
+            isinstance(term, QiecIndexApplication)
+            and term.constructor in ("nat_add", "nat_mul")
+            and len(term.arguments) == 2
+        ):
+            left, right = (self._index_extent(item) for item in term.arguments)
+            if isinstance(left, int) and isinstance(right, int):
+                return left + right if term.constructor == "nat_add" else left * right
+            operands = tuple(
+                IndexLiteral(value=item, sort=NAT) if isinstance(item, int) else item
+                for item in (left, right)
+            )
+            return (
+                add_indices(*operands)
+                if term.constructor == "nat_add"
+                else multiply_indices(*operands)
+            )
+        self._fail(
+            term,
+            "a static size is a literal, a name, or a sum or product of them",
+            code="qiec-program",
+        )
 
     def _inline_program(
         self: _Elaborator,
@@ -5650,7 +5826,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         scope: _Scope,
         state: _ProgramState,
         *,
-        static_arguments: tuple[DrawArg, ...] = (),
+        static_arguments: tuple[QiecStaticArgument, ...] = (),
         labels: tuple[ApplyBinding, ...] = (),
     ) -> None:
         """Elaborate a program's steps in this program under a pattern.
@@ -5670,7 +5846,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The draw's pattern.
         arguments : tuple[DrawArg, ...]
             Runtime actuals, checked against the declared value parameters.
-        static_arguments : tuple[DrawArg, ...]
+        static_arguments : tuple[QiecStaticArgument, ...]
             Static actuals in the authored telescope's order.
         labels : tuple[ApplyBinding, ...]
             The draw's bindings of the program's input labels.
@@ -5728,16 +5904,22 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     code="qiec-program",
                 )
             expected_objects[parameter.name] = actual
+        indices = {
+            binder.name
+            for binder in template.binders
+            if isinstance(binder, QiecIndexBinder)
+        }
         for formal, argument in bindings.statics.items():
-            if isinstance(argument, DrawArgScalar):
-                expected_objects[formal] = ObjectInfo(
-                    extent=int(argument.value), finite=True
-                )
-            elif (
-                isinstance(argument, DrawArgName)
-                and argument.text in self._program_objects
+            if (
+                isinstance(argument, QiecTypeName)
+                and argument.name in self._program_objects
             ):
-                expected_objects[formal] = self._program_objects[argument.text]
+                expected_objects[formal] = self._program_objects[argument.name]
+                continue
+            if formal in indices:
+                expected_objects[formal] = ObjectInfo(
+                    extent=self._static_extent(argument), finite=True
+                )
         for parameter in template.type_params or ():
             if not isinstance(parameter, MorphismParam):
                 continue
@@ -5777,30 +5959,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 parameter, QiecIndexBinder | QiecTypeBinder | QiecEffectBinder
             ):
                 self._fail(node, "unsupported static binder", code="qiec-program")
-            actual = bindings.statics[parameter.name]
-            if isinstance(parameter, QiecIndexBinder):
-                if not isinstance(actual, DrawArgScalar | DrawArgName):
-                    self._fail(
-                        node,
-                        "a static index requires a name or a natural literal",
-                        code="qiec-program",
-                    )
-                authored = (
-                    QiecIndexLiteral(value=int(actual.value))
-                    if isinstance(actual, DrawArgScalar)
-                    else QiecTypeName(name=actual.text)
-                )
-            else:
-                if not isinstance(actual, DrawArgName):
-                    self._fail(
-                        node,
-                        f"static parameter {parameter.name!r} requires a name",
-                        code="qiec-program",
-                    )
-                authored = QiecTypeName(name=actual.text)
             lowered_binder = self._lower_telescope((parameter,))[0]
             static_bindings[parameter.name] = self._lower_static_argument(
-                authored, lowered_binder, telescope, static_bindings
+                bindings.statics[parameter.name],
+                lowered_binder,
+                telescope,
+                static_bindings,
             )
         checked_values = dict(bindings.values)
         for parameter, argument in zip(
@@ -8330,6 +8494,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The lowered value.
         """
         expr = self._hoist_function_calls(expr, scope, state, node)
+        expr = self._hoist_computation_calls(expr, scope, state, node)
         context = scope.context()
         has_local_trace = False
 
@@ -8371,10 +8536,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             expr,
             self._lambda_macros,
             self.distribution_families,
-            known=lambda call: (
-                self._intrinsic_fan(call, context)
-                or bool(self._constructor_candidates(call.func))
-            ),
+            known=lambda call: self._known_call(call, context),
         )
         if unknown is not None:
             local = scope.lookup(unknown)
@@ -8907,6 +9069,139 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             name = f"{candidate.func}__call{serial}"
             self._bind_step(scope, name, type_, Return(value=value), node)
             return LetExprVar(name=name)
+
+        return map_let_expr(expr, hoist)
+
+    def _known_call(
+        self: _Elaborator, call: LetExprCall, context: CheckContext
+    ) -> bool:
+        """Whether a let-expression call is an intrinsic fan or a constructor.
+
+        Parameters
+        ----------
+        call : LetExprCall
+            The call.
+        context : CheckContext
+            The typing context it is read in.
+
+        Returns
+        -------
+        bool
+            Whether the call fans an intrinsic over its operand or names
+            a constructor.
+        """
+        return self._intrinsic_fan(call, context) or bool(
+            self._constructor_candidates(call.func)
+        )
+
+    def _hoist_computation_calls(
+        self: _Elaborator,
+        expr: LetExprNode,
+        scope: _Scope,
+        state: _ProgramState,
+        node: object,
+    ) -> LetExprNode:
+        """Bind every computation call in a let expression on its own.
+
+        A call ``f(a, b)`` of a computation that the pure layer does not
+        otherwise define (a builtin, family, macro or constructor of the
+        same name keeps its meaning) is elaborated, innermost first, as
+        the step ``let fresh <- f(a, b)`` would be, and the expression
+        reads ``fresh`` in its place. A call under a ``factor`` or lambda
+        binder may read the bound names, so no step can hold it, and the
+        expression is left as written.
+
+        Parameters
+        ----------
+        expr : LetExprNode
+            The expression.
+        scope : _Scope
+            The scope the calls bind in.
+        state : _ProgramState
+            The program's accumulating state.
+        node : object
+            The source node.
+
+        Returns
+        -------
+        LetExprNode
+            The expression with every computation call replaced.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a called computation performs effects, which only a call
+            step may perform, or the call does not fit its signature.
+        """
+        context = scope.context()
+
+        def computation_call(candidate: LetExprNode) -> bool:
+            return (
+                isinstance(candidate, LetExprCall)
+                and not candidate.arg_names
+                and candidate.func in self.computation_signatures
+                and not _pure_layer_call(
+                    candidate,
+                    self._lambda_macros,
+                    self.distribution_families,
+                    known=lambda call: self._known_call(call, context),
+                )
+            )
+
+        if not any(computation_call(item) for item in walk_let_expr(expr)):
+            return expr
+        if any(
+            computation_call(item)
+            for binder in walk_let_expr(expr)
+            if isinstance(binder, LetExprFactor | LetExprLambda)
+            for item in walk_let_expr(binder)
+        ):
+            return expr
+
+        def hoist(candidate: LetExprNode) -> LetExprNode:
+            """Bind one computation call before the enclosing expression.
+
+            Parameters
+            ----------
+            candidate : LetExprNode
+                Visited expression node.
+
+            Returns
+            -------
+            LetExprNode
+                Reference to the bound call, or the unchanged node.
+            """
+            if not computation_call(candidate):
+                return candidate
+            assert isinstance(candidate, LetExprCall)
+            signature = self.computation_signatures[candidate.func]
+            if signature.effects.entries or signature.effects.tail is not None:
+                row = render_row(signature.effects, self.registry.instance_names)
+                self._fail(
+                    candidate,
+                    f"`{candidate.func}` performs effects ({row}); bind its result "
+                    "with `<-` in a statement of its own",
+                    code="qiec-program",
+                )
+            serial = state.function_calls_cell[0]
+            state.function_calls_cell[0] += 1
+            name = f"{candidate.func.replace('.', '_')}__call{serial}"
+            self._elaborate_call(
+                CallStep(
+                    name=name,
+                    call=QiecCallComputation(
+                        callee=candidate.func,
+                        arguments=candidate.args,
+                        line=candidate.line,
+                        col=candidate.col,
+                    ),
+                    line=candidate.line,
+                    col=candidate.col,
+                ),
+                scope,
+                state,
+            )
+            return LetExprVar(name=name, line=candidate.line, col=candidate.col)
 
         return map_let_expr(expr, hoist)
 
@@ -11356,9 +11651,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 self._declare_parameter(
                     name, self._input_type(name, state), "data", scope, state, step
                 )
-        statics = tuple(
-            self._law_static(argument, step) for argument in step.static_args
-        )
+        statics = step.static_args
         context = scope.context()
         # The call reads the program's static binders and extents, as its
         # lets do.
@@ -11439,50 +11732,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             scope, f"{site}$law", call_type.result, computation, step
         )
         return Var(local=binder)
-
-    def _law_static(
-        self: _Elaborator,
-        argument: DrawArg,
-        step: SampleStep | ObserveStep | MarginalizeStep,
-    ) -> QiecTypeName | QiecIndexLiteral:
-        """A static argument of a law computation's call.
-
-        Parameters
-        ----------
-        argument : DrawArg
-            The argument: a natural number or a type's name.
-        step : SampleStep | ObserveStep | MarginalizeStep
-            The step, for diagnostics.
-
-        Returns
-        -------
-        QiecTypeName | QiecIndexLiteral
-            The static argument the call passes.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If the argument is neither a natural number nor a name.
-        """
-        if (
-            isinstance(argument, DrawArgScalar)
-            and isinstance(argument.value, int)
-            and not isinstance(argument.value, bool)
-            and argument.value >= 0
-        ):
-            return QiecIndexLiteral(
-                value=argument.value, line=argument.line, col=argument.col
-            )
-        if isinstance(argument, DrawArgName):
-            return QiecTypeName(
-                name=argument.text, line=argument.line, col=argument.col
-            )
-        self._fail(
-            step,
-            f"a static argument of `{step.morphism}` is a natural number or a "
-            f"type's name",
-            code="qiec-program",
-        )
 
     def _lifted_argument(
         self: _Elaborator,

@@ -144,7 +144,8 @@ from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.terms import PlateAxis
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.types import IndexLiteral
+from quivers.qiec.axes import product_components
+from quivers.qiec.types import IndexLiteral, TypeExpr
 from quivers.qiec.entries import EntryPoint, entry_point, entry_points
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
 from quivers.qiec.program_runtime import passed_data_notes
@@ -188,6 +189,37 @@ def _plate_axes(
         )
         for axis in batch
     )
+
+
+def _output_types(
+    module: QiecModule, entry: ProgramEntry
+) -> tuple[tuple[str, TypeExpr], ...]:
+    """The checked type of each name a program returns, in return order.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    entry : ProgramEntry
+        The program's entry in it.
+
+    Returns
+    -------
+    tuple[tuple[str, TypeExpr], ...]
+        Each returned name with its type: the computation's result for a
+        single name, and the result product's factors for several.
+    """
+    computation = next(
+        item for item in module.computations if item.id == entry.computation
+    )
+    result = computation.type.result
+    names = entry.return_names
+    if len(names) == 1:
+        return ((names[0], result),)
+    # several names return the product of their types, in order
+    factors = product_components(result)
+    assert factors is not None, result
+    return tuple(zip(names, factors, strict=True))
 
 
 class Compiler(
@@ -1623,6 +1655,8 @@ class Compiler(
         from quivers.dsl._data_inference import external_index_bounds
 
         target.input_contract = entry
+        if isinstance(target, MonadicProgram):
+            target.host_output_types = _output_types(module, entry)
         target.host_index_bounds = external_index_bounds(module, entry)
         target.host_data_types = {
             parameter.name: parameter.type

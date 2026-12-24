@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from quivers.dsl import parse
+from quivers.dsl.parser import ParseError
 from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgIndex,
@@ -15,10 +16,11 @@ from quivers.dsl.ast_nodes import (
     DrawArgScalar,
     LetExprVar,
     ProgramDecl,
+    QiecIndexLiteral,
+    QiecTypeName,
     SampleStep,
 )
 from quivers.dsl.program_templates import (
-    TemplateError,
     instantiate_program,
     static_program_parameters,
     template_bindings,
@@ -212,9 +214,9 @@ def test_static_binders_keep_authored_interleaving() -> None:
         (DrawArgScalar(value=2.0),),
         {},
         static_arguments=(
-            DrawArgName(text="Row"),
-            DrawArgScalar(value=3.0),
-            DrawArgName(text="Row"),
+            QiecTypeName(name="Row"),
+            QiecIndexLiteral(value=3),
+            QiecTypeName(name="Row"),
         ),
     )
     assert bindings.objects == {"A": "Row", "B": "Row"}
@@ -244,15 +246,12 @@ def test_template_renaming_captures_the_runtime_actual_name() -> None:
     assert argument.value.name == "argument$input"
 
 
-def test_fractional_static_natural_is_refused_before_substitution() -> None:
-    module = parse(HEAD + "program sub[n : Nat](x : Real) : Row -> Out\n    return x\n")
-    template = next(item for item in module.statements if isinstance(item, ProgramDecl))
-    with pytest.raises(TemplateError, match="requires a natural number"):
-        template_bindings(
-            template,
-            (DrawArgScalar(value=1.0),),
-            {},
-            static_arguments=(DrawArgScalar(value=1.5),),
+def test_fractional_static_natural_is_refused_where_it_is_written() -> None:
+    with pytest.raises(ParseError, match="line 5, col 22"):
+        parse(
+            HEAD
+            + "program sub[n : Nat](x : Real) : Row -> Out\n    return x\n"
+            + "define applied = sub[1.5](sigma)\n"
         )
 
 

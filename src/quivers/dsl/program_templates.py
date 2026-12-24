@@ -28,7 +28,9 @@ calls inside the specialized body retain the convention above.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import operator
+from collections.abc import Callable, Mapping
+from typing import Literal
 
 import didactic.api as dx
 
@@ -36,7 +38,13 @@ from quivers.dsl.ast_nodes import (
     AxisSpec,
     CallStep,
     QiecBinder,
+    QiecIndexApplication,
+    QiecIndexExpr,
+    QiecIndexLiteral,
+    QiecIndexName,
+    QiecProductType,
     QiecStaticArgument,
+    QiecSumType,
     QiecTypeName,
     QiecValueParameter,
     QiecIndexBinder,
@@ -50,6 +58,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    LetExprBinOp,
     LetExprFactor,
     LetExprLiteral,
     LetExprNode,
@@ -79,7 +88,12 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.ast_nodes.program_steps import ApplyBinding
-from quivers.dsl.static_arguments import rename_static_argument
+from quivers.dsl.emit import static_argument_to_source
+from quivers.dsl.static_arguments import (
+    StaticIndexError,
+    rename_static_argument,
+    static_as_index,
+)
 from quivers.dsl.draw_value_calls import NotAValue, argument_expression
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.let_expr_traversal import (
@@ -135,14 +149,14 @@ class TemplateBindings(dx.Model):
         or number each input label the draw binds takes.
     morphisms : dict[str, str]
         The declared morphism each morphism parameter takes.
-    statics : dict[str, DrawArg]
+    statics : dict[str, QiecStaticArgument]
         The authored argument each dependent static binder takes.
     """
 
     objects: dict[str, str]
     values: dict[str, LetExprNode]
     morphisms: dict[str, str]
-    statics: dict[str, DrawArg] = {}
+    statics: dict[str, QiecStaticArgument] = {}
 
 
 def static_program_parameters(
@@ -177,49 +191,233 @@ def validate_program_application(
     template: ProgramDecl,
     arguments: tuple[DrawArg, ...],
     *,
-    static_arguments: tuple[DrawArg, ...] = (),
+    static_arguments: tuple[QiecStaticArgument, ...] = (),
 ) -> None:
-    """Check argument stages before any source substitution occurs."""
-    for stage, parameters, supplied in (
-        ("static", static_program_parameters(template), static_arguments),
-        ("runtime", runtime_program_parameters(template), arguments),
+    """Check each argument against the stage and kind of its parameter.
+
+    A static argument is read by the binder it meets: an object or
+    morphism parameter takes a name, an index binder a size (a literal, a
+    name, or a sum or product of sizes), and a type binder a type, which
+    holds no size where a type belongs.
+
+    Parameters
+    ----------
+    template : ProgramDecl
+        The program applied.
+    arguments : tuple[DrawArg, ...]
+        The runtime arguments, one per runtime parameter.
+    static_arguments : tuple[QiecStaticArgument, ...]
+        The static arguments, in the telescope's order.
+
+    Raises
+    ------
+    TemplateError
+        If a stage's arguments do not match its parameters in number, a
+        static argument does not fit its binder's kind, or a runtime
+        argument is passed by keyword.
+    """
+    statics = static_program_parameters(template)
+    runtime = runtime_program_parameters(template)
+    for stage, count, supplied in (
+        ("static", len(statics), len(static_arguments)),
+        ("runtime", len(runtime), len(arguments)),
     ):
-        if len(supplied) != len(parameters):
+        if supplied != count:
             raise TemplateError(
-                f"program {template.name!r} takes {len(parameters)} {stage} "
-                f"argument(s); the {stage} application supplies {len(supplied)}"
+                f"program {template.name!r} takes {count} {stage} "
+                f"argument(s); the {stage} application supplies {supplied}"
             )
-        for parameter, argument in zip(parameters, supplied, strict=True):
-            if stage == "static":
-                if isinstance(
-                    parameter, ObjectParam | MorphismParam
-                ) and not isinstance(argument, DrawArgName):
-                    raise TemplateError(
-                        f"static parameter {parameter.name!r} takes "
-                        + (
-                            "an object"
-                            if isinstance(parameter, ObjectParam)
-                            else "a declared morphism"
-                        )
-                    )
-                if (
-                    isinstance(parameter, QiecIndexBinder)
-                    and isinstance(argument, DrawArgScalar)
-                    and (
-                        argument.value < 0
-                        or (
-                            isinstance(argument.value, float)
-                            and not argument.value.is_integer()
-                        )
-                    )
-                ):
-                    raise TemplateError(
-                        f"static index {parameter.name!r} requires a natural number"
-                    )
-            elif isinstance(argument, DrawArgNamed):
-                raise TemplateError(
-                    f"runtime parameters of program {template.name!r} are positional values"
-                )
+    for parameter, argument in zip(statics, static_arguments, strict=True):
+        _check_static_argument(parameter, argument)
+    for argument in arguments:
+        if isinstance(argument, DrawArgNamed):
+            raise TemplateError(
+                f"runtime parameters of program {template.name!r} are positional values"
+            )
+
+
+def _check_static_argument(
+    parameter: QiecBinder | ObjectParam | MorphismParam,
+    argument: QiecStaticArgument,
+) -> None:
+    """Check one static argument against the kind of its binder.
+
+    Parameters
+    ----------
+    parameter : QiecBinder or ObjectParam or MorphismParam
+        The static parameter.
+    argument : QiecStaticArgument
+        The argument written for it.
+
+    Raises
+    ------
+    TemplateError
+        If an object or morphism parameter is given anything but a name,
+        an index binder something that is not a size, or a type binder a
+        size.
+    """
+    written = static_argument_source(argument)
+    if isinstance(parameter, ObjectParam | MorphismParam):
+        if not isinstance(argument, QiecTypeName):
+            role = (
+                "an object"
+                if isinstance(parameter, ObjectParam)
+                else "a declared morphism"
+            )
+            raise TemplateError(
+                f"static parameter {parameter.name!r} takes {role}, named, "
+                f"not {written}"
+            )
+    elif isinstance(parameter, QiecIndexBinder):
+        try:
+            static_as_index(argument)
+        except StaticIndexError:
+            raise TemplateError(
+                f"static index {parameter.name!r} takes a size, and {written} is a type"
+            ) from None
+    elif isinstance(parameter, QiecTypeBinder):
+        size = _size_operand(argument)
+        if size is not None:
+            raise TemplateError(
+                f"static type {parameter.name!r} takes a type, and {written} "
+                f"holds the size {size.value}"
+            )
+
+
+def _size_operand(argument: QiecStaticArgument) -> QiecIndexLiteral | None:
+    """The first size a static argument holds where a type belongs.
+
+    Parameters
+    ----------
+    argument : QiecStaticArgument
+        A static argument met by a type binder.
+
+    Returns
+    -------
+    QiecIndexLiteral or None
+        The argument itself when it is a literal, the first literal
+        operand of a product or sum it builds, or None.
+    """
+    if isinstance(argument, QiecIndexLiteral):
+        return argument
+    if isinstance(argument, QiecProductType | QiecSumType):
+        operands = (
+            argument.components
+            if isinstance(argument, QiecProductType)
+            else argument.summands
+        )
+        for operand in operands:
+            size = _size_operand(operand)
+            if size is not None:
+                return size
+    return None
+
+
+def static_argument_source(argument: QiecStaticArgument) -> str:
+    """A static argument as written, in backticks, for a diagnostic.
+
+    Parameters
+    ----------
+    argument : QiecStaticArgument
+        The argument.
+
+    Returns
+    -------
+    str
+        Its source spelling.
+    """
+    return f"`{static_argument_to_source(argument)}`"
+
+
+def static_size_expression(argument: QiecStaticArgument) -> LetExprNode:
+    """A static argument met by an index binder, as the value it denotes.
+
+    An index binder is in scope in the program's steps as a Nat value,
+    so the size its argument writes becomes the expression of that value:
+    a literal stays a literal, a name reads the name, and a sum or product
+    adds or multiplies its operands as they are nested.
+
+    Parameters
+    ----------
+    argument : QiecStaticArgument
+        A static argument that `validate_program_application` admitted at
+        an index binder.
+
+    Returns
+    -------
+    LetExprNode
+        The expression of the size.
+
+    Raises
+    ------
+    TemplateError
+        If the argument is not a size.
+    """
+    try:
+        term = static_as_index(argument)
+    except StaticIndexError as error:
+        raise TemplateError(str(error)) from None
+    return _index_expression(term)
+
+
+def _index_expression(term: QiecIndexExpr) -> LetExprNode:
+    """An index term built from sizes as the expression of its value.
+
+    Parameters
+    ----------
+    term : QiecIndexExpr
+        A literal, a name, or a nat_add or nat_mul of such terms.
+
+    Returns
+    -------
+    LetExprNode
+        The value expression.
+
+    Raises
+    ------
+    TemplateError
+        If the term applies another index constructor, which no static
+        size argument does.
+    """
+    if isinstance(term, QiecIndexLiteral):
+        return LetExprLiteral(
+            value=term.value, integral=True, line=term.line, col=term.col
+        )
+    if isinstance(term, QiecIndexName):
+        return LetExprVar(name=term.name, line=term.line, col=term.col)
+    if (
+        isinstance(term, QiecIndexApplication)
+        and term.constructor in _SIZE_OPERATORS
+        and len(term.arguments) == 2
+    ):
+        symbol = _SIZE_OPERATORS[term.constructor]
+        left, right = (_index_expression(item) for item in term.arguments)
+        if isinstance(left, LetExprLiteral) and isinstance(right, LetExprLiteral):
+            # a closed size is the number it denotes, which a draw reads
+            # wherever a number is written
+            return LetExprLiteral(
+                value=_SIZE_FOLDS[symbol](int(left.value), int(right.value)),
+                integral=True,
+                line=term.line,
+                col=term.col,
+            )
+        return LetExprBinOp(
+            op=symbol, left=left, right=right, line=term.line, col=term.col
+        )
+    raise TemplateError(
+        f"line {term.line}, col {term.col}: a static size is a literal, a name, "
+        "or a sum or product of them"
+    )
+
+
+_SIZE_OPERATORS: dict[str, Literal["+", "*"]] = {"nat_add": "+", "nat_mul": "*"}
+"""The value operator of each size former."""
+
+_SIZE_FOLDS: dict[Literal["+", "*"], Callable[[int, int], int]] = {
+    "+": operator.add,
+    "*": operator.mul,
+}
+"""The number each value operator gives two numbers."""
 
 
 def draw_argument_expression(argument: DrawArg) -> LetExprNode:
@@ -255,7 +453,7 @@ def template_bindings(
     arguments: tuple[DrawArg, ...],
     bound: Mapping[str, LetExprNode],
     *,
-    static_arguments: tuple[DrawArg, ...] = (),
+    static_arguments: tuple[QiecStaticArgument, ...] = (),
     labels: tuple[ApplyBinding, ...] = (),
 ) -> TemplateBindings:
     """Substitute separately checked static and runtime program arguments.
@@ -271,7 +469,7 @@ def template_bindings(
         The runtime arguments, one per runtime parameter.
     bound : Mapping[str, LetExprNode]
         The expression a runtime argument naming a caller's binding reads.
-    static_arguments : tuple[DrawArg, ...]
+    static_arguments : tuple[QiecStaticArgument, ...]
         The static arguments, in the telescope's order.
     labels : tuple[ApplyBinding, ...]
         The draw's bindings of the program's input labels: each free name
@@ -294,23 +492,21 @@ def template_bindings(
     objects: dict[str, str] = {}
     values: dict[str, LetExprNode] = {}
     morphisms: dict[str, str] = {}
-    statics: dict[str, DrawArg] = {}
+    statics: dict[str, QiecStaticArgument] = {}
     for parameter, argument in zip(
         static_program_parameters(template), static_arguments, strict=True
     ):
-        if isinstance(parameter, ObjectParam):
-            assert isinstance(argument, DrawArgName)
-            objects[parameter.name] = argument.text
-        elif isinstance(parameter, MorphismParam):
-            assert isinstance(argument, DrawArgName)
-            morphisms[parameter.name] = argument.text
+        if isinstance(parameter, ObjectParam | MorphismParam):
+            assert isinstance(argument, QiecTypeName)
+            target = objects if isinstance(parameter, ObjectParam) else morphisms
+            target[parameter.name] = argument.name
         else:
             assert isinstance(
                 parameter, QiecIndexBinder | QiecTypeBinder | QiecEffectBinder
             )
             statics[parameter.name] = argument
             if isinstance(parameter, QiecIndexBinder):
-                values[parameter.name] = draw_argument_expression(argument)
+                values[parameter.name] = static_size_expression(argument)
     for parameter, argument in zip(
         runtime_program_parameters(template), arguments, strict=True
     ):
@@ -748,9 +944,9 @@ def _rename_step(
     """
     objects = {
         **{
-            name: actual.text
+            name: actual.name
             for name, actual in bindings.statics.items()
-            if isinstance(actual, DrawArgName)
+            if isinstance(actual, QiecTypeName)
         },
         **bindings.objects,
     }
