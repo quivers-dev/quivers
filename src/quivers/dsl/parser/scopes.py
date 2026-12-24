@@ -577,9 +577,10 @@ CLOSED_KINDS: frozenset[str] = frozenset(
 
 _CLOSED_FIELDS: dict[str, frozenset[str]] = {
     "deduction_decl": frozenset({"options"}),
-    # An item constructor's name is the deduction's private language; the
-    # data types its slots hold are references, resolved like any type.
-    "deduction_item_constructor": frozenset({"name"}),
+    # An item constructor's name and options are the deduction's private
+    # language; the data types its slots hold are references, resolved like
+    # any type.
+    "deduction_item_constructor": frozenset({"name", "options"}),
     # A rule's patterns are the deduction's private language; a schema's
     # telescope binds its parameters and names the index sorts they range
     # over, which resolve like any other reference.

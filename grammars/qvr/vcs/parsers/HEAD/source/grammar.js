@@ -2916,11 +2916,14 @@ module.exports = grammar({
       $._newline,
     ),
 
+    /* An item constructor may close with options, such as ``[terms=built]``,
+       in the bracketed ``key=value`` form of a deduction header's options. */
     deduction_item_constructor: $ => seq(
       'constructor',
       field('name', $.identifier),
       ':',
       arity(field('slots', $.deduction_item_slot), 'Item', null),
+      optional(field('options', $.option_block)),
       $._newline,
     ),
 

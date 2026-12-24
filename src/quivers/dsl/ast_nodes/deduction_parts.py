@@ -16,6 +16,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.dsl.ast_nodes._shared import OptionEntry
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.objects import ObjectEffectApply, ObjectExpr
 from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecTypeExpr
@@ -136,12 +137,16 @@ class DeductionItemConstructor(dx.Model):
         The 1-based source line, or 0 when unknown.
     col
         The 0-based source column, or 0 when unknown.
+    options
+        The bracketed options after the arity, such as ``terms=built``,
+        which says how the terms its slots hold are told apart.
     """
 
     name: str
     slots: tuple[ItemSlot, ...]
     line: int = 0
     col: int = 0
+    options: tuple[OptionEntry, ...] = ()
 
 
 INT_FIELD = "Int"

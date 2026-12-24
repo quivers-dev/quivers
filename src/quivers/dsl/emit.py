@@ -3296,7 +3296,10 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
         lines.append(_emit_atoms(decl, indent + 1))
     for constructor in decl.item_constructors:
         fields = ", ".join(map(_emit_item_slot, constructor.slots))
-        lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
+        lines.append(
+            f"{pad1}constructor {constructor.name} : {fields} -> Item"
+            f"{_emit_options(constructor.options)}"
+        )
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
     lines.extend(_emit_lexical_declarations(decl, indent + 1))
@@ -3401,7 +3404,10 @@ def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
         lines.append(_emit_atoms(decl, indent + 1))
     for constructor in decl.item_constructors:
         fields = ", ".join(map(_emit_item_slot, constructor.slots))
-        lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
+        lines.append(
+            f"{pad1}constructor {constructor.name} : {fields} -> Item"
+            f"{_emit_options(constructor.options)}"
+        )
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
     lines.extend(_emit_lexical_declarations(decl, indent + 1))

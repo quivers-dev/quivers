@@ -244,6 +244,7 @@ def walk_deduction_body(
             atoms.extend(t.text(atom) for atom in t.fields(child, "atoms"))
         elif kind == "deduction_item_constructor":
             line, col = t.line_col(child)
+            options = t.field(child, "options")
             item_constructors.append(
                 DeductionItemConstructor(
                     name=_required_text(t, t.field(child, "name"), child, "name"),
@@ -252,6 +253,7 @@ def walk_deduction_body(
                     ),
                     line=line,
                     col=col,
+                    options=_walk_option_block(t, options) if options else (),
                 )
             )
         elif kind == "deduction_binders":

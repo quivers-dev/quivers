@@ -576,3 +576,47 @@ deduction signature Named
           (string)
           (object_atom
             (identifier)))))))
+
+==================
+Deduction item constructors that state how their terms are told apart
+==================
+
+deduction signature Checking
+    atoms done
+    constructor check : Lambda.Term -> Item [terms=built]
+    constructor typed : Lambda.Term, Lambda.Type -> Item [terms=normalized]
+    constructor plain : Formula -> Item
+
+---
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deduction_atoms
+      (identifier))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier))))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier))))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier))))))
