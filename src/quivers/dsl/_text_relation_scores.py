@@ -42,7 +42,7 @@ from quivers.dsl._symbol_families import (
     enumerated_root,
     symbol_family,
 )
-from quivers.dsl.program_elaboration import RANDOM_INSTANCE
+from quivers.dsl.program_elaboration import RANDOM_INSTANCE, _own_instance_name
 from quivers.qiec.abstract_families import hides_constructors
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.ast_nodes import (
@@ -1501,14 +1501,20 @@ def _uniform_seed(
     path : tuple
         The structural path of the computation.
     site : str
-        The site label of the draw.
+        The site label of the draw, the generated computation's flat name.
 
     Returns
     -------
     tuple
         The `random.sample` request and the row naming its instance.
     """
-    instance = elaborator.instances[RANDOM_INSTANCE]
+    # the seed is drawn on the instance the declaring module makes its own
+    instance = elaborator._program_instance(
+        _own_instance_name(
+            elaborator.instances, site, RANDOM_INSTANCE, elaborator._source_modules
+        ),
+        "Random",
+    )
     random = elaborator._effect("Random")
     assert random is not None
     operation = next(item for item in random.operations if item.name == "sample")
