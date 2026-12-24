@@ -29,7 +29,7 @@ from quivers.qiec.evaluator import _instantiate_computation
 from quivers.qiec.execution import (
     ExecutionFailure,
     parse_static_arguments,
-    unspelled_argument,
+    untensored_argument,
 )
 from quivers.qiec.module import QiecModule, declaration_registry, validate_module
 from quivers.qiec.numbers import NumberDomain, static_shape
@@ -1177,7 +1177,7 @@ def compile_tensor(
         The entry is outside the supported tensor fragment.
     ExecutionFailure
         With code ``qiec-run-argument``, at the computation's origin, if a
-        parameter holds an element of a sum, which has no host spelling.
+        parameter holds an element of a sum, which has no tensor form.
     """
     validate_module(module)
     function = next((c for c in module.computations if c.name == name), None)
@@ -1189,7 +1189,9 @@ def compile_tensor(
     ps, body = _instantiate_computation(function, static)
     registry = declaration_registry(module)
     for parameter in ps:
-        refusal = unspelled_argument(function, parameter.name, parameter.type, registry)
+        refusal = untensored_argument(
+            function, parameter.name, parameter.type, registry
+        )
         if refusal is not None:
             raise ExecutionFailure(refusal)
     if isinstance(function.type.result, RecordType):

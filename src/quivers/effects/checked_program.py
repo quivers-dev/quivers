@@ -34,7 +34,12 @@ from typing import NamedTuple, cast
 from weakref import WeakKeyDictionary
 
 import torch
-from quivers.effects.host_layout import numbers_tensor, structured_layout
+from quivers.effects.host_layout import (
+    nested_arrays,
+    numbers_tensor,
+    structured_element,
+    structured_layout,
+)
 from torch import nn
 from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import Distribution
@@ -1249,6 +1254,10 @@ class CheckedProgram(MonadicProgram):
         held = dict(given)
         for parameter in self._entry.parameters:
             value = held.get(parameter.name)
+            if structured_element(parameter.type) is not None:
+                value = nested_arrays(value)
+                if value is not None:
+                    held[parameter.name] = value
             if not isinstance(value, list | tuple):
                 continue
             split = tensor_shape(parameter.type)

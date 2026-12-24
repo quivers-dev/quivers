@@ -11,10 +11,12 @@ of a compiled program decide a datum's layout here.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import torch
 
-from quivers.continuous.programs import GivenValue, MonadicProgram
-from quivers.qiec.canonical import tensor_type
+from quivers.continuous.programs import GivenValue, HostDatum, MonadicProgram
+from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.execution import (
     ExecutionFailure,
     host_argument,
@@ -22,8 +24,13 @@ from quivers.qiec.execution import (
 )
 from quivers.qiec.kinds import NAT
 from quivers.qiec.module import KernelRegistry, NamedComputation
-from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.numbers import NumberDomain, number_kind
 from quivers.qiec.types import (
+    BOOL,
+    COMPLEX,
+    INT,
+    REAL,
+    STRING,
     IndexLiteral,
     IndexTerm,
     TypeExpr,
@@ -218,6 +225,131 @@ def reading_axes(reading: Reading, runs: int | None) -> tuple[IndexTerm, ...]:
     return (IndexLiteral(value=runs, sort=NAT), *layout)
 
 
+def structured_element(type_: TypeExpr) -> TypeExpr | None:
+    """The element type of a datum with no tensor form.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The datum's checked type.
+
+    Returns
+    -------
+    TypeExpr or None
+        The type of its records, variants, products, families or sums; None
+        for numbers, whose datum is a tensor, and for text.
+    """
+    split = tensor_shape(type_)
+    element = type_ if split is None else split[0]
+    if element == STRING or number_kind(element) is not None:
+        return None
+    return element
+
+
+def nested_arrays(value: GivenValue) -> GivenValue:
+    """A datum with no tensor form as the nested arrays a tensor of it spells.
+
+    A tensor given for such a datum spells the numbers in its elements'
+    host forms, as the positions of a finite type, so it is laid out and
+    read as the nested arrays of those numbers are.
+
+    Parameters
+    ----------
+    value : GivenValue
+        The datum.
+
+    Returns
+    -------
+    GivenValue
+        The nested lists of a tensor's entries (`_entries`); a datum that
+        is not a tensor is itself.
+    """
+    return _entries(value) if isinstance(value, torch.Tensor) else value
+
+
+def _entries(value: torch.Tensor) -> HostDatum:
+    """A tensor's entries as nested lists.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The tensor.
+
+    Returns
+    -------
+    HostDatum
+        Integers as Python numbers, and any other entry as a tensor with
+        no axis, which keeps its gradient; the one entry of a tensor with
+        no axis is not in a list.
+    """
+    if not (value.is_floating_point() or value.is_complex()) and (
+        value.dtype != torch.bool
+    ):
+        return value.tolist()
+    if value.dim() == 0:
+        return value
+    return [_entries(item) for item in value.unbind(0)]
+
+
+def untensored_value(
+    program: MonadicProgram, values: Mapping[str, GivenValue]
+) -> str | None:
+    """Why given values have no layout of tensors, which a plan is compiled for.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    values : Mapping[str, GivenValue]
+        The values given at sites and the host data, by name.
+
+    Returns
+    -------
+    str or None
+        A reason naming the first value that is not a tensor, or that is a
+        datum of a type with no tensor form whatever it is given as; None
+        when every value is a tensor the program reads as one.
+    """
+    for name, value in values.items():
+        if not isinstance(value, torch.Tensor):
+            return f"{name!r} is a {type(value).__name__}, not a tensor"
+        expected = program.host_data_types.get(name)
+        if expected is not None and structured_element(expected) is not None:
+            return f"{name!r} is read at {render_static(expected)}, not as a tensor"
+    return None
+
+
+def guards_values(program: MonadicProgram) -> bool:
+    """Whether a check of the program's host data reads the data's values.
+
+    The layout of its host data settles whether a call may give them,
+    except for an index bound, a count held nonnegative, and an element
+    type some of whose tensors hold no element, as ``Fin n``.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+
+    Returns
+    -------
+    bool
+        True when data of a layout already checked must be checked again.
+    """
+    contract = program.input_contract
+    if program.host_index_bounds or (
+        contract is not None
+        and any(item.constraint == "nonnegative" for item in contract.parameters)
+    ):
+        return True
+    for expected in program.host_data_types.values():
+        split = tensor_shape(expected)
+        element = expected if split is None else split[0]
+        if element not in (REAL, INT, BOOL, COMPLEX, STRING):
+            return True
+    return False
+
+
 def numbers_tensor(value: GivenValue) -> torch.Tensor:
     """A datum of numbers as the tensor a run reads, its run axis leading.
 
@@ -305,10 +437,14 @@ def rendered_shape(dimensions: tuple[IndexTerm, ...]) -> str:
 
 __all__ = [
     "Reading",
+    "guards_values",
     "host_entry",
+    "nested_arrays",
     "numbers_tensor",
     "reading_axes",
     "rendered_shape",
+    "structured_element",
     "structured_layout",
     "structured_shape",
+    "untensored_value",
 ]

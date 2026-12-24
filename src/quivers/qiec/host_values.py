@@ -13,13 +13,10 @@ values the reference machine holds:
 | a record ``{a : A, b : B}`` | an object with exactly those keys | `RuntimeRecord` |
 | a variant ``<a : A | b : B>`` | an object with one key, a label | `RuntimeVariant` |
 | a product ``A * B`` | an array, one item per component | a tuple |
+| a sum ``A + B`` | an object with one key, ``inj[k]`` for the summand at position ``k`` | `RuntimeInjection` |
 | a list-shaped family (a nullary constructor and one taking an element and the family itself, as ``std.data.List``) | an array of elements | the constructor chain |
 | an option-shaped family (a nullary constructor and a unary one, as ``std.data.Option``) | ``null`` for the nullary one, the payload's form otherwise | the constructor |
 | any other family without indices | ``{"Constructor": [field, ...]}`` | the constructor |
-
-A sum ``A + B`` has no JSON form yet, so a host value at a type that holds
-an element of a sum is refused (`host_sum` finds the sum); an element of a
-sum is built inside the module, as ``inj[k](x)``.
 
 The shape of a family is read off its declared constructors, never its
 name. A value already in machine form passes through. A value that does
@@ -64,6 +61,7 @@ from quivers.qiec.types import (
     BOOL,
     IndexLiteral,
     RecordType,
+    StaticArgument,
     TypeApplication,
     TypeExpr,
     VariantType,
@@ -488,11 +486,50 @@ def _field_types(
     )
 
 
-UNSPELLED_SUM = (
-    "host values of a sum have no spelling yet; an element of a sum is built "
-    "inside the module, as inj[k](x)"
-)
-"""Why a host value at a sum type is refused."""
+def _injected(
+    summands: tuple[StaticArgument, ...], value: object, path: str, expected: str
+) -> tuple[int, TypeExpr, object]:
+    """Read which summand an element of a sum comes from.
+
+    Parameters
+    ----------
+    summands : tuple[StaticArgument, ...]
+        The sum's summands, in written order.
+    value : object
+        The element, an object with one key ``inj[k]``, as the element
+        ``inj[k](x)`` is written.
+    path : str
+        The path of ``value`` in the whole value, for refusals.
+    expected : str
+        The rendered sum type, for refusals.
+
+    Returns
+    -------
+    tuple[int, TypeExpr, object]
+        The summand's position, its type, and the payload.
+
+    Raises
+    ------
+    HostValueError
+        If the value is not an object whose one key names a summand.
+    """
+    names = [f"inj[{position}]" for position in range(len(summands))]
+    if not isinstance(value, Mapping) or len(value) != 1:
+        raise HostValueError(
+            path,
+            expected,
+            "an element of a sum is a JSON object with one key, "
+            f"{' or '.join(names)}, whose value is the summand's element",
+        )
+    ((key, payload),) = value.items()
+    if key not in names:
+        raise HostValueError(
+            path, expected, f"{key!r} names no summand; they are {', '.join(names)}"
+        )
+    position = names.index(key)
+    summand = summands[position]
+    assert is_type(summand)
+    return position, summand, payload
 
 
 def host_sum(registry: KernelRegistry, type_: TypeExpr) -> TypeApplication | None:
@@ -823,8 +860,15 @@ def typed_host_value(
             raise HostValueError(path, "Unit", f"{_json(value)} is not null")
         return None
     expected = render_static(type_)
-    if sum_summands(type_) is not None:
-        raise HostValueError(path, expected, UNSPELLED_SUM)
+    summands = sum_summands(type_)
+    if summands is not None:
+        position, summand, payload = _injected(summands, value, path, expected)
+        return RuntimeInjection(
+            position=position,
+            payload=typed_host_value(  # type: ignore[arg-type]
+                registry, summand, payload, f"{path}.inj[{position}]", numbers
+            ),
+        )
     kind = number_kind(type_)
     if kind is not None:
         return _number(type_, kind, value, path, expected, numbers)
@@ -1130,8 +1174,14 @@ def stored_host_value(
         raise HostValueError(
             path, expected, "the run stopped before it gave a value of this type"
         )
-    if sum_summands(type_) is not None:
-        raise HostValueError(path, expected, UNSPELLED_SUM)
+    summands = sum_summands(type_)
+    if summands is not None:
+        position, summand, payload = _injected(summands, value, path, expected)
+        return {
+            f"inj[{position}]": stored_host_value(
+                registry, summand, cast(JsonValue, payload), f"{path}.inj[{position}]"
+            )
+        }
     if type_ == UNIT or type_ == STRING:
         return value
     if number_kind(type_) is not None:
@@ -1356,7 +1406,6 @@ def _stored_family(
 __all__ = [
     "ExactJson",
     "HostValueError",
-    "UNSPELLED_SUM",
     "host_sum",
     "stored_host_value",
     "typed_host_value",

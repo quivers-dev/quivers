@@ -68,6 +68,7 @@ from quivers.effects.batching import batching_obstacles, draws_at_random
 from quivers.effects.checked_program import CheckedProgram
 from quivers.effects.host_layout import (
     host_entry,
+    nested_arrays,
     numbers_tensor,
     rendered_shape,
     structured_layout,
@@ -109,6 +110,7 @@ from quivers.qiec.evaluator import (
     RuntimeAttachments,
     RuntimeConstructor,
     RuntimeInjection,
+    RuntimeRecord,
     RuntimeRequest,
 )
 from quivers.qiec.identifiers import SiteProvenance, SourceOrigin
@@ -2332,11 +2334,12 @@ def check_host_data(
             # either: the datum is nested sequences of their JSON forms, and
             # its shape and a read at its type decide its layout
             entry, registry = host_entry(program)
+            nested = nested_arrays(data[name])
             given_per_run, layout = structured_layout(
-                entry, registry, name, element, data[name], layouts, runs
+                entry, registry, name, element, nested, layouts, runs
             )
             supplied = structured_shape(
-                name, data[name], len(layout) + given_per_run, rendered
+                name, nested, len(layout) + given_per_run, rendered
             )
             per_run = supplied[1:] if given_per_run else supplied
         else:
@@ -2496,13 +2499,14 @@ def _run_data(
         expected = program.host_data_types[name]
         split = tensor_shape(expected)
         element = expected if split is None else split[0]
-        value = held[name]
         if number_kind(element) is not None:
-            held[name] = numbers_tensor(value)
-        elif element != STRING and given and isinstance(value, list | tuple):
-            # one value per run is one value for a call of one run
-            (held[name],) = value
-            per_run[name] = False
+            held[name] = numbers_tensor(held[name])
+        elif element != STRING:
+            value = held[name] = nested_arrays(held[name])
+            if given and isinstance(value, list | tuple):
+                # one value per run is one value for a call of one run
+                (held[name],) = value
+                per_run[name] = False
     return held, per_run
 
 
@@ -2595,7 +2599,21 @@ def compiled_host_datum(
                 f"host datum {path} is read at {rendered}, and {value!r} is not "
                 f"one: {error}"
             ) from error
+    value = nested_arrays(value)
+    components = product_components(type_)
+    if (isinstance(type_, RecordType) or components is not None) and isinstance(
+        value, int
+    ):
+        # the element at a position, whose parts are then read in turn
+        try:
+            value = cast(GivenValue, typed_host_value(registry, type_, value, path))
+        except HostValueError as error:
+            raise TypeError(
+                f"host datum {error.path} is read at {error.expected}: {error.detail}"
+            ) from error
     if isinstance(type_, RecordType):
+        if isinstance(value, RuntimeRecord):
+            value = cast(GivenValue, dict(zip(value.labels, value.values, strict=True)))
         if not isinstance(value, Mapping):
             raise TypeError(
                 f"host datum {path} is read at the record {rendered}, which is "
@@ -2620,7 +2638,6 @@ def compiled_host_datum(
             for field in type_.row.fields
         )
         return fields[0] if len(fields) == 1 else fields
-    components = product_components(type_)
     if components is not None:
         if not isinstance(value, list | tuple) or len(value) != len(components):
             raise TypeError(

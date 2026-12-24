@@ -68,6 +68,7 @@ from quivers.effects.batching import (
     batching_obstacles,
     inner_names,
 )
+from quivers.effects.host_layout import guards_values, untensored_value
 from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
     _canonical,
@@ -1603,9 +1604,9 @@ def prepare_joint(
     """
     if x.dim() and int(x.shape[0]) != 1:
         return f"the input has {int(x.shape[0])} runs"
-    for name, value in values.items():
-        if not isinstance(value, torch.Tensor):
-            return f"{name!r} is a {type(value).__name__}, not a tensor"
+    reason = untensored_value(program, values)
+    if reason is not None:
+        return reason
     reason = _machine_obstacle(program)
     if reason is not None:
         return reason
@@ -1648,7 +1649,9 @@ class JointPlans:
     A consumer that scores the same program at many values of a few
     layouts, an MCMC potential for instance, holds one: each layout is
     prepared the first time it is scored, and the reason a layout cannot
-    be prepared is kept with it, so the decision is made once.
+    be prepared is kept with it, so the decision is made once. The host
+    data are checked at their types with the layout, so a consumer gives
+    the same data at every value of the sites.
 
     Parameters
     ----------
@@ -1721,9 +1724,9 @@ class JointPlans:
         reason = _machine_obstacle(self._program)
         if reason is not None:
             return reason
-        for name, value in values.items():
-            if not isinstance(value, torch.Tensor):
-                return f"{name!r} is a {type(value).__name__}, not a tensor"
+        reason = untensored_value(self._program, values)
+        if reason is not None:
+            return reason
         signature = joint_signature(self._x, values)
         plan = self._plans.get(signature)
         if plan is None:
@@ -1798,6 +1801,34 @@ def _named_values(
     return intermediates if values is None else values
 
 
+def recheck_host_data(
+    program: MonadicProgram, x: torch.Tensor, values: Mapping[str, torch.Tensor]
+) -> None:
+    """Hold the host data of one run to the checks their layout does not settle.
+
+    A plan is kept for a layout, and the values its layout was checked at
+    are not the ones a later call gives.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    x : torch.Tensor
+        The program input, one run.
+    values : Mapping[str, torch.Tensor]
+        The values given at sites and the host data, by name, of a layout
+        already checked.
+
+    Raises
+    ------
+    ValueError, ExecutionFailure
+        If `check_host_data` refuses a datum.
+    """
+    if guards_values(program):
+        _, _, data = _split_observations(program, values)
+        check_host_data(program, data, runs=1 if x.dim() else None)
+
+
 def compiled_joint(
     program: MonadicProgram, x: torch.Tensor, values: Mapping[str, torch.Tensor]
 ) -> JointPlan | str:
@@ -1837,7 +1868,7 @@ def _scoring_plan(
     """Find a plan with the same fixed sites its replay will use."""
     if fixed is None:
         return "handlers are on the stack"
-    reason = _program_obstacle(program)
+    reason = _program_obstacle(program) or untensored_value(program, values)
     if reason is not None:
         return reason
     try:
@@ -1853,6 +1884,8 @@ def _scoring_plan(
         plan = prepare_joint(program, x, values)
         if len(prepared) >= LAYOUTS_PER_PROGRAM:
             del prepared[next(iter(prepared))]
+    elif isinstance(plan, JointPlan):
+        recheck_host_data(program, x, values)
     prepared[signature] = plan
     return plan
 

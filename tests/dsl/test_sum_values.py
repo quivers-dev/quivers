@@ -26,7 +26,8 @@ from quivers.qiec._tensor_compile import TensorCompileError
 from quivers.qiec.discharge import discharge_module
 from quivers.qiec.elimination import first_order_module, nodes
 from quivers.qiec.evaluator import RuntimeInjection
-from quivers.qiec.host_values import UNSPELLED_SUM, HostValueError, typed_host_value
+from quivers.qiec.execution import _json_value
+from quivers.qiec.host_values import stored_host_value
 from quivers.qiec.module import declaration_registry
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.checking import (
@@ -396,8 +397,6 @@ export drawn
 computation; ``ignored`` does not, so it compiles to native steps.
 """
 
-UNSPELLED = "host values of a sum have no spelling yet"
-
 
 def _refusal(raised: pytest.ExceptionInfo[ExecutionFailure]) -> tuple[str, int | None]:
     """The code and line of a host-boundary refusal.
@@ -417,64 +416,59 @@ def _refusal(raised: pytest.ExceptionInfo[ExecutionFailure]) -> tuple[str, int |
     return diagnostic.code, diagnostic.origin.line
 
 
-@pytest.mark.parametrize(
-    ("entry", "arguments", "data", "line", "named"),
-    [
-        ("position", ({"inj[0]": {"Red": []}},), None, 6, "(Color + Bool)"),
-        (
-            "held",
-            (torch.zeros(2), {"a": 1.0, "b": {"inj[1]": True}}),
-            None,
-            9,
-            "(Color + Bool)",
-        ),
-        (
-            "drawn",
-            (),
-            {"c": {"inj[0]": {"Red": []}}, "row": torch.zeros(1)},
-            14,
-            "(Color + Bool)",
-        ),
-    ],
-    ids=["json-injection", "record-field", "program"],
-)
-def test_a_run_refuses_a_host_value_of_a_sum_at_its_entry(
-    entry: str,
-    arguments: tuple[object, ...],
-    data: dict[str, object] | None,
-    line: int,
-    named: str,
-) -> None:
+SAME = """
+define same(c : Color + Bool) : Color + Bool !{} =
+    return c
+"""
+
+ELEMENTS = [
+    {"inj[0]": {"Red": []}},
+    {"inj[0]": {"Green": []}},
+    {"inj[0]": {"Blue": []}},
+    {"inj[1]": False},
+    {"inj[1]": True},
+]
+"""The JSON form of each element of ``Color + Bool``, in the sum's order."""
+
+
+@pytest.mark.parametrize("position", range(5))
+def test_a_host_element_of_a_sum_is_written_as_its_injection(position: int) -> None:
     program = loads(HOST)
-    with pytest.raises(ExecutionFailure, match=UNSPELLED) as raised:
-        program.run(
-            entry,
-            *arguments,  # type: ignore[arg-type]
-            data=data,  # type: ignore[arg-type]
-            sites={"y": torch.tensor(0.5)} if data else None,
-        )
-    assert _refusal(raised) == ("qiec-run-argument", line)
-    assert named in str(raised.value)
+    assert _int(program.run("position", ELEMENTS[position]).value) == position
+
+
+@pytest.mark.parametrize("position", range(5))
+def test_a_stored_element_of_a_sum_reads_back_as_the_element(position: int) -> None:
+    program = loads(HOST + SAME)
+    stored = _json_value(program.run("same", position).value)
+    module = Compiler(parse(HOST + SAME)).qiec_module
+    same = next(c for c in module.computations if c.name == "same")
+    read = stored_host_value(
+        declaration_registry(module), same.parameters[0].type, stored
+    )
+    assert read == ELEMENTS[position]
+    assert _int(program.run("position", read).value) == position
 
 
 @pytest.mark.parametrize(
-    "value", [{"inj[1]": True}, [{"Red": []}]], ids=["json-form", "array"]
+    ("value", "path", "detail"),
+    [
+        ([{"Red": []}], "$c", "a JSON object with one key, inj[0] or inj[1]"),
+        ({"inj[0]": 0, "inj[1]": 0}, "$c", "a JSON object with one key"),
+        ({"inj[2]": 0}, "$c", "'inj[2]' names no summand; they are inj[0], inj[1]"),
+        ({"inj[1]": 2}, "$c.inj[1]", "2 is not a position of Bool"),
+        ({"inj[0]": {"Teal": []}}, "$c.inj[0]", "Teal"),
+    ],
+    ids=["array", "two-keys", "no-summand", "payload-position", "payload-family"],
 )
-def test_the_host_reader_refuses_a_value_of_a_sum_as_unspelled(value: object) -> None:
-    # experiment data and stored values are read by this reader directly,
-    # not through an entry's boundary
-    module = Compiler(parse(HOST)).qiec_module
-    position = next(c for c in module.computations if c.name == "position")
-    with pytest.raises(HostValueError) as raised:
-        typed_host_value(
-            declaration_registry(module),
-            position.parameters[0].type,
-            value,
-            "$c",
-            NumberDomain(),
-        )
-    assert raised.value.path == "$c"
-    assert raised.value.detail == UNSPELLED_SUM
+def test_a_host_value_that_is_no_element_of_a_sum_is_refused_where_it_fails(
+    value: object, path: str, detail: str
+) -> None:
+    with pytest.raises(ExecutionFailure) as raised:
+        loads(HOST).run("position", value)  # type: ignore[arg-type]
+    assert _refusal(raised) == ("qiec-run-argument", 6)
+    assert f": {path} does not read as" in str(raised.value)
+    assert detail in str(raised.value)
 
 
 @pytest.mark.parametrize("position", range(5))
@@ -534,7 +528,7 @@ def test_a_run_passes_an_element_of_a_sum_another_run_returned() -> None:
 def test_a_compiled_computation_refuses_a_parameter_of_a_sum_at_its_entry(
     entry: str, line: int, named: str
 ) -> None:
-    with pytest.raises(ExecutionFailure, match=UNSPELLED) as raised:
+    with pytest.raises(ExecutionFailure, match="has no tensor form") as raised:
         loads(HOST).compile_tensor(entry)
     assert _refusal(raised) == ("qiec-run-argument", line)
     assert named in str(raised.value)
@@ -553,18 +547,19 @@ def test_a_checked_program_reads_a_host_position_of_a_sum(position: int) -> None
     assert float(joint) == pytest.approx(float(expected))
 
 
-@pytest.mark.parametrize(("entry", "line"), [("ignored", 18)])
-def test_a_compiled_program_refuses_a_host_datum_of_a_sum_at_its_entry(
-    entry: str, line: int
+@pytest.mark.parametrize("entry", ["drawn", "ignored"])
+@pytest.mark.parametrize("position", range(5))
+def test_both_runtimes_read_an_element_of_a_sum_by_position_or_injection(
+    entry: str, position: int
 ) -> None:
     morphism = loads(HOST.replace("export drawn", f"export {entry}")).morphism
     assert isinstance(morphism, MonadicProgram)
     assert isinstance(morphism, CheckedProgram) is (entry == "drawn")
-    with pytest.raises(ExecutionFailure, match=UNSPELLED) as raised:
-        morphism.log_joint(
-            torch.zeros(1, 1), {"c": torch.tensor([0]), "y": torch.tensor([0.5])}
+    loc = float(position) if entry == "drawn" else 0.0
+    expected = torch.distributions.Normal(loc, 1.0).log_prob(torch.tensor(0.5))
+    for given in (position, torch.tensor([position]), ELEMENTS[position]):
+        joint = morphism.log_joint(
+            torch.zeros(1, 1),
+            {"c": given, "y": torch.tensor([0.5])},  # type: ignore[dict-item]
         )
-    assert _refusal(raised) == ("qiec-run-argument", line)
-    assert f"parameter 'c' of program {entry!r} is at (Color + Bool)" in str(
-        raised.value
-    )
+        assert float(joint) == pytest.approx(float(expected))

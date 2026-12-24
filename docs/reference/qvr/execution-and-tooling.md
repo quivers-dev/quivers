@@ -115,14 +115,15 @@ parameter's checked type:
 | a record `{a : A, b : B}` | an object with exactly those keys |
 | a variant `<a : A, b : B>` | an object with one key, the label, holding the payload |
 | a product `A * B` | an array with one item per component |
+| a sum `A + B` | an object with one key, `inj[k]` for the summand at position `k`, holding that summand's element |
 | a family shaped like a list (a constructor with no fields and one taking an element and the family, as `std.data.List`) | an array of elements |
 | a family shaped like an option (a constructor with no fields and one with one field, as `std.data.Option`) | `null` for the empty case, the payload otherwise |
 | any other family without indices | an object with one key, a constructor, holding an array of its fields |
-| a tensor of records, variants, products, or families | nested arrays of their forms |
+| a tensor of records, variants, products, sums, or families | nested arrays of their forms |
 
 An element of a finite type other than `Fin n` may also be given as its position, an integer, in
 the type's [enumeration](finite-axes.md#tensor-types), and a tensor of such elements as nested
-arrays of positions or an integer tensor: at `Color + Bool`, `3` is `inj[1](false)`, and at `Color *
+arrays of positions or an integer tensor: at `Color + Bool`, `3` is `inj[1](false)`, which `{"inj[1]": false}` also writes, and at `Color *
 Bool`, `5` is `(Blue, true)`. The position is the one `from_int[T]` reads. The form is told by the
 type: the JSON form of a finite type writes no integer, except an option whose payload is a number,
 which is written as its payload and is not read by position. A position outside the type, or a

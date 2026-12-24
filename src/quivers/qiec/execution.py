@@ -92,7 +92,6 @@ from quivers.qiec.deduction_outcomes import (
     outcome_law_handler,
 )
 from quivers.qiec.host_values import (
-    UNSPELLED_SUM,
     HostValueError,
     host_sum,
     typed_host_value,
@@ -3629,17 +3628,18 @@ def _unhandled_message(
 type HostEntry = Literal["computation", "program"]
 
 
-def unspelled_argument(
+def untensored_argument(
     computation: NamedComputation,
     name: str,
     type_: TypeExpr,
     registry: KernelRegistry,
     entry: HostEntry = "computation",
 ) -> ExecutionDiagnostic | None:
-    """The refusal of a host value for a parameter that holds an element of a sum.
+    """The refusal to compile an entry a parameter of which holds a sum's element.
 
-    A sum has no host spelling, so an entry whose caller supplies such a
-    parameter from the host refuses it where the entry is declared.
+    A compiled computation holds its arguments as tensors, and an element
+    of a sum has no tensor form, so the entry is refused where it is
+    declared.
 
     Parameters
     ----------
@@ -3675,7 +3675,9 @@ def unspelled_argument(
         code="qiec-run-argument",
         message=(
             f"parameter {name!r} of {entry} {computation.name!r} is "
-            f"at {held}{within}: {UNSPELLED_SUM}"
+            f"at {held}{within}: a compiled {entry} holds its arguments as "
+            "tensors, and an element of a sum has no tensor form; run the "
+            f"{entry} on the reference machine"
         ),
         computation=computation.name,
         origin=computation.origin,
@@ -3763,10 +3765,7 @@ def host_argument(
     numbers, and held against the type's validator, so a value already
     in machine form (a tensor, a constructor, a record) is held to the
     type as a JSON value is: a tensor given for a family, or a
-    constructor of another family, does not inhabit it. A value refused
-    at a type that holds an element of a sum is refused as unspelled,
-    since a sum has no host spelling; an element of a sum another run
-    returned passes.
+    constructor of another family, does not inhabit it.
 
     Parameters
     ----------
@@ -3806,40 +3805,17 @@ def host_argument(
     rendered = _render_type(type_)
     phrase = _host_parameter(computation, name, entry)
 
-    def refuse(message: str, spelled: bool = False) -> NoReturn:
-        """Raise the refusal of the value, as unspelled where the type holds a sum.
-
-        Parameters
-        ----------
-        message : str
-            The refusal when the type holds no sum.
-        spelled : bool
-            Whether the value is in a form the type is spelled in, a
-            position of a finite type, so its refusal is its own.
-
-        Raises
-        ------
-        ExecutionFailure
-            The refusal.
-        """
-        unspelled = (
-            None
-            if registry is None or spelled
-            else unspelled_argument(computation, name, type_, registry, entry)
-        )
-        if unspelled is not None:
-            raise ExecutionFailure(unspelled)
-        _fail("qiec-run-argument", message, computation.name, computation.origin)
-
     read = value
     if registry is not None:
         try:
             read = typed_host_value(registry, type_, value, f"${name}", numbers)
         except HostValueError as error:
-            refuse(
+            _fail(
+                "qiec-run-argument",
                 f"{phrase} does not inhabit {rendered}: {error.path} does not "
                 f"read as {error.expected}: {error.detail}",
-                spelled=error.detail != UNSPELLED_SUM,
+                computation.name,
+                computation.origin,
             )
     held = machine_value(type_, read, numbers)
     validator = validator_for(type_)
@@ -3860,7 +3836,12 @@ def host_argument(
             computation.origin,
         )
     if accepted is False:
-        refuse(f"{phrase} does not inhabit {rendered}: {held!r}")
+        _fail(
+            "qiec-run-argument",
+            f"{phrase} does not inhabit {rendered}: {held!r}",
+            computation.name,
+            computation.origin,
+        )
     return held
 
 
@@ -4060,5 +4041,5 @@ __all__ = [
     "resume_run",
     "run_named",
     "runtime_configuration_from_data",
-    "unspelled_argument",
+    "untensored_argument",
 ]

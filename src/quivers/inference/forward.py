@@ -26,6 +26,7 @@ import torch
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.effects.forward_plan import forward_runs as planned_runs
+from quivers.effects.host_layout import untensored_value
 from quivers.effects.interpreter import run_repeated
 from quivers.effects.trace_handler import TraceHandler
 
@@ -125,7 +126,7 @@ def forward_runs(
     # A plan lays every value out as a tensor; the machine reads any other.
     planned = (
         planned_runs(model, x, tensors, repeats)
-        if len(tensors) == len(given)
+        if untensored_value(model, given) is None
         else "a value given has no tensor form"
     )
     if not isinstance(planned, str):
