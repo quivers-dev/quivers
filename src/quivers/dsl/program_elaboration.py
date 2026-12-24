@@ -3940,17 +3940,93 @@ def _element_of(parameter: FamilyParameter | _ScalarParameter) -> TypeApplicatio
     return REAL
 
 
+def _enclosing_module(display: str) -> str | None:
+    """The module a module's code is written in, as a flat-name prefix.
+
+    A nested module ``P.Inner`` is written in ``P``. An application
+    ``F(A)``, or a generative one ``F(A)#site``, holds its own copies of
+    the declarations written in the functor's body, so the module enclosing
+    it is the one enclosing ``F``. A sealing ``(M:>S)#site`` is written as
+    ``M``, and a module nested in a generative application or a sealing,
+    ``(F(A)#site).Inner``, in that application or sealing. A functor's
+    parameter ``F#W`` belongs to ``F``.
+    (`quivers.dsl.modules.identity.module_display` renders each so.)
+
+    Parameters
+    ----------
+    display : str
+        A module's flat-name prefix.
+
+    Returns
+    -------
+    str | None
+        The prefix of the enclosing module, or ``None`` for a top-level
+        module path of one segment.
+    """
+    if display.startswith("("):
+        close = _matching_parenthesis(display, 0)
+        inner, rest = display[1:close], display[close + 1 :]
+        if rest.startswith("."):
+            head, _, _ = rest.rpartition(".")
+            return f"({inner}){head}" if head else inner
+        return inner.split(":>", 1)[0] if ":>" in inner else inner
+    opening = display.find("(")
+    if opening >= 0:
+        close = _matching_parenthesis(display, opening)
+        rest = display[close + 1 :]
+        if rest.startswith("."):
+            return display[: close + 1] + rest.rpartition(".")[0]
+        return _enclosing_module(display[:opening])
+    if "#" in display:
+        return display.partition("#")[0]
+    head, dot, _ = display.rpartition(".")
+    return head if dot else None
+
+
+def _matching_parenthesis(text: str, opening: int) -> int:
+    """The index of the parenthesis closing the one at ``opening``.
+
+    Parameters
+    ----------
+    text : str
+        The text.
+    opening : int
+        The index of an opening parenthesis.
+
+    Returns
+    -------
+    int
+        The index of its closing parenthesis.
+
+    Raises
+    ------
+    ValueError
+        If the parenthesis is never closed.
+    """
+    depth = 0
+    for index in range(opening, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[index], 0)
+        if depth == 0:
+            return index
+    raise ValueError(f"unbalanced module display {text!r}")
+
+
 def _own_instance_name(
-    instances: Mapping[str, NamedEffectInstance], program: str, name: str
+    instances: Mapping[str, NamedEffectInstance],
+    program: str,
+    name: str,
+    sources: tuple[str, ...],
 ) -> str:
     """The instance a program addresses by one of its canonical names.
 
     A module that declares ``instance random : Random`` (or ``score``)
-    makes that instance its programs' own. In the flat program an
-    imported module's declaration is qualified by its module, so a
-    program of that module reads the name there, as the root's programs
-    read the root's declaration; a module declaring none shares the
-    built-in instance.
+    makes that instance its programs' own: the programs written in it,
+    and those of the modules, functors and functor applications written
+    inside it, alone and in every module that imports it. The program's
+    own module is read first, then each enclosing one
+    (`_enclosing_module`), up to the source module the program is written
+    in; a source module declaring none shares the built-in instance. In the flat program an imported module's declaration is
+    qualified by its module, and the root's is bare.
 
     Parameters
     ----------
@@ -3960,19 +4036,32 @@ def _own_instance_name(
         The program's flat name.
     name : str
         The canonical instance name, ``random`` or ``score``.
+    sources : tuple[str, ...]
+        The flat-name prefixes of the program's source modules, the
+        root's first; empty when the root imports nothing.
 
     Returns
     -------
     str
-        The flat name of the program's module's declaration of the
-        instance, or the bare canonical name when the program's module
-        is the root or declares no such instance.
+        The flat name of the nearest enclosing declaration of the
+        instance, or the bare canonical name when that is the root's or
+        no enclosing module declares one.
     """
     module, _ = split_module(program)
     if module is None:
         return name
-    qualified = module_qualified(module, name)
-    return qualified if qualified in instances else name
+    root = sources[0] if sources else None
+    path: str | None = module
+    while path is not None:
+        if path == root:
+            return name
+        qualified = module_qualified(path, name)
+        if qualified in instances:
+            return qualified
+        if path in sources:
+            return name
+        path = _enclosing_module(path)
+    return name
 
 
 class _ProgramElaboration(_SequenceFunctionElaboration):
@@ -3984,6 +4073,19 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     lowered, which lets a program call a declared computation and a
     computation call a program.
     """
+
+    @property
+    def _source_modules(self: _Elaborator) -> tuple[str, ...]:
+        """The flat-name prefixes of the program's source modules.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The root's first, then each imported module's; empty when the
+            root imports nothing.
+        """
+        imported = self.source.imported
+        return () if imported is None else imported.sources
 
     def _declare_programs(self: _Elaborator) -> tuple[NamedComputation, ...]:
         """Elaborate every non-parametric program in the module.
@@ -4347,11 +4449,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 code="qiec-program",
             )
         random = self._program_instance(
-            _own_instance_name(self.instances, declaration.name, RANDOM_INSTANCE),
+            _own_instance_name(
+                self.instances, declaration.name, RANDOM_INSTANCE, self._source_modules
+            ),
             "Random",
         )
         score = self._program_instance(
-            _own_instance_name(self.instances, declaration.name, SCORE_INSTANCE),
+            _own_instance_name(
+                self.instances, declaration.name, SCORE_INSTANCE, self._source_modules
+            ),
             "Score",
         )
         state = _ProgramState(declaration=declaration, random=random, score=score)
