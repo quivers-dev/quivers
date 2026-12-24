@@ -18,6 +18,7 @@ import torch
 from quivers.cli.check import check_file
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import load, loads
+from quivers.effects.interpreter import HostDatum
 from quivers.inference.trace import trace
 from quivers.testing import run_module
 
@@ -39,9 +40,9 @@ test "the module runs its tests" =
 
 """
 
-REALS = {"a": torch.tensor(1.5), "b": torch.tensor(-2.0)}
+REALS: dict[str, HostDatum] = {"a": torch.tensor(1.5), "b": torch.tensor(-2.0)}
 
-CASES: dict[str, tuple[str, str, dict[str, torch.Tensor], str, str]] = {
+CASES: dict[str, tuple[str, str, dict[str, HostDatum], str, str]] = {
     "product": (
         "program out(a : Real, b : Real) : Row -> Out * Out\n"
         "    let p = (a, b)\n"
@@ -81,7 +82,7 @@ CASES: dict[str, tuple[str, str, dict[str, torch.Tensor], str, str]] = {
     "variant-datum": (
         "program out(c : Coin) : Row -> Coins\n    return c\n",
         "out(c)",
-        {"c": torch.tensor(0)},
+        {"c": {"Heads": []}},
         "c",
         "Coin",
     ),
