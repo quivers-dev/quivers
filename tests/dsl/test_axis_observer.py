@@ -2,7 +2,7 @@
 
 A tool that verifies how a program's axes are laid out and read sets
 `AXIS_OBSERVER` around a check. It is told about each ``flatten``,
-``unflatten`` and ``concat`` call, with its operands' dimensions in layout
+``unflatten``, ``concat`` and ``kron`` call, with its operands' dimensions in layout
 order and the static options the call writes, and about each selection,
 with the selected value's dimensions and, per index, the axis the
 selection rule chose and the declared ``Fin`` axis of a positional binder.
@@ -220,3 +220,23 @@ def test_a_refused_selection_keeps_the_axes_its_earlier_indices_selected() -> No
             [0, 2, 1],
         ),
     ]
+
+
+def test_a_kron_call_is_observed_with_its_operands_layouts() -> None:
+    source = (
+        "define k[n : Nat](x : Real[Fin 2, Fin n], y : Real[Fin 4, Fin 5]) "
+        ": Real[Fin 8, Fin nat_mul(n, 5)] !{} =\n"
+        "    return kron(x, y)\n"
+    )
+    _, seen = _observed(source)
+    calls = [
+        (
+            item.line,
+            item.col,
+            item.kernel,
+            [_dims(argument) for argument in item.arguments],
+        )
+        for item in seen
+        if isinstance(item, KernelCallObservation)
+    ]
+    assert calls == [(2, 11, "kron", [["2", "n"], ["4", "5"]])]

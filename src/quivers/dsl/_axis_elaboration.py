@@ -289,7 +289,7 @@ A tool that checks how a program's axes are laid out and read, such as a
 migration that verifies it kept each selection on the axis it selected,
 sets it around a check; the elaboration does not depend on it."""
 
-OBSERVED_KERNELS = frozenset({"flatten", "unflatten", "concat_axis"})
+OBSERVED_KERNELS = frozenset({"flatten", "unflatten", "concat_axis", "kron"})
 """The kernels whose calls the axis observer is told about."""
 
 
