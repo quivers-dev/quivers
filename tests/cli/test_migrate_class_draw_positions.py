@@ -167,6 +167,15 @@ def test_an_index_no_program_elaborates_is_written_int(tmp_path: Path) -> None:
     assert _run(tmp_path, text, _checked(text)) == _text("    let r = v[int(x)]\n")
 
 
+def test_an_index_the_check_did_not_reach_waits_for_a_later_round(
+    tmp_path: Path,
+) -> None:
+    text = _text("    let k = x + 1\n    let r = v[x]\n")
+    assert _run(tmp_path, text, _checked(text, "x + 1")) == _text(
+        "    let k = int(x) + 1\n    let r = v[x]\n"
+    )
+
+
 def test_a_file_without_class_draws_is_left_alone(tmp_path: Path) -> None:
     text = _text("    let r = v[x]\n    let k = x + 1\n")
     assert _run(tmp_path, text, _checked(text, "x + 1", draws=())) == text
@@ -230,7 +239,7 @@ def test_the_site_bound_counts_let_reads() -> None:
     text = _text("    let k = x + 1\n    let r = real(x) + v[x]\n")
     source = text.encode()
     view = SchemaView(parse_validated_source("HEAD", source), source)
-    assert site_bound(view) == 4
+    assert site_bound(view) == 5
 
 
 def test_the_row_declares_its_meaning_change_and_emits_int() -> None:
@@ -253,3 +262,4 @@ def test_a_returned_class_draw_migrates_unchanged(
         target_revision="HEAD",
     )
     assert result.files[0].source == probe.source
+

@@ -18,8 +18,9 @@ an integer literal, which reads the literal as an element, and an argument
 of a ``Fin K`` parameter. A selection ``v[x]`` the target accepts selects
 the axis whose extent is ``K``; the row writes ``v[int(x)]``, which selects
 the first positional axis as v0.97.0 did, wherever a program elaborating
-the selection matches ``x`` to another axis than that, or no program
-elaborates it.
+the selection matches ``x`` to another axis than that, or a check that
+succeeds elaborates it in no program. A selection the check did not reach
+before its refusal is decided in a later round.
 
 A draw argument holds no call. A use inside one the target refuses
 (``loc=x``) is refused at its step, and a subscript ``v[x]`` among a draw's
@@ -344,6 +345,8 @@ def element_positions(view: SchemaView, context: FileContext) -> list[Edit]:
             continue
         position = indices.index(var)
         readings = observed.get(view.span(selection)[0], [])
+        if not readings and checked.failure is not None:
+            continue
         if not readings or any(
             position >= len(reading.indices)
             or reading.indices[position].position
