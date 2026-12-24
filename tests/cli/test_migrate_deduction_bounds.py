@@ -5,8 +5,8 @@ A computation parameter bounded by ``Deduction extends S``, an unbounded
 parse to the same tree at both revisions and migrate byte for byte; a
 bound with a semiring bracket does not parse at the released revision, so
 no released file can hold it; and a functor parameter bounded by a
-deduction signature, which no application satisfies, is refused at its
-name.
+deduction signature, which no application satisfies at the hop's target
+revision, is refused at its name.
 """
 
 import pytest
@@ -15,8 +15,6 @@ from quivers.cli.migrations import v0_96_0_to_v0_97_0 as release
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._features import Cut, IdentityProbe, tree_signature
 from quivers.cli.migrations.v0_96_0_to_v0_97_0.deduction_bounds import FEATURE
-from quivers.dsl import loads
-from quivers.dsl.modules import ModuleError
 from tests.cli._migration_support import parse_at
 
 
@@ -75,19 +73,6 @@ def test_a_functor_parameter_bounded_by_a_deduction_is_refused(cut: Cut) -> None
     assert f"line {cut.line}, column {cut.column}:" in message
     assert "a functor takes modules and a deduction is not one" in message
     assert cut.replacement in message
-
-
-@pytest.mark.parametrize("cut", FEATURE.cuts, ids=[item.name for item in FEATURE.cuts])
-def test_the_working_compiler_refuses_the_same_declaration(cut: Cut) -> None:
-    """The hop refuses what the working compiler refuses.
-
-    Parameters
-    ----------
-    cut
-        The released source.
-    """
-    with pytest.raises(ModuleError, match="bounded by a deduction signature"):
-        loads(cut.source.decode())
 
 
 def test_the_feature_rewrites_nothing() -> None:

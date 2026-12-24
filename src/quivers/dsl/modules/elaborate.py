@@ -2096,8 +2096,7 @@ class ModuleSystem:
         Raises
         ------
         ModuleError
-            If a name of the region does not resolve, or a functor's
-            parameter is bounded by a deduction signature.
+            If a name of the region does not resolve.
         """
         found = self._scopes.get(region)
         if found is not None:
@@ -2134,19 +2133,6 @@ class ModuleSystem:
         generic = self.generic(region)
         parameters: dict[str, tuple[ModuleIdentity, ModuleInterface]] = {}
         for parameter in info.parameters:
-            if (
-                info.kind == "module"
-                and self.tree(region).field(parameter.signature, "core") is not None
-            ):
-                raise module_error(
-                    "module-abstraction",
-                    f"functor {info.name}: parameter {parameter.name!r} is bounded "
-                    "by a deduction signature, but a functor takes modules and a "
-                    "deduction is not one, so no application could satisfy it; "
-                    "bound a computation's module parameter instead, as in "
-                    f"`define f(module {parameter.name} : Deduction extends S)`",
-                    self.vertex_location(region, parameter.vid),
-                )
             identity = ParameterModule(functor=generic, name=parameter.name)
             signature = self._parameter_base(region, parameter.signature, parent_scope)
             parameters[parameter.name] = (
@@ -2879,13 +2865,61 @@ class ModuleSystem:
             functor = self.module_named(functor_vid, context)
             stamp = self._stamp(site, counter)
             arguments = tuple(
-                self.evaluate(item, context, site, counter)
+                self._argument(item, context, site, counter)
                 for item in tree.fields(vid, "arguments")
             )
             return self.apply(functor, arguments, stamp, location)
         raise module_error(
             "module-application", f"{kind!r} is not a module expression", location
         )
+
+    def _argument(
+        self,
+        vid: str,
+        context: Context,
+        site: ModuleIdentity,
+        counter: list[int],
+    ) -> ModuleValue:
+        """Evaluate an argument of a functor application.
+
+        A functor's parameter may be bounded by a deduction signature, so an
+        argument is a module expression or the name of a deduction, which is
+        read as the module of its items (`deduction_value`). Whether the
+        parameter takes the one or the other is its signature's to say
+        (`match`). No other module expression names a deduction.
+
+        Parameters
+        ----------
+        vid : str
+            The argument's node.
+        context : Context
+            The region instance the application is written in.
+        site : ModuleIdentity
+            The binding the application is part of (see `evaluate`).
+        counter : list[int]
+            The number of applications and sealings of the binding so far.
+
+        Returns
+        -------
+        ModuleValue
+            The module or deduction.
+
+        Raises
+        ------
+        ModuleError
+            As `evaluate`.
+        """
+        tree = self.tree(context.region)
+        kind = tree.kind(vid)
+        if kind == "module_paren":
+            inner = tree.field(vid, "module")
+            if inner is not None:
+                return self._argument(inner, context, site, counter)
+        if kind == "module_path":
+            name = tree.field(vid, "name")
+            if name is not None:
+                return self.module_named(name, context, deduction=True)
+        return self.evaluate(vid, context, site, counter)
 
     def _stamp(self, site: ModuleIdentity, counter: list[int]) -> str:
         """The site stamp of the next application or sealing of a binding.
@@ -2910,7 +2944,9 @@ class ModuleSystem:
         display = module_display(site)
         return display if index == 0 else f"{display}{SITE_SEPARATOR}{index}"
 
-    def module_named(self, vid: str, context: Context) -> ModuleValue:
+    def module_named(
+        self, vid: str, context: Context, *, deduction: bool = False
+    ) -> ModuleValue:
         """The module a name token names.
 
         Parameters
@@ -2919,16 +2955,19 @@ class ModuleSystem:
             The token's node.
         context : Context
             The region instance it is written in.
+        deduction : bool
+            Whether the token may name a deduction instead, as an argument
+            of a functor does.
 
         Returns
         -------
         ModuleValue
-            The module.
+            The module, or the deduction as the module of its items.
 
         Raises
         ------
         ModuleError
-            If the token names no module.
+            If the token names neither.
         """
         resolution = self.resolution(context.region, vid)
         location = self.vertex_location(context.region, vid)
@@ -2951,7 +2990,8 @@ class ModuleSystem:
             raise module_error("name-unknown", f"{text!r} names no module", location)
         symbol = self._instantiate(resolution.symbol, context)
         symbol, path = self.dereference(symbol, resolution.path, location)
-        if path or "module" not in symbol.kinds:
+        admitted = {"module", "deduction"} if deduction else {"module"}
+        if path or not admitted & set(symbol.kinds):
             raise module_error(
                 "module-application",
                 f"{text!r} is a {', '.join(symbol.kinds) or 'name'}, not a module",
