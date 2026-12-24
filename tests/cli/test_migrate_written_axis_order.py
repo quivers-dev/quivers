@@ -138,7 +138,7 @@ _RELEASED_VALUES = (
     (136, "hardest", (_SCORES,), [4.0, 5.0, 6.0]),
     (136, "bo", (_SCORES,), 2.0),
     (
-        232,
+        233,
         "marginal",
         (torch.tensor([[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8]], dtype=_D),),
         [1.0, 2.6],

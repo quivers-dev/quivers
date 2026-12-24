@@ -30,7 +30,7 @@ body the instance copies.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Literal
+from typing import Literal, Protocol
 
 import didactic.api as dx
 
@@ -98,6 +98,38 @@ class TensorSite(dx.Model):
     dimensions: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
+class _Recorder(Protocol):
+    """Records one site of a declaration."""
+
+    def __call__(
+        self,
+        statement: surface.Statement,
+        line: int,
+        col: int,
+        form: SiteForm,
+        axes: tuple[surface.QiecTypeExpr, ...],
+        scope: Telescope,
+    ) -> None:
+        """Record the site written at a line and column.
+
+        Parameters
+        ----------
+        statement : surface.Statement
+            The declaration that writes it.
+        line : int
+            Its line in the interpreted program.
+        col : int
+            Its column.
+        form : SiteForm
+            How it fixes its axes.
+        axes : tuple[surface.QiecTypeExpr, ...]
+            Its written axes.
+        scope : Telescope
+            The static binders its axes are elaborated in.
+        """
+        ...
+
+
 def _axes_of(
     elaborator: _Elaborator,
     node: QiecTensorType | surface.QiecTypeApplication,
@@ -154,6 +186,48 @@ def _telescope(elaborator: _Elaborator, statement: surface.Statement) -> Telesco
     ):
         return elaborator._lower_telescope(binders)
     return ()
+
+
+def _scoped_roots(
+    elaborator: _Elaborator, statement: surface.Statement
+) -> Iterator[tuple[dx.Model, Telescope]]:
+    """The parts of a declaration, each with the static binders in its scope.
+
+    A family's header and record body are in the scope of its parameters,
+    and each constructor is in the scope of the family's parameters and
+    its own binders, as the family's declaration lowers them. Any other
+    declaration is one part, in the scope of its own binders.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, its data layer declared.
+    statement : surface.Statement
+        A declaration of the program.
+
+    Returns
+    -------
+    Iterator[tuple[dx.Model, Telescope]]
+        Each part and its scope; a family's constructors follow its header.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a binder of the declaration is malformed or its sort is unknown.
+    """
+    if not isinstance(statement, surface.QiecFamilyDecl):
+        yield statement, _telescope(elaborator, statement)
+        return
+    parameters = elaborator.families[statement.name].parameters
+    yield statement, parameters
+    for constructor in statement.constructors:
+        yield (
+            constructor,
+            (
+                *parameters,
+                *elaborator._lower_telescope(constructor.binders),
+            ),
+        )
 
 
 def _weight_dimensions(
@@ -340,31 +414,63 @@ def tensor_sites(
                     )
                 )
             continue
-        scope = _telescope(elaborator, statement)
-        pending: list[dx.Model] = [statement]
-        while pending:
-            node = pending.pop(0)
-            if isinstance(node, LetExprTabulation):
-                binders: tuple[LetAxisBinder, ...] = node.binders
-                record(
-                    statement,
-                    node.line,
-                    node.col,
-                    "tabulation",
-                    tuple(binder.axis for binder in binders),
-                    scope,
-                )
-            elif isinstance(node, QiecTensorType | surface.QiecTypeApplication):
-                record(
-                    statement,
-                    node.line,
-                    node.col,
-                    "type",
-                    _axes_of(elaborator, node, scope),
-                    scope,
-                )
-            pending[:0] = list(_children(node))
+        for root, scope in _scoped_roots(elaborator, statement):
+            _walk(elaborator, statement, root, scope, record)
     return tuple(found)
+
+
+def _walk(
+    elaborator: _Elaborator,
+    statement: surface.Statement,
+    root: dx.Model,
+    scope: Telescope,
+    record: _Recorder,
+) -> None:
+    """Record every tensor type and tabulation below one part of a declaration.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, its data layer declared.
+    statement : surface.Statement
+        The declaration the part belongs to.
+    root : dx.Model
+        The part.
+    scope : Telescope
+        The static binders in the part's scope.
+    record : _Recorder
+        Called with each site found.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a written axis does not elaborate.
+    """
+    pending: list[dx.Model] = [root]
+    while pending:
+        node = pending.pop(0)
+        if node is not root and isinstance(node, surface.QiecFamilyConstructor):
+            continue
+        if isinstance(node, LetExprTabulation):
+            binders: tuple[LetAxisBinder, ...] = node.binders
+            record(
+                statement,
+                node.line,
+                node.col,
+                "tabulation",
+                tuple(binder.axis for binder in binders),
+                scope,
+            )
+        elif isinstance(node, QiecTensorType | surface.QiecTypeApplication):
+            record(
+                statement,
+                node.line,
+                node.col,
+                "type",
+                _axes_of(elaborator, node, scope),
+                scope,
+            )
+        pending[:0] = list(_children(node))
 
 
 __all__ = ["SiteForm", "TensorSite", "tensor_sites"]
