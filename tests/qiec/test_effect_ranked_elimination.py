@@ -1,7 +1,6 @@
 """Check the actual ranked effect stage, typed algebra, and counted work."""
 
 from dataclasses import replace
-from hashlib import sha256
 
 import pytest
 import torch
@@ -17,10 +16,10 @@ from quivers.qiec import (
     RuntimeConfiguration,
     RuntimeSelection,
     check_ranked_weighted_elimination,
-    dumps,
     run_named,
 )
 from quivers.qiec import finite_elimination
+from tests.qiec.content_digests import content_digest
 from tests.qiec.test_finite_elimination import (
     _DRAW_FACTORS,
     _WEIGHTED_FACTORS,
@@ -99,7 +98,7 @@ def test_ranked_effect_stage_binds_native_addresses_actual_algebra_and_work():
     module = plan.bundle.module
     assert report.stage == "ranked-weighted-state-tabulation"
     assert report.addresses == plan.check_ranked_weighted_addresses(algebra)
-    assert report.addresses.source_digest == sha256(dumps(module).encode()).hexdigest()
+    assert report.addresses.source_digest == content_digest(module)
     assert report.addresses.computation == plan.computation == names["chain"]
     assert report.addresses.callee == names["loop"]
     assert (report.addresses.rank, len(report.addresses.resume_sites)) == (2, 2)

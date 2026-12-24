@@ -1,7 +1,6 @@
 """Verify detached weighted graph selection against independently checked source."""
 
 from dataclasses import replace
-from hashlib import sha256
 import json
 
 import pytest
@@ -17,11 +16,12 @@ from quivers.qiec import (
     validate_module,
 )
 from quivers.qiec import weighted_value_projection
+from tests.qiec.content_digests import content_digest
 from tests.qiec.test_weighted_value_projection import _plan, _source
 
 
 def _digest(executable):
-    return sha256(dumps(executable).encode("utf-8")).hexdigest()
+    return content_digest(executable)
 
 
 def _roundtrip(evidence):

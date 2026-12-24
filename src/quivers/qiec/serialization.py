@@ -1242,6 +1242,36 @@ def _decode(
     raise SerializationError("unknown object in QIEC wire data")
 
 
+def _envelope(
+    value: HeldValue, encode: Callable[[HeldValue], JsonValue]
+) -> dict[str, JsonValue]:
+    """Encode a graph without typed holes in the versioned wire envelope.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The graph to encode.
+    encode : Callable[[HeldValue], JsonValue]
+        How the graph is written.
+
+    Returns
+    -------
+    dict[str, JsonValue]
+        The envelope.
+
+    Raises
+    ------
+    SerializationError
+        If the graph contains a value that may not cross the boundary, or a
+        typed hole.
+    """
+    try:
+        refuse_holes(value, action="serialization to stable QIEC")
+    except HoleError as error:
+        raise SerializationError(str(error)) from error
+    return {"$schema": QIEC_WIRE_FORMAT, "abi": QIEC_ABI, "root": encode(value)}
+
+
 def to_data(value: object) -> dict[str, JsonValue]:
     """Encode a stable QIEC graph in its versioned wire envelope.
 
@@ -1264,15 +1294,7 @@ def to_data(value: object) -> dict[str, JsonValue]:
         typed hole: a module with holes has no stable form, and the message
         lists every hole.
     """
-    try:
-        refuse_holes(value, action="serialization to stable QIEC")
-    except HoleError as error:
-        raise SerializationError(str(error)) from error
-    return {
-        "$schema": QIEC_WIRE_FORMAT,
-        "abi": QIEC_ABI,
-        "root": _encode(value),
-    }
+    return _envelope(value, _encode)
 
 
 def from_data(data: object) -> object:
@@ -1368,8 +1390,45 @@ def exported(value: HeldValue) -> str:
     return text
 
 
+_POSITION_FIELDS = frozenset({"file", "line", "column"})
+"""The fields of a source origin that say where it was read, not what it is."""
+
+
+def _encode_unplaced(value: HeldValue) -> JsonValue:
+    """Encode a value without where it was written or how it is documented.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The value, as `_encode` accepts it.
+
+    Returns
+    -------
+    JsonValue
+        What `_encode` writes for the value when the file, line, and column
+        of every source origin in it are absent, and so is the metadata of
+        every structure term.
+
+    Raises
+    ------
+    SerializationError
+        If the value may not cross the boundary.
+    """
+    if isinstance(value, SourceOrigin):
+        value = value.with_(**dict.fromkeys(_POSITION_FIELDS))
+    elif isinstance(value, TermNode) and value.metadata:
+        value = value.with_(metadata=())
+    return _encode(value, _encode_unplaced)
+
+
 def fingerprint(value: object) -> str:
-    """The SHA-256 digest of a value's canonical serialization.
+    """The SHA-256 digest of what a value is, wherever it was written.
+
+    A source origin's file, line, and column are diagnostic metadata, and a
+    structure term declares which of its fields are metadata; both are left
+    out, so a program whose lines or columns move keeps the fingerprint of
+    everything in it. A value that holds neither has the digest of its
+    canonical serialization, ``dumps(value)``.
 
     Parameters
     ----------
@@ -1379,7 +1438,7 @@ def fingerprint(value: object) -> str:
     Returns
     -------
     str
-        The 64-digit hex digest of ``dumps(value)``, made by
+        The 64-digit hex digest, made by
         `quivers.qiec.digests.digest_text` so a recorded module name reaches
         it.
 
@@ -1388,7 +1447,7 @@ def fingerprint(value: object) -> str:
     SerializationError
         If the value may not cross the boundary.
     """
-    return digest_text(dumps(value))
+    return digest_text(_canonical_text(_envelope(value, _encode_unplaced)))
 
 
 def loads(text: str | bytes | bytearray) -> object:

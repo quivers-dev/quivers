@@ -433,7 +433,7 @@ def test_authored_scalar_law_limits_and_round_trip_leave_execution_unchanged(
         if isinstance(original.decision, ScalarEffectLawDecision):
             assert isinstance(renewed.decision, ScalarEffectLawDecision)
             assert original.decision.result == renewed.decision.result
-            assert original.decision.fingerprint != renewed.decision.fingerprint
+            assert original.decision.fingerprint == renewed.decision.fingerprint
     assert loads(dumps(plan.bundle)) == plan.bundle
 
     # A law the source states was decided when the module compiled; a work
