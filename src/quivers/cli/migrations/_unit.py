@@ -55,7 +55,12 @@ from quivers.dsl.modules import (
 from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
 from quivers.dsl.modules.errors import ModuleError
 from quivers.dsl.modules.identity import HoleModule, parse_module_path
-from quivers.dsl.program_elaboration import CODOMAIN_OBSERVER, CodomainFactor
+from quivers.dsl.program_elaboration import (
+    CLASS_DRAW_OBSERVER,
+    CODOMAIN_OBSERVER,
+    ClassDraw,
+    CodomainFactor,
+)
 from quivers.dsl.modules.interpret import FlatProgram, interpret
 from quivers.dsl.modules.resolve import Resolution
 from quivers.dsl.parser import ParseError
@@ -772,10 +777,10 @@ class MigrationUnit(ValueModel):
 
         The program rooted at the file is checked as every entry point
         checks it (`quivers.dsl.loading.check_flat_program`, each verdict
-        made afresh), with the axis, tabulation and codomain observers set;
-        each reshaping call, selection, tabulation and compared codomain
-        factor elaborated in the file is kept with its place in it, and a
-        refusal is kept with its code. A hop reads from this what only
+        made afresh), with the axis, tabulation, codomain and class-draw
+        observers set; each reshaping call, selection, tabulation, compared
+        codomain factor and class draw elaborated in the file is kept with
+        its place in it, and a refusal is kept with its code. A hop reads from this what only
         the compiler decides: how an axis is selected, whether a claim
         holds.
 
@@ -817,8 +822,10 @@ class MigrationUnit(ValueModel):
         failed_column = 0
         tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
         compared: list[CodomainFactor] = []
+        drawn: list[ClassDraw] = []
         token = AXIS_OBSERVER.set(seen.append)
         codomain_token = CODOMAIN_OBSERVER.set(compared.append)
+        draw_token = CLASS_DRAW_OBSERVER.set(drawn.append)
         tabulation_token = TABULATION_OBSERVER.set(
             lambda line, col, binders, dimensions: tabulated.append(
                 (line, col, binders, dimensions)
@@ -831,12 +838,15 @@ class MigrationUnit(ValueModel):
             failure = str(error)
             code, failed_in, failed_at, failed_column = _diagnostic(error)
         finally:
+            CLASS_DRAW_OBSERVER.reset(draw_token)
             CODOMAIN_OBSERVER.reset(codomain_token)
             TABULATION_OBSERVER.reset(tabulation_token)
             AXIS_OBSERVER.reset(token)
         codomains: list[LocatedCodomain] = []
         for factor in compared:
-            program_place = flat.source_map.locate(factor.program_line, factor.program_col)
+            program_place = flat.source_map.locate(
+                factor.program_line, factor.program_col
+            )
             factor_place = flat.source_map.locate(factor.factor_line, factor.factor_col)
             if (
                 program_place is None
@@ -856,6 +866,19 @@ class MigrationUnit(ValueModel):
                     elements=factor.element,
                     coordinate=factor.coordinate is not None,
                     fits=factor.fits,
+                )
+            )
+        class_draws: list[LocatedClassDraw] = []
+        for draw in drawn:
+            place = flat.source_map.locate(draw.step_line, draw.step_col)
+            if place is None or not _same_file(place.file, path):
+                continue
+            class_draws.append(
+                LocatedClassDraw(
+                    line=place.line,
+                    column=draw.step_col,
+                    binder=draw.binder,
+                    extent=draw.extent,
                 )
             )
         tabulations: list[LocatedTabulation] = []
@@ -880,6 +903,7 @@ class MigrationUnit(ValueModel):
             observations=tuple(located),
             tabulations=tuple(tabulations),
             codomains=tuple(codomains),
+            class_draws=tuple(class_draws),
             failure=failure,
             failure_code=code,
             failure_file=failed_in,

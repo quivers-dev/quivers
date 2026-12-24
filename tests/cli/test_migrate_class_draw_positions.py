@@ -263,3 +263,32 @@ def test_a_returned_class_draw_migrates_unchanged(
     )
     assert result.files[0].source == probe.source
 
+
+RELEASED_USES = b"""object In : Real 2
+object Out : FinSet 4
+
+morphism kernel : In -> Out ~ Categorical
+
+program prog(v : Real[Fin Out]) : In -> Out
+    let x <- sample kernel
+    let k = x + 1
+    let r = v[x] + real(k) + real(x)
+    let same = x == 2
+    score bonus = r
+    return x
+"""
+
+
+def test_the_refused_reads_of_a_released_program_are_converted(tmp_path: Path) -> None:
+    """The target's own check drives the rewrite, one refusal per round."""
+    path = tmp_path / "uses.qvr"
+    path.write_bytes(RELEASED_USES)
+    result = migrate_unit_with(
+        hop.FEATURES,
+        MigrationUnit.of(((str(path), RELEASED_USES),)),
+        source_revision="v0.97.0",
+        target_revision="HEAD",
+    )
+    assert result.files[0].source == RELEASED_USES.replace(
+        b"let k = x + 1", b"let k = int(x) + 1"
+    ).replace(b"real(k) + real(x)", b"real(k) + real(int(x))")
