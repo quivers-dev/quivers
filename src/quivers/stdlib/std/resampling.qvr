@@ -33,7 +33,7 @@ export define block_permutations[n : Nat](blocks : Int[Fin n]) : Group[Int[Fin n
     let order = int(argsort(blocks))
     let back = int(argsort(order))
     let sorted = gather(blocks, order)
-    let ends = for r : Fin n. sum(select(sorted <= sorted[r], 1, 0))
+    let ends = for r : Fin n. sum(select(sorted <= sorted[int(r)], 1, 0))
     let radix = real(ends) - real(pos)
     let place = cumprod(radix) / radix
     let digits = k -> floor(real(k) / place) - radix * floor(real(k) / (place * radix))

@@ -44,11 +44,11 @@ import std.grammar.ccg as C
 #!     expect sign_category(s=Spanned(Over(Atom("S"), Atom("NP")), Atom("sees"))) == D.Some(C.Over(C.Atom("S"), C.Atom("NP")))
 export family Sign : Type deriving (Eq, Show)
     constructor Atom : String -> Sign
-    constructor Over : Sign * Sign -> Sign
-    constructor Under : Sign * Sign -> Sign
-    constructor Spanned : Sign * Sign -> Sign
-    constructor Apply : Sign * Sign -> Sign
-    constructor Abstract : Sign * Sign -> Sign
+    constructor Over : Sign, Sign -> Sign
+    constructor Under : Sign, Sign -> Sign
+    constructor Spanned : Sign, Sign -> Sign
+    constructor Apply : Sign, Sign -> Sign
+    constructor Abstract : Sign, Sign -> Sign
     constructor Variable : Sign -> Sign
     constructor Bound : Int -> Sign
 

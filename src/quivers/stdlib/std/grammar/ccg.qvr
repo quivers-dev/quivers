@@ -77,9 +77,9 @@
 #!     expect not (Over(Atom("S"), Atom("NP")) == Under(Atom("S"), Atom("NP")))
 export family Category : Type deriving (Eq, Ord, Show)
     constructor Atom : String -> Category
-    constructor Over : Category * Category -> Category
-    constructor Under : Category * Category -> Category
-    constructor Times : Category * Category -> Category
+    constructor Over : Category, Category -> Category
+    constructor Under : Category, Category -> Category
+    constructor Times : Category, Category -> Category
 
 #! The clause quoting the item constructor `constructor` as `Atom(label)`.
 export meta define atom(constructor : String, label : String) : MorphClause !{} =

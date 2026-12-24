@@ -73,7 +73,7 @@ export define tfce[n : Nat, e : Nat, k : Nat](stat : Real[Fin n], heights : Real
     let inside = select(mask, 1.0, 0.0)
     let size = scatter_add(select(mask, 0.0, 0.0), labels, inside, axis=1)
     let at = gather(size, labels, axis=1)
-    let below = for j : Fin k. sum(for i : Fin k. select(i + 1 == j, heights[i], 0.0))
+    let below = for j : Fin k. sum(for i : Fin k. select(int(i) + 1 == int(j), heights[int(i)], 0.0))
     let weight = (heights - below) * pow(heights, height_power)
     let score = select(mask, outer(weight, ones) * pow(at, extent_power), 0.0)
     return sum(score, axis=0)
