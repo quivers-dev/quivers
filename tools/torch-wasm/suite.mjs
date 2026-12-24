@@ -33,6 +33,8 @@ function measureTarget(request) {
   });
 }
 const worker = `
+// Include callers beyond the Rust abort and Emscripten trampolines.
+Error.stackTraceLimit = 64;
 import * as workerRuntime from "./runtime.js";
 import {KernelMessage, QuiversKernel} from "./notebook.js";
 import assert from "./jspm/package/nodelibs/browser/assert/strict.js";

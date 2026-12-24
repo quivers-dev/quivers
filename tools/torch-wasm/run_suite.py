@@ -24,8 +24,7 @@ for name in ("parsers", ".panproto"):
             local.symlink_to(source.absolute(), target_is_directory=True)
 sys.path.insert(0, "/repo")
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
-# tests/transpile/conftest.py otherwise provisions all Docker images even
-# for parser-only tests. Probes still fail when their runtime is absent.
+# The hosted runner provisions the assigned external comparisons.
 os.environ["QUIVERS_SKIP_DOCKER"] = "1"
 os.environ["QVR_GALLERY_DIAGNOSTICS"] = "1"
 sys.dont_write_bytecode = True
@@ -94,6 +93,26 @@ def run(args):
     tqdm.monitor_interval = 0
     request = json.loads(args)
     options = request["args"]
+    if any(
+        arg.startswith("tests/cli/test_migration_hash_invariance.py") for arg in options
+    ):
+        # A fatal native abort bypasses pytest's failure report. Trace just
+        # the per-file call so the last document survives in the worker log.
+        from quivers.incremental.migration_gate import _check_one
+
+        def document(code, offset):
+            print(
+                "Migration input",
+                sys._getframe(1).f_locals["name"],
+                file=sys.__stdout__,
+                flush=True,
+            )
+
+        monitor = sys.monitoring
+        tool = monitor.PROFILER_ID
+        monitor.use_tool_id(tool, "migration corpus")
+        monitor.register_callback(tool, monitor.events.PY_START, document)
+        monitor.set_local_events(tool, _check_one.__code__, monitor.events.PY_START)
     timings = any(arg.startswith("tests/benchmarks/parity") for arg in options)
     if timings:
         os.environ["QUIVERS_PARITY_CI"] = "1"

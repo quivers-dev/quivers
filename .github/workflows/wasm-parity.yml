@@ -112,7 +112,8 @@ jobs:
           migration=tests/cli/test_migrate_chain.py::test_v018_to_v019_additive_hop_is_byte_preserving_and_validated
           quotation=tests/dsl/deductions/test_authored_reindexed_proofs.py::test_reindexed_proof_query_retains_the_target_refusal
           suite=(node tools/torch-wasm/suite.mjs "$RUNNER_TEMP/bundle/runtime" "$RUNNER_TEMP/bundle/suite" --runslow)
-          "${suite[@]}" "$migration" "$quotation"
+          "${suite[@]}" "$migration" "$quotation" \
+            tests/cli/test_migrate_chain.py::test_release_hop_checks_and_preserves_untouched_released_source
           "${suite[@]}" "$quotation" "$migration"
           "${suite[@]}" \
             'tests/test_doc_blocks.py::test_literate_document_examples_pass[docs/reference/qvr/relation-declarations.qvr.md]' \

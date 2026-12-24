@@ -181,14 +181,21 @@ def archive(out: Path, work: Path, wheels: list[Path], modules: WorkerFiles) -> 
     """Pack the runtime without host binaries, bytecode or a native installation."""
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     metadata = f"Metadata-Version: 2.3\nName: quivers\nVersion: {version}\n"
-    with tarfile.open(out / "quivers.tar.gz", "w:gz", compresslevel=5) as bundle:
+    with (
+        tarfile.open(out / "quivers.tar.gz", "w:gz", compresslevel=5) as bundle,
+        tarfile.open(out / "migrations.tar.gz", "w:gz", compresslevel=5) as history,
+    ):
 
         def add(name, data):
             entry = tarfile.TarInfo(name)
             entry.size = len(data)
             if entry.size >= 2**20:
                 print("Runtime file", name, entry.size)
-            if name.endswith((".py", ".pyi", ".c")) or (
+            # Panproto opens a repository, including its refs, index and
+            # objects. Keep it on one filesystem with the parser snapshots.
+            if name.startswith("quivers/cli/migrations/_grammar_vcs/"):
+                history.addfile(entry, io.BytesIO(data))
+            elif name.endswith((".py", ".pyi", ".c")) or (
                 entry.size >= 8192 and not name.endswith(".so")
             ):
                 modules.source(
@@ -248,15 +255,11 @@ def archive(out: Path, work: Path, wheels: list[Path], modules: WorkerFiles) -> 
             extension=".so",
             platform="emscripten-wasm32",
         )
-        # Keep the historical parser sources out of inference-only workers.
-        with tarfile.open(
-            out / "migrations.tar.gz", "w:gz", compresslevel=5
-        ) as history:
-            for source, dest in files.items():
-                if dest.startswith("quivers/cli/migrations/"):
-                    history.add(source, dest)
-                else:
-                    add(dest, Path(source).read_bytes())
+        for source, dest in files.items():
+            if dest.startswith("quivers/cli/migrations/"):
+                history.add(source, dest)
+            else:
+                add(dest, Path(source).read_bytes())
         for wheel in wheels:
             with zipfile.ZipFile(wheel) as z:
                 for name in z.namelist():
