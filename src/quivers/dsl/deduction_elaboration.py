@@ -1618,6 +1618,30 @@ def _components(system: _System, pattern: Pattern) -> list[tuple[_Node, _Node]] 
     return [(nodes[index], nodes[index + 1]) for index in range(0, len(nodes), 2)]
 
 
+def _reads_chart_spans(system: _System) -> bool:
+    """Whether the system's ``span`` symbol is the chart item.
+
+    The engine reads ``span(i, j, category)``, with a logical form after
+    the category when entries carry one, as the item that covers the
+    tokens from ``i`` to ``j``. A ``span`` declared with any other slots,
+    or declared and never applied, is an ordinary symbol, which the
+    engine does not read by position. A lexicon makes ``span`` the chart
+    item, so a derivation by spans or by yield always reads it.
+
+    Parameters
+    ----------
+    system : _System
+        The system, whose slot sorts are inferred.
+
+    Returns
+    -------
+    bool
+        ``True`` when ``span`` has two ``Int`` slots and an ``Item`` slot
+        first.
+    """
+    return system.symbols.get(SPAN, [])[:3] == ["int", "int", "item"]
+
+
 def _has_positions(system: _System, pattern: Pattern) -> bool:
     """Whether an item pattern has a position slot.
 
@@ -5607,7 +5631,7 @@ class _Context:
         if start in self.system.constructors:
             branches[start] = lambda fields: yes()
         if (
-            SPAN in self.system.constructors
+            _reads_chart_spans(self.system)
             and start in self.system.constructors
             and not self.system.constructors[start].fields
         ):
@@ -7631,7 +7655,7 @@ class _Context:
                 Computation
                     The depth.
                 """
-                if symbol == SPAN and of is None:
+                if symbol == SPAN and of is None and _reads_chart_spans(system):
                     return self.call(signature.name, (Var(local=fields[2]),))
                 if symbol == BOUND and of is None:
                     return Return(value=_int(0))
