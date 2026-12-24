@@ -48,6 +48,26 @@ from quivers.dsl.parser.scopes import (
     Occurrence,
 )
 
+_MODULE_NAME_KINDS: frozenset[str] = frozenset({"module", "signature"})
+"""Declaration kinds whose name names the declaration and nothing else."""
+
+
+def _kind_phrase(kind: str) -> str:
+    """A declaration kind with its indefinite article, as a diagnostic reads it.
+
+    Parameters
+    ----------
+    kind : str
+        A declaration kind, such as ``record`` or ``index_map``.
+
+    Returns
+    -------
+    str
+        The kind spelled in words, such as ``a record`` or ``an index map``.
+    """
+    words = kind.replace("_", " ")
+    return f"{'an' if words[0] in 'aeiou' else 'a'} {words}"
+
 
 class Symbol(dx.Model):
     """A module-level name, identified by where it is declared.
@@ -256,6 +276,8 @@ class ModuleScope:
         self.own: dict[str, tuple[Declared, ...]] = {}
         for item in names.declarations:
             self.own[item.name] = (*self.own.get(item.name, ()), item)
+        for declared in self.own.values():
+            self._refuse_module_name_reuse(declared)
         self.aliases: dict[str, _Visible] = {}
         self.paths: dict[tuple[str, ...], _Visible] = {}
         self.unqualified: dict[str, list[tuple[InterfaceEntry, _Visible]]] = {}
@@ -284,6 +306,45 @@ class ModuleScope:
 
     def location(self, line: int, column: int) -> SourceLocation:
         return SourceLocation(file=self.source.label, line=line, column=column)
+
+    def _refuse_module_name_reuse(self, declared: tuple[Declared, ...]) -> None:
+        """Refuse a name that names a module and another declaration.
+
+        A module's or a signature's name names that module or signature
+        only: a token reading it reads the module, so another declaration
+        of the name in one region could never be reached. The refusal is
+        at the later of the two declarations, with the earlier as its
+        related location.
+
+        Parameters
+        ----------
+        declared : tuple[Declared, ...]
+            The declarations of one name in this scope.
+
+        Raises
+        ------
+        ModuleError
+            With code ``module-alias-clash``, if one statement of a region
+            declares the name as a module or a signature and another
+            statement of that region declares it too.
+        """
+        ordered = sorted(declared, key=lambda item: item.start)
+        for later_index, later in enumerate(ordered):
+            for earlier in ordered[:later_index]:
+                if earlier.region != later.region or earlier.statement == later.statement:
+                    continue
+                kinds = {earlier.kind, later.kind}
+                if not kinds & _MODULE_NAME_KINDS:
+                    continue
+                owner = "module" if "module" in kinds else "signature"
+                raise module_error(
+                    "module-alias-clash",
+                    f"{later.name!r} names both {_kind_phrase(earlier.kind)}, declared "
+                    f"at line {earlier.line}, and {_kind_phrase(later.kind)}; the name "
+                    f"of a {owner} names nothing else in its scope",
+                    self.location(later.line, later.column),
+                    related=(self.location(earlier.line, earlier.column),),
+                )
 
     def _selected(
         self,

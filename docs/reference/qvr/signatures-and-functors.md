@@ -408,6 +408,9 @@ matches `R` only for some arguments is refused at the ascription (`signature-mis
 application never refuses what that match accepts.
 Each argument must match its parameter's signature, with the item and the parameter named when it
 does not. A functor cannot be named into before it is applied (`module-application`).
+A module's or a signature's name names nothing else in its scope: a record, a family or any other
+declaration of the same name beside it is refused at the later of the two
+(`module-alias-clash`).
 
 ### Sharing
 
