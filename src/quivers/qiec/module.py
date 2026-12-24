@@ -649,6 +649,46 @@ def _structural_children(term: Computation) -> tuple[Computation, ...]:
     return (*nested, *_value_functions(term))
 
 
+_REFERENCES = "_quivers_references"
+"""Where a body keeps the calls and handlers `_references` found in it."""
+
+
+def _references(
+    body: Computation,
+) -> tuple[frozenset[ComputationId], frozenset[HandlerId]]:
+    """The computations a body calls and the handlers it installs, directly.
+
+    A body is immutable, so it is walked once and keeps what was found.
+
+    Parameters
+    ----------
+    body : Computation
+        The body to walk.
+
+    Returns
+    -------
+    tuple[frozenset[ComputationId], frozenset[HandlerId]]
+        The callee of every call and pure application, and the handler of
+        every ``Handle``, at any depth.
+    """
+    kept = body.__dict__.get(_REFERENCES)
+    if kept is not None:
+        return kept
+    calls: set[ComputationId] = set()
+    handlers: set[HandlerId] = set()
+    pending: list[Computation] = [body]
+    while pending:
+        term = pending.pop()
+        if isinstance(term, Call | ApplyPure):
+            calls.add(term.callee)
+        elif isinstance(term, Handle):
+            handlers.add(term.handler)
+        pending.extend(_structural_children(term))
+    found = (frozenset(calls), frozenset(handlers))
+    body.__dict__[_REFERENCES] = found
+    return found
+
+
 def called_computations(body: Computation) -> frozenset[ComputationId]:
     """The computations a body calls, directly.
 
@@ -662,14 +702,7 @@ def called_computations(body: Computation) -> frozenset[ComputationId]:
     frozenset[ComputationId]
         The callee of every call and pure application in the body, at any depth.
     """
-    found: set[ComputationId] = set()
-    pending: list[Computation] = [body]
-    while pending:
-        term = pending.pop()
-        if isinstance(term, Call | ApplyPure):
-            found.add(term.callee)
-        pending.extend(_structural_children(term))
-    return frozenset(found)
+    return _references(body)[0]
 
 
 def installed_handlers(body: Computation) -> frozenset[HandlerId]:
@@ -685,14 +718,7 @@ def installed_handlers(body: Computation) -> frozenset[HandlerId]:
     frozenset[HandlerId]
         The handler of every ``Handle`` in the body, at any depth.
     """
-    found: set[HandlerId] = set()
-    pending: list[Computation] = [body]
-    while pending:
-        term = pending.pop()
-        if isinstance(term, Handle):
-            found.add(term.handler)
-        pending.extend(_structural_children(term))
-    return frozenset(found)
+    return _references(body)[1]
 
 
 def _first_handled_call(
