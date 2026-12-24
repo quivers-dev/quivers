@@ -105,6 +105,7 @@ FEATURE = Feature(
         "return_tuple": one_variable_tuple,
         "return_labeled_tuple": one_labelled_entry,
     },
+    source_rule_coverage=frozenset({"return_tuple"}),
     probes=(
         IdentityProbe(
             name="variable",
