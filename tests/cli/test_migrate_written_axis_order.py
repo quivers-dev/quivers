@@ -120,14 +120,19 @@ def test_a_tabulation_whose_body_axis_led_is_refused(tmp_path: Path) -> None:
 
 _PAGE = Path(__file__).resolve().parents[2] / "docs/reference/qvr/finite-axes.md"
 _FENCE = re.compile(r"^```qvr[^\n]*\n(.*?)^```", re.M | re.S)
+_DEFINED = re.compile(r"^(?:export )?define (\w+)", re.M)
 _D = torch.float64
 _SCORES = torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=_D)
 
+_ELEMENTS = ("weights", "table")
+_SELECTIONS = ("predict", "hardest", "bo")
+_REDUCTIONS = ("normalize", "marginal")
+
 _RELEASED_VALUES = (
-    (112, "weights", (), [0.13999999999999999, 0.06, 0.5599999999999999, 0.24]),
-    (112, "table", (), [[0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0]]),
+    (_ELEMENTS, "weights", (), [0.13999999999999999, 0.06, 0.5599999999999999, 0.24]),
+    (_ELEMENTS, "table", (), [[0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0]]),
     (
-        136,
+        _SELECTIONS,
         "predict",
         (
             torch.tensor([0.5, -1.0, 2.0], dtype=_D),
@@ -135,40 +140,43 @@ _RELEASED_VALUES = (
         ),
         [[0.25, -1.25, 1.75], [1.25, -0.25, 2.75]],
     ),
-    (136, "hardest", (_SCORES,), [4.0, 5.0, 6.0]),
-    (136, "bo", (_SCORES,), 2.0),
+    (_SELECTIONS, "hardest", (_SCORES,), [4.0, 5.0, 6.0]),
+    (_SELECTIONS, "bo", (_SCORES,), 2.0),
     (
-        286,
+        _REDUCTIONS,
         "marginal",
         (torch.tensor([[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8]], dtype=_D),),
         [1.0, 2.6],
     ),
 )
-"""Each computation of the finite-axes page, its arguments in the layout v0.97.0
+"""Computations of the finite-axes page, each with the names its block defines, which
+name the block wherever the page has it, its arguments in the layout v0.97.0
 gave them, and the value v0.97.0 computed (recorded with the released package)."""
 
 
-def _page_block(line: int) -> str:
-    text = _PAGE.read_text()
-    for match in _FENCE.finditer(text):
-        if text[: match.start()].count("\n") + 2 == line:
-            return match.group(1)
-    raise AssertionError(f"no qvr block at line {line}")
+def _page_block(defined: tuple[str, ...]) -> str:
+    """The one block of the page that defines exactly these computations."""
+    (block,) = (
+        text
+        for text in _FENCE.findall(_PAGE.read_text(encoding="utf-8"))
+        if tuple(_DEFINED.findall(text)) == defined
+    )
+    return block
 
 
 @pytest.mark.parametrize(
-    ("line", "name", "arguments", "released"),
+    ("defined", "name", "arguments", "released"),
     _RELEASED_VALUES,
-    ids=[f"{line}-{name}" for line, name, _, _ in _RELEASED_VALUES],
+    ids=[name for _, name, _, _ in _RELEASED_VALUES],
 )
 def test_a_migrated_page_block_computes_the_released_values(
     tmp_path: Path,
-    line: int,
+    defined: tuple[str, ...],
     name: str,
     arguments: tuple[torch.Tensor, ...],
     released: float | list[float] | list[list[float]],
 ) -> None:
-    migrated = _migrate(tmp_path / f"block_{line}.qvr", _page_block(line).encode())
+    migrated = _migrate(tmp_path / "block.qvr", _page_block(defined).encode())
     module = Compiler(parse(migrated.decode("utf-8"))).qiec_module
     assert module is not None
     value = run_named(module, name, arguments).value
