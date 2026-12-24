@@ -11779,7 +11779,7 @@ class _Elaborator(
                 f"call to {authored.callee!r} supplies "
                 f"{len(authored.static_arguments)} static argument(s); the "
                 f"declaration binds {len(signature.telescope)}",
-                code="qiec-kind",
+                code="qiec-call-arity",
             )
         else:
             static_arguments = tuple(

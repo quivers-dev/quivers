@@ -79,6 +79,11 @@ _CASES: dict[str, tuple[str, str]] = {
         "define two() : Int !{} =\n    one()\n",
         "qiec-call-arity",
     ),
+    "a call with the wrong static arity": (
+        "define one[A : Type](x : A) : A !{} =\n    return x\n"
+        "define two() : Int !{} =\n    one[Int, Int](1)\n",
+        "qiec-call-arity",
+    ),
     "a filter with data-dependent output shape": (
         "define positives() : Real[Fin 2] !{} =\n"
         "    return filter([-1.0, 1.0], x -> x > 0.0)\n",
