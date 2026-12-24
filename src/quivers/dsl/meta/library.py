@@ -50,6 +50,10 @@ class MetaLibrary(ValueModel):
         constructors, computations, effect instances, and handlers.
     computations
         The names of the library's computations.
+    deriving
+        The library's families with a deriving clause. `statements` holds
+        them without it; the meta phase generates an instance the clause
+        names when a module's meta code calls it.
     digest
         The content-hash-domain digest, of kind ``meta-library``, of the
         library's source files, which enters the provenance of every
@@ -59,6 +63,7 @@ class MetaLibrary(ValueModel):
     statements: tuple[Statement, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     names: frozenset[str] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     computations: frozenset[str] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    deriving: tuple[QiecFamilyDecl, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     digest: str
 
 
@@ -141,9 +146,19 @@ def _parsed_library(files: tuple[bytes, ...]) -> MetaLibrary:
         if isinstance(statement, QiecComputationDecl)
     )
     return MetaLibrary(
-        statements=tuple(statements),
+        statements=tuple(
+            statement.with_(deriving=())
+            if isinstance(statement, QiecFamilyDecl)
+            else statement
+            for statement in statements
+        ),
         names=names,
         computations=computations,
+        deriving=tuple(
+            statement
+            for statement in statements
+            if isinstance(statement, QiecFamilyDecl) and statement.deriving
+        ),
         digest=tagged_digest("meta-library", sources),
     )
 

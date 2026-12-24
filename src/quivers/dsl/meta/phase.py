@@ -455,13 +455,28 @@ class _MetaPhase:
         The module's name.
     file_path : str
         The path recorded on diagnostics.
+    library : MetaLibrary or None
+        The library whose declarations are in scope; the one
+        `meta_library` reads when ``None``.
+    generating : tuple[str, ...]
+        The library families whose instances this run belongs to the
+        generation of, outermost first; empty for a user's module.
     """
 
-    def __init__(self, module: Module, *, module_name: str, file_path: str) -> None:
+    def __init__(
+        self,
+        module: Module,
+        *,
+        module_name: str,
+        file_path: str,
+        library: MetaLibrary | None = None,
+        generating: tuple[str, ...] = (),
+    ) -> None:
         self.source = module
         self.module_name = module_name
         self.file_path = file_path
-        self.library: MetaLibrary = meta_library()
+        self.library: MetaLibrary = meta_library() if library is None else library
+        self.generating = generating
         self.meta_declarations = tuple(
             statement.declaration
             for statement in module.statements
@@ -695,7 +710,8 @@ class _MetaPhase:
         Every library declaration other than a computation is kept, since
         the prelude's families, effect instance, and handler are the
         vocabulary of the meta phase. A library computation is kept when
-        the module's own meta code reaches it through calls.
+        the module's own meta code reaches it through calls, and an instance
+        that a library family derives is generated when it is reached.
 
         Parameters
         ----------
@@ -707,12 +723,25 @@ class _MetaPhase:
         -------
         tuple[Statement, ...]
             The library declarations, in library order.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-deriving`` if the code that generates a
+            library instance calls that instance.
         """
         computations = {
             statement.name: statement
             for statement in self.library.statements
             if isinstance(statement, QiecComputationDecl)
         }
+        reached_from: dict[str, str] = {}
+        derived = {
+            member_name(family.name, _method(item.name)): family
+            for family in self.library.deriving
+            for item in family.deriving
+        }
+        generated: list[QiecComputationDecl] = []
         reached: set[str] = set()
         pending = [
             name
@@ -722,19 +751,62 @@ class _MetaPhase:
         ]
         while pending:
             name = pending.pop()
+            if name in derived and name not in computations:
+                family = derived[name]
+                if family.name in self.generating:
+                    raise self._generation_cycle(family, name, reached_from)
+                instances = _library_instances(family, self.library, self.generating)
+                generated.extend(instances)
+                computations |= {instance.name: instance for instance in instances}
             if name in reached or name not in computations:
                 continue
             reached.add(name)
-            pending.extend(
-                called
-                for node in _nodes(computations[name])
-                if (called := _called_name(node)) is not None
-            )
+            for node in _nodes(computations[name]):
+                called = _called_name(node)
+                if called is not None:
+                    reached_from.setdefault(called, name)
+                    pending.append(called)
         return tuple(
             statement
-            for statement in self.library.statements
+            for statement in (*self.library.statements, *generated)
             if not isinstance(statement, QiecComputationDecl)
             or statement.name in reached
+        )
+
+    def _generation_cycle(
+        self, family: QiecFamilyDecl, name: str, reached_from: Mapping[str, str]
+    ) -> QiecDiagnosticError:
+        """Refuse a library instance that its own generation calls.
+
+        Parameters
+        ----------
+        family : QiecFamilyDecl
+            The library family being derived for.
+        name : str
+            The instance the generating code calls.
+        reached_from : Mapping[str, str]
+            For each library computation reached so far, one that calls it.
+
+        Returns
+        -------
+        QiecDiagnosticError
+            The diagnostic, which writes the calls from the handler to the
+            instance.
+        """
+        calls = [name]
+        while (caller := reached_from.get(calls[-1])) is not None:
+            if caller in calls:
+                break
+            calls.append(caller)
+        families = " and ".join(self.generating)
+        return self._fail(
+            f"generating the instances of the library's {families} calls {name}, "
+            f"which that generation declares: {' calls '.join(reversed(calls))}; "
+            f"write the recursion of {calls[1] if len(calls) > 1 else 'the handler'} "
+            "with a case",
+            code="qiec-deriving",
+            line=family.line,
+            col=family.col,
         )
 
     # ------------------------------------------------------------------
@@ -2392,8 +2464,21 @@ class _MetaPhase:
                 )
             return item
         if request.family is None or request.family not in families.families:
+            library = next(
+                (
+                    statement
+                    for statement in self.library.statements
+                    if isinstance(statement, QiecFamilyDecl)
+                    and statement.name == request.family
+                ),
+                None,
+            )
             raise self._fail(
-                f"no family is named {request.family!r}",
+                f"no family is named {request.family!r}"
+                if library is None
+                else f"{library.name} is a family of the meta-phase library and "
+                "exists in the meta phase only, where a deriving clause of a "
+                "module generates nothing",
                 code="qiec-deriving",
                 line=request.line,
                 col=request.col,
@@ -2949,6 +3034,78 @@ def _called_name(node: HeldValue) -> str | None:
     if isinstance(node, LetExprCall):
         return node.func
     return None
+
+
+class _LibraryPhase(_MetaPhase):
+    """The meta phase that derives the instances of a library family.
+
+    Its module is the family's own declaration. The library already holds
+    that declaration, so the names of the two are the same, and the family
+    is not added to the meta module a second time.
+    """
+
+    def _check_names(self) -> None:
+        """Admit the names of the library's own declaration."""
+
+    def _phase_one_data(self) -> tuple[Statement, ...]:
+        """No declarations: the library holds the family.
+
+        Returns
+        -------
+        tuple[Statement, ...]
+            The empty tuple.
+        """
+        return ()
+
+
+_LIBRARY_INSTANCES: dict[tuple[str, str], tuple[QiecComputationDecl, ...]] = {}
+"""The instances of each library family, by the library's digest and the
+family's name."""
+
+
+def _library_instances(
+    family: QiecFamilyDecl, library: MetaLibrary, generating: tuple[str, ...]
+) -> tuple[QiecComputationDecl, ...]:
+    """The instances a library family's deriving clause generates.
+
+    Parameters
+    ----------
+    family : QiecFamilyDecl
+        The family, with its clause.
+    library : MetaLibrary
+        The library that declares it.
+    generating : tuple[str, ...]
+        The library families whose instances are being generated around
+        this one, outermost first.
+
+    Returns
+    -------
+    tuple[QiecComputationDecl, ...]
+        The generated computations, generated once per process.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-deriving`` if the code that generates the
+        instances calls one of them.
+    """
+    key = (library.digest, family.name)
+    found = _LIBRARY_INSTANCES.get(key)
+    if found is None:
+        expansion = _LibraryPhase(
+            Module(statements=(family,)),
+            module_name=META_MODULE,
+            file_path=str(LIBRARY_DIRECTORY),
+            library=library,
+            generating=(*generating, family.name),
+        ).run()
+        found = tuple(
+            item.statement
+            for item in expansion.generated
+            if isinstance(item.statement, QiecComputationDecl)
+        )
+        _LIBRARY_INSTANCES[key] = found
+    return found
 
 
 _CHECKED_META: OrderedDict[str, QiecModule] = OrderedDict()

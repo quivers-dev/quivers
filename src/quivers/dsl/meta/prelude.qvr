@@ -3,7 +3,7 @@
 # exists in the meta phase only.
 
 #! A finite sequence of meta-phase data.
-family Seq[A : Type] : Type
+family Seq[A : Type] : Type deriving (Fold)
     constructor SeqNil : Seq[A]
     constructor SeqCons : A, Seq[A] -> Seq[A]
 

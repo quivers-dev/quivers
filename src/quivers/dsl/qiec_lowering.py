@@ -6746,6 +6746,35 @@ class _Elaborator(
         binder = next((item for item in reversed(scope) if item.name == name), None)
         return isinstance(binder, IndexBinder) and isinstance(binder.sort, NatSort)
 
+    def _unknown_computation(self, name: str) -> str:
+        """Why a call names no computation of the module.
+
+        Parameters
+        ----------
+        name : str
+            The callee, as the call names it.
+
+        Returns
+        -------
+        str
+            The reason recorded for a member the module cannot have, or
+            that the computation is unknown. A name under a family, whose
+            members the classes derived for the family generate, is
+            answered with the clause that derives the class of that name.
+        """
+        refused = self.refused_computations.get(name)
+        if refused is not None:
+            return refused
+        family, separator, member = name.rpartition(".")
+        if not separator or family not in self.families:
+            return f"unknown computation {name!r}"
+        derived = "".join(part.capitalize() for part in member.split("_"))
+        return (
+            f"unknown computation {name!r}: the family {family} has no member "
+            f"{member!r}; a class generates it for the family where one is "
+            f"derived, as `deriving ({derived}) for {family}`"
+        )
+
     def _static_element_sort(
         self,
         name: str,
@@ -11839,9 +11868,7 @@ class _Elaborator(
         if signature is None:
             self._fail(
                 authored,
-                self.refused_computations.get(
-                    authored.callee, f"unknown computation {authored.callee!r}"
-                ),
+                self._unknown_computation(authored.callee),
                 code="qiec-route",
             )
         if len(authored.arguments) != len(signature.parameters):
@@ -11966,9 +11993,7 @@ class _Elaborator(
         if call.callee not in self.computation_signatures:
             self._fail(
                 call,
-                self.refused_computations.get(
-                    call.callee, f"unknown computation {call.callee!r}"
-                ),
+                self._unknown_computation(call.callee),
                 code="qiec-route",
             )
         if not isinstance(saved, _ATOMIC_LET_EXPRESSIONS):

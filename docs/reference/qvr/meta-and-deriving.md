@@ -350,6 +350,16 @@ type. A container may apply itself at other arguments as long as the types it re
 many: `Swap[A, B]` holding `Swap[B, A]` folds, and `Nest[A]` holding `Nest[A * A]`, directly or
 through another family, is refused. The members of a group declare the same static parameters.
 
+The prelude's `Seq[A]` derives `Fold`, so meta code folds a sequence with
+`Seq.fold[A, R](nil, cons, xs)`, where `nil : Unit -> R` and `cons : A * R -> R`. A module's own
+clause for `Seq` is refused, since the family exists in the meta phase only.
+
+A family that a deduction query declares is named in a clause like any other:
+`deriving (Fold) for D.Outcomes` generates the fold of the rows of `parse_outcomes(D, ...)`, whose
+algebras take `Unit` and `D.Item * Real * R`, and `deriving (Fold) for D.BooleanOutcomes` that of
+the Boolean rows. The key of a `D.Proofs` row has a type that depends on the row's own binder, so
+that family has no fold.
+
 ### Quote
 
 `Quote[T via q]` reifies a family into another along a *signature morphism* `q`, a meta computation
