@@ -279,7 +279,7 @@ _SCHEMA_SOURCE = (
     _SCORE_SOURCE
     + """
 effect Demand
-    value : Unit -> Real
+    value : Real
 
 instance demand : Demand
 

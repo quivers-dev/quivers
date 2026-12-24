@@ -62,8 +62,8 @@ object Word : FinSet 8
 
 family Category : Type deriving (Eq)
     constructor Atom : String -> Category
-    constructor Over : Category * Category -> Category
-    constructor Under : Category * Category -> Category
+    constructor Over : Category, Category -> Category
+    constructor Under : Category, Category -> Category
 
 meta define atom(constructor : String, label : String) : MorphClause !{{}} =
     return MorphClause(constructor, ValueCall("Atom", SeqCons(ValueString(label), SeqNil)))
@@ -250,8 +250,8 @@ def test_keying_constructors_by_the_deriving_site_refuses_a_spelling(
 LIBRARY_FAMILY = """\
 export family Category : Type deriving (Eq)
     constructor Atom : String -> Category
-    constructor Over : Category * Category -> Category
-    constructor Under : Category * Category -> Category
+    constructor Over : Category, Category -> Category
+    constructor Under : Category, Category -> Category
 
 """
 

@@ -32,17 +32,17 @@ from quivers.transpile.qiec_ir import project_for_target
 _ANSWER = "(Real * Real * Real * Real * Real * Real * Real * Real * Real)"
 _SOURCE = """
 family ReverseReal : Type
-    constructor Vertex : Real * Int -> ReverseReal
+    constructor Vertex : Real, Int -> ReverseReal
 
 effect ReverseDiff
-    seed : Int * Real -> ReverseReal
-    add : Int * ReverseReal * ReverseReal -> ReverseReal
-    mul : Int * ReverseReal * ReverseReal -> ReverseReal
-    div : Int * ReverseReal * ReverseReal -> ReverseReal
+    seed : Int, Real -> ReverseReal
+    add : Int, ReverseReal, ReverseReal -> ReverseReal
+    mul : Int, ReverseReal, ReverseReal -> ReverseReal
+    div : Int, ReverseReal, ReverseReal -> ReverseReal
     stop : ReverseReal -> ReverseReal
 
 effect Choice
-    fork : Unit -> Real
+    fork : Real
 
 instance d : ReverseDiff
 instance choice : Choice
@@ -75,7 +75,7 @@ define objective(x : Real) : ANSWER !{} =
 """.replace("ANSWER", _ANSWER)
 _REFERENCE = """
 effect Choice
-    fork : Unit -> Real
+    fork : Real
 
 instance choice : Choice
 

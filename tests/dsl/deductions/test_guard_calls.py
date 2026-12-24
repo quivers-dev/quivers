@@ -160,7 +160,7 @@ def test_a_guard_calls_a_pure_computation(
 TARGET = """
 family Category : Type deriving (Eq)
     constructor Atom : String -> Category
-    constructor Back : Category * Category -> Category
+    constructor Back : Category, Category -> Category
 
 define target(c : Category) : Category !{} =
     case c

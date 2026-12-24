@@ -31,7 +31,7 @@ _RANDOM = """object Run : FinSet 1
 object Out : Real 3
 program run : Run -> Out
     let shift <- sample Normal(loc=0.0, scale=1.0)
-    let result = for i : Fin 3. shift + real(i)
+    let result = for i : Fin 3. shift + real(int(i))
     return result
 export run
 """

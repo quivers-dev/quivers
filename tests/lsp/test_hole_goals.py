@@ -11,7 +11,7 @@ from quivers.lsp.holes import fill_candidates, goal_at, hole_span, render_goal
 SOURCE = """\
 family Light : Type
     constructor Red : Light
-    constructor Pair : Light * Light -> Light
+    constructor Pair : Light, Light -> Light
 
 define pick(b : Bool, x : Int, y : Int) : Int !{} =
     if b then

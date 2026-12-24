@@ -6,9 +6,9 @@ BASE = """object Word : FinSet 12
 
 family Category : Type deriving (Eq)
     constructor Atom : String -> Category
-    constructor Over : Category * Category -> Category
-    constructor Under : Category * Category -> Category
-    constructor Spanned : Int * Int * Category -> Category
+    constructor Over : Category, Category -> Category
+    constructor Under : Category, Category -> Category
+    constructor Spanned : Int, Int, Category -> Category
     constructor Lexeme : String -> Category
 
 meta define atom(constructor : String, label : String) : MorphClause !{} =

@@ -48,8 +48,8 @@ syntax MixedScope
     constructors
         Merge : Atom, Expr -> Expr
         Read : Atom -> Expr
-        AtomLeaf : -> Atom
-        ExprLeaf : -> Expr
+        AtomLeaf : Atom
+        ExprLeaf : Expr
     constructors
         Bind : (value : Atom).Expr -> Expr
 

@@ -51,7 +51,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 family Color : Type
     constructor Red : Color
@@ -62,7 +62,7 @@ family Term : Type
     constructor Var : Int -> Term
     constructor Const : String -> Term
     constructor Lam : Term -> Term
-    constructor App : Term * Term -> Term
+    constructor App : Term, Term -> Term
 
 pattern Redex(body, arg) = App(Lam(body), arg)
 """
@@ -811,10 +811,10 @@ family Ar(t : Ty) : Type
     constructor TA : Ar(T)
 
 family Box(t : Ty) : Type
-    constructor Boxed[index : Ty] : Int * Ar(index) -> Box(index)
+    constructor Boxed[index : Ty] : Int, Ar(index) -> Box(index)
 
 family Skeleton(t : Ty) : Type
-    constructor Skeletal[index : Ty] : Int * Int * Ar(index) -> Skeleton(index)
+    constructor Skeletal[index : Ty] : Int, Int, Ar(index) -> Skeleton(index)
 
 family Wrap : Type
     constructor Pack[hidden : Ty] : Ar(hidden) -> Wrap

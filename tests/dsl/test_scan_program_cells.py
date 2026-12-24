@@ -749,7 +749,9 @@ object Both : Real 4
 morphism left : Input * Hidden -> Hidden ~ Normal
 morphism right : Input * Hidden -> Hidden ~ Normal
 define both = fan(scan(left), scan(right))
-program prog : Input -> Both
+object Values : Real 1
+
+program prog : Input -> Values
     let h <- apply both
     return h
 export prog

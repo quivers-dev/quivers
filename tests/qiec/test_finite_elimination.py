@@ -816,7 +816,7 @@ def test_draw_through_a_call_or_masked_row_is_refused_before_any_evaluation(
 
 _NONLINEAR_OBSERVER = """
 effect Observe
-    nand : Bool * Bool -> Bool
+    nand : Bool, Bool -> Bool
 
 instance observer : Observe
 
@@ -958,7 +958,7 @@ _LINEAR_FACTORS = (
     _FACTOR_DUAL_ALGEBRA
     + """
 effect Carry
-    advance : Bool * Bool -> (Bool * Bool)
+    advance : Bool, Bool -> (Bool * Bool)
 
 instance cell : Carry
 
@@ -1155,7 +1155,7 @@ _WEIGHTED_FACTORS = (
     _FACTOR_DUAL_ALGEBRA
     + """
 effect Weighted
-    pick : (Bool * Bool) * (Bool * Bool) -> Bool
+    pick : (Bool * Bool), (Bool * Bool) -> Bool
 
 instance choice : Weighted
 
@@ -1837,7 +1837,7 @@ def test_weighted_chain_preserves_noncommutative_product_order():
         _MATRIX_SOURCE
         + f"""
 effect Weighted
-    pick : {_MATRIX} * {_MATRIX} -> Bool
+    pick : {_MATRIX}, {_MATRIX} -> Bool
 
 instance choice : Weighted
 
@@ -1931,7 +1931,7 @@ def _product_state_source(depth):
         matrix
         + f"""
 effect Weighted
-    pick : {_MATRIX} * {_MATRIX} -> Bool
+    pick : {_MATRIX}, {_MATRIX} -> Bool
 
 instance choice : Weighted
 
@@ -2394,7 +2394,7 @@ def _ternary_weighted_source(depth, *, ranked=False):
     state = "(Bool * Bool)"
     header += f"""
 effect Weighted3
-    distribute : {_MATRIX} * {_MATRIX} * {_MATRIX} -> {state}
+    distribute : {_MATRIX}, {_MATRIX}, {_MATRIX} -> {state}
 
 instance choice : Weighted3
 
@@ -2627,7 +2627,7 @@ def test_four_way_weighted_chain_keeps_repeated_unit_and_zero_primal_tangent():
         _FACTOR_DUAL_ALGEBRA
         + """
 effect Weighted4
-    distribute : (Bool * Bool) * (Bool * Bool) * (Bool * Bool) * (Bool * Bool) -> Unit
+    distribute : (Bool * Bool), (Bool * Bool), (Bool * Bool), (Bool * Bool) -> Unit
 
 instance choice : Weighted4
 

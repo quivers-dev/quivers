@@ -202,7 +202,7 @@ module Small : Shape
 
 module Owners(S : Shape)
     effect Reader[A : Type]
-        ask : Unit -> A
+        ask : A
 
     instance slot : Reader[Real]
 

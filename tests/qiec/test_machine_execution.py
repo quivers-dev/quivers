@@ -33,7 +33,7 @@ type _Address = tuple[str, tuple[tuple[str, str | int], ...], tuple[int, ...]]
 
 _LIST = """family List[A : Type] : Type
     constructor Nil : List[A]
-    constructor Cons : A * List[A] -> List[A]
+    constructor Cons : A, List[A] -> List[A]
 """
 
 
@@ -210,7 +210,7 @@ def test_fuel_exhaustion_is_a_stable_diagnostic() -> None:
 
 
 _STATE = """effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 handler run_state for State[Int] : Int -> Int [coverage=total, forwards=none, implementation=authored]
@@ -253,7 +253,7 @@ def test_unrestricted_authored_clause_resumes_twice() -> None:
     """A multi-shot authored clause runs its continuation once per resume."""
     module = _module(
         """effect Flip
-    flip : Unit -> Bool
+    flip : Bool
 
 instance coin : Flip
 
@@ -323,7 +323,7 @@ def test_recursive_iterations_address_requests_distinctly() -> None:
         _LIST
         + """
 effect Tick
-    tick : Unit -> Unit
+    tick : Unit
 
 instance clock : Tick
 

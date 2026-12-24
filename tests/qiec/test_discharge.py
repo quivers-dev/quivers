@@ -2105,7 +2105,7 @@ family Mode : Type
     constructor Blue : Real -> Mode
 
 effect Fan
-    split : Mode * Mode -> Mode
+    split : Mode, Mode -> Mode
 effect Adjust
     plus : Real -> Real
     times : Real -> Real

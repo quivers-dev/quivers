@@ -44,22 +44,22 @@ from quivers.transpile.renderers import PyroRenderer
 
 _DECLARATIONS = """
 family OuterReal : Type
-    constructor OuterJet : Real * Real -> OuterReal
+    constructor OuterJet : Real, Real -> OuterReal
 
 family InnerReal : Type
-    constructor InnerJet : OuterReal * OuterReal -> InnerReal
+    constructor InnerJet : OuterReal, OuterReal -> InnerReal
 
 effect OuterDiff
-    seed : Real * Real -> OuterReal
-    add : OuterReal * OuterReal -> OuterReal
-    mul : OuterReal * OuterReal -> OuterReal
+    seed : Real, Real -> OuterReal
+    add : OuterReal, OuterReal -> OuterReal
+    mul : OuterReal, OuterReal -> OuterReal
     stop_primal : OuterReal -> Real
     stop_tangent : OuterReal -> Real
 
 effect InnerDiff
-    seed : OuterReal * OuterReal -> InnerReal
-    add : InnerReal * InnerReal -> InnerReal
-    mul : InnerReal * InnerReal -> InnerReal
+    seed : OuterReal, OuterReal -> InnerReal
+    add : InnerReal, InnerReal -> InnerReal
+    mul : InnerReal, InnerReal -> InnerReal
     stop_primal : InnerReal -> OuterReal
     stop_tangent : InnerReal -> OuterReal
 
@@ -293,8 +293,8 @@ def test_typed_carrier_forgery_and_projection_refuse():
 
 def test_checked_nominal_operations_must_match_the_carrier_contract():
     declarations = _DECLARATIONS.replace(
-        "add : OuterReal * OuterReal -> OuterReal",
-        "add : OuterReal * OuterReal -> Real",
+        "add : OuterReal, OuterReal -> OuterReal",
+        "add : OuterReal, OuterReal -> Real",
     )
     module = _module(_MIXED, declarations)
     validate_module(module)
@@ -373,12 +373,12 @@ def test_three_checked_lexical_instances_receive_the_specialization_limit():
         _DECLARATIONS
         + """
 family DeepReal : Type
-    constructor DeepJet : InnerReal * InnerReal -> DeepReal
+    constructor DeepJet : InnerReal, InnerReal -> DeepReal
 
 effect DeepDiff
-    seed : InnerReal * InnerReal -> DeepReal
-    add : DeepReal * DeepReal -> DeepReal
-    mul : DeepReal * DeepReal -> DeepReal
+    seed : InnerReal, InnerReal -> DeepReal
+    add : DeepReal, DeepReal -> DeepReal
+    mul : DeepReal, DeepReal -> DeepReal
     stop_primal : DeepReal -> InnerReal
     stop_tangent : DeepReal -> InnerReal
 
@@ -414,11 +414,11 @@ define mixed(a : Real, u : Real) : Real !{} =
 _COMPARISON_DECLARATIONS = (
     _DECLARATIONS.replace(
         "    stop_primal : OuterReal",
-        "    less : OuterReal * OuterReal -> Bool\n    stop_primal : OuterReal",
+        "    less : OuterReal, OuterReal -> Bool\n    stop_primal : OuterReal",
     )
     .replace(
         "    stop_primal : InnerReal",
-        "    less : InnerReal * InnerReal -> Bool\n    stop_primal : InnerReal",
+        "    less : InnerReal, InnerReal -> Bool\n    stop_primal : InnerReal",
     )
     .replace(
         "    stop_primal resumes 1", "    less resumes 1\n    stop_primal resumes 1"
@@ -779,10 +779,10 @@ def test_branch_budget_and_precise_unavailable_target_capability():
 
 def _with_division(declarations):
     for scope in ("Outer", "Inner"):
-        arithmetic = f"    mul : {scope}Real * {scope}Real -> {scope}Real"
+        arithmetic = f"    mul : {scope}Real, {scope}Real -> {scope}Real"
         declarations = declarations.replace(
             arithmetic,
-            arithmetic + f"\n    div : {scope}Real * {scope}Real -> {scope}Real",
+            arithmetic + f"\n    div : {scope}Real, {scope}Real -> {scope}Real",
         )
     return declarations.replace(
         "    mul resumes 1", "    mul resumes 1\n    div resumes 1"

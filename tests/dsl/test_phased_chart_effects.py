@@ -38,11 +38,11 @@ deduction Phased : Token -> Token [start=S]
 object Proofs : Phased.Proofs
 
 effect Cell
-    read : Unit -> Bool
+    read : Bool
     write : Bool -> Unit
 
 effect Bias
-    rate : Unit -> Real
+    rate : Real
 
 instance cell : Cell
 instance bias : Bias

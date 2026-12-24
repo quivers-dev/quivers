@@ -32,7 +32,7 @@ relation channel [algebra=markov]
     output Sigma
     state q
     initial q [weight=1.0]
-    for x in Sigma
+    for x : Sigma
         arc q -> q [labels=(x, x), weight=keep]
         arc q -> q [labels=(x, eps), weight=drop]
         arc q -> q [labels=(eps, x), weight=ins]
@@ -43,9 +43,9 @@ relation edit [algebra=logprob]
     output Sigma
     state q
     initial q [weight=start]
-    for x in Sigma, y in Sigma
+    for x : Sigma, y : Sigma
         arc q -> q [labels=(x, y), weight=sub[x, y]]
-    for x in Sigma
+    for x : Sigma
         arc q -> q [labels=(x, eps), weight=del]
     final q [weight=stop]
 

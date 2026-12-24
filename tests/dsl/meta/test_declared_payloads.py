@@ -12,7 +12,7 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from tests.dsl.meta._support import compile_source, plain, run
 
 READER = """effect Reader[A : Type]
-    ask : Unit -> A
+    ask : A
 
 """
 
@@ -225,7 +225,7 @@ def test_imported_interface_change_invalidates_provenance():
         expansion = expand_meta(module, module_name="test", file_path="test.qvr")
         return expansion.generated[0].provenance.digest
 
-    extended = READER.rstrip() + "\n    both : Unit -> Bool\n"
+    extended = READER.rstrip() + "\n    both : Bool\n"
     assert digest(READER) != digest(extended)
 
 
@@ -299,7 +299,7 @@ def test_refuse_mixed_row():
     source = (
         READER
         + """effect Other[A : Type]
-    ask : Unit -> A
+    ask : A
 
 instance extra : Other[Real]
 

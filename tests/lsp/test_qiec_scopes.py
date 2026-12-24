@@ -24,7 +24,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 effect Reader[T : Type]
     get[X : Type] : X -> T
@@ -505,7 +505,7 @@ def test_experiment_let_types_are_checked_without_reading_inputs(
     tmp_path: Path,
 ) -> None:
     source = """effect External
-    read : Unit -> Real
+    read : Real
 
 instance external : External
 

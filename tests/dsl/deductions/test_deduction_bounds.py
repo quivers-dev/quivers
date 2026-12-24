@@ -54,8 +54,8 @@ export family Direction : Type deriving (Eq, Show)
 
 export family Formula : Type deriving (Eq, Show)
     constructor Atom : String -> Formula
-    constructor Slash : Direction * Mode * Formula * Formula -> Formula
-    constructor Times : Mode * Formula * Formula -> Formula
+    constructor Slash : Direction, Mode, Formula, Formula -> Formula
+    constructor Times : Mode, Formula, Formula -> Formula
 
 theory NL
     sorts Structure
@@ -75,9 +75,9 @@ theory NLP
 export deduction signature Core
     atoms need, sub, done
     constructor hyp : Formula -> Item
-    constructor node : Mode * Item * Item -> Item
+    constructor node : Mode, Item, Item -> Item
     constructor binary : Mode -> Item
-    constructor alt : Item * Item -> Item
+    constructor alt : Item, Item -> Item
     rule plain_mode : |- binary(Plain)
     rule demand : need(G, C) |- sub(G)
     rule left_part : sub(node(M, X, Y)) |- sub(X)

@@ -316,7 +316,7 @@ def test_a_generated_member_is_a_valid_reference(tmp_path: Path) -> None:
         "Terms compare with {qvr:ref}`Term.eq`.\n\n```qvr\n"
         "family Term : Type deriving (Eq)\n"
         "    constructor Leaf : Term\n"
-        "    constructor Node : Term * Term -> Term\n```\n"
+        "    constructor Node : Term, Term -> Term\n```\n"
     )
     graph = load_file_graph(document)
     flat = interpret(graph)

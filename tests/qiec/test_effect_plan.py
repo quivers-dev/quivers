@@ -41,7 +41,7 @@ from quivers.transpile.qiec_ir import IRQiecHandle
 
 _SOURCE = """
 effect Reader
-    read_value : Unit -> Bool
+    read_value : Bool
 
 effect Gate
     pass_value : Bool -> Bool

@@ -58,7 +58,7 @@ export prog
 
 _ILL_TYPED_QIEC_METADATA = """\
 effect Broken
-    ask : Unit -> Missing
+    ask : Missing
 
 object Resp : FinSet 4
 program prog : Resp -> Resp
@@ -69,7 +69,7 @@ export prog
 
 _EFFECTFUL_QIEC = """\
 effect State[S : Type]
-    get : Unit -> S
+    get : S
 
 instance cell : State[Int]
 
@@ -259,7 +259,7 @@ def test_handler_clause_loop_reaches_a_deduction_from_a_non_program_root() -> No
     checked = lower_qvr_to_qiec(
         parse("""
 effect Ask
-    query : Unit -> Int
+    query : Int
 
 instance ask : Ask
 

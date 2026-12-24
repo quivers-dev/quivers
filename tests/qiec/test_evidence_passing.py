@@ -43,7 +43,7 @@ _WORLD = """
 family Formula : Type
     constructor Atom : Int -> Formula
     constructor Neg : Formula -> Formula
-    constructor Conj : Formula * Formula -> Formula
+    constructor Conj : Formula, Formula -> Formula
 
 effect World
     holds : Int -> Bool

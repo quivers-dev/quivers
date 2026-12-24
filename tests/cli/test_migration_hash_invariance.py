@@ -15,8 +15,9 @@ import re
 
 import pytest
 
-from quivers.cli.migrations import CHAIN
+from quivers.cli.migrations import CHAIN, FEATURE_HOPS
 from quivers.cli.migrations import v0_72_0_to_v0_73_0 as release
+from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop_97_98
 from quivers.cli.migrations._common import MigrationError
 from quivers.incremental.migration_gate import (
     CORPUS_ROOTS,
@@ -156,8 +157,19 @@ def test_the_default_steps_cover_every_hop_and_release_feature() -> None:
     steps = default_hops()
     whole = [(step.source, step.target) for step in steps if not step.feature]
     assert whole == list(zip(CHAIN, CHAIN[1:]))
-    features = {step.feature for step in steps if step.feature}
-    assert features == {feature.name for feature in release.FEATURES}
+    features = sorted(
+        (step.source, step.target, step.feature) for step in steps if step.feature
+    )
+    assert features == sorted(
+        (*pair, feature.name)
+        for pair, hop_features in FEATURE_HOPS.items()
+        for feature in hop_features
+    )
+    for built in (release, hop_97_98):
+        pair = (built.SOURCE_REVISION, built.TARGET_REVISION)
+        assert [name for *step, name in features if tuple(step) == pair] == sorted(
+            feature.name for feature in built.FEATURES
+        )
 
 
 def _steps() -> list[GateHop]:

@@ -149,7 +149,7 @@ object Token : FinSet 4
 
 deduction G[W = std.semiring.Boolean] : Token -> Token [start=accepted, depth=4]
     atoms span, state, accepted, leaf, nil
-    constructor hold : Int * Int * Item -> Item
+    constructor hold : Int, Int, Item -> Item
     rule push : span(I, J, leaf) |- state(hold(I, J, nil))
     rule grow : state(hold(I, K, X)), span(K, J, leaf) |- state(hold(K, J, hold(I, K, X)))
     rule pop : state(hold(B, J, hold(A, B, hold(I, A, nil)))) |- accepted(I, J, nil)
@@ -168,7 +168,7 @@ define query(tokens : String[Fin 3]) : G.WeightedItems !{} =
         ("depth=4", "depth=3", False),
         ("hold(A, B, hold(I", "hold(A, J, hold(I", False),
         ("hold(A, B, hold(I", "hold(A, 2, hold(I", True),
-        ("nil\n    constructor hold : Int * Int * Item -> Item", "nil, hold", True),
+        ("nil\n    constructor hold : Int, Int, Item -> Item", "nil, hold", True),
     ),
 )
 def test_indexed_chart_matches_three_stored_intervals(original, replacement, accept):
@@ -211,7 +211,7 @@ object Token : FinSet 4
 
 deduction G[W = std.semiring.Boolean] : Token -> Token [start=accepted]
     atoms span, state, accepted, leaf, nil
-    constructor hold : Int * Int * Item -> Item
+    constructor hold : Int, Int, Item -> Item
     rule push : span(I, J, leaf) |- state(hold(I, J, nil))
     rule check : state(X) |- accepted(0, 1, X) #[guard=first]
     lexicon

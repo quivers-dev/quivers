@@ -520,7 +520,7 @@ category S, NP, VP
 rule fwd_app[X, Y] : NP, VP |- S
 rule bwd_app[X, Y] : VP, NP |- S
 bundle CCG_rules : [fwd_app, bwd_app]
-schema Arrow[X, Y : S] : NP -> VP
+schema Arrow[X Y : S] : NP -> VP
 object A : FinSet 3
 object B : FinSet 4
 object D : FinSet 5
@@ -592,8 +592,8 @@ export prog
         (CATEGORIAL, "NP, VP |- S", "NP, NP |- S", "rule", "fwd_app"),
         (
             CATEGORIAL,
-            "schema Arrow[X, Y : S] : NP -> VP",
-            "schema Arrow[X, Y : S] : VP -> NP",
+            "schema Arrow[X Y : S] : NP -> VP",
+            "schema Arrow[X Y : S] : VP -> NP",
             "schema",
             "Arrow",
         ),
@@ -680,7 +680,7 @@ theory Carrier
 theory Monoid
     include Carrier
     operations
-        unit : -> S
+        unit : S
         mul : S, S -> S
     equations
         left_unit : mul(unit, x) = x
@@ -716,7 +716,7 @@ def test_renaming_the_variables_of_a_theory_equation_preserves_its_hash() -> Non
 
 def test_an_operation_an_equation_names_from_an_included_theory_is_content() -> None:
     source = MONOID_THEORY + (
-        "\ntheory Pointed\n    include Carrier\n    operations\n        point : -> S\n"
+        "\ntheory Pointed\n    include Carrier\n    operations\n        point : S\n"
         "\ntheory Both\n    include Monoid\n    include Pointed\n    equations\n"
         "        absorb : mul(point, x) = point\n"
     )

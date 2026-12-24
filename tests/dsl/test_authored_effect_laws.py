@@ -15,7 +15,7 @@ from quivers.qiec.effect_law_schema import EffectLawObligation
 
 _SOURCE = """
 effect Cell
-    read_cell : Unit -> Bool
+    read_cell : Bool
     write_cell : Bool -> Unit
 
 instance cell : Cell

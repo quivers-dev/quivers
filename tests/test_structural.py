@@ -71,7 +71,7 @@ def test_encoder_default_scaffold_compiles():
         sorts
             Term : object [dim=16]
         constructors
-            A : -> Term
+            A : Term
             B : Term -> Term
             C : Term, Term -> Term
 
@@ -91,7 +91,7 @@ def test_decoder_default_scaffold_samples_and_scores():
         sorts
             Term : object [dim=16]
         constructors
-            A : -> Term
+            A : Term
             B : Term -> Term
 
     encoder C : S
@@ -118,7 +118,7 @@ def test_loss_decl_registers_and_evaluates():
         sorts
             Term : object [dim=8]
         constructors
-            A : -> Term
+            A : Term
             B : Term -> Term
 
     encoder C : S
@@ -147,8 +147,8 @@ def test_rule_attached_loss_fires_on_each_rule_application():
         sorts
             Item : object [dim=4]
         constructors
-            NP : -> Item
-            S : -> Item
+            NP : Item
+            S : Item
 
     encoder C : Items
         dim Item = 4
@@ -176,8 +176,8 @@ def test_chart_attached_loss_fires_after_deduction_completes():
         sorts
             Item : object [dim=4]
         constructors
-            NP : -> Item
-            S : -> Item
+            NP : Item
+            S : Item
 
     encoder C : Items
         dim Item = 4
@@ -202,7 +202,7 @@ def test_multiple_losses_attached_at_different_sites():
         sorts
             Term : object [dim=8]
         constructors
-            A : -> Term
+            A : Term
             B : Term -> Term
 
     encoder C : S
@@ -359,7 +359,7 @@ def test_reserved_op_name_rejected():
         sorts
             Term : object [dim=8]
         constructors
-            BoundVar : -> Term
+            BoundVar : Term
     """
     with pytest.raises(QiecDiagnosticError, match="'BoundVar' is reserved") as caught:
         loads(textwrap.dedent(src))
@@ -374,7 +374,7 @@ def test_recurrent_mode_binds_state_to_recursive_child():
             Seq : object [dim=8]
             A   : data   [dim=8]
         constructors
-            Nil  :        -> Seq
+            Nil  :        Seq
             Cons : A, Seq -> Seq
 
     encoder C : Seq
@@ -400,7 +400,7 @@ def test_attention_mode_threads_prefix_list():
             Seq : object [dim=8]
             A   : data   [dim=8]
         constructors
-            Nil  :        -> Seq
+            Nil  :        Seq
             Cons : A, Seq -> Seq
 
     encoder C : Seq
@@ -580,8 +580,8 @@ def test_deduction_with_attached_encoder_exposes_embeddings():
         sorts
             Item : object [dim=8]
         constructors
-            S   : -> Item
-            NP  : -> Item
+            S   : Item
+            NP  : Item
             App : Item, Item -> Item
 
     encoder C : Items
@@ -770,8 +770,8 @@ def test_rule_attachment_needs_the_rule_and_its_deduction():
         sorts
             Item : object [dim=4]
         constructors
-            NP : -> Item
-            S : -> Item
+            NP : Item
+            S : Item
 
     encoder C : Items
         dim Item = 4

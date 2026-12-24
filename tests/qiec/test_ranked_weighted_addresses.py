@@ -53,7 +53,7 @@ define product(a : Bool, b : Bool) : Bool !{} =
         return false
 
 effect WeightedThree
-    pick : Bool * Bool * Bool -> Bool
+    pick : Bool, Bool, Bool -> Bool
 
 instance branches : WeightedThree
 

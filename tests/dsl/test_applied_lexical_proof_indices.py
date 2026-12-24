@@ -27,7 +27,9 @@ deduction Nested : Token -> Token [start=S]
         "x" : A = Pair(Box(On), Box(Off), Box(On)) #[learnable]
         "y" : B = plain
 
-program listed : Token -> Result
+object Proofs : Nested.Proofs
+
+program listed : Token -> Proofs
     let proofs = parse_proofs(Nested, sentence, 4)
     return proofs
 

@@ -350,7 +350,7 @@ syntax S
     sorts
         Term : object [dim=8]
     constructors
-        A : -> Term
+        A : Term
         B : Term -> Term
 """
 
@@ -408,7 +408,7 @@ syntax S2
     sorts
         Term : object
     constructors
-        A : -> Term
+        A : Term
 
 decoder D : S2 [depth=3]
     body |-> recursive

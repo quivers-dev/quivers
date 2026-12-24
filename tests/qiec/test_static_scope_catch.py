@@ -44,7 +44,7 @@ instance errors : Throw
 instance other_errors : Throw
 
 effect Cell
-    read_value : Unit -> Real
+    read_value : Real
     write_value : Real -> Unit
 
 instance store : Cell

@@ -21,7 +21,7 @@ from quivers.incremental import ArtifactStore, engine_identity
 
 SOURCE = """family Shape : Type deriving (Eq, Show)
     constructor Dot : Shape
-    constructor Box : Int * Int -> Shape
+    constructor Box : Int, Int -> Shape
 
 export define same(x : Shape, y : Shape) : Bool !{} =
     let result <- Shape.eq(x, y)

@@ -65,8 +65,10 @@ def test_without_the_emitted_names_the_capture_would_pass(tmp_path: Path) -> Non
 def test_the_hop_declares_what_it_writes() -> None:
     emits = {feature.name: feature.emits for feature in hop.FEATURES if feature.emits}
     assert emits == {
+        "class_draw_positions": ("int",),
         "fin_binder_positions": ("int",),
         "fin_selections": ("int",),
+        "kron_products": ("reindex_axis",),
         "order_statistic_positions": ("int",),
         "positional_concats": ("reindex_axis",),
         "positional_flattens": ("reindex_axis",),

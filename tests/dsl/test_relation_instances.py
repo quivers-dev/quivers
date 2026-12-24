@@ -24,7 +24,7 @@ _PERCEIVE = """relation perceive [algebra=markov]
     output Sigma
     state start, end
     initial start [weight=1.0]
-    for x in Sigma
+    for x : Sigma
         arc start -> end [labels=(x, x), weight=copy[x]]
     final end [weight=scale]
 """

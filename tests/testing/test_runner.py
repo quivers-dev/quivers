@@ -424,7 +424,7 @@ test "a define with an open score row" [numbers=float64, seed=3] =
         ("define f(x : Int) : Int !{} =\n    let x = x + 1\n    return x\n", 2, 4, "x"),
         (
             "family Cursor : Type\n"
-            "    constructor At : Int * Int -> Cursor\n\n"
+            "    constructor At : Int, Int -> Cursor\n\n"
             "define replay(words : Int, start : Int) : Int !{} =\n"
             "    let run <- read_word(At(words, start))\n"
             "    return run\n"

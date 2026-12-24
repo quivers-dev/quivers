@@ -55,9 +55,9 @@ LOGIC = """syntax Logic
 #: universal and the right rule for an existential pick a term whose free
 #: variables are eigenvariables already introduced, which the scope states.
 CALCULUS = """
-    constructor need : Int * Logic.Formula * Logic.Formula -> Item
-    constructor done : Int * Logic.Formula * Logic.Formula -> Item
-    constructor pick : Int * Logic.Formula * Logic.Term * Logic.Formula -> Item
+    constructor need : Int, Logic.Formula, Logic.Formula -> Item
+    constructor done : Int, Logic.Formula, Logic.Formula -> Item
+    constructor pick : Int, Logic.Formula, Logic.Term, Logic.Formula -> Item
     rule identity : need(N, A, A) |- done(N, A, A)
     rule all_right : need(N, B, All(x. M[x])) |- need(N + 1, B, M[Logic.Term.var(N)])
     rule all_right_done : need(N, B, All(x. M[x])), done(N + 1, B, M[Logic.Term.var(N)]) |- done(N, B, All(x. M[x]))
@@ -243,7 +243,7 @@ def test_a_metavariable_below_its_occurrence_sees_no_variable_bound_between():
 GROUND = (
     HEADER
     + """    atoms done
-    constructor hyp : Int * Logic.Formula -> Item
+    constructor hyp : Int, Logic.Formula -> Item
     constructor term : Logic.Term -> Item
     constructor back : Int -> Item
     rule all_elim[T : Logic.Term[N]] : hyp(N, All(x. M[x])), term(T) |- hyp(N, M[T])
@@ -494,7 +494,7 @@ def test_a_sort_whose_terms_hold_no_variable_is_refused():
         "\ndeduction G",
         "\nfamily Color : Type\n    constructor Red : Color\n\ndeduction G",
     ) + (
-        "    constructor paint : Int * Color -> Item\n"
+        "    constructor paint : Int, Color -> Item\n"
         "    rule bad[T : Color[N]] : paint(N, T) |- paint(N, T)\n"
     )
     with pytest.raises(CompileError) as raised:

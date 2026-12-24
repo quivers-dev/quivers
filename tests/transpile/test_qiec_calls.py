@@ -75,7 +75,7 @@ object Class : FinSet 3
 object Obs : FinSet 4
 program prog : Obs -> Obs
     let p <- sample Beta(concentration1=1.0, concentration0=1.0)
-    let leaf = factor cls : Class in { 0 -> log(p), 1 -> log(1.0 - p), 2 -> 0.0, }
+    let leaf = factor cls : Class in { 0 => log(p), 1 => log(1.0 - p), 2 => 0.0, }
     let head = leaf[0]
     observe y : Obs <- Normal(loc=head, scale=0.5)
     return p

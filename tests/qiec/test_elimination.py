@@ -374,14 +374,14 @@ family Ar(t : Ty) : Type
 
 family Wraps : Type
     constructor Done : Wraps
-    constructor More[hidden : Ty] : Ar(hidden) * Int * Wraps -> Wraps
+    constructor More[hidden : Ty] : Ar(hidden), Int, Wraps -> Wraps
 
 family Chain(t : Ty) : Type
     constructor End : Chain(E)
-    constructor Link[u : Ty, v : Ty] : Ar(v) * Chain(u) -> Chain(v)
+    constructor Link[u : Ty, v : Ty] : Ar(v), Chain(u) -> Chain(v)
 
 family Box(t : Ty) : Type
-    constructor Boxed[index : Ty] : Int * Ar(index) -> Box(index)
+    constructor Boxed[index : Ty] : Int, Ar(index) -> Box(index)
 
 define use[b : Ty](k : Ar(b)) : Int !{} =
     case k

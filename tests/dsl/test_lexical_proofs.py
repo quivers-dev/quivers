@@ -256,7 +256,9 @@ deduction Spine : Token -> Token [start=S]
     lexicon
         "x" : A = word #[learnable]
 
-program listed : Token -> Result
+object Proofs : Spine.Proofs
+
+program listed : Token -> Proofs
     let proofs = parse_proofs(Spine, sentence, 1)
     return proofs
 

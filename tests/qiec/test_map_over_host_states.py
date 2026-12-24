@@ -31,12 +31,12 @@ define plain_step(state : Plain) : Plain !{} =
 
 define states_of[Event : Nat]() : St[Fin Event] !{} =
     let start : St = {count = 0, pending = D.Nil, emitted = false}
-    let steps = for i : Fin Event. i
+    let steps = for i : Fin Event. int(i)
     scan(steps, start, state -> k -> step(state))
 
 define plain_states_of[Event : Nat]() : Plain[Fin Event] !{} =
     let start : Plain = {count = 0, emitted = false}
-    let steps = for i : Fin Event. i
+    let steps = for i : Fin Event. int(i)
     scan(steps, start, state -> k -> plain_step(state))
 
 define folded_count() : Real !{} =

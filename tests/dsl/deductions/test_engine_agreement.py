@@ -41,12 +41,12 @@ syntax FO
     constructors
         Con : Name -> Term
         Pred : Name, Term -> Formula
-        Top : -> Formula
+        Top : Formula
         Forall : (x : Term).Formula -> Formula
         Hypothesis : Index -> Derivation
         Named : Name -> Derivation
         Numbered : Label -> Derivation
-        TruthIntro : -> Derivation
+        TruthIntro : Derivation
         Generalize : (x : Term).Derivation -> Derivation
         Specialize : (x : Term).Derivation, Term -> Derivation
 """
@@ -62,7 +62,7 @@ theory Pairs
 
 deduction signature Base
     atoms none
-    constructor pair : Item * Item -> Item
+    constructor pair : Item, Item -> Item
 
 view pairs : Pairs -> Base
     Side => Item
@@ -71,9 +71,9 @@ view pairs : Pairs -> Base
 
 _DEDUCTION = """
 deduction ND[W = std.semiring.Boolean] : Domain -> Domain
-{extends}    constructor infer : Int * FO.Derivation -> Item
-    constructor has : Int * FO.Derivation * FO.Formula -> Item
-    constructor holds : FO.Derivation * FO.Formula -> Item
+{extends}    constructor infer : Int, FO.Derivation -> Item
+    constructor has : Int, FO.Derivation, FO.Formula -> Item
+    constructor holds : FO.Derivation, FO.Formula -> Item
     rule named : infer(N, P), holds(P, A) |- has(N, P, A)
     rule truth : infer(N, TruthIntro) |- has(N, TruthIntro, Top)
     rule generalize_open : infer(N, Generalize(x. P[x])) |- infer(N + 1, P[FO.Term.var(N)])

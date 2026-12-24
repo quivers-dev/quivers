@@ -256,7 +256,7 @@ syntax Trees
     sorts
         T : object [dim=2]
     constructors
-        Leaf : -> T
+        Leaf : T
         Node : T, T -> T
 decoder Dec : Trees [depth=2]
     body |-> recursive

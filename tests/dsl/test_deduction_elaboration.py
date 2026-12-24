@@ -536,7 +536,7 @@ object Word : FinSet 4
 
 deduction D[W = std.semiring.Boolean] : Word -> Word [start=g]
     atoms leaf, g, nil, a
-    constructor hold : Int * Item -> Item
+    constructor hold : Int, Item -> Item
     rule r : span(I, J, hold(K, X)) |- g
     lexicon
         "x" : {category} = leaf

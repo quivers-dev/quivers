@@ -21,7 +21,7 @@ from quivers.testing import run_module
 
 _BODY = """\
     effect Reader[A : Type]
-        ask : Unit -> A
+        ask : A
 
     meta define expose(fields : Seq[SynLabeled]) : SynDecl !{} =
         let env = TypeRecord(TypeRowClosed(fields))

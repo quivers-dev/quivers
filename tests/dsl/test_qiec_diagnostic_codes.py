@@ -26,7 +26,7 @@ from quivers.dsl.qiec_tooling import QIEC_DIAGNOSTIC_CODES, qiec_diagnostic
 
 
 _HANDLER = """effect E
-    op : Unit -> Int
+    op : Int
 handler h for E : Int -> Int [coverage=total, implementation=authored]
     return x =>
         return {answer}

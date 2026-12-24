@@ -27,7 +27,7 @@ LOGIC = """export syntax Propositional
         Formula : object
         Name : data
     constructors
-        Top : -> Formula
+        Top : Formula
         Atom : Name -> Formula
         Conj : Formula, Formula -> Formula
         Imp : Formula, Formula -> Formula

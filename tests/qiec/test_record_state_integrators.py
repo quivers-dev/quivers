@@ -134,7 +134,7 @@ where
 
 define levels[Step : Nat](first : Real[Fin Step]) : Real[Fin 3] !{} =
     let initial <- start(0.5)
-    let innovations = for k : Fin Step, j : Fin 2. first[k] * (1.0 + j)
+    let innovations = for k : Fin Step, j : Fin 2. first[k] * (1.0 + int(j))
     let states <- path[Step, 3](initial, [0.0, 0.25, 0.5], innovations)
     return map(states, state -> state.left.rate + state.right.level)
 

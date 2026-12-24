@@ -59,12 +59,12 @@ from quivers.transpile.renderers import PyroRenderer
 
 _DECLARATIONS = """
 family ReverseReal : Type
-    constructor Vertex : Real * Int -> ReverseReal
+    constructor Vertex : Real, Int -> ReverseReal
 
 effect ReverseDiff
-    seed : Int * Real -> ReverseReal
-    add : Int * ReverseReal * ReverseReal -> ReverseReal
-    mul : Int * ReverseReal * ReverseReal -> ReverseReal
+    seed : Int, Real -> ReverseReal
+    add : Int, ReverseReal, ReverseReal -> ReverseReal
+    mul : Int, ReverseReal, ReverseReal -> ReverseReal
     stop : ReverseReal -> ReverseReal
 
 instance reverse_scope : ReverseDiff
@@ -116,7 +116,7 @@ define objective(x : Real, y : Real) : {answer} !{{}} =
     if comparison:
         declarations = declarations.replace(
             "    stop : ReverseReal",
-            "    less : ReverseReal * ReverseReal -> Bool\n    stop : ReverseReal",
+            "    less : ReverseReal, ReverseReal -> Bool\n    stop : ReverseReal",
         )
         template = template.replace(
             "    stop resumes", "    less resumes 1\n    stop resumes"

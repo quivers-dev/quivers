@@ -138,7 +138,7 @@ define probe() : Int !{} =
 def test_quoted_pattern_synonyms_support_construction_and_matching() -> None:
     source = """family Item : Type
     constructor Zero : Item
-    constructor Box : Int * Item -> Item
+    constructor Box : Int, Item -> Item
 
 meta define declare() : Seq[SynDecl] !{} =
     let zero = ([| pattern V0() = Zero |] : SynDecl)

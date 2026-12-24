@@ -20,7 +20,7 @@ object Domain : FinSet 1
 
 family Formula : Type deriving (Eq, Show)
     constructor Atom : Int -> Formula
-    constructor Over : Formula * Formula -> Formula
+    constructor Over : Formula, Formula -> Formula
 
 deduction D[W = std.semiring.Boolean] : Domain -> Domain [start=done]
     atoms need, done

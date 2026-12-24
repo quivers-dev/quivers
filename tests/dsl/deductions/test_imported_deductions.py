@@ -40,7 +40,7 @@ export syntax Logic
 export deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
     atoms done
     constructor infer : Logic.Proof -> Item
-    constructor has : Logic.Proof * Logic.Formula -> Item
+    constructor has : Logic.Proof, Logic.Formula -> Item
     rule assumption : infer({assumed}(A)) |- has({assumed}(A), A)
     rule imp_open : infer(ImpIntro(A, h. P[h])) |- infer(P[{assumed}(A)])
     rule imp_intro : infer(ImpIntro(A, h. P[h])), has(P[{assumed}(A)], B) |- has(ImpIntro(A, h. P[h]), Imp(A, B))
@@ -74,7 +74,7 @@ export syntax Logic
 export deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
     atoms done
     constructor infer : Logic.Proof -> Item
-    constructor has : Logic.Proof * Logic.Formula -> Item
+    constructor has : Logic.Proof, Logic.Formula -> Item
     rule assumption : infer({assumed}(A)) |- has({assumed}(A), A)
 
 export define proves(p : Logic.Proof, a : Logic.Formula) : Bool !{{}} =
@@ -96,7 +96,7 @@ object Domain : FinSet 1
 
 export family Formula : Type deriving (Eq, Show)
     constructor Atom : String -> Formula
-    constructor Conj : Formula * Formula -> Formula
+    constructor Conj : Formula, Formula -> Formula
 
 export deduction signature Split
     constructor need : Formula -> Item

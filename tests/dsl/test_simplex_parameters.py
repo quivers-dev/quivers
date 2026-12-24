@@ -80,7 +80,7 @@ object Trial : FinSet 1
 
 program half[s : Nat](law : Real[Fin s], seen : Int) : Trial -> Trial
     marginalize z : s <- Categorical(probs=law)
-        let outcome = for r : Fin 2. select(r == seen, 1.0, 0.0)
+        let outcome = for r : Fin 2. select(int(r) == seen, 1.0, 0.0)
         observe seen <- Categorical(probs=outcome)
     return seen
 

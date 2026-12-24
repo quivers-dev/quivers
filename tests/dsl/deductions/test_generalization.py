@@ -50,8 +50,8 @@ syntax Logic
         Inst : Proof, Term -> Proof
 
 deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
-    constructor infer : Int * Logic.Proof -> Item
-    constructor has : Int * Logic.Proof * Logic.Formula -> Item
+    constructor infer : Int, Logic.Proof -> Item
+    constructor has : Int, Logic.Proof, Logic.Formula -> Item
 """
 
 #: Natural-deduction checking with world-indexed eigenvariables: ``infer(N,
@@ -343,7 +343,7 @@ def test_the_agenda_engine_completes_an_abstraction_after_the_join():
 SCHEMATIC = (
     HEADER.replace(
         "        Inst : Proof, Term -> Proof\n",
-        "        Inst : Proof, Term -> Proof\n        Refl : -> Proof\n",
+        "        Inst : Proof, Term -> Proof\n        Refl : Proof\n",
     )
     + RULES
     + '    rule refl[T : Logic.Term[N]] : infer(N, Refl) |- has(N, Refl, Rel("eq", T, T))\n'

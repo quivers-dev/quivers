@@ -263,7 +263,7 @@ def test_preparation_refuses_an_unhandled_effect(tmp_path: Path) -> None:
     file = _write(
         tmp_path,
         """effect Reader
-    value : Unit -> Real
+    value : Real
 
 instance source : Reader
 
@@ -362,7 +362,7 @@ def test_closed_stage_refuses_a_handler_without_declared_semantics(
     file = _write(
         tmp_path,
         """effect Source
-    read : Unit -> Int
+    read : Int
 
 instance source : Source
 

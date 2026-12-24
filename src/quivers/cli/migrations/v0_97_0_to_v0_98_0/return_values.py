@@ -105,7 +105,10 @@ FEATURE = Feature(
         "return_tuple": one_variable_tuple,
         "return_labeled_tuple": one_labelled_entry,
     },
-    source_rule_coverage=frozenset({"return_tuple"}),
+    # A returned pattern was a name, a tuple or a labelled tuple: a name is
+    # a value of the target as written, and the collectors rewrite the
+    # tuples, so the choice rule is translated with them.
+    source_rule_coverage=frozenset({"_return_pattern", "return_tuple"}),
     probes=(
         IdentityProbe(
             name="variable",

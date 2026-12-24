@@ -41,7 +41,7 @@ export program model(data : Real[Fin 3]) : Row -> Out
 def test_static_arguments_from_a_request_and_a_handler_instance() -> None:
     loads(
         """effect Read[A : Type]
-    get : Unit -> A
+    get : A
 
 effect Echo
     echo[A : Type] : A -> A

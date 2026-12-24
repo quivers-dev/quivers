@@ -18,7 +18,7 @@ from quivers.testing import run_module
 
 SHAPES = """#! A pair, or nothing.
 export family Pair : Type deriving (Show)
-    constructor Both : Int * Bool -> Pair
+    constructor Both : Int, Bool -> Pair
     constructor Neither : Pair
 
 export define sample() : Pair !{} =

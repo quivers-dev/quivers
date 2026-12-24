@@ -20,7 +20,7 @@ from quivers.qiec.types import BOOL, INT, UNIT, product_type
 
 STATE = """
 effect BoolCell
-    read : Unit -> Bool
+    read : Bool
     write : Bool -> Unit
 
 instance cell : BoolCell

@@ -357,7 +357,7 @@ def test_identity_traversal_materializes_independent_rows():
 define identity(x : Real[Fin 3]) : Real[Fin 3] !{} =
     return x
 define copy[n : Nat](x : Real[Fin n, Fin 3]) : Real[Fin n,Fin 3] !{} =
-    let ids = for i : Fin n. i
+    let ids = for i : Fin n. int(i)
     traverse(ids, i -> identity(x[i]))
 """)
     x = torch.randn(3, 4, dtype=torch.float64).mT.requires_grad_()
@@ -399,7 +399,7 @@ define ratio(x : Real[Fin 3], d : Real[Fin 3]) : Real[Fin 3] !{} =
 # requests contains a head traversal and a nested normalization call.
 STATE = """
 effect Cell[T : Type]
-    get : Unit -> T
+    get : T
     put : T -> Unit
 
 handler state[T : Type, A : Type] for Cell[T] : A -> A with (s : T) [coverage=total, forwards=none, implementation=authored]

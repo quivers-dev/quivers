@@ -284,7 +284,7 @@ define answer() : Int !{} =
 """
 _GRAPH_PROGRAM = """\
 effect Ask
-    get : Unit -> Int
+    get : Int
 
 instance ask : Ask
 

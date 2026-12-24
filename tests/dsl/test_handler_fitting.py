@@ -33,7 +33,7 @@ _Y4 = (0.4, -0.3, 0.9, 0.2)
 
 STORE = """
 effect Store
-    recall : Unit -> Real
+    recall : Real
     remember : Real -> Unit
 
 instance store : Store
@@ -492,14 +492,14 @@ export fitted
 #: choice between two values that a listener averages.
 DISCOURSE = """
 effect Store
-    latest : Unit -> Real
+    latest : Real
     introduce : Real -> Unit
 
 effect Failure
-    undefined : Unit -> Real
+    undefined : Real
 
 effect Choice
-    either : Real * Real -> Real
+    either : Real, Real -> Real
 
 instance referents : Store
 instance presupposition : Failure

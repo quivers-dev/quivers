@@ -16,7 +16,7 @@ SOURCE = """object Word : FinSet 2
 
 deduction signature Core
     atoms at, answer
-    constructor silence : Int * Int -> Item
+    constructor silence : Int, Int -> Item
     rule finish : at(0, P) |- answer(P)
 
 deduction signature Left

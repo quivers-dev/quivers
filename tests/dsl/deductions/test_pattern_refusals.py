@@ -32,29 +32,29 @@ deduction Sums[W = std.semiring.Boolean] : Point -> Point
 STRING_SUM = """
 deduction Yield[W = std.semiring.Boolean] : Point -> Point
     atoms ok, d, v
-    constructor said : String * Item -> Item
+    constructor said : String, Item -> Item
     rule merge : said(S, v), said(T, d) |- said(S + T, ok)
 """
 
 CALL = """
 family Pattern : Type deriving (Eq)
     constructor Slot : Int -> Pattern
-    constructor Fork : Pattern * Pattern -> Pattern
+    constructor Fork : Pattern, Pattern -> Pattern
 
 define rewrite_with(target : Pattern, structure : Pattern) : Pattern !{} =
     return structure
 
 deduction Postulated[W = std.semiring.Boolean] : Point -> Point
     constructor node : Pattern -> Item
-    constructor postulate : Pattern * Pattern -> Item
-    constructor rewrite : Pattern * Pattern -> Item
+    constructor postulate : Pattern, Pattern -> Item
+    constructor rewrite : Pattern, Pattern -> Item
     rule apply_postulate : postulate(P, Q), node(T) |- rewrite(T, rewrite_with(Q, T))
 """
 
 FUNCTION = """
 deduction Licensed[W = std.semiring.Boolean] : Point -> Point
     atoms S, NP, Bwd
-    constructor span : Int * Int * Item -> Item
+    constructor span : Int, Int, Item -> Item
     constructor permit : (String -> Bool !{}) -> Item
     rule backward : permit(P), span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X)
 """

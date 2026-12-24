@@ -134,7 +134,7 @@ _SHAPES = """object Row : FinSet 2
 
 family Shape : Type
     constructor Circle : Real -> Shape
-    constructor Rect : Real * Real -> Shape
+    constructor Rect : Real, Real -> Shape
 
 family Light : Type
     constructor Red : Light

@@ -29,12 +29,12 @@ object Domain : FinSet 1
 
 family Formula : Type deriving (Eq, Show)
     constructor Atom : String -> Formula
-    constructor Over : Formula * Formula -> Formula
+    constructor Over : Formula, Formula -> Formula
 
 deduction signature Core deriving (Fold)
     atoms need, sub, done
     constructor hyp : Formula -> Item
-    constructor node : Item * Item -> Item
+    constructor node : Item, Item -> Item
     rule demand : need(G, C) |- sub(G)
     rule left_part : sub(node(X, Y)) |- sub(X)
     rule right_part : sub(node(X, Y)) |- sub(Y)

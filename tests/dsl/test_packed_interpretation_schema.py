@@ -141,7 +141,7 @@ def test_authored_handler_clause_reaches_the_same_packed_companion():
         + """\
 
 effect Retrieval
-    fetch : Unit -> Real
+    fetch : Real
 
 instance retrieve : Retrieval
 

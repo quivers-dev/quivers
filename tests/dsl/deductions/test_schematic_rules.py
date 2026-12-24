@@ -132,7 +132,7 @@ test "without the fact nothing is derived" =
 # variance keeps the closure finite.
 deduction H[W = std.semiring.Boolean] : Domain -> Domain [start=bad]
     atoms start, bad, hole, ok
-    constructor eq : Item * Item -> Item
+    constructor eq : Item, Item -> Item
     constructor f : Item -> Item
     constructor any : Item -> Item
     rule loop : start |- eq(T, f(T))
@@ -315,7 +315,7 @@ def _source(
                 "    rule loose : need(a) |- wrap(T)\n",
                 declarations=(
                     "family Stream : Type\n"
-                    "    constructor Next : Int * Stream -> Stream\n\n"
+                    "    constructor Next : Int, Stream -> Stream\n\n"
                 ),
             ),
             "rule 'loose' concludes with 'T', which no premise binds, at Stream, "
@@ -417,13 +417,13 @@ theory NLP
 
 family Formula : Type
     constructor Atom : Int -> Formula
-    constructor Arrow : Formula * Formula -> Formula
+    constructor Arrow : Formula, Formula -> Formula
 
 deduction signature Base
     atoms plain, start, done
-    constructor fork : Item * Item * Item -> Item
+    constructor fork : Item, Item, Item -> Item
     constructor hyp : Formula -> Item
-    constructor need : Item * Formula -> Item
+    constructor need : Item, Formula -> Item
 
 view plain_view : {theory} -> Base
     Structure => Item

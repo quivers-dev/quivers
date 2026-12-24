@@ -19,7 +19,7 @@ from quivers.testing.runner import ModuleReport, TestResult
 
 LIBRARY = """export family Seq[A : Type] : Type
     constructor Empty : Seq[A]
-    constructor More : A * Seq[A] -> Seq[A]
+    constructor More : A, Seq[A] -> Seq[A]
 
 export family Maybe[A : Type] : Type
     constructor Nothing : Maybe[A]
@@ -302,7 +302,7 @@ def test_a_doc_example_refuses_a_name_its_module_does_not_import(
     results = _results(run_module(tmp_path / "tally.qvr"))
     example = results["an imported computation by its alias"]
     assert example.status == "error"
-    assert "T.More" in example.message
+    assert "'T.Empty' names no binding or constructor" in example.message
 
 
 def test_a_value_a_test_cannot_read_is_an_error_of_the_test(tmp_path: Path) -> None:

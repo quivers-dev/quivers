@@ -6,12 +6,14 @@ import pytest
 
 from quivers.cli.migrations import CHAIN, FEATURE_HOPS, MIGRATORS, SEMANTIC_HOPS
 from quivers.cli.migrations import v0_72_0_to_v0_73_0 as release
+from quivers.cli.migrations import v0_97_0_to_v0_98_0 as following
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import Edit, Feature
 from quivers.cli.migrations._unit import FileContext
 from quivers.incremental.migration_gate import GateHop, default_hops
 
 _RELEASE = (release.SOURCE_REVISION, release.TARGET_REVISION)
+_NEXT = (following.SOURCE_REVISION, following.TARGET_REVISION)
 _RELEASE_SOURCE = b"""object Resp : FinSet 6
 
 define shift(v : Real) : Real !{} =
@@ -25,8 +27,12 @@ def test_the_release_hop_steps_are_pinned() -> None:
     whole = [(step.label, step.semantic) for step in steps if not step.feature]
     pairs = list(zip(CHAIN, CHAIN[1:]))
     assert [label for label, _ in whole] == [f"{a} -> {b}" for a, b in pairs]
+    assert _RELEASE in FEATURE_HOPS
+    assert FEATURE_HOPS[_RELEASE] == release.FEATURES
+    assert _NEXT in FEATURE_HOPS
+    assert FEATURE_HOPS[_NEXT] == following.FEATURES
     for (label, semantic), pair in zip(whole, pairs, strict=True):
-        if pair == _RELEASE:
+        if pair in FEATURE_HOPS:
             assert semantic == "", label
         else:
             assert semantic == SEMANTIC_HOPS.get(pair, ""), label
@@ -36,7 +42,9 @@ def test_the_release_hop_steps_are_pinned() -> None:
         if step.feature
     ]
     assert features == [
-        (*_RELEASE, item.name, item.semantic) for item in release.FEATURES
+        (*pair, item.name, item.semantic)
+        for pair in pairs
+        for item in FEATURE_HOPS.get(pair, ())
     ]
 
 

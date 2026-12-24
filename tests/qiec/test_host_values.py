@@ -31,7 +31,7 @@ from quivers.qiec.types import INT, REAL
 
 SOURCE = """family Seq[A : Type] : Type
     constructor Stop : Seq[A]
-    constructor Push : A * Seq[A] -> Seq[A]
+    constructor Push : A, Seq[A] -> Seq[A]
 
 family Maybe[A : Type] : Type
     constructor Nothing : Maybe[A]
@@ -39,7 +39,7 @@ family Maybe[A : Type] : Type
 
 family Shape : Type
     constructor Dot : Shape
-    constructor Box : Int * Int -> Shape
+    constructor Box : Int, Int -> Shape
 
 record Ref {who : String, text : String}
 record Recording {hyp : String, refs : Seq[Ref], score : Maybe[Real]}

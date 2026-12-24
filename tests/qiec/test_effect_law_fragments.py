@@ -29,7 +29,7 @@ from quivers.qiec.types import BOOL
 
 _READER = """
 effect Reader[A : Type]
-    ask : Unit -> A
+    ask : A
 
 instance flag : Reader[Bool]
 
@@ -298,7 +298,7 @@ def test_the_instantiation_solves_each_binder_and_refuses_an_unsolved_one() -> N
 
 _LIBRARY = """
 export effect Reader[A : Type]
-    ask : Unit -> A
+    ask : A
 
 export handler reading[A : Type, B : Type] for Reader[A] : B -> B with (value : A) [coverage=total, forwards=none, implementation=authored]
     return result =>

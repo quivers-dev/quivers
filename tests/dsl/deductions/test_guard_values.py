@@ -64,7 +64,7 @@ def _deduction(slot: str, apart: str) -> str:
 deduction Names[W = std.semiring.Boolean] : Domain -> Domain [start=ok]
     atoms ok, Cat, span, differ
     constructor nm : {slot} -> Item
-    constructor word : Int * Int * Item -> Item
+    constructor word : Int, Int, Item -> Item
     rule entry : word(I, J, F) |- span(I, J, F)
     rule apart : {apart} |- differ(I, J) when A != B
 """
@@ -110,7 +110,7 @@ deduction Names[W = std.semiring.Boolean] : Domain -> Domain [start=ok]
     extends Distinct
     atoms ok
     constructor nm : String -> Item
-    constructor word : Int * Int * Item -> Item
+    constructor word : Int, Int, Item -> Item
     rule entry : word(I, J, F) |- span(I, J, F)
 """
 
@@ -265,7 +265,7 @@ def test_a_named_guard_compares_or_analyses_a_matched_item(body: str):
 CONCATENATED = """
 deduction Yield[W = std.semiring.Boolean] : Domain -> Domain [start=ok]
     atoms ok, d, v
-    constructor said : String * Item -> Item
+    constructor said : String, Item -> Item
     rule seed_d : |- said("him", d)
     rule seed_v : |- said("helps", v)
     rule seed_u : |- said("helpshim", d)

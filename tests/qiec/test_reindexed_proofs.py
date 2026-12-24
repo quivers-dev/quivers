@@ -148,7 +148,7 @@ index IRType = Bit | Word | Fn(IRType, IRType)
 family Code(t : IRType) : Type
     constructor Callee : String -> Code(Fn(Bit, Word))
     constructor Boolean : String -> Code(Bit)
-    constructor Invoke[a : IRType, b : IRType] : Code(Fn(a, b)) * Code(a) -> Code(b)
+    constructor Invoke[a : IRType, b : IRType] : Code(Fn(a, b)), Code(a) -> Code(b)
 
 define emit_callee(label : String) : Code(Fn(Bit, Word)) !{} =
     return Callee(label)

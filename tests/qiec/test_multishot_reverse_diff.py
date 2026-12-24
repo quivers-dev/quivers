@@ -34,16 +34,16 @@ from quivers.transpile.ir import IRProgram
 from quivers.transpile.qiec_ir import project_for_target
 
 _DECLARATIONS = """family ReverseReal : Type
-    constructor Vertex : Real * Int -> ReverseReal
+    constructor Vertex : Real, Int -> ReverseReal
 
 effect ReverseDiff
-    seed : Int * Real -> ReverseReal
-    add : Int * ReverseReal * ReverseReal -> ReverseReal
-    mul : Int * ReverseReal * ReverseReal -> ReverseReal
+    seed : Int, Real -> ReverseReal
+    add : Int, ReverseReal, ReverseReal -> ReverseReal
+    mul : Int, ReverseReal, ReverseReal -> ReverseReal
     stop : ReverseReal -> ReverseReal
 
 effect Choice
-    fork : Unit -> Real
+    fork : Real
 
 instance d : ReverseDiff
 instance alias : ReverseDiff
@@ -75,7 +75,7 @@ _GRAPH = """define objective(x : Real) : {answer} !{{}} =
             return part
 """
 _SCALAR = """effect Choice
-    fork : Unit -> Real
+    fork : Real
 instance choice : Choice
 handler product_shots for Choice : Real -> Real [coverage=total, forwards=none, implementation=authored]
     return z =>

@@ -32,7 +32,7 @@ SOURCE = """\
 index Nat = Z | S(Nat)
 
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 instance cell : State[Int]
@@ -41,7 +41,7 @@ instance cell : State[Int]
 
 SCOPED_OPERATIONS = """\
 effect Reader[T : Type]
-    get : Unit -> T
+    get : T
 
 effect Writer[T : Type]
     get : T -> Unit
@@ -63,7 +63,7 @@ def test_check_accepts_a_qiec_module(tmp_path: Path) -> None:
 
 def test_check_exposes_stable_qiec_diagnostic_code(tmp_path: Path) -> None:
     path = tmp_path / "duplicate.qvr"
-    path.write_text("effect E\n    go : Unit -> Unit\n    go : Unit -> Unit\n")
+    path.write_text("effect E\n    go : Unit\n    go : Unit\n")
     diagnostics = check_file(path)
     assert [(diagnostic.code, diagnostic.line) for diagnostic in diagnostics] == [
         ("qiec-handler", 1)
@@ -153,7 +153,7 @@ def test_repl_installs_qiec_bindings_and_reports_kinds() -> None:
     assert session.env_kinds()["Nat"] == "type"
     assert session.env_kinds()["State"] == "type"
     assert session.kind_of("State").body.startswith("effect State")
-    assert session.type_of("get").body == "get : Unit -> S"
+    assert session.type_of("get").body == "get : S"
     assert "operations: {get, put}" in session.effects("State").body
 
 
@@ -184,7 +184,7 @@ def test_completion_includes_qiec_members_and_qualified_operations() -> None:
 def test_completion_omits_ambiguous_bare_qiec_members() -> None:
     session = ReplSession()
     response = session.dispatch(
-        "effect Reader\n    get : Unit -> Int\n\neffect Writer\n    get : Unit -> Int\n"
+        "effect Reader\n    get : Int\n\neffect Writer\n    get : Int\n"
     )
     assert response.ok, response.diagnostics
 
@@ -232,7 +232,7 @@ def test_repeated_operation_names_keep_qualified_identities() -> None:
     assert not ambiguous.ok
     assert "Reader.get" in ambiguous.diagnostics[0].message
     assert "Writer.get" in ambiguous.diagnostics[0].message
-    assert session.type_of("Reader.get").body == "Reader.get : Unit -> T"
+    assert session.type_of("Reader.get").body == "Reader.get : T"
 
 
 def test_document_resolves_repeated_operations_from_source_context() -> None:
@@ -249,8 +249,8 @@ def test_document_resolves_repeated_operations_from_source_context() -> None:
 
     hover = _render_hover(document, "get", line=10, col=34)
     assert hover is not None
-    assert "reader.get : Unit -> Int" in hover
-    assert "Reader.get : Unit -> T" in hover
+    assert "reader.get : Int" in hover
+    assert "Reader.get : T" in hover
 
 
 def test_qiec_owner_source_slice_includes_signature_members(tmp_path: Path) -> None:
@@ -260,9 +260,9 @@ def test_qiec_owner_source_slice_includes_signature_members(tmp_path: Path) -> N
     assert session.load_file(path).ok
     info = session.info("Reader")
     assert "effect Reader" in info.body
-    assert "get : Unit -> T" in info.body
+    assert "get : T" in info.body
     member_info = session.info("Reader.get")
-    assert "get : Unit -> T" in member_info.body
+    assert "get : T" in member_info.body
     assert "effect Writer" not in member_info.body
 
     document = DocumentState(uri=path.as_uri())
@@ -271,10 +271,10 @@ def test_qiec_owner_source_slice_includes_signature_members(tmp_path: Path) -> N
     assert reader is not None
     from quivers.lsp.server import _slice_source
 
-    assert "get : Unit -> T" in (_slice_source(document, reader) or "")
+    assert "get : T" in (_slice_source(document, reader) or "")
     reader_get = document.find_decl("Reader.get")
     assert reader_get is not None
-    assert (_slice_source(document, reader_get) or "").strip() == "get : Unit -> T"
+    assert (_slice_source(document, reader_get) or "").strip() == "get : T"
 
 
 def test_qiec_semantic_highlighting_is_context_sensitive() -> None:
@@ -361,7 +361,7 @@ def test_qvr_run_and_repl_execute_named_polymorphic_computation(
 def test_lsp_resolves_qiec_parameters_and_let_binders() -> None:
     source = (
         "effect Reader\n"
-        "    get : Unit -> Int\n\n"
+        "    get : Int\n\n"
         "instance reader : Reader\n\n"
         "define keep(x : Int) : Int !{reader} =\n"
         "    let y <- perform reader.get()\n"
@@ -683,10 +683,10 @@ def test_repl_introspects_prelude_effects_and_qualified_operations(
     assert session.load_file(path).ok
     assert session.dispatch(":kind Random").body == "effect Random"
     assert session.dispatch(":type Random.sample").body == (
-        "Random.sample[a : Type] : Site[a] * Sampleable[a] -> a"
+        "Random.sample[a : Type] : Site[a], Sampleable[a] -> a"
     )
     assert session.dispatch(":type random.sample").body == (
-        "random.sample[a : Type] : Site[a] * Sampleable[a] -> a"
+        "random.sample[a : Type] : Site[a], Sampleable[a] -> a"
     )
     assert session.dispatch(":type score.add").body == "score.add : LogWeight -> Unit"
     assert session.dispatch(":effects Random").body == (
@@ -709,7 +709,7 @@ def test_repl_introspects_prelude_effects_and_qualified_operations(
 def test_instance_qualified_operations_substitute_the_instance_arguments() -> None:
     session = ReplSession()
     assert session.dispatch(SOURCE).ok
-    assert session.dispatch(":type cell.get").body == "cell.get : Unit -> Int"
+    assert session.dispatch(":type cell.get").body == "cell.get : Int"
     assert session.dispatch(":type cell.put").body == "cell.put : Int -> Unit"
     assert session.dispatch(":type State.put").body == "State.put : S -> Unit"
     assert session.dispatch(":info cell").body.splitlines()[0] == (

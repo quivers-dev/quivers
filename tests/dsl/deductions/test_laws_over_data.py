@@ -46,14 +46,14 @@ family Direction : Type deriving (Eq, Show)
 
 family Formula : Type deriving (Eq, Show)
     constructor Atom : String -> Formula
-    constructor Slash : Direction * Mode * Formula * Formula -> Formula
+    constructor Slash : Direction, Mode, Formula, Formula -> Formula
 """
     + THEORIES
     + """
 deduction signature Lambek
     atoms need, sub, done, plain
     constructor hyp : Formula -> Item
-    constructor node : Item * Item * Item -> Item
+    constructor node : Item, Item, Item -> Item
     rule demand : need(G, C) |- sub(G)
     rule left_part : sub(node(plain, X, Y)) |- sub(X)
     rule right_part : sub(node(plain, X, Y)) |- sub(Y)
@@ -113,10 +113,10 @@ syntax Linear
     + """
 deduction signature Uses
     atoms plain, fork, nothing
-    constructor goal : Linear.Proof * Linear.Formula -> Item
+    constructor goal : Linear.Proof, Linear.Formula -> Item
     constructor term : Linear.Proof -> Item
     constructor hyp : Linear.Formula -> Item
-    constructor has : Linear.Proof * Linear.Formula * Item -> Item
+    constructor has : Linear.Proof, Linear.Formula, Item -> Item
     rule assumption : term(Assumed(A)) |- has(Assumed(A), A, hyp(A))
     rule pair_open_left : goal(Pair(P, Q), Tensor(A, B)) |- goal(P, A)
     rule pair_open_right : goal(Pair(P, Q), Tensor(A, B)) |- goal(Q, B)

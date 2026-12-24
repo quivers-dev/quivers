@@ -338,7 +338,7 @@ REFUSALS = (
     LOGIC
     + """
 family Pair : Type deriving (Eq, Show)
-    constructor pair : Int * Int -> Pair
+    constructor pair : Int, Int -> Pair
 
 object Domain : FinSet 1
 

@@ -30,10 +30,10 @@ object Output : Real 1
 instance random : Random
 
 effect Journal
-    prepare : Unit -> Real
-    choose : Unit -> Real
-    before : Unit -> Real
-    after : Unit -> Real
+    prepare : Real
+    choose : Real
+    before : Real
+    after : Real
 
 instance journal : Journal
 

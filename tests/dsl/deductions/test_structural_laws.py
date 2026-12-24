@@ -319,7 +319,7 @@ def test_a_unit_law_is_refused_by_name_and_origin() -> None:
     extra = """theory Unital
     include NL
     operations
-        e : -> Structure
+        e : Structure
     equations
         left_unit : fork(e, x) = x
 
@@ -384,7 +384,7 @@ SIGNATURE_OVER_A_VIEW = """theory Pairs
 
 deduction signature S
     atoms a, b
-    constructor fork : Item * Item -> Item
+    constructor fork : Item, Item -> Item
     rule start : |- fork(a, b)
 
 view swapped : Pairs -> S

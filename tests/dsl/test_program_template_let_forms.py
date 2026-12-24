@@ -60,7 +60,7 @@ SCORED_LETS = """
     let doubled = factor g : G in effect[g] * tau
     let permuted = factor g : G in effect[int(perm[g])]
     let both = factor g : G, k : K in w[g, k] * tau
-    let cases = factor g : Group in { 0 -> effect[0], 1 -> -effect[1] }
+    let cases = factor g : Group in { 0 => effect[0], 1 => -effect[1] }
     let called = exp(effect)
     let arith = row_effect - doubled[0] / 2.0 + both[1, 2] + cases[1] + called[0] + permuted[0]
 """
@@ -71,7 +71,7 @@ DRAWN_LETS = """
     let w : G <- sample Normal(loc=0.0, scale=1.0) [over=K]
     let doubled = factor g : G in effect[g] * tau
     let both = factor g : G, k : K in w[g, k] * tau
-    let cases = factor g : Group in { 0 -> effect[0], 1 -> -effect[1] }
+    let cases = factor g : Group in { 0 => effect[0], 1 => -effect[1] }
     let called = exp(effect)
     let arith = 0.5 - doubled[0] / 2.0 + both[1, 2] + cases[1] + called[0]
 """
@@ -85,7 +85,7 @@ EVERY_FORM_LETS = """
     let doubled = factor g : G in effect[g] * tau
     let permuted = factor g : G in effect[int(perm[g])]
     let both = factor g : G, k : K in w[g, k] * tau
-    let cases = factor g : Group in { 0 -> effect[0], 1 -> -effect[1] }
+    let cases = factor g : Group in { 0 => effect[0], 1 => -effect[1] }
     let called = exp(effect)
     let method = effect.sum()
     let listed = [effect[0], tau, method]

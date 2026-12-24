@@ -319,7 +319,7 @@ def test_a_resumption_cannot_be_captured_by_a_function() -> None:
     error = _refused(
         """
 effect Ask
-    ask : Unit -> Real
+    ask : Real
 
 handler answer for Ask : Real -> Real [coverage=total, forwards=none, implementation=authored]
     return x =>

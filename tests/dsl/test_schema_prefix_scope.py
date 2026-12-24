@@ -44,11 +44,11 @@ define chart = parser(rules=[modal_application, modal_elimination], constructors
 """
 _SCOPE = """\
 effect Cell
-    read : Unit -> Bool
+    read : Bool
     write : Bool -> Unit
 
 effect Bias
-    rate : Unit -> Real
+    rate : Real
 
 instance cell : Cell
 instance other_cell : Cell

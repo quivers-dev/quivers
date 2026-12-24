@@ -23,7 +23,7 @@ _HEAD = "object Row : FinSet 4\nobject Class : FinSet 3\nobject Dim : FinSet 3\n
 
 _SHAPE = """family Shape : Type
     constructor Circle : Real -> Shape
-    constructor Rect : Real * Real -> Shape
+    constructor Rect : Real, Real -> Shape
 
 object Shapes : Shape
 
