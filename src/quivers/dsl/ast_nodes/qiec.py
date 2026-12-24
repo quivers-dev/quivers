@@ -271,7 +271,15 @@ class QiecUserIndexSort(QiecIndexSort):
 
 
 class QiecBinder(dx.TaggedUnion, discriminator="kind"):
-    """One entry in a heterogeneous static telescope."""
+    """One entry in a heterogeneous static telescope.
+
+    Parameters
+    ----------
+    name
+        The binder's name, which every kind of binder has.
+    """
+
+    name: str
 
 
 class QiecTypeBinder(QiecBinder):

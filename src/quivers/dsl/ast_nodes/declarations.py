@@ -885,7 +885,15 @@ class LossDecl(Statement):
 
 
 class ProgramParam(dx.TaggedUnion, discriminator="kind"):
-    """Program-specific specialization and scalar-application metadata."""
+    """Program-specific specialization and scalar-application metadata.
+
+    Parameters
+    ----------
+    name
+        The parameter's name, which every kind of parameter has.
+    """
+
+    name: str
 
 
 class ObjectParam(ProgramParam):
