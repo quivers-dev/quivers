@@ -117,7 +117,7 @@ from quivers.continuous.spaces import (
     Simplex,
     UnitInterval,
 )
-from quivers.core.objects import FinSet, ProductSet, SetObject
+from quivers.core.objects import FinSet, ProductSet, SetObject, ValueSet
 from quivers.core.wiring import EinsumWiring
 from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
 from quivers.dsl.program_templates import (
@@ -3710,7 +3710,10 @@ class _ProgramsMixin:
                 actual = self._resolve_any_space(types[parameter.name])
                 if (
                     parameter.universe == "FinSet"
-                    and not isinstance(actual, SetObject)
+                    and (
+                        not isinstance(actual, SetObject)
+                        or isinstance(actual, ValueSet)
+                    )
                     or parameter.universe == "Space"
                     and not isinstance(actual, ContinuousSpace)
                 ):
@@ -4079,35 +4082,6 @@ class _ProgramsMixin:
                         f"template {tmpl.name!r}: parameter {param.name!r} "
                         f"({param.universe}) requires a type-name argument, "
                         f"got {arg!r}",
-                        call_site.line,
-                        call_site.col,
-                    )
-                # Validate the named object/space matches the declared
-                # universe.
-                if param.universe == "FinSet" and arg not in self._objects:
-                    raise CompileError(
-                        f"template {tmpl.name!r}: parameter {param.name!r} : "
-                        f"FinSet expects a finite-set object, but {arg!r} is "
-                        f"not a declared object",
-                        call_site.line,
-                        call_site.col,
-                    )
-                if param.universe == "Space" and arg not in self._spaces:
-                    raise CompileError(
-                        f"template {tmpl.name!r}: parameter {param.name!r} : "
-                        f"Space expects a continuous space, but {arg!r} is "
-                        f"not a declared space",
-                        call_site.line,
-                        call_site.col,
-                    )
-                if (
-                    param.universe == "Object"
-                    and arg not in self._objects
-                    and arg not in self._spaces
-                ):
-                    raise CompileError(
-                        f"template {tmpl.name!r}: parameter {param.name!r} : "
-                        f"Object expects a declared object or space, got {arg!r}",
                         call_site.line,
                         call_site.col,
                     )
@@ -5180,10 +5154,17 @@ class _ProgramsMixin:
                     expr.line,
                     expr.col,
                 )
-        if tmpl.binders or any(
-            not isinstance(parameter.type_expr, QiecTypeName)
-            or parameter.type_expr.name not in {"Real", "Nat"}
-            for parameter in tmpl.value_parameters
+        drawn = SampleStep(
+            vars=tmpl.return_vars, morphism=expr.callee, operation="program"
+        )
+        if (
+            tmpl.binders
+            or any(
+                not isinstance(parameter.type_expr, QiecTypeName)
+                or parameter.type_expr.name not in {"Real", "Nat"}
+                for parameter in tmpl.value_parameters
+            )
+            or self._draws_checked_tensors((drawn,), frozenset())
         ):
             return self._compile_typed_program_application(
                 expr, tmpl, static_arguments, runtime_arguments
@@ -5205,34 +5186,6 @@ class _ProgramsMixin:
         morphisms: dict[str, str] = {}
         for param, arg in zip(type_params, args):
             if isinstance(param, ObjectParam):
-                if param.universe == "FinSet" and arg not in self._objects:
-                    raise CompileError(
-                        f"template {expr.callee!r}: parameter "
-                        f"{param.name!r} : FinSet expects a finite-set "
-                        f"object, but {arg!r} is not a declared object",
-                        expr.line,
-                        expr.col,
-                    )
-                if param.universe == "Space" and arg not in self._spaces:
-                    raise CompileError(
-                        f"template {expr.callee!r}: parameter "
-                        f"{param.name!r} : Space expects a continuous "
-                        f"space, but {arg!r} is not a declared space",
-                        expr.line,
-                        expr.col,
-                    )
-                if (
-                    param.universe == "Object"
-                    and arg not in self._objects
-                    and arg not in self._spaces
-                ):
-                    raise CompileError(
-                        f"template {expr.callee!r}: parameter "
-                        f"{param.name!r} : Object expects a declared "
-                        f"object or space, got {arg!r}",
-                        expr.line,
-                        expr.col,
-                    )
                 type_subst[param.name] = TypeName(
                     name=arg, line=expr.line, col=expr.col
                 )
@@ -5339,7 +5292,7 @@ class _ProgramsMixin:
                     name,
                     IndexLiteral(
                         value=(
-                            space.cardinality
+                            space.size
                             if isinstance(space, SetObject)
                             else space.dim
                         ),

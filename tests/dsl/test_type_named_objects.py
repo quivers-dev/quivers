@@ -16,6 +16,7 @@ import torch
 from quivers._values import HeldValue
 from quivers.cli.check import check_file
 from quivers.dsl import loads
+from quivers.dsl.compiler import CompileError
 from quivers.dsl.modules import ModuleError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
@@ -210,3 +211,106 @@ module Tables(A : Words)
         + "    let entry = held.entry\n    let s = sum(entry)\n    return s\n"
     )
     assert _errors(tmp_path, source) == []
+
+
+_OBJECTS = """\
+object Line : Real 1
+object Three : FinSet 3
+object Pair : Three * Three
+object Words : FreeMonoid(Three, max_length=2)
+object Flags : Bool
+object Ints : Int
+object Plane : Real 2
+record Two {a : Bool, b : Bool}
+
+"""
+
+_OVER_AN_OBJECT = """\
+program ones[K : FinSet] : Line -> Line
+    let z = for k : Fin K. 1.0
+    let s = sum(z)
+    return s
+
+"""
+
+_DRAWS_OVER_AN_OBJECT = """\
+program total[K : FinSet] : Line -> Line
+    let z : K <- sample Normal(loc=0.0, scale=1.0)
+    let s = sum(z)
+    return s
+
+"""
+
+
+@pytest.mark.parametrize(
+    ("argument", "size"),
+    [("Three", 3), ("Pair", 9), ("Flags", 2), ("Two", 4), ("Bool", 2)],
+)
+def test_a_definition_applies_a_program_at_a_finite_object(
+    argument: str, size: int
+) -> None:
+    """A type with finitely many values is an argument for `[K : FinSet]`."""
+    applied = f"define a = ones[{argument}]()\nexport a\n"
+    module = loads(_OBJECTS + _OVER_AN_OBJECT + applied)
+    line = torch.zeros(1, 1, dtype=torch.float64)
+    assert float(torch.as_tensor(module.morphism.rsample(line)).sum()) == size
+
+
+@pytest.mark.parametrize("argument", ["Three", "Pair", "Words", "Flags", "Two", "Bool"])
+def test_a_definition_draws_once_per_value_of_the_object(argument: str) -> None:
+    applied = f"define a = total[{argument}]()\nexport a\n"
+    loads(_OBJECTS + _DRAWS_OVER_AN_OBJECT + applied)
+
+
+@pytest.mark.parametrize("argument", ["Ints", "Int", "Plane"])
+@pytest.mark.parametrize("program", ["ones", "total"])
+def test_a_definition_at_an_object_that_is_not_finite_is_refused(
+    program: str, argument: str
+) -> None:
+    applied = f"define a = {program}[{argument}]()\nexport a\n"
+    with pytest.raises(CompileError, match="'K' requires FinSet"):
+        loads(_OBJECTS + _OVER_AN_OBJECT + _DRAWS_OVER_AN_OBJECT + applied)
+
+
+_NESTED = """\
+program inner[K : FinSet](x : Real) : Line -> Line
+    let z = for k : Fin K. x
+    let s = sum(z)
+    return s
+
+program outer[K : FinSet](x : Real) : Line -> Line
+    let s <- program inner[K](x)
+    return s
+
+"""
+
+
+@pytest.mark.parametrize(("argument", "size"), [("Pair", 9), ("Flags", 2), ("Two", 4)])
+def test_a_draw_reads_a_finite_type_as_its_size(argument: str, size: int) -> None:
+    """`Fin K` has one position per value of the argument, through every draw."""
+    source = (
+        _OBJECTS
+        + _NESTED
+        + "program top(x : Real) : Line -> Line\n"
+        + f"    let s <- program outer[{argument}](x)\n    return s\n"
+    )
+    value = loads(source).run("top", data={"x": 1.0, "line": [0.0]}).value
+    assert float(torch.as_tensor(value)) == size
+
+
+def test_a_draw_at_an_abstract_alphabet_reads_its_size(tmp_path: Path) -> None:
+    """In a functor's body the size is the alphabet's, known at an application."""
+    source = (
+        "object Line : Real 1\n\nsignature Words\n    alphabet Word\n\n"
+        + _NESTED
+        + "module Count(A : Words)\n"
+        + "    export program total(x : Real) : Line -> Line\n"
+        + "        let s <- program outer[A.Word](x)\n        return s\n\n"
+        + "module Three\n    export object Word : {a, b, c}\n\n"
+        + "module C = Count(Three)\n\n"
+        + "program top(x : Real) : Line -> Line\n"
+        + "    let s <- program C.total(x)\n    return s\n"
+    )
+    assert _errors(tmp_path, source) == []
+    value = loads(source).run("top", data={"x": 1.0, "line": [0.0]}).value
+    assert float(torch.as_tensor(value)) == 3

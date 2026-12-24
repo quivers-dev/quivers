@@ -6274,12 +6274,17 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self: _Elaborator,
         template: ProgramDecl,
         bindings: TemplateBindings,
+        node: SampleStep | CallStep,
         prefix: str,
     ) -> tuple[TemplateBindings, tuple[str, ...]]:
         """Give a supplied natural extent an object name inside an inlined body.
 
         The name of an object stands for itself; any other
-        size is read by :meth:`_static_extent` and named afresh.
+        size is read by :meth:`_static_extent` and named afresh. The body
+        writes a ``FinSet`` parameter as a size too, ``Fin K``, so the
+        parameter's object is one there when it has an extent, and a finite
+        type, which has none, is written as its number of values, or named
+        afresh when the number is known only where a module is given.
 
         Parameters
         ----------
@@ -6287,6 +6292,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             Program whose Nat binders are instantiated.
         bindings : TemplateBindings
             Capture-avoiding static and runtime argument substitutions.
+        node : SampleStep | CallStep
+            The draw, for the location of a refusal.
         prefix : str
             Invocation identity used to freshen local axis names.
 
@@ -6301,7 +6308,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If a size argument is not a size here.
         """
         objects = dict(bindings.objects)
+        statics = dict(bindings.statics)
         introduced: list[str] = []
+        for parameter in template.type_params or ():
+            if (
+                not isinstance(parameter, ObjectParam)
+                or parameter.universe != "FinSet"
+            ):
+                continue
+            argument = objects[parameter.name]
+            info = self._program_objects.get(argument)
+            if info is not None and info.extent is not None:
+                continue
+            size = self._axis(argument, node).size
+            if isinstance(size, IndexLiteral) and isinstance(size.value, int):
+                statics[parameter.name] = QiecIndexLiteral(value=size.value)
+                continue
+            name = f"__qvr_static${template.name}${prefix}${parameter.name}"
+            self._program_objects[name] = ObjectInfo(extent=size, finite=True)
+            statics[parameter.name] = QiecTypeName(name=name)
+            introduced.append(name)
         for parameter in template.binders:
             if not isinstance(parameter, QiecIndexBinder) or not isinstance(
                 parameter.sort, QiecNatSort
@@ -6320,7 +6346,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._program_objects[name] = ObjectInfo(extent=size, finite=True)
             objects[parameter.name] = name
             introduced.append(name)
-        return bindings.with_(objects=objects), tuple(introduced)
+        return bindings.with_(objects=objects, statics=statics), tuple(introduced)
 
     def _static_extent(
         self: _Elaborator, argument: QiecStaticArgument
@@ -6669,7 +6695,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 state.parameter_constraints[alias] = "nonnegative"
             checked_values[parameter.name] = LetExprVar(name=alias)
         bindings, introduced = self._specialize_program_indices(
-            template, bindings.with_(values=checked_values), "_".join(binders)
+            template, bindings.with_(values=checked_values), node, "_".join(binders)
         )
         # A site a share ties to an earlier draw reads the caller's name for
         # that draw: a binding the share declares, not one of the spelling.
@@ -10411,7 +10437,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                             labels=step.bindings,
                         )
                         bindings, introduced = self._specialize_program_indices(
-                            template, bindings, "_".join(step.vars)
+                            template, bindings, step, "_".join(step.vars)
                         )
                         instantiated = instantiate_program(
                             template, step.vars, bindings

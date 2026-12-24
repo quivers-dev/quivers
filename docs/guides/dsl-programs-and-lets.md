@@ -347,7 +347,7 @@ the specialized types. The relevant forms are:
 
 | Kind | Stands for |
 |---|---|
-| `[G : FinSet]`, `[X : Space]`, `[X : Object]` | a static object, such as a plate's index set |
+| `[G : FinSet]`, `[X : Space]`, `[X : Object]` | a static object, such as a plate's index set; a finite type is an argument for `FinSet` too, and `Fin G` is an axis with one position per element of `G` |
 | `[k : Mor[A, B]]` | a static morphism `A -> B`, passed by name |
 | `[n : Nat]` | a static extent |
 | `[A : Type]`, `[E : Effect]` | a static QIEC type or effect interface; executor support is checked separately |
