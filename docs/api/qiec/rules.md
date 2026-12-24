@@ -422,7 +422,7 @@ deduction Prefix[S = std.semiring.LogProb] : Token -> Token [start=S]
         "y" : Wrap(B) = lex
 
 effect Inspect
-    read : Unit -> Real
+    read : Real
 
 instance cell : Inspect
 instance random : Random

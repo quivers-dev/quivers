@@ -12,7 +12,7 @@ deduction signature MinimalistChart
     atoms mover_start, movable, checking, ready, deferred
     atoms branch, unary, word_form
     constructor word : Int -> Item
-    constructor silent : Int * Int -> Item
+    constructor silent : Int, Int -> Item
     constructor coordinate : Int -> Item
 
     # Each expression carries one Store(case slot, wh slot). The expression

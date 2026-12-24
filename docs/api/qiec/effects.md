@@ -1070,7 +1070,7 @@ instance except the selected one.
 
 ```qvr
 effect Reader
-    read_value : Unit -> Real
+    read_value : Real
 
 instance reader : Reader
 instance other : Reader
@@ -2165,7 +2165,7 @@ define act(weight : Bool, v : (Bool * Bool)) : (Bool * Bool) !{} =
         return (false, false)
 
 effect WeightedBranches
-    pick : Bool * Bool * Bool -> Bool
+    pick : Bool, Bool, Bool -> Bool
 
 instance choices : WeightedBranches
 
@@ -2370,14 +2370,14 @@ within the plan's bounds. Ordinary discharge uses its own rules.
 <!-- compile: qiec -->
 ```qvr
 effect Cell
-    get : Unit -> Bool
+    get : Bool
     put : Bool -> Unit
 
 instance left_cell : Cell
 instance right_cell : Cell
 
 effect Choice
-    pick : Unit -> Bool
+    pick : Bool
 
 instance choice : Choice
 

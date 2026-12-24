@@ -1031,7 +1031,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 effect Abort[E : Type]
     abort : E -> Unit

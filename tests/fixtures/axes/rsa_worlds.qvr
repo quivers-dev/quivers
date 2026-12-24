@@ -8,11 +8,11 @@ index Lexicon = Weak | Strict | Strong
 define meaning(epsilon : Real) : Real[Lexicon, Utterance, World] !{} =
     return for l : Lexicon, u : Utterance, w : World. select(u == Silent || (u == All && w == AllPassed) || (u == Some && (l == Weak || (l == Strict && w == SomeNotAll) || (l == Strong && w == AllPassed))), 1.0, epsilon)
 
-define speakers(meanings : Real[Lexicon, Utterance, World], prior : Real[World], cost : Real[Utterance], alpha : Real) : Real[Lexicon, World, Utterance] !{} =
+define speakers(meanings : Real[Lexicon, Utterance, World], prior : Real[World], cost : Real[Utterance], alpha : Real) : Real[Lexicon, Utterance, World] !{} =
     let mass = for l : Lexicon, u : Utterance, w : World. meanings[l, u, w] * prior[w]
     let listener = for l : Lexicon, u : Utterance, w : World. mass[l, u, w] / (sum over v : World. mass[l, u, v])
-    let utility = for l : Lexicon, w : World, u : Utterance. alpha * (log(listener[l, u, w]) - cost[u])
-    return for l : Lexicon, w : World, u : Utterance. exp(utility[l, w, u] - (logsumexp over v : Utterance. utility[l, w, v]))
+    let utility = for l : Lexicon, u : Utterance, w : World. alpha * (log(listener[l, u, w]) - cost[u])
+    return for l : Lexicon, u : Utterance, w : World. exp(utility[l, w, u] - (logsumexp over v : Utterance. utility[l, w, v]))
 
 define lexical_speakers(alpha : Real, epsilon : Real) : Real[Lexicon, World] !{} =
     let meanings <- meaning(epsilon)

@@ -151,7 +151,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 ```
 
 A case branch cannot change `A`. It can learn `n`: matching `Nil` proves that the index is `Z`, and
@@ -177,7 +177,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define triple(a : Real, b : Real, c : Real) : Vec[Real](S(S(S(Z)))) !{} =
     return Cons(a, Cons(b, Cons(c, Nil)))
@@ -193,7 +193,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define single(c : Real) : Real !{} =
     let last = (Cons[Real, Z](c, Nil) : Vec[Real](S(Z)))
@@ -230,7 +230,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define length[A : Type, n : Nat](xs : Vec[A](n)) : Int !{} =
     case xs
@@ -271,7 +271,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
     case xs motive (m : Nat) => A
@@ -310,7 +310,7 @@ family Term : Type
     constructor Var : Int -> Term
     constructor Name : String -> Term
     constructor Lam : Term -> Term
-    constructor App : Term * Term -> Term
+    constructor App : Term, Term -> Term
 
 define classify(t : Term, k : Int) : Int !{} =
     case t
@@ -393,7 +393,7 @@ stands for, so a synonym loses no exhaustiveness information:
 family Term : Type
     constructor Var : Int -> Term
     constructor Lam : Term -> Term
-    constructor App : Term * Term -> Term
+    constructor App : Term, Term -> Term
 
 pattern Redex(body, arg) = App(Lam(body), arg)
 
@@ -433,7 +433,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define second(xs : Vec[Real](S(S(Z)))) : Real !{} =
     let Cons(_, Cons(b, _)) = xs

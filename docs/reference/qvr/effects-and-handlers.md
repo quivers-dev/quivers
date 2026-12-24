@@ -16,7 +16,7 @@ dependencies:
 <!-- compile: qiec -->
 ```qvr
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 instance left : State[Int]
@@ -131,7 +131,7 @@ their first values, and `resume(v) with (e)` gives the values they have while th
 <!-- compile: qiec -->
 ```qvr
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 handler cell[S : Type, A : Type] for State[S] : A -> A with (s : S) [coverage=total, forwards=none, implementation=authored]
@@ -171,7 +171,7 @@ whose return clause answers an accumulated parameter is a
 <!-- compile: qiec -->
 ```qvr
 effect Reader[R : Type]
-    ask : Unit -> R
+    ask : R
 
 effect Writer
     tell : Real -> Unit
@@ -245,7 +245,7 @@ resumption.
 <!-- compile: qiec -->
 ```qvr
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 handler fixed_reply for State[Int] : Int -> Int [coverage=total, forwards=none, implementation=authored]
@@ -293,12 +293,12 @@ request, so the computation arguments run under the handlers in scope there
 <!-- compile: qiec -->
 ```qvr
 effect Env
-    ask : Unit -> Real
+    ask : Real
 
 instance env : Env
 
 effect Local
-    local : (Real -> Real) * (Unit -> Real !{env}) -> Real
+    local : (Real -> Real), (Unit -> Real !{env}) -> Real
 
 instance scoping : Local
 
@@ -411,7 +411,7 @@ performs on, exports an instance of each, and judges a sentence by performing on
 export family Sentence : Type
     constructor Fact : Int -> Sentence
     constructor Not : Sentence -> Sentence
-    constructor And : Sentence * Sentence -> Sentence
+    constructor And : Sentence, Sentence -> Sentence
 
 export effect World
     holds : Int -> Bool

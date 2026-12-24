@@ -114,8 +114,8 @@ record World {linguist : Bool, knows : Bool}
 define weights() : Real[World] !{} =
     return for w : World. select(w.knows, 0.8, 0.2) * select(w.linguist, 0.3, 0.7)
 
-define table() : Real[World, Bool] !{} =
-    return for w : World, b : Bool. select(b, 1.0, 0.0)
+define table() : Real[Bool, World] !{} =
+    return for b : Bool, w : World. select(b, 1.0, 0.0)
 ```
 
 Inside the body, `w` is the element: a record, a constructor value, a Boolean. A binder over an
@@ -136,13 +136,13 @@ that leave some axes unselected read a tensor over the rest:
 index Subject = Ann | Bo | Cy
 index Item = Easy | Hard
 
-define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Subject, Item] !{} =
-    return for s : Subject, i : Item. ability[s] - difficulty[i]
+define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Item, Subject] !{} =
+    return for i : Item, s : Subject. ability[s] - difficulty[i]
 
-define hardest(scores : Real[Subject, Item]) : Real[Subject] !{} =
+define hardest(scores : Real[Item, Subject]) : Real[Subject] !{} =
     return scores[Hard]
 
-define bo(scores : Real[Subject, Item]) : Real !{} =
+define bo(scores : Real[Item, Subject]) : Real !{} =
     return scores[Easy, Bo]
 ```
 
@@ -235,7 +235,7 @@ define normalize(log_weight : Real[World]) : Real[World] !{} =
     let evidence = logsumexp over w : World. log_weight[w]
     return for w : World. exp(log_weight[w] - evidence)
 
-define marginal(joint : Real[World, Bool]) : Real[Bool] !{} =
+define marginal(joint : Real[Bool, World]) : Real[Bool] !{} =
     return sum over w : World. joint[w]
 ```
 
@@ -253,12 +253,12 @@ one value per element of `Subject`, a `Real[Subject]`, in a plate named `Subject
 index Subject = Ann | Bo | Cy
 index Item = Easy | Hard
 
-define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Subject, Item] !{} =
-    return for s : Subject, i : Item. ability[s] - difficulty[i]
+define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Item, Subject] !{} =
+    return for i : Item, s : Subject. ability[s] - difficulty[i]
 
 object Out : Real 1
 
-program irt(y : Real[Subject, Item]) : Out -> Out
+program irt(y : Real[Item, Subject]) : Out -> Out
     let ability : Subject <- sample Normal(loc=0.0, scale=1.0)
     let difficulty : Item <- sample Normal(loc=0.0, scale=1.0)
     let eta <- predict(ability, difficulty)

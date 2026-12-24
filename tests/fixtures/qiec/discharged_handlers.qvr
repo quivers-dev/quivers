@@ -1,12 +1,12 @@
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 effect Failure
-    fail : Unit -> Real
+    fail : Real
 
 effect Choice
-    either : Real * Real -> Real
+    either : Real, Real -> Real
 
 handler cell[S : Type, A : Type] for State[S] : A -> A with (s : S) [coverage=total, forwards=none, implementation=authored]
     return x =>

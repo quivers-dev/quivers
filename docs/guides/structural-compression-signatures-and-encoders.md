@@ -230,7 +230,7 @@ syntax Seq0
         A : data [dim=16, vocab=["a", "b"]]
         Seq : object [dim=16]
     constructors
-        Nil : -> Seq
+        Nil : Seq
         Cons : A, Seq -> Seq
 
 encoder rnn_enc : Seq0 [factory=rnn_encoder, dim=16]

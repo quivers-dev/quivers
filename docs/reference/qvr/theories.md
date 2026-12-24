@@ -18,7 +18,7 @@ theory Carrier
 
 theory Monoid[C : Carrier]
     operations
-        unit : -> S
+        unit : S
         mul : S, S -> S
     equations
         left_unit : mul(unit, x) = x
@@ -137,7 +137,7 @@ theory Carrier
 
 theory Monoid[C : Carrier]
     operations
-        unit : -> S
+        unit : S
         mul : S, S -> S
     equations
         left_unit : mul(unit, x) = x

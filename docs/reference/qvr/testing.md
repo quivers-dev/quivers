@@ -162,7 +162,7 @@ the same type and then field by field. The report gives the minimal counterexamp
 ```qvr
 family Bits : Type
     constructor Empty : Bits
-    constructor Push : Bool * Bits -> Bits
+    constructor Push : Bool, Bits -> Bits
 
 define size(xs : Bits) : Int !{} =
     case xs motive => Int

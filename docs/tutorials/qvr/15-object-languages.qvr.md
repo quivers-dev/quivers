@@ -25,10 +25,10 @@ syntax STLC
         Term : object
         Type : object
     constructors
-        One : -> Type
+        One : Type
         Arrow : Type, Type -> Type
         Product : Type, Type -> Type
-        Star : -> Term
+        Star : Term
         Lam : (x : Term).Term -> Term
         App : Term, Term -> Term
         Let : Term, (x : Term).Term -> Term
@@ -228,7 +228,7 @@ family Comb : Type deriving (Eq, Show, Quote[STLC.Term via combinators])
     constructor S : Comb
     constructor K : Comb
     constructor I : Comb
-    constructor Ap : Comb * Comb -> Comb
+    constructor Ap : Comb, Comb -> Comb
 
 #! The translation of each combinator into the calculus.
 meta define combinators : Morph !{} =

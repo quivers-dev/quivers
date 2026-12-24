@@ -100,7 +100,7 @@ fact that the rules carry through the chart.
 ```qvr
 deduction signature Positions
     atoms at, answer
-    constructor silent : Int * Int -> Item
+    constructor silent : Int, Int -> Item
     rule finish : at(0, P) |- answer(P)
 ```
 
@@ -118,7 +118,7 @@ interval to coincide with the right edge of the next.
 ```qvr
 deduction signature Intervals
     atoms span, state, leaf, nil, joined
-    constructor hold : Int * Int * Item -> Item
+    constructor hold : Int, Int, Item -> Item
     rule seed : span(I, J, leaf) |- state(hold(I, J, nil))
     rule push : state(X), span(K, J, leaf) |- state(hold(K, J, X))
     rule join : state(hold(K, J, hold(I, K, X))) |- joined(I, J, X)
@@ -144,7 +144,7 @@ object Domain : FinSet 1
 
 family Formula : Type deriving (Eq, Show)
     constructor Atom : String -> Formula
-    constructor Conj : Formula * Formula -> Formula
+    constructor Conj : Formula, Formula -> Formula
 
 deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
     atoms need, done
@@ -288,8 +288,8 @@ syntax Logic
         Gen : Proof -> Proof
 
 deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
-    constructor infer : Int * Logic.Proof -> Item
-    constructor has : Int * Logic.Proof * Logic.Formula -> Item
+    constructor infer : Int, Logic.Proof -> Item
+    constructor has : Int, Logic.Proof, Logic.Formula -> Item
     rule axiom : infer(N, Ax(A)) |- has(N, Ax(A), A)
     rule gen_open : infer(N, Gen(P)) |- infer(N + 1, P)
     rule gen : infer(N, Gen(P)), has(N + 1, P, M[Logic.Term.var(N)]) |- has(N, Gen(P), All(x. M[x]))
@@ -363,9 +363,9 @@ syntax Logic
         Exists : (x : Term).Formula -> Formula
 
 deduction G[W = std.semiring.Boolean] : Domain -> Domain
-    constructor need : Int * Logic.Formula * Logic.Formula -> Item
-    constructor done : Int * Logic.Formula * Logic.Formula -> Item
-    constructor pick : Int * Logic.Formula * Logic.Term * Logic.Formula -> Item
+    constructor need : Int, Logic.Formula, Logic.Formula -> Item
+    constructor done : Int, Logic.Formula, Logic.Formula -> Item
+    constructor pick : Int, Logic.Formula, Logic.Term, Logic.Formula -> Item
     rule identity : need(N, A, A) |- done(N, A, A)
     rule all_right : need(N, B, All(x. M[x])) |- need(N + 1, B, M[Logic.Term.var(N)])
     rule all_right_done : need(N, B, All(x. M[x])), done(N + 1, B, M[Logic.Term.var(N)]) |- done(N, B, All(x. M[x]))
@@ -439,8 +439,8 @@ syntax FO
         Pack : (x : Term).Formula, Term, Derivation -> Derivation
 
 deduction ND[W = std.semiring.Boolean] : Domain -> Domain
-    constructor infer : Int * FO.Derivation -> Item
-    constructor has : Int * FO.Derivation * FO.Formula -> Item
+    constructor infer : Int, FO.Derivation -> Item
+    constructor has : Int, FO.Derivation, FO.Formula -> Item
     rule assumption : infer(N, Assumed(A)) |- has(N, Assumed(A), A)
     rule pack_open : infer(N, Pack(x. M[x], T, P)) |- infer(N, P)
     rule pack[M : FO.Formula[N]] : infer(N, Pack(x. M[x], T, P)), has(N, P, M[T]) |- has(N, Pack(x. M[x], T, P), Exists(x. M[x]))
@@ -829,7 +829,7 @@ object Domain : FinSet 1
 deduction Names[W = std.semiring.Boolean] : Domain -> Domain [start=ok]
     atoms ok, Cat, span, differ
     constructor nm : String -> Item
-    constructor word : Int * Int * Item -> Item
+    constructor word : Int, Int, Item -> Item
     rule entry : word(I, J, F) |- span(I, J, F)
     rule apart : span(I, K, Cat(nm(A))), span(K, J, Cat(nm(B))) |- differ(I, J) when A != B
 ```
@@ -1217,8 +1217,8 @@ that one, or the signature or deduction whose fold the clause belongs to. With
 ```qvr
 family Category : Type deriving (Eq)
     constructor Atom : String -> Category
-    constructor Over : Category * Category -> Category
-    constructor Under : Category * Category -> Category
+    constructor Over : Category, Category -> Category
+    constructor Under : Category, Category -> Category
 
 meta define reified_quote : Morph !{} =
     let s = MorphClause("Categorial.S", ValueCall("Atom", SeqCons(ValueString("S"), SeqNil)))

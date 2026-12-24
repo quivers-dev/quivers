@@ -327,7 +327,7 @@ pattern that matches every value of its type:
 ```qvr
 family Shape : Type
     constructor Circle : Real -> Shape
-    constructor Rect : Real * Real -> Shape
+    constructor Rect : Real, Real -> Shape
 
 define area(s : Shape) : Real !{} =
     case s

@@ -163,7 +163,7 @@ declaration.
 <!-- compile: qiec -->
 ```qvr
 effect Reader[A : Type]
-    ask : Unit -> A
+    ask : A
 
 instance slot : Reader[Real]
 
@@ -216,7 +216,7 @@ alone and names any family, including a generated one:
 ```qvr
 family Term : Type deriving (Eq, Show)
     constructor Leaf : Int -> Term
-    constructor Node : Term * Term -> Term
+    constructor Node : Term, Term -> Term
 
 deriving (Ord, Hash) for Term
 
