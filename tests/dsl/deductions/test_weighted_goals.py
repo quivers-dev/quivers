@@ -192,7 +192,7 @@ def test_indexed_chart_matches_three_stored_intervals(original, replacement, acc
 @pytest.mark.parametrize(
     ("original", "replacement", "message"),
     (
-        ("Int * Int", "Item * Int", "declared Item"),
+        ("Int, Int", "Item, Int", "declared Item"),
         ("state(hold(I, J, nil))", "state(hold(U, J, nil))", "no premise binds"),
         ("state(hold(I, J, nil))", "state(hold(leaf, J, nil))", "declared atom"),
     ),
