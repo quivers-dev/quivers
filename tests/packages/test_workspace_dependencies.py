@@ -295,7 +295,7 @@ def test_workspace_lock_entries_round_trip_and_need_format_four() -> None:
     with pytest.raises(LockfileError, match="need lock-version 4"):
         parse_lockfile(text.replace("lock-version = 4", "lock-version = 3"))
     with pytest.raises(LockfileError, match="lock-version must be one of"):
-        parse_lockfile(text.replace("lock-version = 4", "lock-version = 5"))
+        parse_lockfile(text.replace("lock-version = 4", "lock-version = 6"))
 
 
 # -- workspace versions -----------------------------------------------------------

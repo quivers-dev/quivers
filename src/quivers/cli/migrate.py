@@ -76,7 +76,9 @@ from quivers.cli.migrations._unit import (
     UnitMigrator,
 )
 from quivers.packages.manifest import ManifestError, find_package_root
-from quivers.packages.workspace import package_module_of
+from quivers.packages.resolve import Resolution
+from quivers.packages.surface import at_running_surface
+from quivers.packages.workspace import package_module_of, standing_build
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
 from quivers.dsl.source_files import recorded_source_reads, source_overrides
 from quivers.cli._derivation_migration import migrate_derivation_main
@@ -325,21 +327,29 @@ class _RunItem(dx.Model):
     build : Path | None
         For a dependency, the root of the workspace whose build reads it:
         that of the unit that first read it.
+    quiet : bool
+        Whether the blocks of a Markdown file listed for review are left
+        unprinted, as those of a dependency are.
     """
 
     files: tuple[Path, ...]
     markdown: bool = False
     dependency: bool = False
     build: Path | None = None
+    quiet: bool = False
 
 
-def _run_items(inputs: list[_MigrationInput]) -> list[_RunItem]:
+def _run_items(
+    inputs: list[_MigrationInput], *, quiet: bool = False
+) -> list[_RunItem]:
     """Group the inputs into the run's units.
 
     Parameters
     ----------
     inputs : list[_MigrationInput]
         The inputs, in walk order.
+    quiet : bool
+        Whether the units print nothing.
 
     Returns
     -------
@@ -351,7 +361,7 @@ def _run_items(inputs: list[_MigrationInput]) -> list[_RunItem]:
     items: list[_RunItem] = []
     for item in inputs:
         if is_markdown(item.source):
-            items.append(_RunItem(files=(item.source,), markdown=True))
+            items.append(_RunItem(files=(item.source,), markdown=True, quiet=quiet))
         else:
             units.setdefault(item.unit, []).append(item.source)
     items.extend(_RunItem(files=tuple(members)) for members in units.values())
@@ -401,7 +411,7 @@ def _migrate_item(
                 notes,
                 roots,
                 build=build,
-                review=not item.dependency,
+                review=not (item.dependency or item.quiet),
             )
         except MigrationError as error:
             raise FileMigrationError.located(str(path), error) from error
@@ -462,13 +472,17 @@ def _dependency_item(path: Path, reader: _RunItem) -> _RunItem | None:
     _RunItem | None
         The file as a dependency unit, read in the reader's build, when it
         is a module of a package (`package_module_of`); None for any other
-        file, such as a module of the standard library.
+        file, such as a module of the standard library, and for a module of a
+        fetched package, which a build already reads at the running surface
+        (`quivers.packages.surface`).
 
     Raises
     ------
     FileMigrationError
         If the package's manifest is malformed.
     """
+    if at_running_surface(path):
+        return None
     try:
         found = package_module_of(path)
     except ManifestError as error:
@@ -488,6 +502,8 @@ def _migrate_all(
     sources: dict[Path, bytes],
     migrate: UnitMigrator,
     roots: tuple[str, ...] = (),
+    *,
+    quiet: bool = False,
 ) -> tuple[dict[Path, bytes], list[MigrationNote]]:
     """Migrate every input before anything is written, in dependency order.
 
@@ -504,7 +520,7 @@ def _migrate_all(
     library's included, so no list of modules fixes it.
 
     A module of a package outside the run that a unit reads, such as a
-    fetched dependency, is migrated in memory over the same chain, in the
+    path dependency, is migrated in memory over the same chain, in the
     build of the unit that read it, and its readers are checked against
     that text. It is never written; a dependency that does not migrate
     refuses the run, naming its file.
@@ -519,6 +535,8 @@ def _migrate_all(
         The composed migration of units.
     roots : tuple[str, ...]
         Further import roots of every unit's loose files.
+    quiet : bool
+        Whether to print nothing.
 
     Returns
     -------
@@ -535,7 +553,7 @@ def _migrate_all(
     UnicodeDecodeError
         If a Markdown file is not UTF-8.
     """
-    items = _run_items(inputs)
+    items = _run_items(inputs, quiet=quiet)
     owners = {
         path.resolve(strict=False): index
         for index, item in enumerate(items)
@@ -652,6 +670,43 @@ def _migrate_all(
         if index not in done:
             finish(index)
     return migrated, notes
+
+
+def migrate_package(
+    sources: dict[Path, bytes], build: Resolution, from_ref: str
+) -> dict[Path, bytes]:
+    """Migrate the modules of a package to the current grammar, in memory.
+
+    Parameters
+    ----------
+    sources : dict[Path, bytes]
+        Each module file's bytes.
+    build : Resolution
+        The build they are read in, whose root is their package.
+    from_ref : str
+        The release of the migration chain they are written at.
+
+    Returns
+    -------
+    dict[Path, bytes]
+        Each file's migrated bytes.
+
+    Raises
+    ------
+    MigrationError
+        If a module does not migrate; a `FileMigrationError` names its file.
+    """
+    inputs = [
+        _MigrationInput(
+            source=path, relative_output=Path(path.name), unit=build.root.name
+        )
+        for path in sources
+    ]
+    with standing_build(build):
+        migrated, _notes = _migrate_all(
+            inputs, sources, compose_unit_migration(from_ref, "HEAD"), quiet=True
+        )
+    return migrated
 
 
 def main(args: argparse.Namespace) -> int:
@@ -839,4 +894,4 @@ def main(args: argparse.Namespace) -> int:
     return 0
 
 
-__all__ = []
+__all__ = ["migrate_package"]

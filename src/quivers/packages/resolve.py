@@ -1803,6 +1803,7 @@ class Resolver:
                     location=publication,
                     published=entry.modules,
                     published_data=entry.data,
+                    language=entry.language or package.language,
                     record=published.cid,
                 )
             else:
@@ -1830,6 +1831,7 @@ class Resolver:
                     location=origin.location,
                     published=entry.modules,
                     published_data=entry.data,
+                    language=entry.language or package.language,
                 )
             check_runtime(package.manifest)
             packages[name] = package

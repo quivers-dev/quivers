@@ -107,6 +107,7 @@ ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/e
 | `package.name` | a lowercase identifier, the first segment of every module path the package provides |
 | `package.version` | `MAJOR.MINOR.PATCH` |
 | `package.quivers` | optional version specifiers for the Quivers runtime, such as `>=0.86,<0.90` |
+| `package.language` | optional name of the [QVR surface](#language-surface) the package's modules are written at, such as `v0.97.0` |
 | `package.description` | optional single line of at most 640 bytes that the [package index](#describe-a-package-in-the-index) shows |
 | `package.modules` | the modules other packages may import; every other module of the package is private to it |
 | `package.source` | the directory below the package that module paths are relative to (`.` by default) |
@@ -420,7 +421,8 @@ library is recorded by its version alone.
 
 Data dependencies are pinned too, the root's under `[[data]]` and a dependency's under
 `[[package.data]]`. A lockfile is written in the oldest format that holds
-its content, and every format stays readable. Format 4 records the
+its content, and every format stays readable. Format 5 records the
+[language surface](#language-surface) of a fetched package. Format 4 records the
 [successions](#moving-a-package) a build crosses and the
 [workspace releases](#depending-on-a-workspace) it selects. Format 3 records
 feature selections and lockfiles with explicit package selections. Otherwise,
@@ -446,6 +448,68 @@ schema = "93d7..."
 records = 16622
 blake3 = "c05e..."
 ```
+
+## The language surface of a dependency { #language-surface }
+
+A Quivers release that changes the QVR grammar gives it a new *surface*, named by the release. A
+dependency fetched from a git repository, a git index, or an atproto publisher is written at the
+surface its author used, and a build reads it at the surface of the running compiler: its modules go
+through the hops `qvr migrate` runs before they are checked. The fetched files are never
+changed.
+
+The surface a package is written at is read from what the package states:
+
+1. the `language` of its version record or index entry, or else of its manifest;
+2. otherwise the earliest surface its `quivers` constraint admits, so `quivers = ">=0.87"` is read
+   at `v0.87.0`.
+
+`qvr publish` writes `language` in every record and index entry, so the second rule serves records
+without the field and git dependencies whose manifest leaves it out. A package that states neither a
+`language` nor a constraint with a lower bound is refused, as is one written at a surface later than
+the compiler's. A module that does not parse at the stated surface, or that a hop refuses, is
+refused with the package, what it states, and the module's file:
+
+```text
+.qvr/packages/src/.../pairs/lib.qvr: pairs 1.0.0 (git https://example.org/pairs.git at 3f0c1d9e2a7b)
+requires quivers = '>=0.97', whose earliest surface is v0.97.0, and this module does not parse there
+```
+
+The migrated copy holds the modules a dependent can read: those the package lists in `modules` or
+gives a hole as its `default`, and the modules of its own they import. Its other modules, such as
+its examples, are not migrated.
+
+A path dependency is source under development beside the package, so it is read as written, and
+`qvr migrate` moves its files. A module read by `qvr migrate` from a fetched dependency is already
+at the running surface and is not migrated again.
+
+The lockfile records the surface each fetched package is written at as `language`, and, when its
+modules were migrated, the surface they were read at as `surface`:
+
+```toml
+[[package]]
+name = "pairs"
+version = "1.0.0"
+source = "atproto"
+location = "at://did:plc:alice/dev.quivers.package.package/pairs"
+commit = "aacdf44d47e3fcdd75cd8c17239e1cf15a3ac61d"
+record = "bafyreib2..."
+language = "v0.97.0"
+surface = "v0.98.0"
+```
+
+`commit` and `record` pin what was published, which migration does not alter. The module hashes of a
+migrated package describe its modules as the build reads them, so they differ from the hashes its
+record publishes, which describe the modules as written. A build with a compiler of another surface
+refuses the lockfile as `package-lock-stale` and asks for `qvr lock`.
+
+A migrated copy is stored in `$XDG_CACHE_HOME/quivers/surfaces` (`~/.cache/quivers/surfaces` by
+default) under the digest of the package's modules, the two surfaces, the compiler, and its
+dependencies, so each package is migrated once for every project on a machine. `qvr fetch` stores
+the copies an offline build needs. The first read of a large package may take several minutes.
+
+Publishing needs a released Quivers: a development compiler whose surface no release names refuses
+`qvr publish`, apart from `--dry-run`, and a package whose manifest names another surface than the
+compiler's is refused until its modules are migrated.
 
 ## Building
 
@@ -508,6 +572,7 @@ one file, `<name>/<version>.toml`:
 [package]
 name = "worlds"
 version = "1.0.0"
+language = "v0.98.0"
 git = "https://example.org/worlds.git"
 commit = "3f0c1d9e2a7b5c4d6e8f0a1b2c3d4e5f6a7b8c9d"
 
@@ -564,8 +629,8 @@ at://did:plc:alice/dev.quivers.package.version/worlds:1.2.0
 ```
 
 A version record carries what a git index file carries (the source repository and commit, the
-module hashes, and the data pins), a strong reference (AT-URI and CID) to its package record, and
-each dependency by the depended-on package's AT-URI in DID form, so a version resolves from its
+[language surface](#language-surface), the module hashes, and the data pins), a strong reference
+(AT-URI and CID) to its package record, and each dependency by the depended-on package's AT-URI in DID form, so a version resolves from its
 publisher's repository alone. Only the publisher writes under its DID, and two publishers may each
 publish a `worlds`.
 

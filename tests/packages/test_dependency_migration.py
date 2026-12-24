@@ -22,6 +22,7 @@ from quivers.packages.lenses import DependencyLens
 from quivers.packages.lockfile import Lockfile, read_lockfile
 from quivers.packages.migration import DependencyMigrator
 from quivers.packages.release import package_version_interface
+from quivers.packages.surface import running_surface
 from quivers.packages.versions import Version
 from quivers.packages.workspace import Workspace
 from quivers.qiec.content_hash import module_hashes
@@ -112,6 +113,7 @@ def _worlds_manifest(version: str) -> str:
     return (
         '[package]\nname = "worlds"\n'
         f'version = "{version}"\nmodules = ["worlds.boolean"]\n'
+        f'language = "{running_surface()}"\n'
     )
 
 

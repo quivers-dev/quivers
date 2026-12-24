@@ -33,9 +33,8 @@ from quivers.packages.lineage import (
     did_of,
     rkey_of,
 )
-from quivers.packages.manifest import package_directory
 from quivers.packages.provenance import Derivation, FileSource
-from quivers.packages.release import package_version_interface
+from quivers.packages.release import fetched_directory, package_version_interface
 
 
 class ProvenanceSourceError(ValueError):
@@ -97,7 +96,9 @@ def release_interface(
         If the commit cannot be fetched.
     """
     entry = release.entry
-    directory = package_directory(cache.checkout(entry.url, entry.commit), entry.subdir)
+    directory = fetched_directory(
+        entry.url, entry.commit, entry.subdir, cache, language=entry.language
+    )
     interface = package_version_interface(directory, cache).interface
     if (interface.package, interface.version) != (entry.name, entry.version):
         raise ProvenanceSourceError(

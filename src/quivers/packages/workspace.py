@@ -25,9 +25,11 @@ build its manifest resolves to. It provides:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextvars import ContextVar
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
@@ -101,6 +103,13 @@ from quivers.packages.release_cache import (
     store_cached_successions,
     store_cached_workspaces,
 )
+from quivers.packages.surface import (
+    FETCHED_SOURCES,
+    crosses_hop,
+    read_copy,
+    running_surface,
+    written_surface,
+)
 from quivers.packages.versions import Version
 from quivers.dsl.modules.loader import STANDARD_LIBRARY_ROOT
 from quivers.packages.sources import (
@@ -164,14 +173,17 @@ class PackageLoader:
     ----------
     packages : Iterable[Package]
         Every package of the build.
+    read : Callable[[Package], Package]
+        Gives a package at the directory its modules are read from, called
+        when a module of the package is first found.
     """
 
-    def __init__(self, packages: Iterable[Package]) -> None:
+    def __init__(
+        self, packages: Iterable[Package], read: Callable[[Package], Package]
+    ) -> None:
         self.packages = {package.name: package for package in packages}
-        self._loaders = {
-            name: FileSystemLoader((package.module_root(),))
-            for name, package in self.packages.items()
-        }
+        self._read = read
+        self._loaders: dict[str, FileSystemLoader] = {}
 
     def find(self, path: tuple[str, ...]) -> tuple[ModuleSource, ...]:
         """The source of a module path, from its package.
@@ -186,11 +198,21 @@ class PackageLoader:
         tuple[ModuleSource, ...]
             The module's source, or nothing when no package of the build
             provides it.
+
+        Raises
+        ------
+        SurfaceError
+            If the package is fetched and cannot be read at the running
+            compiler's language surface.
         """
         package = self.package_of(path)
         if package is None or not package.contains_module(path):
             return ()
-        return self._loaders[package.name].find(path)
+        loader = self._loaders.get(package.name)
+        if loader is None:
+            loader = FileSystemLoader((self._read(package).module_root(),))
+            self._loaders[package.name] = loader
+        return loader.find(path)
 
     def available(self) -> tuple[str, ...]:
         """Every module the build's packages provide.
@@ -487,6 +509,7 @@ class Workspace:
                     location=pinned.location,
                     published=entry.modules,
                     published_data=entry.data,
+                    language=entry.language or package.language,
                 )
             if package.version != pinned.version:
                 raise PackageError(
@@ -554,6 +577,7 @@ class Workspace:
             published=entry.modules,
             published_data=entry.data,
             record=published.cid,
+            language=entry.language or package.language,
         )
 
     def loader(self, resolution: Resolution) -> PackageLoader:
@@ -569,7 +593,46 @@ class Workspace:
         PackageLoader
             Finds every module of every package.
         """
-        return PackageLoader(resolution.all_packages())
+        return PackageLoader(
+            resolution.all_packages(),
+            lambda package: self.read_package(package, resolution),
+        )
+
+    def read_package(self, package: Package, resolution: Resolution) -> Package:
+        """A package at the directory its modules are read from.
+
+        Parameters
+        ----------
+        package : Package
+            A package of the build.
+        resolution : Resolution
+            The build.
+
+        Returns
+        -------
+        Package
+            The package itself when its modules are read as written, or the
+            package at its copy migrated to the running compiler's language
+            surface (`quivers.packages.surface`).
+
+        Raises
+        ------
+        SurfaceError
+            If the package is fetched and cannot be read at that surface.
+        """
+        copy = read_copy(package, resolution, self._exposed_pins)
+        return package if copy is None else package.with_(directory=copy.directory)
+
+    def _exposed_pins(self, build: Resolution) -> tuple[LockedModule, ...]:
+        """The hashes of the exposed modules of a build's root."""
+        root = Workspace(
+            Path(build.root.directory),
+            cache=self.cache,
+            standard_library_root=self.standard_library_root,
+        )
+        return tuple(
+            root.build_module(path, build).pin() for path in build.root.manifest.modules
+        )
 
     def links(self, resolution: Resolution) -> dict[str, str]:
         """The links of a build: default links, then the root's own.
@@ -1227,17 +1290,26 @@ class Workspace:
             raise ValueError("jobs must be at least one")
         root = resolution.root
         # Link overrides can change the checked core of a published module.
-        linked = not check and bool(self.links(resolution))
+        linked_defaults = bool(self.links(resolution))
+        linked = not check and linked_defaults
         published = {
             package.name
             for package in resolution.packages
             if package.source in ("index", "atproto")
         }
+        migrated = {
+            package.name: copy
+            for package in resolution.packages
+            if (copy := read_copy(package, resolution, self._exposed_pins)) is not None
+        }
         reuse = published if not (check or linked) else set()
+        # A migrated copy's hashes were taken with no hole linked.
+        settled = set(migrated) if not linked_defaults else set()
         work = tuple(
             module
             for package in resolution.packages
-            if package.source != "builtin" and package.name not in reuse
+            if package.source != "builtin"
+            and package.name not in (settled if package.name in migrated else reuse)
             for module in package.manifest.modules
         )
         if jobs > 1:
@@ -1257,14 +1329,23 @@ class Workspace:
                     if package.source == "index"
                     else f"{package.location} publishes"
                 )
-                if package.name in reuse:
+                if package.name in migrated:
+                    # The published hashes are of the modules as written, which
+                    # the record's CID and the commit pin; the lock pins the
+                    # modules as the build reads them.
+                    pins = (
+                        migrated[package.name].modules
+                        if package.name in settled
+                        else self._checked_pins(package, resolution, read)
+                    )
+                elif package.name in reuse:
                     modules = self._package_modules(package, resolution)
                     pins = _published_pins(package, modules, authority)
                 else:
                     pins = self._checked_pins(package, resolution, read)
                 data = _pin_package_data(package)
                 if package.name in published:
-                    if package.name not in reuse:
+                    if package.name not in reuse and package.name not in migrated:
                         _compare_pins(package, package.published, pins, authority)
                     _compare_data_pins(package, package.published_data, data, authority)
                 packages.append(
@@ -1276,6 +1357,12 @@ class Workspace:
                         commit=package.commit,
                         revision=package.revision,
                         record=package.record,
+                        language=(
+                            written_surface(package)
+                            if package.source in FETCHED_SOURCES
+                            else ""
+                        ),
+                        surface=(running_surface() if package.name in migrated else ""),
                         dependencies=resolution.dependencies_of(package.name),
                         modules=pins,
                         data=data,
@@ -1333,7 +1420,25 @@ class Workspace:
         return locked
 
     def fetch(self) -> Lockfile:
-        """Cache the source commits and release records needed to replay a lock."""
+        """Cache the sources and release records needed to replay a lock.
+
+        A package written before the running compiler's language surface is
+        migrated here, so a later build reads its cached copy.
+
+        Returns
+        -------
+        Lockfile
+            The lockfile.
+
+        Raises
+        ------
+        PackageError
+            If the package has no lockfile or the manifest has moved away
+            from it.
+        ResolutionError
+            If a pinned release cannot be read, or a fetched package cannot
+            be read at the running compiler's surface.
+        """
         locked = self.require_lock()
         resolver = Resolver(
             self.sources,
@@ -1343,6 +1448,8 @@ class Workspace:
         )
         resolution = resolver.resolve()
         self._check_against(locked, resolution)
+        for package in resolution.packages:
+            self.read_package(package, resolution)
         store_cached_versions(self.cache.directory, locked, resolver.versions_read)
         store_cached_workspaces(self.cache.directory, locked, resolver.workspaces_read)
         store_cached_successions(
@@ -1556,6 +1663,8 @@ class Workspace:
                 )
                 continue
             stale.extend(stale_data(package.manifest.data, pinned.data, package.name))
+            if package.source in FETCHED_SOURCES:
+                stale.extend(_stale_surface(package, pinned))
         if stale:
             raise PackageError(
                 "package-lock-stale",
@@ -1563,6 +1672,33 @@ class Workspace:
                 + "; ".join(stale)
                 + "; run `qvr lock` to resolve again",
             )
+
+
+def _stale_surface(package: Package, pinned: LockedPackage) -> tuple[str, ...]:
+    """How the surface a lockfile pins a package's modules at is out of date.
+
+    Parameters
+    ----------
+    package : Package
+        A fetched package of the build.
+    pinned : LockedPackage
+        Its entry in the lockfile.
+
+    Returns
+    -------
+    tuple[str, ...]
+        One line when the running compiler reads the package's modules at
+        another surface than the entry pins them at; else nothing.
+    """
+    written = written_surface(package)
+    surface = running_surface() if crosses_hop(written) else ""
+    if pinned.surface == surface and pinned.language in ("", written):
+        return ()
+    return (
+        f"the modules of {package.name} are pinned as read at the QVR surface "
+        f"{pinned.surface or pinned.language or written}, and this Quivers reads them "
+        f"at {surface or written}",
+    )
 
 
 def _pin_package_data(package: Package) -> tuple[LockedData, ...]:
@@ -1811,6 +1947,36 @@ def _offline_resolution(
     return resolution
 
 
+_STANDING_BUILDS: ContextVar[Mapping[Path, Resolution]] = ContextVar(
+    "quivers_standing_builds", default=MappingProxyType({})
+)
+"""The builds that stand for the ones `package_build` resolves, by root."""
+
+
+@contextmanager
+def standing_build(build: Resolution) -> Iterator[None]:
+    """Read a package's modules in a given build within the scope.
+
+    Parameters
+    ----------
+    build : Resolution
+        The build `package_build` gives for its root's directory.
+
+    Yields
+    ------
+    None
+        Control, with the build standing.
+    """
+    root = Path(build.root.directory).resolve()
+    token = _STANDING_BUILDS.set(
+        MappingProxyType({**_STANDING_BUILDS.get(), root: build})
+    )
+    try:
+        yield
+    finally:
+        _STANDING_BUILDS.reset(token)
+
+
 def package_build(
     workspace: Workspace, *, members: Mapping[str, Path] | None = None
 ) -> Resolution:
@@ -1828,8 +1994,9 @@ def package_build(
     Returns
     -------
     Resolution
-        The build its ``qvr.lock`` records, or the one its manifest resolves
-        to when it has no lockfile.
+        The build a `standing_build` scope gives its root; else the one its
+        ``qvr.lock`` records, or the one its manifest resolves to when it
+        has no lockfile.
 
     Raises
     ------
@@ -1840,6 +2007,9 @@ def package_build(
     ResolutionError
         If no build satisfies the manifest's requirements.
     """
+    standing = _STANDING_BUILDS.get().get(workspace.root)
+    if standing is not None:
+        return standing
     locked = read_lockfile(workspace.root)
     if locked is None:
         return workspace.resolve(members=members)
@@ -1901,4 +2071,5 @@ __all__ = [
     "module_core_hash",
     "package_build",
     "package_module_of",
+    "standing_build",
 ]
