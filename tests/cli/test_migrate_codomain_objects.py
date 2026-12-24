@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import torch
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
 from quivers.cli.migrations._common import (
@@ -12,13 +13,19 @@ from quivers.cli.migrations._common import (
     SchemaView,
     parse_validated_source,
 )
-from quivers.cli.migrations._features import IdentityProbe, apply_edits, migrate_unit_with
+from quivers.cli.migrations._features import (
+    IdentityProbe,
+    apply_edits,
+    migrate_unit_with,
+)
 from quivers.cli.migrations._unit import (
     CheckedFile,
     FileContext,
     LocatedCodomain,
     MigrationUnit,
 )
+from quivers.dsl import loads
+from quivers.dsl.program_elaboration import CodomainElement
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.codomain_objects import (
     FEATURE,
     retargeted_codomains,
@@ -58,11 +65,17 @@ def _factor(
         factor_line=program_line,
         factor_column=header.rindex("-> ") + 3,
         object_name=name,
-        returned_written=written,
-        elements=elements,
+        elements=tuple(_node(kind, written) for kind in elements),
         coordinate=coordinate,
         fits=fits,
     )
+
+
+def _node(kind: str, written: str | None = None) -> CodomainElement:
+    """One element node: a builtin's, a declared type's, or ``product/N``."""
+    if kind.startswith("product/"):
+        return CodomainElement(kind="product", parts=int(kind.split("/")[1]))
+    return CodomainElement(kind=kind, written=written if kind == "declared" else None)
 
 
 def _retargeted(path: Path, text: str, *factors: LocatedCodomain) -> str:
@@ -113,6 +126,8 @@ def test_an_object_of_the_space_already_declared_is_reused(tmp_path: Path) -> No
         ("Bool", "object Flags : Bool"),
         ("LogWeight", "object Weights : LogWeight"),
         ("Complex", "object ComplexValues : Complex 1"),
+        ("Int", "object Integers : Int"),
+        ("String", "object Strings : String"),
     ],
 )
 def test_each_element_kind_gets_its_object(
@@ -202,17 +217,71 @@ def test_an_export_keeps_its_place_after_the_inserted_object(tmp_path: Path) -> 
     assert "object Values : Real 1\n\nexport program regression" in migrated
 
 
-@pytest.mark.parametrize("elements", [("Int",), ("Real", "Int")])
-def test_an_int_return_is_refused_at_the_factor(
-    tmp_path: Path, elements: tuple[str, ...]
+def test_a_table_of_tuples_gets_an_object_of_the_product_of_its_components(
+    tmp_path: Path,
 ) -> None:
-    factor = _factor(REGRESSION, "regression", *elements)
+    migrated = _retargeted(
+        tmp_path / "typing.qvr",
+        REGRESSION,
+        _factor(REGRESSION, "regression", "product/2", "String", "String"),
+    )
+    assert migrated == REGRESSION.replace(
+        "program regression",
+        "object Strings : String\n\n"
+        "object StringsAndStrings : Strings * Strings\n\n"
+        "program regression",
+    ).replace(": Obs -> Obs", ": Obs -> StringsAndStrings")
+
+
+def test_a_nested_product_element_declares_its_components_first(
+    tmp_path: Path,
+) -> None:
+    text = "object Text : String\n" + REGRESSION
+    migrated = _retargeted(
+        tmp_path / "typing.qvr",
+        text,
+        _factor(text, "regression", "product/2", "String", "product/2", "Real", "Bool"),
+    )
+    assert migrated == text.replace(
+        "program regression",
+        "object Values : Real 1\n\n"
+        "object Flags : Bool\n\n"
+        "object ValuesAndFlags : Values * Flags\n\n"
+        "object TextAndValuesAndFlags : Text * ValuesAndFlags\n\n"
+        "program regression",
+    ).replace(": Obs -> Obs", ": Obs -> TextAndValuesAndFlags")
+
+
+def test_a_declared_product_object_is_reused(tmp_path: Path) -> None:
+    text = "object Text : String\nobject Pairs : Text * Text\n" + REGRESSION
+    migrated = _retargeted(
+        tmp_path / "typing.qvr",
+        text,
+        _factor(text, "regression", "product/2", "String", "String"),
+    )
+    assert migrated == text.replace(": Obs -> Obs", ": Obs -> Pairs")
+
+
+def test_a_report_that_ends_inside_a_product_is_refused(tmp_path: Path) -> None:
+    factor = _factor(REGRESSION, "regression", "product/2", "String")
+    with pytest.raises(MigrationError, match="ends inside a product$"):
+        _retargeted(tmp_path / "typing.qvr", REGRESSION, factor)
+
+
+def test_a_declared_type_the_file_cannot_name_is_refused(tmp_path: Path) -> None:
+    factor = _factor(REGRESSION, "regression", "declared")
     with pytest.raises(MigrationError) as caught:
         _retargeted(tmp_path / "typing.qvr", REGRESSION, factor)
     assert str(caught.value).startswith(
-        f"line {factor.factor_line}, column {factor.factor_column + 1}: the program "
-        "returns integers at a codomain factor that does not hold them"
+        f"line {factor.factor_line}, column {factor.factor_column + 1}: the compiler "
+        "reports a return of a declared type the file cannot name"
     )
+
+
+def test_an_unknown_element_kind_is_refused(tmp_path: Path) -> None:
+    factor = _factor(REGRESSION, "regression", "Unit")
+    with pytest.raises(MigrationError, match="element kind 'Unit', which no object"):
+        _retargeted(tmp_path / "typing.qvr", REGRESSION, factor)
 
 
 def test_a_fitting_factor_is_left_alone(tmp_path: Path) -> None:
@@ -255,7 +324,9 @@ def test_the_row_declares_its_meaning_change() -> None:
 
 
 @pytest.mark.parametrize("probe", FEATURE.probes, ids=lambda probe: probe.name)
-def test_a_fitting_return_migrates_unchanged(tmp_path: Path, probe: IdentityProbe) -> None:
+def test_a_fitting_return_migrates_unchanged(
+    tmp_path: Path, probe: IdentityProbe
+) -> None:
     """Each probe checks under v0.97.0's ``qvr check`` and at HEAD."""
     path = tmp_path / "fit.qvr"
     path.write_bytes(probe.source)
@@ -266,3 +337,71 @@ def test_a_fitting_return_migrates_unchanged(tmp_path: Path, probe: IdentityProb
         target_revision="HEAD",
     )
     assert result.files[0].source == probe.source
+
+
+TUPLES = """object Item : FinSet 1
+object Out : Real 1
+
+program pairs : Item -> Out
+    let w = [("a", "b"), ("c", "d")]
+    return w
+
+program count : Item -> Out
+    let n = [1, 2]
+    return n
+"""
+
+
+def test_tuple_and_integer_returns_migrate_to_objects_the_target_checks(
+    tmp_path: Path,
+) -> None:
+    """The compiler reports the table of tuples down to its leaves."""
+    path = tmp_path / "tuples.qvr"
+    path.write_text(TUPLES, encoding="utf-8")
+    result = migrate_unit_with(
+        (FEATURE,),
+        MigrationUnit.of(((str(path), TUPLES.encode("utf-8")),)),
+        source_revision="v0.97.0",
+        target_revision="HEAD",
+    )
+    migrated = result.files[0].source.decode("utf-8")
+    assert migrated == (
+        TUPLES.replace(
+            "program pairs : Item -> Out",
+            "object Strings : String\n\n"
+            "object StringsAndStrings : Strings * Strings\n\n"
+            "program pairs : Item -> StringsAndStrings",
+        ).replace(
+            "program count : Item -> Out",
+            "object Integers : Int\n\nprogram count : Item -> Integers",
+        )
+    )
+    module = loads(migrated)
+    assert module.run("pairs").value == (("a", "b"), ("c", "d"))
+    counts = module.run("count").value
+    assert isinstance(counts, torch.Tensor)
+    assert counts.tolist() == [1, 2]
+
+
+CONCATENATED = """object Half : Real 2
+object Whole : Real 4
+
+program joined(a : Real[Fin 2], b : Real[Fin 2]) : Half -> Whole
+    let both = concat(a, b)
+    return both
+"""
+
+
+def test_a_return_another_row_makes_fit_keeps_its_codomain(tmp_path: Path) -> None:
+    """The concat rewrite makes the return a vector of four, so no retarget."""
+    path = tmp_path / "joined.qvr"
+    path.write_text(CONCATENATED, encoding="utf-8")
+    result = migrate_unit_with(
+        hop.FEATURES,
+        MigrationUnit.of(((str(path), CONCATENATED.encode("utf-8")),)),
+        source_revision="v0.97.0",
+        target_revision="HEAD",
+    )
+    assert result.files[0].source.decode("utf-8") == CONCATENATED.replace(
+        "concat(a, b)", "reindex_axis[Fin 4](concat(a, b))"
+    )

@@ -191,6 +191,52 @@ def test_a_refusal_in_a_settled_round_refuses_the_unit_at_its_file() -> None:
     assert "line 2, column 12: the unit returns [1, 3]" in str(raised.value)
 
 
+def _zero_unequal_levels(view: SchemaView, context: FileContext) -> list[Edit]:
+    """Write 0 for each level while the unit returns more than one level."""
+    if len(set(_unit_levels(context))) == 1:
+        return []
+    return [replace_span(view, vid, "0") for vid, _value in _levels(view)]
+
+
+def _zeroing(*, reads_settled: bool) -> Feature:
+    return Feature(
+        name="zero_unequal",
+        unit_collectors=(_zero_unequal_levels,),
+        site_bound=lambda view: 1,
+        reads_settled=reads_settled,
+    )
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_a_feature_reading_settled_verdicts_waits_for_every_other_edit(
+    first: bool,
+) -> None:
+    """The settled reader sees the unit only once the others have finished."""
+    features = (_zeroing(reads_settled=True), RAISE)
+    result = _migrate(
+        (("a.qvr", _program(1)), ("b.qvr", _program(3))),
+        *(features if first else features[::-1]),
+    )
+    assert [item.source for item in result.files] == [_program(3), _program(3)]
+
+
+def test_a_settled_reader_edits_in_a_round_no_other_feature_edits() -> None:
+    result = _migrate(
+        (("a.qvr", _program(1)), ("b.qvr", _program(3))), _zeroing(reads_settled=True)
+    )
+    assert [item.source for item in result.files] == [_program(0), _program(0)]
+
+
+def test_without_settled_reads_the_reader_edits_a_state_still_being_rewritten() -> None:
+    """The control: the same reader, read in every round, overlaps the raise."""
+    with pytest.raises(FileMigrationError, match="overlap"):
+        _migrate(
+            (("a.qvr", _program(1)), ("b.qvr", _program(3))),
+            _zeroing(reads_settled=False),
+            RAISE,
+        )
+
+
 def test_a_feature_that_reads_the_unit_must_bound_its_sites() -> None:
     with pytest.raises(dx.ValidationError, match="must bound the sites"):
         Feature(name="unbounded", unit_collectors=(_toggle,))
@@ -633,7 +679,10 @@ def test_a_three_level_chain_migrates_in_one_run(tmp_path: Path) -> None:
     }
     for path, text in paths.values():
         path.write_text(text)
-    assert migrate_cli.main(_args(*(paths[name][0] for name in ("top", "span", "dur")))) == 0
+    assert (
+        migrate_cli.main(_args(*(paths[name][0] for name in ("top", "span", "dur"))))
+        == 0
+    )
     assert paths["dur"][0].read_text() == _DURATIONS.replace(
         "Real * Real", "Real, Real"
     )
@@ -727,8 +776,10 @@ def test_a_settled_file_is_read_as_context_by_the_files_that_migrate(
     """The importer's check reads its sibling at the target, from the unit."""
     used = tmp_path / "dur.qvr"
     user = tmp_path / "use.qvr"
-    settled = _DURATIONS.split("```qvr\n")[1].split("```")[0].replace(
-        "Real * Real", "Real, Real"
+    settled = (
+        _DURATIONS.split("```qvr\n")[1]
+        .split("```")[0]
+        .replace("Real * Real", "Real, Real")
     )
     importer = _WIDTHS.split("```qvr\n")[1].split("```")[0]
     used.write_text(_DURATIONS.split("```qvr\n")[1].split("```")[0])
@@ -794,9 +845,8 @@ def test_dependencies_of_dependencies_migrate_in_memory_first(tmp_path: Path) ->
     spans = _literate_package(
         tmp_path / "mid", "mid", "span", spans_text, 'base = { path = "../base" }'
     )
-    lengths = (
-        _LENGTHS.replace("import dur as B", "import base.dur as B")
-        .replace("import span as S", "import mid.span as S")
+    lengths = _LENGTHS.replace("import dur as B", "import base.dur as B").replace(
+        "import span as S", "import mid.span as S"
     )
     top = _literate_package(
         tmp_path / "top",

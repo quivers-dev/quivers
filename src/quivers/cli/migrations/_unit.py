@@ -59,6 +59,7 @@ from quivers.dsl.program_elaboration import (
     CLASS_DRAW_OBSERVER,
     CODOMAIN_OBSERVER,
     ClassDraw,
+    CodomainElement,
     CodomainFactor,
 )
 from quivers.dsl.modules.interpret import FlatProgram, interpret
@@ -319,13 +320,11 @@ class LocatedCodomain(dx.Model):
     object_name : str or None
         The factor's written name, or None for a space written in the
         arrow itself.
-    returned_written : str or None
-        The written path of the returned value's type when it names a
-        declared type, else None.
-    elements : tuple[str, ...]
-        The element kind of each component of the returned value, in order:
-        ``Real``, ``Int``, ``Bool``, ``LogWeight``, ``Complex``, or
-        ``declared`` for a declared type.
+    elements : tuple[CodomainElement, ...]
+        The element type of each component of the returned value, in order
+        and in pre-order: a builtin's node, a declared type's node with the
+        path the file writes for it, or a product's node followed by its
+        components' subtrees.
     coordinate : bool
         Whether the factor is a coordinate space (``Real N``, ``Complex N``)
         rather than an object of a declared type.
@@ -338,8 +337,7 @@ class LocatedCodomain(dx.Model):
     factor_line: int
     factor_column: int
     object_name: str | None
-    returned_written: str | None
-    elements: tuple[str, ...]
+    elements: tuple[CodomainElement, ...]
     coordinate: bool
     fits: bool
 
@@ -862,8 +860,7 @@ class MigrationUnit(ValueModel):
                     factor_line=factor_place.line,
                     factor_column=factor.factor_col,
                     object_name=factor.object_name,
-                    returned_written=factor.returned_type_written,
-                    elements=factor.element,
+                    elements=factor.element_tree,
                     coordinate=factor.coordinate is not None,
                     fits=factor.fits,
                 )

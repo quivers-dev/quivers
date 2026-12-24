@@ -605,6 +605,28 @@ class ObjectInfo(QiecModel):
         return self.width if self.coordinates == REAL else None
 
 
+class CodomainElement(dx.Model):
+    """One node of a returned component's element type, in pre-order.
+
+    Parameters
+    ----------
+    kind
+        A builtin's name (``"Real"``, ``"Int"``, ``"String"``, ...),
+        ``"declared"`` for a declared type, or ``"product"`` for a product
+        type, whose components follow as the next ``parts`` subtrees.
+    written
+        A declared type as the root module writes it, when the root can
+        name it, else ``None``.
+    parts
+        The number of component subtrees following a product node; zero
+        for every other node.
+    """
+
+    kind: str
+    written: str | None = None
+    parts: int = 0
+
+
 class CodomainFactor(dx.Model):
     """One codomain factor a program declaration compares, as observed.
 
@@ -639,6 +661,11 @@ class CodomainFactor(dx.Model):
         name (``"Real"``, ``"Int"``, ``"Bool"``, ``"LogWeight"``,
         ``"Complex"``), or ``"declared"`` for a declared type. A single
         value has one entry; a product, one per component.
+    element_tree
+        Each returned component's element type in pre-order, components
+        in order: a product element's node is followed by its components'
+        subtrees, so a table of tuples is described down to its builtin
+        and declared leaves.
     coordinate
         The factor's coordinate type, ``"Real"`` or ``"Complex"``, for a
         coordinate space, else ``None``.
@@ -659,6 +686,7 @@ class CodomainFactor(dx.Model):
     returned_type: str
     returned_type_written: str | None
     element: tuple[str, ...]
+    element_tree: tuple[CodomainElement, ...]
     coordinate: str | None
     number: int | None
     fits: bool
@@ -10293,6 +10321,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     else "declared"
                     for item in elements
                 ),
+                element_tree=tuple(
+                    node for item in elements for node in self._element_tree(item)
+                ),
                 coordinate=(
                     None
                     if info.coordinates is None
@@ -10302,6 +10333,37 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 fits=fits,
             )
         )
+
+    def _element_tree(
+        self: _Elaborator, type_: TypeExpr
+    ) -> tuple[CodomainElement, ...]:
+        """An element type's nodes in pre-order.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            An element type: a builtin, a declared type, or a product of
+            element types.
+
+        Returns
+        -------
+        tuple[CodomainElement, ...]
+            A product's node followed by each component's nodes, or the
+            single node of a builtin or declared type.
+        """
+        components = product_components(type_)
+        if components is not None:
+            return (
+                CodomainElement(kind="product", parts=len(components)),
+                *(
+                    node
+                    for component in components
+                    for node in self._element_tree(_element_type(component))
+                ),
+            )
+        if isinstance(type_, TypeApplication) and _is_builtin_type(type_):
+            return (CodomainElement(kind=type_.constructor.name),)
+        return (CodomainElement(kind="declared", written=self._written_type(type_)),)
 
     def _written_type(self: _Elaborator, type_: TypeExpr) -> str | None:
         """A declared type as the root module writes it.

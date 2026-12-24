@@ -237,6 +237,11 @@ class Feature(ValueModel):
         For a feature with unit collectors, an upper bound on the sites
         they can ever rewrite in a file; each round must rewrite at least
         one site, so the rounds of a unit are bounded by the sum.
+    reads_settled : bool
+        Whether the unit collectors read a verdict of the whole migrated
+        program that other features' unit edits can change, so that the
+        feature's edits are taken only from a round in which no other unit
+        collector has an edit.
     verifiers : tuple[UnitVerifier, ...]
         Checks of the finished unit.
     source_rule_coverage : frozenset[str]
@@ -272,6 +277,7 @@ class Feature(ValueModel):
     site_bound: SiteBound | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    reads_settled: bool = False
     verifiers: tuple[UnitVerifier, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -1247,8 +1253,11 @@ def _settle(
     bound is refused with the sites still being rewritten. A collector's
     refusal is final only in a round with no edit anywhere in the unit,
     since an edit still pending may be what it reads; the first such
-    refusal, in the unit's order, refuses the unit.
+    refusal, in the unit's order, refuses the unit. For the same reason a
+    feature that reads settled verdicts has its edits taken only in a round
+    in which no other feature has an edit anywhere in the unit.
     """
+    settled = frozenset(feature.name for feature in readers if feature.reads_settled)
     bound = 0
     for item in unit.files:
         try:
@@ -1270,7 +1279,6 @@ def _settle(
                 view = _target_view(item.source, target_revision)
                 context = FileContext(unit=unit, path=item.path, notes=[])
                 edits, refusals = collect_unit_edits(readers, view, context)
-                check_overlaps(item.source, edits)
             except MigrationError as error:
                 raise FileMigrationError.located(item.path, error) from error
             if refusals:
@@ -1278,6 +1286,25 @@ def _settle(
             if edits:
                 pending[item.path] = edits
             notes.extend(context.notes)
+        if any(
+            tagged.feature not in settled
+            for edits in pending.values()
+            for tagged in edits
+        ):
+            pending = {
+                path: kept
+                for path, edits in pending.items()
+                if (
+                    kept := tuple(
+                        tagged for tagged in edits if tagged.feature not in settled
+                    )
+                )
+            }
+        for item in unit.files:
+            try:
+                check_overlaps(item.source, pending.get(item.path, ()))
+            except MigrationError as error:
+                raise FileMigrationError.located(item.path, error) from error
         if not pending:
             if refused:
                 path, errors = refused[0]
