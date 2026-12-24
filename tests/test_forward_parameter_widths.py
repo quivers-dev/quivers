@@ -95,7 +95,9 @@ def test_a_plated_observe_draws_what_its_joint_scores(loc: str, scale: str) -> N
 UNPLATED = """
 object Hidden : Real 2
 
-program p : Hidden -> Hidden
+object Values : Real 1
+
+program p : Hidden -> Values
     let sigma <- sample HalfNormal(scale=1.0)
     let m = base * 2.0
     let s <- sample Normal(loc={loc}, scale={scale})

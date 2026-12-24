@@ -82,7 +82,6 @@ def _source(choices: int, depth: int) -> str:
     rule_lines = "\n".join(rules)
     return f"""\
 object Token : FinSet 1
-object Result : Real 1
 
 deduction Paths : Token -> Token [start={steps[-1]}]
     atoms {atoms}
@@ -90,7 +89,7 @@ deduction Paths : Token -> Token [start={steps[-1]}]
     lexicon
 {lexicon}
 
-program listed(limit : Int) : Token -> Result
+program listed(limit : Int) : Token -> Paths.Proofs
     let proofs = parse_normalized_proofs(Paths, sentence, limit)
     return proofs
 
