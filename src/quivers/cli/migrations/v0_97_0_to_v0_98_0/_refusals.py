@@ -41,12 +41,19 @@ class NewRefusal(dx.Model):
         The decision, as a clause completing "line L, column C: ".
     remedy : str
         What the author can write instead, as a clause.
+    requires : tuple[str, ...]
+        Fields a construct must have to be one the decision is about.
+    at : tuple[str, ...]
+        Fields of the construct the diagnostic must start on the line of,
+        any one of them; when empty, any line the construct spans.
     """
 
     kinds: tuple[str, ...]
     codes: tuple[str, ...]
     change: str
     remedy: str
+    requires: tuple[str, ...] = ()
+    at: tuple[str, ...] = ()
 
 
 def _lines(view: SchemaView, vid: str) -> tuple[int, int]:
@@ -56,6 +63,36 @@ def _lines(view: SchemaView, vid: str) -> tuple[int, int]:
         line_column(view.source, start)[0],
         line_column(view.source, max(start, end - 1))[0],
     )
+
+
+def _holds(view: SchemaView, vid: str, at: tuple[str, ...], line: int) -> bool:
+    """Whether a diagnostic on a line is placed at a construct.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    vid : str
+        The construct.
+    at : tuple[str, ...]
+        Fields of the construct the line must be the first line of, any one
+        of them; when empty, any line the construct spans.
+    line : int
+        The diagnostic's 1-based line.
+
+    Returns
+    -------
+    bool
+        Whether the diagnostic is the construct's.
+    """
+    if not at:
+        first, last = _lines(view, vid)
+        return first <= line <= last
+    for name in at:
+        field = view.field(vid, name)
+        if field is not None and _lines(view, field)[0] == line:
+            return True
+    return False
 
 
 def refused_at(
@@ -102,6 +139,9 @@ def refused_at(
             vertex.id
             for vertex in view.schema.vertices
             if view.kind(vertex.id) in refusal.kinds
+            and all(
+                view.field(vertex.id, name) is not None for name in refusal.requires
+            )
         ]
         if not sites:
             return []
@@ -116,9 +156,7 @@ def refused_at(
         if Path(checked.failure_file).resolve(strict=False) != here:
             return []
         holding = [
-            vid
-            for vid in sites
-            if _lines(view, vid)[0] <= checked.failure_line <= _lines(view, vid)[1]
+            vid for vid in sites if _holds(view, vid, refusal.at, checked.failure_line)
         ]
         if not holding:
             return []
