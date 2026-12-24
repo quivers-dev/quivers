@@ -48,6 +48,7 @@ from quivers.dsl.ast_nodes import (
     ObjectEffectApply,
     ObjectExpr,
     ObjectFeatures,
+    OptionName,
     ObjectInstantiation,
     ObjectOffset,
     ObjectProduct,
@@ -175,18 +176,35 @@ _REFUSED_PRIMITIVES: Mapping[str, str] = {
 
 
 class DataRefusal(dx.Model):
-    """A presented family a slot cannot hold, with the reason.
+    """A presented family a slot holds only under a stated reading.
+
+    A slot tells items apart by their terms. The terms of a sort that an
+    equation of its syntax reaches may be equal though built differently,
+    so a slot holds them only when its item constructor states how it
+    tells them apart (`TERM_READINGS`).
 
     Attributes
     ----------
     family : str
         The family's name.
     reason : str
-        Why no slot holds it.
+        Why no slot holds it without a reading.
+    syntax : str
+        The syntax whose equations reach the family's sort.
     """
 
     family: str
     reason: str
+    syntax: str = ""
+
+
+TERMS_OPTION = "terms"
+"""The item-constructor option that states how a slot tells terms apart."""
+
+TERM_READINGS: Mapping[str, str] = {
+    "built": "tells them apart by how they are built",
+}
+"""Each value of the ``terms`` option, with how a slot reads its terms."""
 
 
 class ConstructorScope(dx.Model):
@@ -470,8 +488,8 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                     family=name,
                     reason=f"its terms contain terms of {equated}, on which an "
                     f"equation of syntax {syntax.name!r} acts, so terms built "
-                    "differently may be equal, and a slot tells items apart by how "
-                    "their terms are built",
+                    "differently may be equal",
+                    syntax=syntax.name,
                 )
             )
         variable = (
@@ -563,6 +581,57 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
     )
 
 
+def term_reading(constructor: DeductionItemConstructor) -> str | None:
+    """The ``terms`` reading an item constructor states, if any.
+
+    Parameters
+    ----------
+    constructor : DeductionItemConstructor
+        The item constructor.
+
+    Returns
+    -------
+    str or None
+        A key of `TERM_READINGS`, or None when it states none.
+
+    Raises
+    ------
+    DataTypeError
+        If it states another option, the ``terms`` option twice, or a
+        value that is not a reading.
+    """
+    reading: str | None = None
+    for entry in constructor.options:
+        where = (
+            (entry.line, entry.col)
+            if entry.line
+            else (
+                constructor.line,
+                constructor.col,
+            )
+        )
+        if entry.key != TERMS_OPTION:
+            raise DataTypeError(
+                f"item constructor {constructor.name!r}: unknown option "
+                f"{entry.key!r}; an item constructor takes `{TERMS_OPTION}`",
+                *where,
+            )
+        if reading is not None:
+            raise DataTypeError(
+                f"item constructor {constructor.name!r} states `{TERMS_OPTION}` twice",
+                *where,
+            )
+        value = entry.value
+        if not isinstance(value, OptionName) or value.value not in TERM_READINGS:
+            raise DataTypeError(
+                f"item constructor {constructor.name!r}: `{TERMS_OPTION}` is one of "
+                + ", ".join(TERM_READINGS),
+                *where,
+            )
+        reading = value.value
+    return reading
+
+
 class _Describer:
     """Resolve data types against one flat program's families.
 
@@ -574,11 +643,105 @@ class _Describer:
 
     def __init__(self, families: DataFamilies) -> None:
         self.families = {family.name: family for family in families.families}
-        self.refusals = {
-            refusal.family: refusal.reason for refusal in families.refusals
-        }
+        self.refusals = {refusal.family: refusal for refusal in families.refusals}
         self.syntax = {sort.family: sort for sort in families.syntax_sorts}
         self.described: dict[str, DeductionDataType] = {}
+
+    def reached_refusals(self, key: str) -> tuple[DataRefusal, ...]:
+        """The refused families a described type's values may contain.
+
+        Parameters
+        ----------
+        key : str
+            A described type's key, or ``"Int"`` or ``"String"``.
+
+        Returns
+        -------
+        tuple[DataRefusal, ...]
+            The refusal of each family the type reaches through its
+            constructors' fields and bound variables, itself included, in
+            the order they are reached.
+        """
+        found: dict[str, DataRefusal] = {}
+        seen = {key}
+        pending = [key]
+        while pending:
+            current = self.described.get(pending.pop(0))
+            if current is None:
+                continue
+            name = (
+                current.type.name
+                if isinstance(current.type, QiecTypeName)
+                else current.type.constructor
+                if isinstance(current.type, QiecTypeApplication)
+                else ""
+            )
+            refusal = self.refusals.get(name)
+            if refusal is not None:
+                found.setdefault(name, refusal)
+            for constructor in current.constructors:
+                for reached in (
+                    *constructor.fields,
+                    *(bound for scope in constructor.binds for bound in scope),
+                ):
+                    if reached not in seen:
+                        seen.add(reached)
+                        pending.append(reached)
+        return tuple(found.values())
+
+    def item_slots(self, constructor: DeductionItemConstructor) -> None:
+        """Describe an item constructor's data slots under its term reading.
+
+        A slot whose type reaches a sort an equation of its syntax acts on
+        holds those terms only when the constructor states a ``terms``
+        reading (`TERM_READINGS`).
+
+        Parameters
+        ----------
+        constructor : DeductionItemConstructor
+            The item constructor.
+
+        Raises
+        ------
+        DataTypeError
+            If a slot's type is not first-order data, a slot reaches an
+            equated sort and the constructor states no reading, the
+            reading is unknown, or the constructor states a reading and no
+            slot reaches an equated sort.
+        """
+        where = (constructor.line, constructor.col)
+        reading = term_reading(constructor)
+        reached: list[DataRefusal] = []
+        for position, slot in enumerate(constructor.slots, 1):
+            if not isinstance(slot, DataSlot):
+                continue
+            culprit = f"slot {position} of item constructor {constructor.name!r}"
+            key = self.field_key(_substituted(slot.type, {}), culprit, where)
+            refusals = self.reached_refusals(key)
+            if refusals and reading is None:
+                raise DataTypeError(
+                    f"{culprit} has type {key}, which a slot cannot hold as it "
+                    f"stands: {refusals[0].reason}. State how the slot tells its "
+                    "terms apart after the arity: "
+                    + "; ".join(
+                        f"`[{TERMS_OPTION}={value}]` {meaning}"
+                        for value, meaning in TERM_READINGS.items()
+                    ),
+                    *where,
+                )
+            reached.extend(refusals)
+        if reading is None:
+            return
+        entry = next(o for o in constructor.options if o.key == TERMS_OPTION)
+        located = (entry.line, entry.col) if entry.line else where
+        if not reached:
+            raise DataTypeError(
+                f"item constructor {constructor.name!r} states "
+                f"`{TERMS_OPTION}={reading}`, and no slot of it holds terms of a "
+                "sort an equation of its syntax reaches, so every reading tells "
+                "its terms apart by how they are built; remove the option",
+                *located,
+            )
 
     def field_key(self, type_expr: QiecTypeExpr, culprit: str, where: _Where) -> str:
         """Resolve one field or slot type to its key, describing it if data.
@@ -656,12 +819,6 @@ class _Describer:
             else ()
         )
         family = self.families.get(name)
-        if name in self.refusals:
-            raise DataTypeError(
-                f"{culprit} has type {key}, which a slot cannot hold: "
-                f"{self.refusals[name]}",
-                *where,
-            )
         if family is None:
             raise DataTypeError(
                 f"{culprit} has type {key}, which is not a declared family; a "
@@ -892,19 +1049,9 @@ def rule_variable_keys(
     DataTypeError
         As `describe_data`.
     """
-    data_slots = [
-        (constructor, position, slot.type)
-        for constructor in deduction.item_constructors
-        for position, slot in enumerate(constructor.slots, 1)
-        if isinstance(slot, DataSlot)
-    ]
     describer = _Describer(data_families(statements))
-    for constructor, position, slot in data_slots:
-        describer.field_key(
-            _substituted(slot, {}),
-            f"slot {position} of item constructor {constructor.name!r}",
-            (constructor.line, constructor.col),
-        )
+    for constructor in deduction.item_constructors:
+        describer.item_slots(constructor)
     described, scopes = _typed(
         deduction.with_(data=tuple(describer.described.values())),
         _refined_atoms(statements, deduction),
@@ -999,13 +1146,7 @@ def data_constructors(
     """
     describer = _Describer(families)
     for constructor in constructors:
-        for position, slot in enumerate(constructor.slots, 1):
-            if isinstance(slot, DataSlot):
-                describer.field_key(
-                    _substituted(slot.type, {}),
-                    f"slot {position} of item constructor {constructor.name!r}",
-                    (constructor.line, constructor.col),
-                )
+        describer.item_slots(constructor)
     return frozenset(
         spelling
         for data in describer.described.values()

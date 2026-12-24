@@ -167,12 +167,25 @@ A family qualifies when it is first-order data of one type: it has no index
 binders, none of its constructors binds static variables or refines the
 result type, and its fields are themselves `Int`, `String`, or such data.
 Type parameters are allowed and are fixed by the slot's type. An object sort
-`Sig.S` of a term syntax qualifies when no equation of the syntax acts on a
-sort its terms contain, since an equation makes terms built differently
-equal; its value is the family elaboration declares for the sort, with one
-constructor per syntax constructor into `S` and the variable constructor
-`Sig.S.var`. A sort with a binding constructor qualifies, and its terms are
-written with scopes ([Terms with bound variables](#terms-with-bound-variables)).
+`Sig.S` of a term syntax qualifies; its value is the family elaboration
+declares for the sort, with one constructor per syntax constructor into `S`
+and the variable constructor `Sig.S.var`. A sort with a binding constructor
+qualifies, and its terms are written with scopes
+([Terms with bound variables](#terms-with-bound-variables)).
+
+When an equation of the syntax acts on a sort that a slot's terms contain,
+terms built differently may be equal, so the item constructor states how its
+slots tell them apart, in an option block after the arity:
+
+```qvr
+constructor check : Lambda.Term -> Item [terms=built]
+```
+
+Under `terms=built`, items are one when their terms are built alike, in the
+free term algebra, whatever the equations say of them. This is the reading of
+a deduction that inspects how a term is built, such as a checker of annotated
+terms, whose rules match a redex as written. The option applies to every slot
+of its constructor whose sort an equation reaches.
 
 A rule, a view's template, and the image of an equation a view sends all
 read a constructor in the module that writes them. A constructor that module
@@ -218,7 +231,8 @@ so two items render alike exactly when they are one.
 | `Real` | `... has type Real, which a deduction's item cannot hold: its equality is not reflexive (NaN differs from itself), so it cannot decide which items are one; a real payload belongs in the item's weight` |
 | `Bool` | `... has type Bool, which a deduction's item cannot hold: it is a primitive value, not a constructor; declare a family with two constructors for the same data` |
 | `Nat` | `... has type Nat, which a deduction's item cannot hold: it is an index sort; use Int` |
-| a sort whose terms contain terms of a sort an equation of the syntax acts on | `... which a slot cannot hold: its terms contain terms of Propositional.Formula, on which an equation of syntax 'Propositional' acts, so terms built differently may be equal, and a slot tells items apart by how their terms are built` |
+| a sort whose terms contain terms of a sort an equation of the syntax acts on, with no `terms` option | ``... which a slot cannot hold as it stands: its terms contain terms of Propositional.Formula, on which an equation of syntax 'Propositional' acts, so terms built differently may be equal. State how the slot tells its terms apart after the arity: `[terms=built]` tells them apart by how they are built`` |
+| a `terms` option on a constructor no equation reaches | ``item constructor 'typed' states `terms=built`, and no slot of it holds terms of a sort an equation of its syntax reaches, ...`` |
 | a string in a slot of another type | `the string "true" is written where a value of Formula is expected` |
 | a variable in slots of two types | `variable 'N' holds both a string and a value of Formula` |
 
