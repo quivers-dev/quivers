@@ -79,6 +79,10 @@ false (twice returned λx0. x0 x0, once returned λx0. x0, same returned false)
 
 An assertion that is not a `Bool` is a type error at the assertion.
 
+In the body of a deduction or a deduction signature, `static assert` states an obligation of the
+rules, and its condition is a `RuleVerdict`
+([Static assertions about rules](composable-deductions.md#static-assertions-about-rules)).
+
 ## Splices and quoted declarations
 
 `$generator(arguments)` calls a meta computation that returns quoted declarations and splices them
@@ -392,6 +396,25 @@ and a key that digests the library's sources and the engine the block names (the
 store reads it instead of checking it again, and an edited library or a different engine misses.
 A [`ModuleBuild`][quivers.incremental.pipeline.ModuleBuild] with a store persists it in that store.
 
+### The rules of a deduction
+
+A static assertion in the body of a deduction reads the deduction's rules as `rules`, of the
+family `RuleSet`:
+
+| Family | Values |
+| --- | --- |
+| `RuleSet` | the rules, the structural laws, and the operations those laws relate |
+| `RuleDesc` | a rule's name, the part that declares it, telescope, premises, conclusion, conditions and weight |
+| `RuleTerm` | a variable at the values it is instantiated at (`RuleVariable`), an item, judgment or atom (`RuleApply`), a data constructor with the type it builds (`RuleData`), a bound variable (`RuleBound`), a position with an offset (`RuleOffset`), a number (`RuleNumber`) or a string (`RuleText`) |
+| `RuleCondition` | a guard and the variables it reads, a pattern read through a view, a scoped variable and its bound, or a unit of a budget |
+| `RuleWeight` | one, the value of a computation, or a learned parameter |
+| `LawDesc`, `OperationDesc` | a law with its theory, variables and sides; an operation with its theory, inputs and image |
+| `RuleVerdict` | `RulesHold`, or `RuleFails` with the name of a rule or law and the reason |
+
+A telescope gives each variable its sort: `Nat` for a position, and otherwise the name of its data
+type, `Int`, `String`, or `Item`. Under a scope, `A[x]` is quoted as `A` at the bound variable, and
+a variable that does not mention the scope's variable as one at no value.
+
 ## Meta imports
 
 `meta import M` brings the module `M` into the meta phase only: its declarations serve meta code,
@@ -410,6 +433,7 @@ filler into the program and the checker verifies it against the hole's signature
 | Code | Meaning |
 | --- | --- |
 | `qiec-static-assert` | a static assertion is false, or its evaluation failed |
+| `qiec-rule-assert` | the rules of a deduction fail a static assertion, or the assertion is not total |
 | `qiec-splice` | a splice's generator does not return declarations, or refused |
 | `qiec-deriving` | a handler refused, the class names no meta computation, or the family is unknown |
 | `qiec-phase` | run-time code names a meta declaration |

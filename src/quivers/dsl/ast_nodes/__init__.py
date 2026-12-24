@@ -444,6 +444,7 @@ if TYPE_CHECKING:
         SchemaConstraint,
         SchemaMembership,
         StructuralLawDecl,
+        RuleAssertion,
         StructuralOperationDecl,
         SubItemSlot,
         SymbolOrigin,
@@ -942,6 +943,7 @@ __all__ += [
     "SchemaConstraint",
     "SchemaMembership",
     "StructuralLawDecl",
+    "RuleAssertion",
     "StructuralOperationDecl",
     "SymbolOrigin",
 ]

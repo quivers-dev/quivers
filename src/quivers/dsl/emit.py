@@ -103,6 +103,7 @@ from quivers.dsl.ast_nodes.deduction_modules import (
 )
 from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionExtension,
+    RuleAssertion,
     RuleInstantiation,
     SchemaCondition,
     SchemaConstraint,
@@ -3364,6 +3365,7 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
             f"{pad1}lexicon from {_emit_string(decl.lexicon_from_file)}"
             f"{_emit_options(decl.lexicon_from_file_options)}"
         )
+    lines.extend(_emit_rule_assertions(decl.assertions, indent + 1))
     if len(lines) == body_start:
         raise EmitError(f"emit: deduction {decl.name!r} has an empty body")
     return "\n".join(lines)
@@ -3431,6 +3433,31 @@ def _emit_instantiations(
     return f"{_pad(indent)}rules " + ", ".join(rendered)
 
 
+def _emit_rule_assertions(
+    assertions: tuple[RuleAssertion, ...], indent: int
+) -> list[str]:
+    """The ``static assert`` lines of a deduction body.
+
+    Parameters
+    ----------
+    assertions : tuple[RuleAssertion, ...]
+        The assertions, in source order.
+    indent : int
+        The indentation level.
+
+    Returns
+    -------
+    list[str]
+        One statement per assertion.
+    """
+    return [
+        _with_docs(
+            item.docs, indent, f"static assert {_emit_qiec_value(item.condition)}"
+        )
+        for item in assertions
+    ]
+
+
 def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
     lines = _doc_lines(decl.docs, indent)
     lines.append(
@@ -3456,6 +3483,7 @@ def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
         lines.append(_emit_sequent_rule(rule, indent + 1))
     if decl.instantiations:
         lines.append(_emit_instantiations(decl.instantiations, indent + 1))
+    lines.extend(_emit_rule_assertions(decl.assertions, indent + 1))
     if len(lines) == body_start:
         raise EmitError(f"emit: deduction signature {decl.name!r} has an empty body")
     return "\n".join(lines)

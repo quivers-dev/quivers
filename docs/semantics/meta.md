@@ -42,6 +42,14 @@ $\mathcal{E}(M)$, so it is held to the same standard as hand-written code [@xie2
 generated declaration that is identical to one generated before it is one declaration; two
 generated declarations of one name that differ are refused.
 
+A static assertion in the body of a deduction signature $S$ is a function $p$ from rule sets to
+$\{\mathsf{hold}\} \cup (\mathit{Name} \times \mathit{Reason})$. For a deduction $D$ let $R(D)$ be the
+rule set of its composition: its rules, the laws its views take, and the images of the operations
+they relate, as values of the closed families that quote them. The module checks only if
+$\llbracket p \rrbracket(R(D)) = \mathsf{hold}$ for every $D$ that extends $S$. The property need not be
+preserved when rules are added or removed, so it is evaluated at each $R(D)$ and never at $S$ alone.
+The function is required to be total, by the size-change check that rule guards pass.
+
 Every meta computation is pure at its evaluation boundary, except that it may refuse through the
 prelude's `refusal` instance, which the evaluation handles into an outcome; a refusal fails the
 check at the request. Evaluation is bounded by a step budget, so the meta phase always terminates,
@@ -112,6 +120,7 @@ its core's reification.
 | phase rule | a run-time reference to a meta declaration or meta-imported name |
 | library names | a module declaration that reuses a meta-prelude name in a module with a meta phase |
 | static assertion | a false or non-Boolean condition |
+| static assertion about rules | a condition that is not total or not a verdict, or a deduction whose rule set fails it, at the rule |
 | splice | a generator that is not a meta computation, returns something other than declarations, or refuses |
 | deriving | a class that names no handler, a family that does not exist, a field whose type has no instance of the class (naming field and instance), a morphism missing a constructor or naming a foreign one, `Map` on a family without type parameters, `Arbitrary` on an indexed family or one with no non-recursive constructor |
 | generated code | every check of the run-time module, reported at the splice with the generator named |

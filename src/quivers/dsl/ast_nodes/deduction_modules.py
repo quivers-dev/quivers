@@ -18,6 +18,7 @@ from quivers.dsl.ast_nodes.declarations import LexiconEntry, SequentRule
 from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionExtension,
     DeductionItemConstructor,
+    RuleAssertion,
     RuleInstantiation,
 )
 from quivers.dsl.ast_nodes.lexical import (
@@ -72,6 +73,8 @@ class DeductionSignatureDecl(Statement):
         Its ``lexical rule`` lines.
     features
         The atoms it declares with features.
+    assertions
+        Its static assertions, obligations of each deduction extending it.
     kind
         The discriminator; always ``"deduction_signature_decl"``.
     """
@@ -93,6 +96,7 @@ class DeductionSignatureDecl(Statement):
     templates: tuple[LexicalTemplate, ...] = ()
     lexical_rules: tuple[LexicalRuleDecl, ...] = ()
     features: tuple[AtomFeatures, ...] = ()
+    assertions: tuple[RuleAssertion, ...] = ()
     kind: Literal["deduction_signature_decl"] = "deduction_signature_decl"
 
 

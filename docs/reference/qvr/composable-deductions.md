@@ -1774,11 +1774,108 @@ the checker replays every step. A transpiler reports a capability diagnostic for
 taken modulo laws. [The semantics](../../semantics/composable-deductions.md#8-structural-laws)
 defines the classes and the derivations.
 
+## Static assertions about rules
+
+Some facts about a calculus are facts about its rules. A calculus without weakening, contraction
+or expansion keeps the count of each formula, so a sequent whose counts differ has no proof, and
+adding one of those rules makes this false. A `static assert` in the body of a deduction signature
+states such a fact as an obligation of every deduction that extends the signature, directly or
+through another. In the body of a deduction it is an obligation of that deduction. The name `rules`
+in its condition is the deduction's rule set, and the condition answers `RulesHold` or
+`RuleFails(name, reason)`:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+meta define keeps(calculus : RuleSet) : RuleVerdict !{} =
+    case calculus
+        RuleSet(rules, _, _) =>
+            each(rules)
+
+#! Every variable of a rule's premises occurs in its conclusion as often as in the premises.
+meta define each(rules : Seq[RuleDesc]) : RuleVerdict !{} =
+    case rules
+        SeqNil =>
+            return RulesHold
+        SeqCons(RuleDesc(name, _, telescope, premises, conclusion, _, _), rest) =>
+            let kept <- same(telescope, premises, conclusion)
+            if kept then
+                each(rest)
+            else
+                return RuleFails(name, "a variable occurs in the conclusion and in the premises a different number of times")
+
+meta define same(telescope : Seq[SynBinder], premises : Seq[RuleTerm], conclusion : RuleTerm) : Bool !{} =
+    case telescope
+        SeqCons(BindIndex(x, _), rest) =>
+            let before <- total(x, premises)
+            let after <- occurrences(x, conclusion)
+            let others <- same(rest, premises, conclusion)
+            return before == after && others
+        _ =>
+            return true
+
+meta define total(x : String, terms : Seq[RuleTerm]) : Int !{} =
+    case terms
+        SeqNil =>
+            return 0
+        SeqCons(term, rest) =>
+            let first <- occurrences(x, term)
+            let others <- total(x, rest)
+            return first + others
+
+meta define occurrences(x : String, term : RuleTerm) : Int !{} =
+    case term
+        RuleVariable(y, _) =>
+            if x == y then
+                return 1
+            else
+                return 0
+        RuleApply(_, arguments) =>
+            total(x, arguments)
+        _ =>
+            return 0
+
+deduction signature Resources
+    atoms holds, goal
+    constructor both : Item, Item -> Item
+    rule pair : holds(X), holds(Y) |- holds(both(X, Y))
+    static assert keeps(rules)
+
+deduction Linear[W = std.semiring.Boolean] : Domain -> Domain
+    extends Resources
+    rule swap : holds(both(X, Y)) |- holds(both(Y, X))
+```
+
+With the rule `discard : holds(X), holds(Y) |- holds(X)` in place of `swap`, the check reports the
+rule at its own line:
+
+```text
+linear.qvr:61:4: [qiec-rule-assert] rule 'discard' of deduction 'Linear' fails the static assertion
+keeps(rules) that deduction signature 'Resources', which it extends, states: a variable occurs in
+the conclusion and in the premises a different number of times
+```
+
+The rule set is that of the composed deduction: the rules of each signature it extends, the
+instances of its schemata, the rules lexical expansion adds, and its own. It also holds the
+[structural laws](#structural-laws) taken through views and the image of each operation, so a
+predicate can test a law as it tests a rule. The families that describe it are listed with
+[the meta prelude](meta-and-deriving.md#the-rules-of-a-deduction).
+
+The condition and every meta computation it calls must be total, by the check that
+[guards](#inline-rule-guards) that recurse pass, so a condition that performs an effect, a refusal
+included, is refused. A signature that no deduction extends is not checked, since a property of a
+rule set need not hold of a part of it. An importer that extends the signature is held to the
+obligation without importing the predicate. In generic code, a parameter bounded by the signature,
+`module K : Deduction[W = I] extends Resources`, takes only a deduction that satisfies it.
+
 ## Refusals
 
 | Code | Refused |
 | --- | --- |
 | `qiec-structural-law` | an interpretation or index map that does not establish a structural law of the deduction it reads |
+| `qiec-rule-assert` | a rule set that fails a static assertion of the deduction or of a signature it extends, or an assertion that is not total |
 | `qiec-deduction` | an unknown signature or lexicon module, an atom or rule declared by two origins, an entry category using an atom its signature lacks, a lexicon for a signature the deduction does not extend, a signature rule applying an undeclared symbol, an ill-formed schema, constraint, or instance, `shared` with `parent` |
 | `qiec-deriving` | a fold over an extension's items with no clause for a constructor |
 | `module-abstraction` | generic code assuming the core's constructors are all there are, naming a member derived for the bound's items such as `D.Item.fold` or a constructor of its certificates such as `D.Certificate.rule.r`, or using an open atom with two arities or one slot as an `Int` and as an item |

@@ -626,6 +626,7 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
         features=lexical.features,
         refines=lexical.refines,
         opened=opened_names(t, vid, name),
+        assertions=body.assertions,
     )
 
 

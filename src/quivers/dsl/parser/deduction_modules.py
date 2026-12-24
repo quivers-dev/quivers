@@ -24,6 +24,7 @@ from quivers.dsl.ast_nodes import (
     OptionEntry,
     QiecBinder,
     QiecTypeName,
+    RuleAssertion,
     RuleInstantiation,
     SchemaCondition,
     SchemaConstraint,
@@ -39,12 +40,17 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     SubItemSlot,
     WeightMode,
 )
-from quivers.dsl.parser._helpers import _required_text, opened_names
+from quivers.dsl.parser._helpers import _required_field, _required_text, opened_names
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_let_arith
 from quivers.dsl.parser.lexical import walk_lexical_body
 from quivers.dsl.parser.options import _walk_option_block
-from quivers.dsl.parser.qiec import _walk_telescope_field, walk_deriving_field
+from quivers.dsl.parser.qiec import (
+    _docs,
+    _walk_telescope_field,
+    _walk_value,
+    walk_deriving_field,
+)
 from quivers.dsl.parser.qiec import _walk_type as _walk_qiec_type
 from quivers.dsl.parser.rule_patterns import walk_rule_pattern
 
@@ -82,6 +88,8 @@ class DeductionBody(dx.Model):
         Where the first inline lexicon block or ``lexicon from`` line
         starts (line 0 when there is none), for refusing one in a
         signature.
+    assertions
+        The static assertions about the rules.
     """
 
     atoms: tuple[str, ...] = ()
@@ -96,6 +104,7 @@ class DeductionBody(dx.Model):
     instantiations: tuple[RuleInstantiation, ...] = ()
     lexicon_line: int = 0
     lexicon_col: int = 0
+    assertions: tuple[RuleAssertion, ...] = ()
 
 
 def _weight_mode(t: _Tree, vid: str) -> WeightMode:
@@ -248,6 +257,7 @@ def walk_deduction_body(
     lexicons: list[LexiconReference] = []
     instantiations: list[RuleInstantiation] = []
     lexicon_at: list[tuple[int, int]] = []
+    assertions: list[RuleAssertion] = []
     for child in t.positional(vid):
         kind = t.kind(child)
         if kind == "deduction_atoms":
@@ -327,6 +337,18 @@ def walk_deduction_body(
                         col=col,
                     )
                 )
+        elif kind == "static_assert_decl":
+            line, col = t.line_col(child)
+            asserted = _required_field(t, child, "condition")
+            assertions.append(
+                RuleAssertion(
+                    condition=_walk_value(t, asserted),
+                    source=t.text(asserted),
+                    docs=_docs(t, child),
+                    line=line,
+                    col=col,
+                )
+            )
     return DeductionBody(
         atoms=tuple(atoms),
         item_constructors=tuple(item_constructors),
@@ -340,6 +362,7 @@ def walk_deduction_body(
         instantiations=tuple(instantiations),
         lexicon_line=lexicon_at[0][0] if lexicon_at else 0,
         lexicon_col=lexicon_at[0][1] if lexicon_at else 0,
+        assertions=tuple(assertions),
     )
 
 
@@ -425,6 +448,7 @@ def walk_deduction_signature_decl(
         templates=lexical.templates,
         lexical_rules=lexical.lexical_rules,
         features=lexical.features,
+        assertions=body.assertions,
     )
 
 

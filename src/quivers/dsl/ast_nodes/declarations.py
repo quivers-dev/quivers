@@ -55,6 +55,7 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionDataType,
     DeductionItemConstructor,
     LexiconReference,
+    RuleAssertion,
     RuleInstantiation,
     SymbolOrigin,
 )
@@ -737,6 +738,8 @@ class DeductionDecl(Statement):
     deduction that uses them into one that does not. ``opened`` holds the
     bare labels an ``open`` reads as imported constructors, of the
     deduction and, once composed, of every signature and view it takes.
+    ``assertions`` holds the static assertions about its rules, its own and,
+    once composed, those of every signature it takes.
     """
 
     name: str
@@ -771,6 +774,7 @@ class DeductionDecl(Statement):
     features: tuple[AtomFeatures, ...] = ()
     refines: str = ""
     opened: tuple[OpenedName, ...] = ()
+    assertions: tuple[RuleAssertion, ...] = ()
     kind: Literal["deduction_decl"] = "deduction_decl"
 
 

@@ -49,6 +49,8 @@ Diagnostic codes:
 - `qiec-type`: a value or computation has a type its position does not
   accept: another type than the one required, or a type outside those the
   position admits.
+- `qiec-rule-assert`: the rules of a deduction fail a static assertion stated in
+  its body or in a signature it extends, or the assertion is not shown total.
 - `qiec-unbound`: a name or reference resolves to no declaration in scope.
 - `qiec-duplicate`: a declaration, binder, label, or registration reuses a
   name already bound in its namespace.

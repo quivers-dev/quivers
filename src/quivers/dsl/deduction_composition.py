@@ -54,6 +54,7 @@ from collections.abc import Callable, Iterable, Mapping
 
 from quivers.dsl.ast_nodes import (
     OpenedName,
+    RuleAssertion,
     DeductionCore,
     DeductionDecl,
     DeductionExtension,
@@ -217,6 +218,7 @@ class _Composition:
         # the bare labels an open reads as constructors, of every signature
         # and view taken, each read in the module of its origin
         self.opened: list[OpenedName] = []
+        self.assertions: list[RuleAssertion] = []
         self.description = description
         self.signatures = signatures
         self.lexicons = lexicons
@@ -612,6 +614,7 @@ class _Composition:
             self.add_rule(rule, _Declared(name, description, rule.line, rule.col))
         self.add_lexical_parts(signature, name, description)
         self.opened.extend(signature.opened)
+        self.assertions.extend(item.with_(origin=name) for item in signature.assertions)
         self.instantiations.extend((item, name) for item in signature.instantiations)
         self.closures[name] = frozenset({name}).union(
             *(
@@ -2145,6 +2148,7 @@ def _compose(
         cores=cores,
         structure=composition.structure(),
         opened=tuple(dict.fromkeys((*deduction.opened, *composition.opened))),
+        assertions=(*composition.assertions, *deduction.assertions),
     )
 
 

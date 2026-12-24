@@ -38,6 +38,7 @@ import quivers.dsl.qiec_lowering as lowering
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.dsl.ast_nodes import Module, Statement
 from quivers.dsl.ast_nodes.declarations import DeductionDecl, SyntaxDecl
+from quivers.dsl.ast_nodes.deduction_parts import RuleAssertion
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.ast_nodes.let_expressions import (
@@ -103,7 +104,9 @@ from quivers.dsl.meta.reflect import (
     syn_type,
     syn_type_of_kernel,
 )
+from quivers.dsl.meta.rule_sets import reflect_rules
 from quivers.dsl.meta.universe import MetaUniverse, MetaValueError
+from quivers.dsl.compiler._deduction_presentation import DeductionPresentationError
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 import quivers.dsl.lexical.expand as lexical_expansion
 from quivers.dsl.lexical.errors import LexicalError
@@ -117,6 +120,7 @@ from quivers.qiec.evaluator import EvaluationError, Evaluator, RuntimeConstructo
 from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
+from quivers.qiec.totality import TotalityError, prove_total
 from quivers.qiec.names import (
     MODULE_SEPARATOR,
     local_segment,
@@ -313,14 +317,15 @@ def has_meta_surface(module: Module) -> bool:
     Returns
     -------
     bool
-        True when it has a meta declaration, a static assertion, a splice,
-        or a deriving clause.
+        True when it has a meta declaration, a static assertion (of its own
+        or in a deduction), a splice, or a deriving clause.
     """
     return any(
         isinstance(statement, META_STATEMENT_TYPES)
         or (
             isinstance(statement, QiecFamilyDecl | DeductionDecl) and statement.deriving
         )
+        or (isinstance(statement, DeductionDecl) and statement.assertions)
         for statement in module.statements
     )
 
@@ -423,6 +428,12 @@ class _MetaPhase:
             for statement in module.statements
             if isinstance(statement, SpliceDecl)
         )
+        self.obligations = tuple(
+            (statement, assertion)
+            for statement in module.statements
+            if isinstance(statement, DeductionDecl)
+            for assertion in statement.assertions
+        )
         self.requests = _deriving_requests(module.statements)
         self.runtime = tuple(
             statement
@@ -473,7 +484,11 @@ class _MetaPhase:
         assertion_wrappers = [self._assertion_wrapper(item) for item in self.assertions]
         splice_wrappers = [self._splice_wrapper(item) for item in self.splices]
         deriving_wrappers = [self._deriving_wrapper(item) for item in self.requests]
+        obligation_wrappers = [
+            self._obligation_wrapper(item) for _, item in self.obligations
+        ]
         wrappers.extend(assertion_wrappers)
+        wrappers.extend(obligation_wrappers)
         wrappers.extend(splice_wrappers)
         wrappers.extend(deriving_wrappers)
         module_part = (*phase_one, *self.meta_declarations, *wrappers)
@@ -486,6 +501,10 @@ class _MetaPhase:
             self._assert(checked, universe, item, wrapper)
             for item, wrapper in zip(self.assertions, assertion_wrappers, strict=True)
         )
+        for (deduction, item), wrapper in zip(
+            self.obligations, obligation_wrappers, strict=True
+        ):
+            self._oblige(checked, universe, deduction, item, wrapper)
         placed: dict[int, list[GeneratedDeclaration]] = {}
         splice_positions = [
             position
@@ -557,7 +576,9 @@ class _MetaPhase:
         tests: list[TestDecl] = list(self.source.tests)
         seen: dict[str, GeneratedDeclaration] = {}
         for position, statement in enumerate(self.source.statements):
-            if isinstance(statement, QiecFamilyDecl | DeductionDecl):
+            if isinstance(statement, DeductionDecl):
+                statements.append(statement.with_(deriving=(), assertions=()))
+            elif isinstance(statement, QiecFamilyDecl):
                 statements.append(statement.with_(deriving=()))
             elif not isinstance(statement, META_STATEMENT_TYPES):
                 statements.append(statement)
@@ -759,6 +780,9 @@ class _MetaPhase:
         if not meta_only:
             return
         for statement in self.runtime:
+            if isinstance(statement, DeductionDecl):
+                # its static assertions are evaluated here, not at run time
+                statement = statement.with_(assertions=())
             for node in _nodes(statement):
                 name = _referenced_name(node)
                 if name is None or name not in meta_only:
@@ -1593,6 +1617,126 @@ class _MetaPhase:
             source=item.source, line=item.line, col=item.col, holds=True
         )
 
+    def _obligation_wrapper(self, item: RuleAssertion) -> QiecComputationDecl:
+        """The computation an assertion in a deduction body evaluates.
+
+        Parameters
+        ----------
+        item : RuleAssertion
+            The assertion.
+
+        Returns
+        -------
+        QiecComputationDecl
+            ``define __meta_rules_n(rules : RuleSet) : RuleVerdict !{}``,
+            whose body is the condition.
+        """
+        lifted, condition = self._lift(item.condition, item.line, item.col)
+        line, col = item.line, item.col
+        return QiecComputationDecl(
+            name=self._fresh("rules"),
+            parameters=(
+                QiecValueParameter(
+                    name=RULES_NAME, type_expr=QiecTypeName(name="RuleSet")
+                ),
+            ),
+            result_type=QiecTypeName(name="RuleVerdict", line=line, col=col),
+            effects=QiecEffectRow(line=line, col=col),
+            body=self._with_lifted(
+                lifted,
+                QiecReturnComputation(value=condition, line=line, col=col),
+                line,
+                col,
+            ),
+            line=line,
+            col=col,
+        )
+
+    def _oblige(
+        self,
+        checked: QiecModule,
+        universe: MetaUniverse,
+        deduction: DeductionDecl,
+        item: RuleAssertion,
+        wrapper: QiecComputationDecl,
+    ) -> None:
+        """Evaluate an assertion about a composed deduction's rules.
+
+        Parameters
+        ----------
+        checked : QiecModule
+            The checked meta module.
+        universe : MetaUniverse
+            Its universe.
+        deduction : DeductionDecl
+            The composed deduction.
+        item : RuleAssertion
+            The assertion, of the deduction or of a signature it extends.
+        wrapper : QiecComputationDecl
+            Its computation.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-rule-assert``, if the condition is not shown
+            total, if the rules have no reflection, or at the rule the
+            verdict names, or at the assertion when that is no rule of the
+            deduction.
+        """
+        code = "qiec-rule-assert"
+        stated = (
+            f"deduction signature {item.origin!r}, which it extends, states"
+            if item.origin
+            else "it states"
+        )
+        try:
+            prove_total(
+                (next(c for c in checked.computations if c.name == wrapper.name),),
+                {computation.id: computation for computation in checked.computations},
+            )
+        except TotalityError as error:
+            raise self._fail(
+                f"static assertion {item.source} about the rules of "
+                f"{deduction.name!r} must be total: {error}",
+                code=code,
+                line=item.line,
+                col=item.col,
+            ) from error
+        computations = {
+            statement.name: statement
+            for statement in self.source.statements
+            if isinstance(statement, QiecComputationDecl)
+        }
+        try:
+            rules, presented = reflect_rules(universe, deduction, computations)
+        except DeductionPresentationError as error:
+            raise self._fail(
+                str(error), code="qiec-program", line=error.line, col=error.col
+            ) from error
+        except ReflectionError as error:
+            raise self._fail(
+                f"static assertion {item.source}: {error}",
+                code=code,
+                line=item.line,
+                col=item.col,
+            ) from error
+        verdict = self._evaluate(
+            checked, wrapper.name, (rules,), code=code, line=item.line, col=item.col
+        )
+        if universe.name_of(verdict) == "RulesHold":
+            return
+        name, reason = universe.fields_of(verdict, "RuleFails", 2)
+        source = next(
+            (rule.source for rule in presented.rules if rule.rule.name == name), None
+        )
+        raise self._fail(
+            f"rule {name!r} of deduction {deduction.name!r} fails the static "
+            f"assertion {item.source} that {stated}: {reason}",
+            code=code,
+            line=item.line if source is None else source.line,
+            col=item.col if source is None else source.col,
+        )
+
     def _outcome(
         self,
         universe: MetaUniverse,
@@ -1987,7 +2131,7 @@ class _MetaPhase:
             module evaluates anything other than derivations, or any
             derivation is missing or does not read.
         """
-        if not self.requests or self.assertions or self.splices:
+        if not self.requests or self.assertions or self.obligations or self.splices:
             return None
         persistence = _LIBRARY_STORE.get()
         families = self._requested_families(())
@@ -2387,6 +2531,9 @@ def _deriving_requests(statements: Sequence[Statement]) -> tuple[_DerivingReques
             )
     return tuple(requests)
 
+
+RULES_NAME = "rules"
+"""The name a static assertion in a deduction body reads the rules under."""
 
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 

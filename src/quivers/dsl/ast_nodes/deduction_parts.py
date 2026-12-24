@@ -465,6 +465,39 @@ class DeductionCore(dx.Model):
     includes: tuple[str, ...] = ()
 
 
+class RuleAssertion(dx.Model):
+    """``static assert VERDICT`` in a deduction body: an obligation of its rules.
+
+    The condition is a value of the meta phase over ``rules``, the
+    reflected rule set of a composed deduction. An assertion in the body of
+    a deduction signature is an obligation of every deduction that extends
+    the signature.
+
+    Parameters
+    ----------
+    condition
+        The asserted verdict. Calls of meta computations may occur in it.
+    source
+        The condition's source text, quoted by a failure diagnostic.
+    origin
+        The deduction signature that states it, recorded when a deduction
+        takes it from one; empty for one the deduction states itself.
+    docs
+        The doc comment lines attached to the assertion.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    """
+
+    condition: LetExprNode
+    source: str = ""
+    origin: str = ""
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+
+
 class StructuralOperationDecl(dx.Model):
     """A theory operation and the item term a structural view sends it to.
 

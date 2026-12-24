@@ -153,6 +153,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-string-graph-declaration",
         "qiec-string-graph-score",
         "qiec-static-assert",
+        "qiec-rule-assert",
         "qiec-splice",
         "qiec-deriving",
         "qiec-phase",
