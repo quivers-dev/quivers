@@ -23,6 +23,7 @@ from functools import partial
 from itertools import product as _cartesian_product
 from numbers import Integral, Real as RealNumber
 from typing import Literal, TypeVar, cast
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers._positions import branch
 from quivers._observation import EVENT_OPTIONS, ObservationEvent
 import didactic.api as dx
@@ -2352,7 +2353,7 @@ def _first_obstacle(
 
 
 def _shared_reads(
-    functions: Iterable[Callable[[dict[str, LetValue]], LetValue]],
+    functions: Iterable[Callable[..., LetValue]],
 ) -> set[str]:
     """The names compiled functions need the same at every position.
 
@@ -2367,6 +2368,112 @@ def _shared_reads(
         The names any of them declares shared.
     """
     return {name for function in functions for name in mapping_of(function).shared}
+
+
+class _Enumeration(ValueModel):
+    """An ungrouped ``marginalize`` block as compiled, with those nested in it.
+
+    Parameters
+    ----------
+    block : EnumeratedBlock
+        The block's score.
+    prior : ContinuousMorphism
+        The latent's prior family.
+    inner : tuple[_Enumeration, ...]
+        The blocks nested in the body, in order.
+    """
+
+    block: EnumeratedBlock = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    prior: ContinuousMorphism = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    inner: tuple[_Enumeration, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    def live_steps(self, *enclosing: EnumeratedBlock) -> Iterator[Let | Observe]:
+        """The steps that bind what the block draws and computes in a run.
+
+        They follow the program's order: the latent, the body's
+        deterministic lets, the nested blocks', then the response. A run
+        draws each latent from its prior, so the lets and a drawn response
+        agree with one value of it.
+
+        Parameters
+        ----------
+        *enclosing : EnumeratedBlock
+            The blocks around this one, outermost first.
+
+        Yields
+        ------
+        Let or Observe
+            Each step.
+        """
+
+        def latent(env: dict[str, torch.Tensor]) -> torch.Tensor:
+            """One draw of the latent from its prior.
+
+            Parameters
+            ----------
+            env : dict[str, torch.Tensor]
+                The bindings.
+
+            Returns
+            -------
+            torch.Tensor
+                The draw.
+            """
+            return self.prior.rsample(self.block.prior_value(env))
+
+        yield Let(
+            name=self.block.latent,
+            value=mappable(
+                reading(latent, _arg_names((self.block.prior,))), draws=True
+            ),
+        )
+        for name, function in self.block.lets:
+            yield Let(name=name, value=function)
+        for nested in self.inner:
+            yield from nested.live_steps(*enclosing, self.block)
+        observation = self.block.observation
+        if observation is not None:
+            yield Observe(
+                names=(observation.response,),
+                morphism=MarginalizedFactor(
+                    observation.family,
+                    len(_response_event(observation.family))
+                    if observation.placeholder is None
+                    else observation.placeholder.dim(),
+                ),
+                args=(),
+                law=self.block.response_law(*enclosing),
+            )
+
+    def scored_parts(
+        self,
+    ) -> tuple[
+        tuple[Callable[..., LetValue] | ContinuousMorphism, ...],
+        set[str],
+    ]:
+        """What the block's score evaluates.
+
+        Returns
+        -------
+        tuple[tuple[Callable or ContinuousMorphism, ...], set[str]]
+            The lets and response families, nested blocks' included, and
+            the names they need the same at every position.
+        """
+        functions = tuple(function for _, function in self.block.lets)
+        parts: tuple[Callable[..., LetValue] | ContinuousMorphism, ...] = functions
+        shared = _shared_reads(functions)
+        observation = self.block.observation
+        if observation is not None:
+            parts = (*parts, observation.family)
+            if isinstance(observation.weights, str):
+                shared.add(observation.weights)
+        for nested in self.inner:
+            nested_parts, nested_shared = nested.scored_parts()
+            parts = (*parts, *nested_parts)
+            shared |= nested_shared - self.block.bound_names
+        return parts, shared
 
 
 def _chain_start(scan: ScanCall) -> ChainStart:
@@ -3076,6 +3183,44 @@ class _ProgramsMixin:
             self.__dict__["_ungrouped_marg_cache"] = cache
         return cache
 
+    def _ungrouped_block_reads(self, marker: GroupedMarginalizeStep) -> frozenset[str]:
+        """The names an ungrouped block reads and does not bind.
+
+        Parameters
+        ----------
+        marker : GroupedMarginalizeStep
+            The placeholder of the block.
+
+        Returns
+        -------
+        frozenset[str]
+            The free names of its prior and its body, nested blocks
+            included.
+        """
+        latent, _, prior, body, _ = self._ungrouped_marg_bodies[id(marker)]
+        reads: set[str] = set(_arg_names(prior))
+        bound = {latent}
+        for step in body:
+            if isinstance(step, LetStep):
+                reads |= _let_expr_reads(step.value) - bound
+                bound.add(step.name)
+            elif isinstance(step, GroupedMarginalizeStep):
+                reads |= self._ungrouped_block_reads(step) - bound
+            elif isinstance(step, DrawStep | VectorisedObserveStep):
+                names = set(_arg_names(tuple(step.args or ())))
+                if isinstance(step.weights, str):
+                    names.add(step.weights)
+                if step.event is not None:
+                    names.update(step.event.names())
+                if isinstance(step, VectorisedObserveStep):
+                    names |= {
+                        name
+                        for name in (step.index_map_var, *(step.index_map_axes or ()))
+                        if name is not None
+                    }
+                reads |= names - bound
+        return frozenset(reads)
+
     def _surface_to_bind(self, step: ProgramStep) -> ProgramStep:
         """Normalize surface `SampleStep` / `ObserveStep`
         / `MarginalizeStep` nodes into `BindStep` IR.
@@ -3463,18 +3608,37 @@ class _ProgramsMixin:
                     ungrouped_scope = self._expand_bind_steps(
                         step.scope if step.scope is not None else ()
                     )
-                    # Partition the body: deterministic lets and the
-                    # terminal observe drive the marginal score (they
-                    # are re-evaluated at each value of the latent's
-                    # support), while any inner latent samples that do
-                    # not participate in the marginal are emitted into
-                    # the main IR and scored as ordinary latents.
+                    # Partition the body: deterministic lets, the
+                    # terminal observe and the blocks nested in the body
+                    # drive the marginal score (they are re-evaluated at
+                    # each value of the latent's support), while any inner
+                    # latent samples that do not participate in the
+                    # marginal are emitted into the main IR and scored as
+                    # ordinary latents. A nested block that reads nothing
+                    # this one binds is a constant factor of a sum over
+                    # the latent, so it is a block of its own.
                     marg_body: list[ProgramStep] = []
+                    block_names = {
+                        latent_name,
+                        *(
+                            scoped.name
+                            for scoped in ungrouped_scope
+                            if isinstance(scoped, LetStep)
+                        ),
+                    }
                     for scoped in ungrouped_scope:
                         if (
                             isinstance(scoped, LetStep)
                             or (isinstance(scoped, DrawStep) and scoped.is_observed)
                             or isinstance(scoped, VectorisedObserveStep)
+                            or (
+                                isinstance(scoped, GroupedMarginalizeStep)
+                                and id(scoped) in self._ungrouped_marg_bodies
+                                and (
+                                    (step.reduction or "logsumexp") != "logsumexp"
+                                    or block_names & self._ungrouped_block_reads(scoped)
+                                )
+                            )
                         ):
                             marg_body.append(scoped)
                         else:
@@ -8441,7 +8605,7 @@ class _ProgramsMixin:
             projection=projection,
         )
 
-    def _compile_ungrouped_marginalize(
+    def _enumeration(
         self,
         step: GroupedMarginalizeStep,
         pending: tuple[
@@ -8451,11 +8615,10 @@ class _ProgramsMixin:
             tuple[ProgramStep, ...],
             ObjectExpr | None,
         ],
-        steps: list[Step],
         bound_vars: dict[str, AnySpace | None],
         codomain: SetObject | ContinuousSpace | None,
-    ) -> None:
-        """Compile an ungrouped ``marginalize`` block into one score step.
+    ) -> _Enumeration:
+        """Compile an ungrouped ``marginalize`` block and those nested in it.
 
         The block integrates the latent out analytically: for each
         value in the prior's finite support, the body's deterministic
@@ -8465,10 +8628,9 @@ class _ProgramsMixin:
         ``(N, K)`` tensor. Adding the per-class log-prior and reducing
         over the class axis (log-sum-exp by default) yields each row's
         marginal log-density; their sum is the block's single
-        contribution to the joint. The latent draw and observe stay
-        live (so a forward trace still samples them) but are wrapped in
-        a [`MarginalizedFactor`][quivers.continuous.morphisms.MarginalizedFactor]
-        so neither leaks its raw per-draw factor into the accumulator.
+        contribution to the joint. A block nested in the body is
+        compiled the same way and runs at each value of this latent,
+        where its marginal joins the likelihood.
 
         Supported priors are the finite-support discrete families the
         surface admits at a marginalize head: `Categorical` (support
@@ -8477,6 +8639,31 @@ class _ProgramsMixin:
         other family raises: a continuous family, a relaxation of a
         discrete one included, has no finite support, and its marginal
         is an integral rather than a sum.
+
+        Parameters
+        ----------
+        step : GroupedMarginalizeStep
+            The block's placeholder, which holds its reduction.
+        pending : tuple
+            The latent, its prior family and arguments, the body's steps
+            and the latent's index.
+        bound_vars : dict[str, AnySpace | None]
+            The names bound around the block.
+        codomain : SetObject or ContinuousSpace or None
+            The program's codomain.
+
+        Returns
+        -------
+        _Enumeration
+            The block with the laws of its latent and its response, and
+            the blocks nested in it.
+
+        Raises
+        ------
+        CompileError
+            If the prior has no finite support, the body holds a step no
+            sum over atoms runs or more than one observation, or a block
+            indexed by an object holds another block.
         """
         latent_name, prior_family, prior_args, body_steps, index = pending
 
@@ -8492,6 +8679,7 @@ class _ProgramsMixin:
         parameter_spaces[latent_name] = Euclidean(name=f"_{latent_name}", dim=1)
         deductions_globals = self._let_globals()
         body_lets: list[tuple[str, Callable]] = []
+        inner: list[_Enumeration] = []
         observe_step: VectorisedObserveStep | DrawStep | None = None
         for bstep in body_steps:
             if isinstance(bstep, LetStep):
@@ -8546,6 +8734,20 @@ class _ProgramsMixin:
                         step.col,
                     )
                 observe_step = bstep
+            elif (
+                isinstance(bstep, GroupedMarginalizeStep)
+                and (nested := self._ungrouped_marg_bodies.get(id(bstep))) is not None
+            ):
+                if index is not None and prior_family == "Bernoulli":
+                    raise CompileError(
+                        f"marginalize {latent_name!r}: a block that draws one "
+                        f"value per element of {self._object_expr_text(index)!r} "
+                        f"holds the block over {nested[0]!r}, which must be "
+                        "grouped by the same object",
+                        bstep.line,
+                        bstep.col,
+                    )
+                inner.append(self._enumeration(bstep, nested, local_bv, codomain))
             else:
                 raise CompileError(
                     f"marginalize {latent_name!r}: an ungrouped marginalize "
@@ -8743,50 +8945,61 @@ class _ProgramsMixin:
             lets=tuple(body_lets),
             observation=observation,
             body_reads=frozenset(body_reads - body_names),
+            inner=tuple(item.block for item in inner),
         )
+        return _Enumeration(block=block, prior=prior_morph, inner=tuple(inner))
 
-        # The block's steps in order: the latent, the body's deterministic
-        # lets, the response, then the integrated score. A run draws the
-        # latent from its prior, so the lets and a drawn response agree with
-        # one value of it. The latent is a deterministic binding rather than
-        # a site, since the score holds its density, and the response is a
-        # site that scores nothing for the same reason.
-        def _latent_prior_sample(
-            env: dict[str, torch.Tensor],
-            _prior: ContinuousMorphism = prior_morph,
-            _block: EnumeratedBlock = block,
-        ) -> torch.Tensor:
-            return _prior.rsample(_block.prior_value(env))
+    def _compile_ungrouped_marginalize(
+        self,
+        step: GroupedMarginalizeStep,
+        pending: tuple[
+            str,
+            str,
+            tuple[DrawArgName | DrawArgIndex | str, ...],
+            tuple[ProgramStep, ...],
+            ObjectExpr | None,
+        ],
+        steps: list[Step],
+        bound_vars: dict[str, AnySpace | None],
+        codomain: SetObject | ContinuousSpace | None,
+    ) -> None:
+        """Compile an ungrouped ``marginalize`` block into one score step.
 
-        bound_vars[latent_name] = None
-        steps.append(
-            Let(
-                name=latent_name,
-                value=mappable(
-                    reading(_latent_prior_sample, _arg_names((prior_arg,))), draws=True
-                ),
-            )
-        )
-        for name, fn in body_lets:
-            bound_vars[name] = None
-            steps.append(Let(name=name, value=fn))
-        if observation is not None:
-            assert obs_family is not None
-            bound_vars[observation.response] = None
-            steps.append(
-                Observe(
-                    names=(observation.response,),
-                    morphism=MarginalizedFactor(
-                        obs_family,
-                        len(_response_event(obs_family))
-                        if observation.placeholder is None
-                        else observation.placeholder.dim(),
-                    ),
-                    args=(),
-                    law=block.response_law(),
-                )
-            )
-        marg_name = f"_marg_{latent_name}"
+        The latents, the bodies' deterministic lets and the responses stay
+        live, so a forward trace still samples them. A latent is a
+        deterministic binding rather than a site, since the score holds its
+        density, and a response is wrapped in a
+        [`MarginalizedFactor`][quivers.continuous.morphisms.MarginalizedFactor],
+        so neither adds its own factor to the joint.
+
+        Parameters
+        ----------
+        step : GroupedMarginalizeStep
+            The block's placeholder.
+        pending : tuple
+            The latent, its prior family and arguments, the body's steps
+            and the latent's index.
+        steps : list[Step]
+            The compiled steps, to which the block's are added.
+        bound_vars : dict[str, AnySpace | None]
+            The names bound around the block, to which it adds its own.
+        codomain : SetObject or ContinuousSpace or None
+            The program's codomain.
+
+        Raises
+        ------
+        CompileError
+            If the block cannot be run at each atom of its latent.
+        """
+        enumeration = self._enumeration(step, pending, bound_vars, codomain)
+        block = enumeration.block
+        for live in enumeration.live_steps():
+            steps.append(live)
+            for name in (
+                live.names if isinstance(live, Observe) else (cast(Let, live).name,)
+            ):
+                bound_vars[name] = None
+        marg_name = f"_marg_{block.latent}"
         bound_vars[marg_name] = None
 
         def _enumerated_score(
@@ -8806,6 +9019,7 @@ class _ProgramsMixin:
             """
             return _block.score(env)
 
+        parts, shared = enumeration.scored_parts()
         steps.append(
             Score(
                 name=marg_name,
@@ -8813,16 +9027,8 @@ class _ProgramsMixin:
                 score=_compiled_step(
                     _enumerated_score,
                     block.score_reads,
-                    _first_obstacle(
-                        *(fn for _, fn in body_lets),
-                        *(() if obs_family is None else (obs_family,)),
-                    ),
-                    _shared_reads(fn for _, fn in body_lets)
-                    | (
-                        {observation_weights}
-                        if isinstance(observation_weights, str)
-                        else set()
-                    ),
+                    _first_obstacle(*parts),
+                    shared,
                 ),
                 units=block.factorization(),
                 under=_under(block.score, block.score_reads),
