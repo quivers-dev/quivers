@@ -139,6 +139,7 @@ def positions(view: SchemaView, context: FileContext) -> list[Edit]:
 
 FEATURE = Feature(
     name="order_statistic_positions",
+    emits=("int",),
     unit_collectors=(positions,),
     site_bound=site_bound,
     semantic=(

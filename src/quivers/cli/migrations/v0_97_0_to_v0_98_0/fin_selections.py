@@ -134,6 +134,7 @@ def released_axes(view: SchemaView, context: FileContext) -> list[Edit]:
 
 FEATURE = Feature(
     name="fin_selections",
+    emits=("int",),
     unit_collectors=(released_axes,),
     site_bound=site_bound,
     semantic=(

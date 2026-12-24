@@ -42,6 +42,8 @@ from quivers.cli.migrations._common import (
     SchemaView,
     parse_validated_source,
 )
+from quivers.dsl.parser import ParseError
+from quivers.dsl.parser.core import file_names, parse_tree
 
 
 _IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -247,6 +249,10 @@ class Feature(ValueModel):
         Released constructs the hop refuses.
     keywords : tuple[Keyword, ...]
         Words the feature makes keywords.
+    emits : tuple[str, ...]
+        Library names the feature's rewrites write (``int``, say). A unit
+        in which a written occurrence would name a declaration of the
+        unit's own, rather than the library's, is refused.
     semantic : str
         Empty when every rewrite keeps the checked meaning of the source,
         so that a migrated declaration has the content hash of its
@@ -274,6 +280,7 @@ class Feature(ValueModel):
     rewrites: tuple[RewriteExample, ...] = ()
     cuts: tuple[Cut, ...] = ()
     keywords: tuple[Keyword, ...] = ()
+    emits: tuple[str, ...] = ()
     semantic: str = ""
 
     @dx.model_validator()
@@ -942,6 +949,142 @@ def _settle(
         )
 
 
+def _name_tokens(view: SchemaView, name: str) -> list[int]:
+    """The byte offsets of the identifier tokens spelled ``name``.
+
+    Parameters
+    ----------
+    view : SchemaView
+        A parse of a file.
+    name : str
+        The identifier.
+
+    Returns
+    -------
+    list[int]
+        The offsets, in document order.
+    """
+    return sorted(
+        view.span(vertex.id)[0]
+        for vertex in view.schema.vertices
+        if view.kind(vertex.id) == "identifier" and view.text(vertex.id) == name
+    )
+
+
+def _declaration_names(path: str, source: bytes) -> frozenset[int]:
+    """The byte offsets at which a file's declarations write their names.
+
+    Parameters
+    ----------
+    path : str
+        The file, for diagnostics.
+    source : bytes
+        Its text, in the target revision's surface.
+
+    Returns
+    -------
+    frozenset[int]
+        The offset of each declared name, top-level and nested.
+
+    Raises
+    ------
+    FileMigrationError
+        If the compiler cannot read the file's declarations.
+    """
+    text = source.decode("utf-8")
+    try:
+        names = file_names(parse_tree(text, path), path)
+    except ParseError as error:
+        raise FileMigrationError.located(
+            path,
+            MigrationError(
+                "the hop checks that each library name it writes names the "
+                f"library's declaration, and the compiler does not read the file: "
+                f"{error}"
+            ),
+        ) from error
+    declarations = (*names.declarations, *names.nested_declarations)
+    return frozenset(item.start for item in declarations)
+
+
+def _check_emitted_names(
+    emitted: frozenset[str],
+    unit: MigrationUnit,
+    finished: MigrationUnit,
+    source_revision: str,
+    target_revision: str,
+) -> None:
+    """Refuse a unit in which a library name the hop wrote names a declaration.
+
+    A file whose rewrite adds occurrences of an emitted name is resolved
+    once finished; every occurrence must name the library's declaration
+    (`MigrationUnit.referent` finds no declaration of the unit's own).
+
+    Parameters
+    ----------
+    emitted : frozenset[str]
+        The library names the hop's features write.
+    unit : MigrationUnit
+        The files as given, in the source revision's surface.
+    finished : MigrationUnit
+        The files the hop produced, in the target revision's surface.
+    source_revision : str
+        The revision the given files are written in.
+    target_revision : str
+        The revision the finished files are written in.
+
+    Raises
+    ------
+    FileMigrationError
+        If an occurrence of an emitted name in a file the hop added it to
+        names a declaration of the unit, located at the occurrence; or if
+        such a file does not resolve, so that the occurrence cannot be
+        checked.
+    """
+    for original, item in zip(unit.files, finished.files, strict=True):
+        if original.source == item.source:
+            continue
+        before = SchemaView(
+            parse_validated_source(source_revision, original.source), original.source
+        )
+        after = SchemaView(
+            parse_validated_source(target_revision, item.source), item.source
+        )
+        declared: frozenset[int] | None = None
+        for name in sorted(emitted):
+            offsets = _name_tokens(after, name)
+            if len(offsets) <= len(_name_tokens(before, name)):
+                continue
+            if declared is None:
+                declared = _declaration_names(item.path, item.source)
+            for offset in offsets:
+                if offset in declared:
+                    continue
+                try:
+                    referent = finished.referent(item.path, offset)
+                except MigrationError as error:
+                    raise FileMigrationError.located(
+                        item.path,
+                        MigrationError(
+                            f"the hop writes `{name}`, and checks that it names the "
+                            f"library's `{name}`, but the file does not resolve: "
+                            f"{error}"
+                        ),
+                    ) from error
+                if referent is None:
+                    continue
+                line, column = line_column(item.source, offset)
+                raise FileMigrationError.located(
+                    item.path,
+                    MigrationError(
+                        f"line {line}, column {column}: the hop writes `{name}` for "
+                        f"the library's `{name}`, and here `{name}` names the "
+                        f"unit's own declaration in {referent.file} instead; "
+                        "rename that declaration and every use of it first"
+                    ),
+                )
+
+
 def migrate_unit_with(
     features: tuple[Feature, ...],
     unit: MigrationUnit,
@@ -1012,6 +1155,9 @@ def migrate_unit_with(
             "the hop's rewrite leaves sites whose meaning changes: "
             + "; ".join(problems),
         )
+    emitted = frozenset(name for feature in features for name in feature.emits)
+    if emitted:
+        _check_emitted_names(emitted, unit, finished, source_revision, target_revision)
     for original, item in zip(unit.files, finished.files, strict=True):
         try:
             _check_trailing_whitespace(original.source, item.source)

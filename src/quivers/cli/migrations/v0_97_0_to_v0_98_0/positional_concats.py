@@ -153,6 +153,7 @@ def every_call_read(original: MigrationUnit, finished: MigrationUnit) -> Iterabl
 
 FEATURE = Feature(
     name="positional_concats",
+    emits=("reindex_axis",),
     unit_collectors=(joined_axes,),
     site_bound=site_bound,
     verifiers=(every_call_read,),

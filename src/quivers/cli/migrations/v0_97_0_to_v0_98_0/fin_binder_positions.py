@@ -200,6 +200,7 @@ def integer_uses(view: SchemaView) -> list[Edit]:
 
 FEATURE = Feature(
     name="fin_binder_positions",
+    emits=("int",),
     file_collectors=(integer_uses,),
     semantic=(
         "a Fin binder is an element at the target, and the rewrite converts "
