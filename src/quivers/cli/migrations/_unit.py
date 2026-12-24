@@ -64,7 +64,7 @@ from quivers.packages.workspace import (
 from quivers.packages.workspace import Resolution as WorkspaceResolution
 
 
-def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int]:
+def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int, int]:
     """The code and place of the first coded diagnostic along an error's causes.
 
     Parameters
@@ -75,21 +75,21 @@ def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int]:
 
     Returns
     -------
-    tuple[str | None, str | None, int]
-        The code, file and 1-based line of the first `ModuleError` or
-        `QiecDiagnosticError` in the chain of ``error`` and its causes;
-        ``(None, None, 0)`` when there is none, and a file of None with
-        line 0 when the diagnostic is not located.
+    tuple[str | None, str | None, int, int]
+        The code, file, 1-based line and 0-based column of the first
+        `ModuleError` or `QiecDiagnosticError` in the chain of ``error`` and
+        its causes; ``(None, None, 0, 0)`` when there is none, and a file of
+        None with line 0 when the diagnostic is not located.
     """
     current: BaseException | None = error
     while current is not None:
         if isinstance(current, QiecDiagnosticError):
-            return str(current.code), current.file or None, current.line
+            return str(current.code), current.file or None, current.line, current.column
         if isinstance(current, ModuleError):
             location = current.diagnostic.location
-            return str(current.code), location.file, location.line
+            return str(current.code), location.file, location.line, location.column
         current = current.__cause__
-    return None, None, 0
+    return None, None, 0, 0
 
 
 def _same_file(label: str, path: str) -> bool:
@@ -259,9 +259,10 @@ class LocatedCodomain(dx.Model):
     factor_line : int
         The 1-based line of the factor as written.
     factor_column : int
-        The 1-based column of the factor as written.
-    object_name : str
-        The factor's written name.
+        The 0-based character column of the factor as written.
+    object_name : str or None
+        The factor's written name, or None for a space written in the
+        arrow itself.
     returned_written : str or None
         The written path of the returned value's type when it names a
         declared type, else None.
@@ -281,7 +282,7 @@ class LocatedCodomain(dx.Model):
     position: int
     factor_line: int
     factor_column: int
-    object_name: str
+    object_name: str | None
     returned_written: str | None
     elements: tuple[str, ...]
     coordinate: bool
@@ -315,6 +316,8 @@ class CheckedFile(dx.Model):
         The file the coded diagnostic is located in, when it is located.
     failure_line : int
         Its 1-based line, or 0 when it is not located.
+    failure_column : int
+        Its 0-based character column, or 0 when it is not located.
     """
 
     observations: tuple[LocatedObservation, ...] = dx.field(
@@ -328,6 +331,7 @@ class CheckedFile(dx.Model):
     failure_code: str | None = None
     failure_file: str | None = None
     failure_line: int = 0
+    failure_column: int = 0
 
 
 class MigrationUnit(ValueModel):
@@ -632,13 +636,14 @@ class MigrationUnit(ValueModel):
         try:
             flat = self._flat_program(path)
         except (ModuleError, PackageError, ParseError) as error:
-            code, failed_in, failed_at = _diagnostic(error)
+            code, failed_in, failed_at, failed_column = _diagnostic(error)
             found = CheckedFile(
                 observations=(),
                 failure=str(error),
                 failure_code=code,
                 failure_file=failed_in,
                 failure_line=failed_at,
+                failure_column=failed_column,
             )
             self.reads[path] = found
             return found
@@ -647,6 +652,7 @@ class MigrationUnit(ValueModel):
         code: str | None = None
         failed_in: str | None = None
         failed_at = 0
+        failed_column = 0
         tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
         token = AXIS_OBSERVER.set(seen.append)
         tabulation_token = TABULATION_OBSERVER.set(
@@ -665,7 +671,7 @@ class MigrationUnit(ValueModel):
             QiecDiagnosticError,
         ) as error:
             failure = str(error)
-            code, failed_in, failed_at = _diagnostic(error)
+            code, failed_in, failed_at, failed_column = _diagnostic(error)
         finally:
             TABULATION_OBSERVER.reset(tabulation_token)
             AXIS_OBSERVER.reset(token)
@@ -694,6 +700,7 @@ class MigrationUnit(ValueModel):
             failure_code=code,
             failure_file=failed_in,
             failure_line=failed_at,
+            failure_column=failed_column,
         )
         self.reads[path] = found
         return found

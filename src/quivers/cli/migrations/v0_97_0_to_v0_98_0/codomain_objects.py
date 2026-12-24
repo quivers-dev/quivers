@@ -150,7 +150,7 @@ def _space(factor: LocatedCodomain, element: str) -> tuple[str, str] | None:
     if element == "declared":
         if factor.returned_written is None:
             raise MigrationError(
-                f"line {factor.factor_line}, column {factor.factor_column}: the "
+                f"line {factor.factor_line}, column {factor.factor_column + 1}: the "
                 "compiler reports a return of a declared type without its written "
                 "path"
             )
@@ -158,7 +158,7 @@ def _space(factor: LocatedCodomain, element: str) -> tuple[str, str] | None:
     held = _SPACES.get(element)
     if held is None:
         raise MigrationError(
-            f"line {factor.factor_line}, column {factor.factor_column}: the "
+            f"line {factor.factor_line}, column {factor.factor_column + 1}: the "
             f"compiler reports a return of element kind {element!r}, which no "
             "object space of the rule holds"
         )
@@ -212,7 +212,7 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
         for component in components:
             if component is None:
                 raise MigrationError(
-                    f"line {factor.factor_line}, column {factor.factor_column}: a "
+                    f"line {factor.factor_line}, column {factor.factor_column + 1}: a "
                     "product return mixes an Int component, which fits a finite "
                     "set, with components that do not; write the codomain as a "
                     "product of the objects each component lies in"
@@ -224,7 +224,7 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
                 continue
             if local in names or local in {name for name, _ in declared}:
                 raise MigrationError(
-                    f"line {factor.factor_line}, column {factor.factor_column}: the "
+                    f"line {factor.factor_line}, column {factor.factor_column + 1}: the "
                     f"program's return lies in {space}, and the hop would declare "
                     f"`object {local} : {space}` for it, but `{local}` already names "
                     "a declaration of this module; declare an object of that space "
@@ -240,11 +240,17 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
                 )
                 insertions.setdefault(view.span(program)[0], []).append((local, space))
             targets.append(inserted[space])
-        start = offset_of(view.source, factor.factor_line, factor.factor_column - 1)
+        if factor.object_name is None:
+            raise MigrationError(
+                f"line {factor.factor_line}, column {factor.factor_column + 1}: the "
+                "program's return does not lie in the space written in its arrow; "
+                "write the codomain as a declared object"
+            )
+        start = offset_of(view.source, factor.factor_line, factor.factor_column)
         end = start + len(factor.object_name.encode("utf-8"))
         if view.source[start:end].decode("utf-8") != factor.object_name:
             raise MigrationError(
-                f"line {factor.factor_line}, column {factor.factor_column}: the "
+                f"line {factor.factor_line}, column {factor.factor_column + 1}: the "
                 f"compiler reports the codomain factor `{factor.object_name}` here, "
                 "and the source writes something else"
             )

@@ -55,7 +55,7 @@ def _factor(
         program_line=program_line,
         position=0,
         factor_line=program_line,
-        factor_column=header.rindex("-> ") + 4,
+        factor_column=header.rindex("-> ") + 3,
         object_name=name,
         returned_written=written,
         elements=elements,
@@ -199,7 +199,7 @@ def test_a_name_in_use_is_refused_at_the_factor(tmp_path: Path) -> None:
     with pytest.raises(MigrationError) as caught:
         _retargeted(tmp_path / "typing.qvr", text, factor)
     assert str(caught.value).startswith(
-        f"line {factor.factor_line}, column {factor.factor_column}: the program's "
+        f"line {factor.factor_line}, column {factor.factor_column + 1}: the program's "
         "return lies in Real 1, and the hop would declare `object Values : Real 1`"
     )
 
@@ -213,3 +213,9 @@ def test_a_report_that_does_not_match_the_source_is_refused(tmp_path: Path) -> N
 def test_the_row_declares_its_meaning_change() -> None:
     assert FEATURE.semantic
     assert not FEATURE.keywords
+
+
+def test_a_space_written_in_the_arrow_is_refused_at_it(tmp_path: Path) -> None:
+    factor = _factor(REGRESSION, "regression", "Real").with_(object_name=None)
+    with pytest.raises(MigrationError, match="write the codomain as a declared object"):
+        _retargeted(tmp_path / "typing.qvr", REGRESSION, factor)
