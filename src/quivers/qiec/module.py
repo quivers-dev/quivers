@@ -1316,21 +1316,30 @@ def _check_deduction_guard_scope(
                 owner = FamilyId.derive(
                     module.module, "family", member_name(presentation.name, "Item")
                 )
-                family = registry.families.get(guard.item_family.id)
+                families, constructors = guard.declarations
                 if (
                     guard.item_family.id != owner
-                    or family != guard.item_family
+                    or any(registry.families.get(item.id) != item for item in families)
                     or any(
                         registry.constructors.get(item.id) != item
-                        for item in guard.item_constructors
+                        for item in constructors
                     )
                 ):
                     raise KernelError(
                         f"deduction term guard {guard.name!r} must capture "
-                        "its exact outer item declarations"
+                        "its exact outer declarations"
                     )
                 scoped = _deduction_guards._term_guard_in_scope(
-                    outer, presentation.name, guard.item_family, guard.item_constructors
+                    outer,
+                    presentation.name,
+                    _deduction_guards.GuardScope(
+                        item_family=guard.item_family,
+                        item_constructors=guard.item_constructors,
+                        term_labels=guard.term_labels,
+                        data_label_types=guard.data_label_types,
+                        families=tuple(registry.families.values()),
+                        constructors=tuple(registry.constructors.values()),
+                    ),
                 )
             else:
                 scoped = _deduction_guards._guard_in_scope(outer, presentation.name)

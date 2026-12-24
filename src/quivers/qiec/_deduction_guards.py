@@ -1,64 +1,442 @@
-"""The portable fragment for checked matched-field rule guards."""
+"""Checked rule guards: decidable, pure and total predicates over matched values.
+
+A rule guard decides a side condition on the ground values a rule
+instance matched. The chart stays the least fixed point of its rules only
+when that decision is a function of the ground instance, so a guard is a
+closed computation that is pure (its effect row is empty), total (it
+terminates on every argument, without failing) and decidable (it compares
+only values whose equality is decidable). `_check_guard_body` states that
+check once; every route that admits a guard calls it.
+
+The values a guard may read and build are the guard's carriers: ``Int``,
+``Bool``, ``String`` and ``Unit``, and every closed unindexed family whose
+constructors' fields are carriers again, such as the deduction's own
+``Item`` family and the declared data types its slots hold.
+
+A guard that reads a matched term (`_TermGuard`) carries the declarations
+it reads with it: the deduction's item family and the data families its
+slots hold, the labels by which the presentation's ground terms name their
+constructors, and every further family its body reaches. A matched ground
+value is read at the parameter's type by `DeductionTerms`, the one reading
+of a deduction's ground terms as runtime values.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from functools import cached_property
 from types import MappingProxyType
 
 import didactic.api as dx
-import torch
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, HeldValue
+from quivers.qiec._deduction_terms import DeductionTerms
+from quivers.qiec._ground_values import MalformedTerm
+from quivers.qiec.axes import constructor_field_types
+from quivers.qiec.checking import KernelError
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.effects import EMPTY_ROW, ComputationType
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import ComputationId, ConstructorId, SourceOrigin
-from quivers.qiec.kinds import NAT, IndexBinder, Telescope, UserIndexSort
+from quivers.qiec.kinds import NAT, TEXT, IndexBinder, Telescope
 from quivers.qiec.module import NamedComputation
-from quivers.qiec.rules import PRESENTATION_PROTOCOL, Ground, Rule, RuleError
+from quivers.qiec.names import is_member_of, member_name, member_path
+from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.primitives import PRIMITIVES
+from quivers.qiec.rules import (
+    PRESENTATION_PROTOCOL,
+    Ground,
+    Rule,
+    RuleError,
+    RulePresentation,
+)
 from quivers.qiec.terms import (
     Bind,
+    Call,
     Case,
     Computation,
+    ConstructorValue,
     If,
     LiteralValue,
     Local,
     PrimitiveApplication,
     Return,
+    Value,
     Var,
 )
-from quivers.qiec.types import BOOL, INT, TypeApplication
-from quivers.qiec.names import is_member_of, member_name, member_path, member_prefix
-
-_OPERATIONS = frozenset(
-    {
-        "add_int",
-        "sub_int",
-        "mul_int",
-        "eq_int",
-        "ne_int",
-        "lt_int",
-        "le_int",
-        "gt_int",
-        "ge_int",
-        "eq_bool",
-        "ne_bool",
-        "and",
-        "or",
-        "not",
-    }
+from quivers.qiec.types import (
+    BOOL,
+    INT,
+    STRING,
+    UNIT,
+    TypeApplication,
+    TypeConstructorRef,
+    TypeExpr,
+    render_static,
 )
+
+_SCALARS = (INT, BOOL, STRING, UNIT)
+"""The builtin carriers, whose equality is decidable."""
+
+_ALLOWED = (
+    "a rule guard is a pure, total Bool computation of the values its rule "
+    "matched: it may compare and compute Int, Bool and String values and the "
+    "deduction's terms with total primitives, literals, constructors, `if` and "
+    "`case`"
+)
+"""What every refusal of a guard says is allowed."""
+
+
+class GuardCarriers:
+    """The values a guard may read and build, by the families declaring them.
+
+    A type is a carrier when it is a builtin scalar with decidable
+    equality, or a closed unindexed family, declared here, all of whose
+    constructors' fields are carriers at the type's arguments.
+
+    Parameters
+    ----------
+    families : Mapping[TypeConstructorRef, FamilyDecl]
+        The families a guard may name, by the type constructor each
+        introduces.
+    constructors : Mapping[ConstructorId, ConstructorDecl]
+        Their constructors.
+    """
+
+    def __init__(
+        self,
+        families: Mapping[TypeConstructorRef, FamilyDecl],
+        constructors: Mapping[ConstructorId, ConstructorDecl],
+    ) -> None:
+        self.families = families
+        self.constructors = constructors
+        self._decided: dict[TypeExpr, str | None] = {}
+
+    @classmethod
+    def of(
+        cls, families: Iterable[FamilyDecl], constructors: Iterable[ConstructorDecl]
+    ) -> GuardCarriers:
+        """The carriers of a set of declarations.
+
+        Parameters
+        ----------
+        families : Iterable[FamilyDecl]
+            The families.
+        constructors : Iterable[ConstructorDecl]
+            Their constructors.
+
+        Returns
+        -------
+        GuardCarriers
+            The carriers those declarations admit.
+        """
+        return cls(
+            {family.type_constructor: family for family in families},
+            {constructor.id: constructor for constructor in constructors},
+        )
+
+    def refusal(self, type_: TypeExpr) -> str | None:
+        """Why a type is no carrier, or ``None`` when it is one.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type.
+
+        Returns
+        -------
+        str or None
+            A clause naming the type and the property it lacks.
+        """
+        if type_ in _SCALARS:
+            return None
+        if type_ in self._decided:
+            return self._decided[type_]
+        # A recursive family is a carrier when its other fields are; the
+        # provisional answer stands for the type inside its own fields.
+        self._decided[type_] = None
+        reason = self._family_refusal(type_)
+        self._decided[type_] = reason
+        return reason
+
+    def _family_refusal(self, type_: TypeExpr) -> str | None:
+        """Why a non-scalar type is no carrier.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type.
+
+        Returns
+        -------
+        str or None
+            The reason, or ``None`` for a carrier.
+        """
+        family = (
+            self.families.get(type_.constructor)
+            if isinstance(type_, TypeApplication)
+            else None
+        )
+        if not isinstance(type_, TypeApplication) or family is None:
+            return f"{render_static(type_)}, whose equality a guard cannot decide"
+        if not family.closed or family.indices:
+            return (
+                f"{family.name}, which is not a closed family without indices, "
+                "so its equality is not decided structurally"
+            )
+        for identity in family.constructors:
+            constructor = self.constructors.get(identity)
+            if constructor is None:
+                return f"{family.name}, one of whose constructors is not declared"
+            for field in constructor_field_types(family, constructor, type_):
+                inner = self.refusal(field)
+                if inner is not None:
+                    return (
+                        f"{family.name}, whose constructor {constructor.name!r} "
+                        f"holds {inner}"
+                    )
+        return None
+
+
+def _refuse(computation: NamedComputation, culprit: str) -> RuleError:
+    """The one refusal of a guard: what it does, and what a guard may do.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The guard.
+    culprit : str
+        What the guard does that is not allowed.
+
+    Returns
+    -------
+    RuleError
+        The refusal, naming the guard.
+    """
+    return RuleError(f"guard {computation.name!r} {culprit}; {_ALLOWED}")
+
+
+def _value_type(value: Value) -> TypeExpr | None:
+    """The type of a fragment value, read off the value itself.
+
+    Parameters
+    ----------
+    value : Value
+        A variable, literal, constructor application or primitive
+        application.
+
+    Returns
+    -------
+    TypeExpr or None
+        Its type, or ``None`` for a value outside the fragment.
+    """
+    if isinstance(value, Var):
+        return value.local.type
+    if isinstance(value, LiteralValue):
+        return value.type
+    if isinstance(value, ConstructorValue | PrimitiveApplication):
+        return value.result_type
+    return None
+
+
+def _check_guard_body(
+    computation: NamedComputation, carriers: GuardCarriers | None = None
+) -> None:
+    """Check that a guard is a decidable, pure and total Bool computation.
+
+    This is the one statement of what a guard may be. The computation is
+    closed (no static parameters and no calls), pure (its effect row is
+    empty), returns ``Bool``, and its parameters, locals and intermediate
+    values are carriers. Its terms are returns, binds, ``if`` and ``case``
+    on a carrier, carrier literals and constructor applications, and
+    applications of primitives that are total (every well-typed argument
+    is in their domain) on carriers. Without calls a guard has no
+    recursion, so it terminates; with only total primitives and covering
+    cases, it does not fail.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The guard.
+    carriers : GuardCarriers or None
+        The families it may read and build; ``None`` for a guard that
+        reads matched coordinates only, whose carriers are the scalars.
+
+    Raises
+    ------
+    RuleError
+        Naming what the guard does that is not allowed, and stating what
+        is.
+    """
+    admitted = carriers if carriers is not None else GuardCarriers({}, {})
+    if computation.telescope:
+        raise _refuse(computation, "has static parameters")
+    if computation.type.effects != EMPTY_ROW:
+        raise _refuse(computation, "performs effects")
+    if computation.type.result != BOOL:
+        raise _refuse(
+            computation, f"returns {render_static(computation.type.result)}, not Bool"
+        )
+
+    def carrier(type_: TypeExpr | None, what: str) -> None:
+        """Refuse a value whose type is no carrier.
+
+        Parameters
+        ----------
+        type_ : TypeExpr or None
+            The value's type, ``None`` when it has none in the fragment.
+        what : str
+            The value, for the refusal.
+
+        Raises
+        ------
+        RuleError
+            If the type is no carrier.
+        """
+        if type_ is None:
+            raise _refuse(computation, f"computes {what} outside the fragment")
+        reason = admitted.refusal(type_)
+        if reason is not None:
+            raise _refuse(computation, f"reads {what} of type {reason}")
+
+    for parameter in computation.parameters:
+        carrier(parameter.type, f"the parameter {parameter.name!r}")
+    pending: list[Computation | Value] = [computation.body]
+    while pending:
+        term = pending.pop()
+        match term:
+            case Return(value=value):
+                pending.append(value)
+            case Bind(binder=binder, first=first, then=then):
+                carrier(binder.type, f"the local {binder.name!r}")
+                pending.extend((first, then))
+            case If(condition=condition, then=then, otherwise=otherwise):
+                pending.extend((condition, then, otherwise))
+            case Case(scrutinee=scrutinee, motive=motive, branches=branches):
+                carrier(_value_type(scrutinee), "a case scrutinee")
+                if motive.indices or any(
+                    branch.static_arguments for branch in branches
+                ):
+                    raise _refuse(computation, "analyses an indexed family")
+                carrier(motive.result_type, "a case result")
+                for branch in branches:
+                    if branch.constructor not in admitted.constructors:
+                        raise _refuse(
+                            computation, "matches a constructor it does not declare"
+                        )
+                    for field in branch.fields:
+                        carrier(field.type, f"the field {field.name!r}")
+                    pending.append(branch.body)
+                pending.append(scrutinee)
+            case PrimitiveApplication(name=name, arguments=arguments):
+                signature = PRIMITIVES.get(name)
+                if signature is None or not signature.total:
+                    raise _refuse(
+                        computation,
+                        f"applies `{name}`, which is not total: some well-typed "
+                        "arguments are outside its domain",
+                    )
+                carrier(term.result_type, f"the result of `{name}`")
+                for argument in arguments:
+                    carrier(_value_type(argument), f"an argument of `{name}`")
+                pending.extend(arguments)
+            case ConstructorValue(constructor=constructor, fields=fields):
+                if constructor not in admitted.constructors:
+                    raise _refuse(
+                        computation, "builds a value of a family it does not declare"
+                    )
+                carrier(term.result_type, "a constructed value")
+                pending.extend(fields)
+            case Var(local=local):
+                carrier(local.type, f"the variable {local.name!r}")
+            case LiteralValue(type=type_):
+                carrier(type_, "a literal")
+            case Call(name=name):
+                raise _refuse(computation, f"calls {name!r}")
+            case _:
+                raise _refuse(
+                    computation,
+                    f"uses a {type(term).__name__} term, which handles, performs or "
+                    "allocates",
+                )
+
+
+def reached_declarations(
+    computation: NamedComputation,
+    families: Mapping[TypeConstructorRef, FamilyDecl],
+    constructors: Mapping[ConstructorId, ConstructorDecl],
+    roots: tuple[FamilyDecl, ...] = (),
+) -> tuple[tuple[FamilyDecl, ...], tuple[ConstructorDecl, ...]]:
+    """The families a guard names, closed under their constructors' fields.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The guard.
+    families : Mapping[TypeConstructorRef, FamilyDecl]
+        The module's families, by type constructor.
+    constructors : Mapping[ConstructorId, ConstructorDecl]
+        The module's constructors.
+    roots : tuple of FamilyDecl
+        Families included whether or not the body names them.
+
+    Returns
+    -------
+    tuple of tuple of FamilyDecl and tuple of ConstructorDecl
+        The families in name order, and their constructors in family
+        order.
+    """
+    by_id = {family.id: family for family in families.values()}
+    reached: dict[str, FamilyDecl] = {}
+    pending: list[HeldValue] = [
+        *roots,
+        computation.body,
+        *(parameter.type for parameter in computation.parameters),
+    ]
+    while pending:
+        node = pending.pop()
+        found: FamilyDecl | None = None
+        if isinstance(node, FamilyDecl):
+            found = node
+        elif isinstance(node, TypeApplication):
+            found = families.get(node.constructor)
+            pending.extend(node.arguments)
+        elif isinstance(node, ConstructorId):
+            constructor = constructors.get(node)
+            found = None if constructor is None else by_id.get(constructor.family)
+        elif isinstance(node, tuple):
+            pending.extend(node)
+            continue
+        elif isinstance(node, dx.Model):
+            pending.extend(getattr(node, name) for name in type(node).__field_specs__)
+            continue
+        if found is None or str(found.id) in reached:
+            continue
+        reached[str(found.id)] = found
+        for identity in found.constructors:
+            constructor = constructors.get(identity)
+            if constructor is not None:
+                pending.extend(field.type for field in constructor.fields)
+    ordered = tuple(sorted(reached.values(), key=lambda family: family.name))
+    return ordered, tuple(
+        constructors[identity]
+        for family in ordered
+        for identity in family.constructors
+        if identity in constructors
+    )
 
 
 class _TermGuard(NamedComputation):
-    """A named condition with its exact owner's closed item declarations.
+    """A guard that reads matched terms, with the declarations it reads.
 
-    The named computation keeps its existing identity, matched parameters,
-    and pure Boolean body. The capture stores the generated unindexed item
-    family and its constructor declarations in family order. The guard's
-    origin module is the rule presentation, named by its deduction, so the
-    captured family is exactly that deduction's generated ``Item`` member.
+    The named computation keeps its identity, matched parameters and
+    body. The capture holds the deduction's item family
+    and its constructors, the labels by which the presentation's ground
+    terms name item and data constructors, the applied type of each data
+    label, and every further family the guard or the deduction's terms
+    reach. The guard's origin module is the rule presentation, named by
+    its deduction, so the captured item family is that deduction's
+    generated ``Item`` member.
     """
 
     id: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -72,10 +450,22 @@ class _TermGuard(NamedComputation):
     item_constructors: tuple[ConstructorDecl, ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
+    term_labels: tuple[tuple[str, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    data_label_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    families: tuple[FamilyDecl, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    constructors: tuple[ConstructorDecl, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @cached_property
     def item_type(self) -> TypeApplication:
-        """Get the exact nominal type of a matched constructor value.
+        """Get the exact nominal type of a matched item.
 
         Returns
         -------
@@ -87,111 +477,148 @@ class _TermGuard(NamedComputation):
         )
 
     @cached_property
-    def _constructors(self) -> Mapping[str, ConstructorDecl]:
-        """Index the owner's constructor declarations by their local symbols.
+    def declarations(
+        self,
+    ) -> tuple[tuple[FamilyDecl, ...], tuple[ConstructorDecl, ...]]:
+        """Every captured family and constructor, the item family first.
 
         Returns
         -------
-        Mapping of str to ConstructorDecl
-            The validated declarations for converting matched ground fields.
+        tuple of tuple of FamilyDecl and tuple of ConstructorDecl
+            The families and their constructors.
         """
-        prefix = member_prefix(self.origin.module)
-        return MappingProxyType(
-            {item.name.removeprefix(prefix): item for item in self.item_constructors}
+        return (
+            (self.item_family, *self.families),
+            (*self.item_constructors, *self.constructors),
+        )
+
+    @cached_property
+    def terms(self) -> DeductionTerms:
+        """The reading of the deduction's ground terms at their types.
+
+        Returns
+        -------
+        DeductionTerms
+            Built from the captured labels and declarations.
+        """
+        families, constructors = self.declarations
+        return DeductionTerms(
+            self.item_type,
+            self.term_labels,
+            self.data_label_types,
+            MappingProxyType({item.id: item for item in constructors}),
+            MappingProxyType({item.id: item for item in families}),
         )
 
     @dx.model_validator()
     def _closed_capture(self) -> None:
-        """Require the exact shape of a generated unindexed item family.
+        """Require the capture to be the deduction's closed declarations.
 
         Raises
         ------
         RuleError
-            If a capture includes another family, an unbound constructor,
-            static indices, or non-item and non-integer data.
+            If the item family is not the deduction's generated one, a
+            captured family is repeated, open or indexed, its constructors
+            are not exactly its declared ones, the labels disagree with
+            the declarations, or the body is not a guard.
         """
         family = self.item_family
+        families, constructors = self.declarations
         if (
             family.name != member_name(self.origin.module, "Item")
             or not family.closed
             or family.parameters
             or family.indices
             or tuple(item.id for item in self.item_constructors) != family.constructors
-            or len(self._constructors) != len(self.item_constructors)
             or any(
                 item.family != family.id
                 or item.id != ConstructorId.derive(family.id, "constructor", item.name)
                 or not is_member_of(item.name, self.origin.module)
                 or len(member_path(item.name, self.origin.module)) != 1
-                or item.telescope
-                or item.result_indices
-                or any(field.type not in (INT, self.item_type) for field in item.fields)
                 for item in self.item_constructors
             )
         ):
             raise RuleError(
-                "term guards require the deduction's closed item declarations"
+                "a term guard captures its deduction's closed generated item family"
             )
-        if all(parameter.type != self.item_type for parameter in self.parameters):
-            raise RuleError("a term guard must read a matched item parameter")
-        _check_guard_body(self, self.item_type)
+        if len({item.id for item in families}) != len(families) or tuple(
+            item.id for item in self.constructors
+        ) != tuple(
+            identity for item in self.families for identity in item.constructors
+        ):
+            raise RuleError(
+                "a term guard captures each family once, with exactly its constructors"
+            )
+        if any(
+            item.family not in {owner.id for owner in families}
+            or item.telescope
+            or item.result_indices
+            for item in constructors
+        ):
+            raise RuleError(
+                "a term guard captures constructors without static parameters"
+            )
+        try:
+            self.terms.validate(self.origin.module, family)
+        except KernelError as error:
+            raise RuleError(str(error)) from error
+        _check_guard_body(self, GuardCarriers.of(families, constructors))
 
-    def ground_item(self, value: Ground, sort: UserIndexSort) -> RuntimeConstructor:
-        """Reify a matched term using its owned constructor declarations.
+    def read(self, value: Ground, type_: TypeExpr) -> Ground | RuntimeConstructor | str:
+        """Read a matched ground value as the guard's argument of a type.
 
         Parameters
         ----------
-        value
-            The existing grounding's term value.
-        sort
-            Its schematic variable's closed index sort.
+        value : Ground
+            The grounding's value.
+        type_ : TypeExpr
+            The guard parameter's type.
 
         Returns
         -------
-        RuntimeConstructor
-            The corresponding unindexed constructor value.
+        Ground, RuntimeConstructor or str
+            The integer as matched, the string, or the term's value.
 
         Raises
         ------
         RuleError
-            If the ground term cannot inhabit the captured nominal family.
+            If the value is not one of that type.
         """
-        if isinstance(value, str):
-            label, fields = value, ()
-        elif isinstance(value, tuple) and value and isinstance(value[0], str):
-            label, fields = value[0], value[1:]
-        else:
-            raise RuleError("a matched term guard argument must be a constructor")
-        constructor = self._constructors.get(label)
+        if type_ == INT:
+            if type(value) is not int or value < 0:
+                raise RuleError("a matched position must be a natural number")
+            return value
         try:
-            sorts = sort.argument_sorts(label, len(fields))
-        except ValueError as error:
+            held = self.terms.write_value(value, type_, NumberDomain())
+        except (MalformedTerm, KeyError, ValueError) as error:
             raise RuleError(
-                f"guard term {label!r} does not match its nominal declaration"
+                f"a matched value {value!r} is no value of {render_static(type_)}"
             ) from error
-        if (
-            (isinstance(value, tuple) and not fields)
-            or constructor is None
-            or tuple(field.type for field in constructor.fields)
-            != tuple(INT if field == NAT else self.item_type for field in sorts)
-        ):
-            raise RuleError(
-                f"guard term {label!r} does not match its nominal declaration"
-            )
-        values: list[torch.Tensor | RuntimeConstructor] = []
-        for field, expected in zip(fields, sorts, strict=True):
-            if expected == NAT:
-                if type(field) is not int or field < 0:
-                    raise RuleError("a matched position must be a natural number")
-                values.append(torch.tensor(field, dtype=torch.int64))
-            else:
-                values.append(self.ground_item(field, sort))
-        return RuntimeConstructor(
-            constructor=constructor.id,
-            static_arguments=(),
-            fields=tuple(values),
-            result_type=self.item_type,
+        if isinstance(held, RuntimeConstructor | str):
+            return held
+        raise RuleError(
+            f"a matched value {value!r} is no value of {render_static(type_)}"
         )
+
+
+def reads_terms(guard: NamedComputation) -> bool:
+    """Whether a guard takes the whole matched telescope.
+
+    A guard all of whose parameters are ``Int`` reads the rule's matched
+    coordinates; any other guard reads every matched variable, in
+    telescope order.
+
+    Parameters
+    ----------
+    guard : NamedComputation
+        The guard.
+
+    Returns
+    -------
+    bool
+        True when some parameter is not ``Int``.
+    """
+    return any(parameter.type != INT for parameter in guard.parameters)
 
 
 def _coordinate_arguments(rule: Rule) -> tuple[str, ...]:
@@ -229,20 +656,65 @@ def _matched_arguments(rule: Rule, guard: NamedComputation) -> tuple[str, ...]:
     tuple of str
         The coordinate-only projection or the whole matched telescope.
     """
-    if isinstance(guard, _TermGuard):
+    if reads_terms(guard):
         return tuple(binder.name for binder in rule.telescope)
     return _coordinate_arguments(rule)
 
 
+def matched_type(
+    guard: NamedComputation, presentation: RulePresentation, rule: Rule, name: str
+) -> TypeExpr | None:
+    """The type at which a guard reads one matched variable of a rule.
+
+    Parameters
+    ----------
+    guard : NamedComputation
+        The guard.
+    presentation : RulePresentation
+        The presentation the rule belongs to.
+    rule : Rule
+        The rule.
+    name : str
+        One of its telescope's variables.
+
+    Returns
+    -------
+    TypeExpr or None
+        ``Int`` for a position, ``String`` for a string, the term's type
+        for a term the guard captures, ``None`` for a term of a guard that
+        reads no terms.
+    """
+    binder = next(
+        (
+            item
+            for item in rule.telescope
+            if item.name == name and isinstance(item, IndexBinder)
+        ),
+        None,
+    )
+    if binder is None:
+        return None
+    if binder.sort == NAT:
+        return INT
+    if binder.sort == TEXT:
+        return STRING
+    if not isinstance(guard, _TermGuard):
+        return None
+    try:
+        return guard.terms.variable_types(presentation, rule).get(name)
+    except KernelError as error:
+        raise RuleError(str(error)) from error
+
+
 def _matched_value(
     guard: NamedComputation, rule: Rule, name: str, parameter: Local, value: Ground
-) -> Ground | RuntimeConstructor:
+) -> Ground | RuntimeConstructor | str:
     """Pass the existing binding across the guard's checked value boundary.
 
     Parameters
     ----------
     guard
-        The owning condition and its optional item declarations.
+        The owning condition and its optional captured declarations.
     rule
         The rule whose binding supplied the argument.
     name
@@ -254,99 +726,19 @@ def _matched_value(
 
     Returns
     -------
-    Ground or RuntimeConstructor
-        The existing ground value, or its exact checked item representation.
+    Ground, RuntimeConstructor or str
+        The existing ground value, or its value at the parameter's type.
 
     Raises
     ------
     RuleError
-        If a declared term guard argument has no closed term sort.
+        If a term guard's argument is no value of its parameter's type.
     """
-    if not isinstance(guard, _TermGuard) or parameter.type != guard.item_type:
+    if not isinstance(guard, _TermGuard):
         return value
-    for binder in rule.telescope:
-        if (
-            binder.name == name
-            and isinstance(binder, IndexBinder)
-            and isinstance(binder.sort, UserIndexSort)
-        ):
-            return guard.ground_item(value, binder.sort)
-    raise RuleError(f"term guard argument {name!r} has no closed term sort")
-
-
-def _check_guard_body(
-    computation: NamedComputation, item_type: TypeApplication | None = None
-) -> None:
-    """Check the same closed source fragment for scalar and grounded execution.
-
-    Parameters
-    ----------
-    computation
-        The ordinary checked computation authoring a guard.
-    item_type
-        The owned item type when the guard can analyze matched terms.
-
-    Raises
-    ------
-    RuleError
-        If the computation needs terms outside this portable scalar fragment.
-    """
-    if (
-        computation.telescope
-        or computation.type.effects != EMPTY_ROW
-        or computation.type.result != BOOL
-        or any(local.type not in (INT, item_type) for local in computation.parameters)
-    ):
-        carriers = "Ints" if item_type is None else "Ints and the deduction's Item type"
-        raise RuleError(
-            f"a rule guard must be a closed pure Bool computation of {carriers}"
-        )
-    local_types = (INT, BOOL, item_type)
-    pending: list[object] = [computation.body]
-    visited: set[int] = set()
-    while pending:
-        term = pending.pop()
-        if id(term) in visited:
-            continue
-        visited.add(id(term))
-        match term:
-            case Return(value=value):
-                pending.append(value)
-            case Bind(binder=binder, first=first, then=then) if (
-                binder.type in local_types
-            ):
-                pending.extend((first, then))
-            case If(condition=condition, then=then, otherwise=otherwise):
-                pending.extend((condition, then, otherwise))
-            case PrimitiveApplication(name=name, arguments=arguments) if (
-                name in _OPERATIONS
-            ):
-                pending.extend(arguments)
-            case PrimitiveApplication(
-                name="structural_equal", arguments=(Var(local=left), Var(local=right))
-            ) if item_type is not None and left.type == right.type == item_type:
-                pending.extend(term.arguments)
-            case Case(scrutinee=Var(local=local), motive=motive, branches=branches) if (
-                item_type is not None
-                and local.type == item_type
-                and not motive.indices
-                and motive.result_type in local_types
-                and all(not branch.static_arguments for branch in branches)
-            ):
-                pending.extend(branch.body for branch in branches)
-            case Var(local=local) if local.type in local_types:
-                continue
-            case LiteralValue(type=type_) if type_ in (INT, BOOL):
-                continue
-            case _:
-                fragment = (
-                    "scalar Int and Bool operations"
-                    if item_type is None
-                    else "scalar Int and Bool operations and case on its Item type"
-                )
-                raise RuleError(
-                    f"a rule guard uses only {fragment}, without named calls or handlers"
-                )
+    if not any(binder.name == name for binder in rule.telescope):
+        raise RuleError(f"term guard argument {name!r} is not matched by the rule")
+    return guard.read(value, parameter.type)
 
 
 def _guard_in_scope(
@@ -356,9 +748,9 @@ def _guard_in_scope(
 
     Parameters
     ----------
-    computation
+    computation : NamedComputation
         The authored guard, with its stable computation identity.
-    presentation
+    presentation : str
         The lexical rule presentation's module name.
 
     Returns
@@ -374,22 +766,79 @@ def _guard_in_scope(
     )
 
 
-def _term_guard_in_scope(
-    computation: NamedComputation,
-    presentation: str,
-    family: FamilyDecl,
-    constructors: tuple[ConstructorDecl, ...],
-) -> _TermGuard:
-    """Capture exactly the owner's item declarations alongside its checked guard.
+class GuardScope(dx.Model):
+    """What a deduction's guards may read: its terms and the module's families.
 
     Parameters
     ----------
-    computation
-        The original computation from the owning QIEC module.
-    presentation
+    item_family : FamilyDecl
+        The deduction's closed generated ``Item`` family.
+    item_constructors : tuple[ConstructorDecl, ...]
+        Its constructors, in family order.
+    term_labels : tuple[tuple[str, ConstructorId], ...]
+        Every label by which the presentation's ground terms name an item
+        or data constructor, with the constructor.
+    data_label_types : tuple[tuple[str, TypeApplication], ...]
+        The applied family each data label builds.
+    families : tuple[FamilyDecl, ...]
+        The containing module's families.
+    constructors : tuple[ConstructorDecl, ...]
+        The containing module's constructors.
+    """
+
+    item_family: FamilyDecl = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    item_constructors: tuple[ConstructorDecl, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    term_labels: tuple[tuple[str, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    data_label_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    families: tuple[FamilyDecl, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    constructors: tuple[ConstructorDecl, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    @cached_property
+    def families_by_type(self) -> Mapping[TypeConstructorRef, FamilyDecl]:
+        """The module's families by the type constructor each introduces.
+
+        Returns
+        -------
+        Mapping[TypeConstructorRef, FamilyDecl]
+            The index.
+        """
+        return MappingProxyType(
+            {family.type_constructor: family for family in self.families}
+        )
+
+    @cached_property
+    def constructors_by_id(self) -> Mapping[ConstructorId, ConstructorDecl]:
+        """The module's constructors by identity.
+
+        Returns
+        -------
+        Mapping[ConstructorId, ConstructorDecl]
+            The index.
+        """
+        return MappingProxyType({item.id: item for item in self.constructors})
+
+
+def _term_guard_in_scope(
+    computation: NamedComputation, presentation: str, scope: GuardScope
+) -> _TermGuard:
+    """Capture the declarations a term guard reads alongside its body.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The checked computation from the owning QIEC module.
+    presentation : str
         The name of the private rule module checking the guard.
-    family, constructors
-        The closed item family and its constructor declarations.
+    scope : GuardScope
+        The deduction's terms and the module's declarations.
 
     Returns
     -------
@@ -397,6 +846,21 @@ def _term_guard_in_scope(
         The same computation, scoped to the rule module and carrying its
         exact type dependencies.
     """
+    families = scope.families_by_type
+    constructors = scope.constructors_by_id
+    label_families = {
+        constructors[identity].family
+        for _, identity in scope.term_labels
+        if identity in constructors
+    }
+    roots = tuple(
+        family
+        for family in scope.families
+        if family.id in label_families and family.id != scope.item_family.id
+    )
+    reached, reached_constructors = reached_declarations(
+        computation, families, constructors, roots
+    )
     return _TermGuard(
         id=computation.id,
         name=computation.name,
@@ -407,8 +871,88 @@ def _term_guard_in_scope(
         origin=computation.origin.with_(
             module=presentation, source_protocol=PRESENTATION_PROTOCOL
         ),
-        item_family=family,
-        item_constructors=constructors,
+        item_family=scope.item_family,
+        item_constructors=scope.item_constructors,
+        term_labels=scope.term_labels,
+        data_label_types=scope.data_label_types,
+        families=tuple(
+            family for family in reached if family.id != scope.item_family.id
+        ),
+        constructors=tuple(
+            constructor
+            for constructor in reached_constructors
+            if constructor.family != scope.item_family.id
+        ),
+    )
+
+
+def scoped_guard(
+    computation: NamedComputation, presentation: str, scope: GuardScope | None
+) -> NamedComputation:
+    """Check a guard and place it in its rule presentation's module.
+
+    A guard all of whose parameters are ``Int`` and that names no family
+    reads matched coordinates only and needs no declarations; any other
+    guard captures the declarations it reads (`_TermGuard`).
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The checked computation from the owning QIEC module.
+    presentation : str
+        The name of the private rule module checking the guard.
+    scope : GuardScope or None
+        The deduction's terms and the module's declarations; ``None``
+        when the module declares no item family for the deduction.
+
+    Returns
+    -------
+    NamedComputation
+        The guard in the presentation's module, with its capture when it
+        reads terms.
+
+    Raises
+    ------
+    RuleError
+        If the guard is not a decidable, pure and total Bool computation
+        of values it may read.
+    """
+    if scope is None:
+        if reads_terms(computation):
+            raise _refuse(
+                computation,
+                "reads a term, and the module declares no item family for its "
+                "deduction",
+            )
+        _check_guard_body(computation)
+        return _guard_in_scope(computation, presentation)
+    if not needs_capture(computation, scope.families_by_type, scope.constructors_by_id):
+        _check_guard_body(computation)
+        return _guard_in_scope(computation, presentation)
+    return _term_guard_in_scope(computation, presentation, scope)
+
+
+def needs_capture(
+    computation: NamedComputation,
+    families: Mapping[TypeConstructorRef, FamilyDecl],
+    constructors: Mapping[ConstructorId, ConstructorDecl],
+) -> bool:
+    """Whether a guard reads a term or names a family.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The guard.
+    families, constructors
+        The module's declarations.
+
+    Returns
+    -------
+    bool
+        True when the guard must carry declarations with it.
+    """
+    return reads_terms(computation) or bool(
+        reached_declarations(computation, families, constructors)[0]
     )
 
 

@@ -14,6 +14,8 @@ import torch.nn as nn
 from quivers._values import HeldValue
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl.ast_nodes import (
+    INT_FIELD,
+    TEXT_FIELD,
     DeductionDecl,
     LetExprNode,
     LexiconCategoryFixed,
@@ -119,9 +121,11 @@ from quivers.dsl.compiler._deduction_operations import (
     with_fixed,
 )
 from quivers.dsl.ast_nodes.plans import AgendaPlan
+from quivers.qiec._deduction_guards import GuardScope
+from quivers.qiec.axes import constructor_field_types
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.qiec.identifiers import FamilyId
+from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.module import QiecModule
 from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.rules import (
@@ -131,7 +135,13 @@ from quivers.qiec.rules import (
     is_schematic,
     schematic_variables,
 )
-from quivers.qiec.types import IndexConstructor, IndexLiteral, IndexTerm, IndexVariable
+from quivers.qiec.types import (
+    IndexConstructor,
+    IndexLiteral,
+    IndexTerm,
+    IndexVariable,
+    TypeApplication,
+)
 from quivers.dsl.compiler._deduction_presentation import (
     TERM_ITEM,
     DeductionPresentation,
@@ -1341,6 +1351,85 @@ def _item_declarations(
     return family, tuple(constructors[identity] for identity in family.constructors)
 
 
+def _guard_scope(module: QiecModule, decl: DeductionDecl) -> GuardScope | None:
+    """What a deduction's guards may read, from its checked module.
+
+    The labels of the deduction's terms are read off the checked
+    declarations: an item constructor by its name below the deduction, and
+    a data constructor by its type's key and name. Each data type's
+    applied family is the type of the item field that holds it, and a
+    data type reached only through another one is the type of that
+    constructor's field.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    decl : DeductionDecl
+        The deduction, with its data described.
+
+    Returns
+    -------
+    GuardScope or None
+        The scope, or ``None`` when the module declares no item family for
+        the deduction.
+    """
+    declarations = _item_declarations(module, decl.name)
+    if declarations is None:
+        return None
+    family, item_constructors = declarations
+    prefix = family.name.removesuffix("Item")
+    by_symbol = {
+        constructor.name.removeprefix(prefix): constructor
+        for constructor in item_constructors
+    }
+    families = {item.id: item for item in module.families}
+    named = {(item.family, item.name): item for item in module.constructors}
+    types: dict[str, TypeApplication] = {}
+    for slot in decl.data_slots:
+        field = by_symbol[slot.symbol].fields[slot.slot].type
+        if slot.key != TEXT_FIELD and isinstance(field, TypeApplication):
+            types[slot.key] = field
+    labels: list[tuple[str, ConstructorId]] = [
+        (symbol, constructor.id) for symbol, constructor in by_symbol.items()
+    ]
+    data_types: list[tuple[str, TypeApplication]] = []
+    pending = [data for data in decl.data if data.key in types]
+    seen: set[str] = set()
+    while pending:
+        data = pending.pop(0)
+        if data.key in seen:
+            continue
+        seen.add(data.key)
+        applied = types[data.key]
+        owner = next(
+            item
+            for item in families.values()
+            if item.type_constructor == applied.constructor
+        )
+        for constructor in data.constructors:
+            declared = named[(owner.id, constructor.name)]
+            labels.append((data.label(constructor.name), declared.id))
+            data_types.append((data.label(constructor.name), applied))
+            for key, field in zip(
+                constructor.fields,
+                constructor_field_types(owner, declared, applied),
+                strict=True,
+            ):
+                if key not in (INT_FIELD, TEXT_FIELD) and key not in types:
+                    assert isinstance(field, TypeApplication)
+                    types[key] = field
+                    pending.extend(item for item in decl.data if item.key == key)
+    return GuardScope(
+        item_family=family,
+        item_constructors=item_constructors,
+        term_labels=tuple(labels),
+        data_label_types=tuple(data_types),
+        families=module.families,
+        constructors=module.constructors,
+    )
+
+
 def _chart_item_value(
     presented: DeductionPresentation,
     name: str,
@@ -1514,7 +1603,9 @@ class _DeductionsMixin:
         )
         try:
             presented = deduction_presentation(
-                decl, guards, item_declarations=item_declarations
+                decl,
+                guards,
+                guard_scope=_guard_scope(module, decl) if module is not None else None,
             )
         except DeductionPresentationError as refusal:
             raise CompileError(str(refusal), refusal.line, refusal.col) from refusal

@@ -177,6 +177,7 @@ from quivers.dsl.compiler._deduction_presentation import (
     category_term,
     deduction_presentation,
 )
+from quivers.qiec._deduction_guards import GuardScope
 from quivers.qiec._deduction_terms import DeductionTerms
 from quivers.qiec._schematic_search import SchematicSorts, schematic_refusal
 from quivers.qiec.rules import (
@@ -1499,7 +1500,14 @@ def _attach_deduction_guards(elaborator: _Elaborator, system: _System) -> None:
         bound = bind_deduction_guards(
             prepared,
             elaborator._deduction_guard_bodies,
-            (family, tuple(system.constructors.values())),
+            GuardScope(
+                item_family=family,
+                item_constructors=tuple(system.constructors.values()),
+                term_labels=system.term_labels,
+                data_label_types=system.data_label_types,
+                families=tuple(elaborator.registry.families.values()),
+                constructors=tuple(elaborator.registry.constructors.values()),
+            ),
         )
     except DeductionPresentationError as refusal:
         elaborator._fail(refusal, str(refusal), code="qiec-program")
@@ -2093,9 +2101,7 @@ class _DeductionElaboration:
                 system = self._read_deduction(declaration, defer_guards=True)
                 self._declare_item_family(system)
                 prepared[declaration.name] = system
-            self._declare_deduction_guard_operations(
-                item_types=frozenset(system.item for system in prepared.values())
-            )
+            self._declare_deduction_guard_operations()
         for declaration in declarations:
             if defer_guards:
                 system = prepared[declaration.name]

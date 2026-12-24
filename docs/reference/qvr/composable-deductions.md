@@ -746,8 +746,8 @@ checking it; `G.Certificate.check` decides whether it proves its item.
 ## Inline rule guards
 
 Place `when CONDITION` after a rule's conclusion. The condition must return `Bool` and
-can refer to variables bound by the rule. A deduction that extends the signature inherits
-the guard.
+can refer to variables bound by the rule and to the deduction's atoms and item
+constructors. A deduction that extends the signature inherits the guard.
 
 ```qvr
 deduction signature Distinct deriving (Eq)
@@ -755,7 +755,53 @@ deduction signature Distinct deriving (Eq)
     rule different : item(X), item(Y) |- distinct(X, Y) when X != Y
 ```
 
+A guard decides whether a rule instance belongs to the deduction, so the chart stays
+the [least fixed point](https://en.wikipedia.org/wiki/Least_fixed_point) of its rules only when that decision is a function of the matched
+values. A guard is therefore *decidable*, *pure* and *total*: it compares only values
+whose equality is decidable, it performs no effect, and it terminates on every argument
+without failing. Each variable reaches the guard at the type of the slots it fills:
+
+| A variable that fills | is read at |
+| --- | --- |
+| a position, or an `Int` field | `Int` |
+| a `String` slot or field | `String` |
+| a slot or field of a declared family | that family, applied as the slot writes it |
+| an item slot | the deduction's `Item` type |
+
+Every value a deduction holds has decidable equality, since an item's slot holds `Int`,
+`String` or a closed family of such values (a `Real` field is refused where the item is
+declared), so a guard may read any of them. Its body may use `==` and `!=` on any of these
+types, the total `Int`, `Bool` and `String` primitives, literals, constructors of the
+deduction and of the families it reads, `if`, and `case` with or without a motive. It may
+not call a computation, perform an effect, or apply a primitive outside whose domain
+some arguments fall, such as integer division. A guard that does is refused with the
+construct it uses and this list.
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction Names[W = std.semiring.Boolean] : Domain -> Domain [start=ok]
+    atoms ok, Cat, span, differ
+    constructor nm : String -> Item
+    constructor word : Int * Int * Item -> Item
+    rule entry : word(I, J, F) |- span(I, J, F)
+    rule apart : span(I, K, Cat(nm(A))), span(K, J, Cat(nm(B))) |- differ(I, J) when A != B
+```
+
+Here `A` and `B` are strings, and `apart` derives `differ(0, 2)` from two words with
+different names. Writing `Cat(A)` instead compares two items, each holding a string.
+
+A guard is composed with its rule. When a deduction extends a signature, the
+signature's guard reads the rule's own variables even if the deduction declares an
+atom spelled like one of them: the variable is renamed apart in the rule's patterns
+and in its guard alike.
+
 To call a separately defined guard, use `#[guard=NAME]` in place of `when CONDITION`.
+`NAME` is a computation of the deduction's module whose parameters are the rule's
+variables in the order its telescope binds them, each at the type above. A guard all of
+whose parameters are `Int` takes the rule's positions alone, in the same order.
 
 ## Rule schemata
 

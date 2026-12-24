@@ -44,6 +44,7 @@ from quivers.dsl.ast_nodes import (
     DeductionDecl,
     DeductionItemConstructor,
     LexiconCategoryFixed,
+    ObjectCoproduct,
     ObjectEffectApply,
     ObjectExpr,
     ObjectFeatures,
@@ -53,8 +54,10 @@ from quivers.dsl.ast_nodes import (
     ObjectScope,
     ObjectSlash,
     ObjectText,
+    QiecComputationDecl,
     QiecFamilyConstructor,
     QiecFamilyDecl,
+    QiecFunctionType,
     QiecTypeApplication,
     QiecTypeBinder,
     QiecTypeExpr,
@@ -76,6 +79,7 @@ from quivers.dsl.compiler._deduction_positions import (
     pattern_symbol,
 )
 from quivers.dsl.deduction_schemata import scoped_binders
+from quivers.dsl.emit import _emit_object_expr, _emit_qiec_type
 from quivers.qiec.names import member_name, split_module
 from quivers.qiec.types import INT, REAL, STRING
 from quivers.structural.families import (
@@ -141,9 +145,17 @@ def type_key(type_expr: QiecTypeExpr, where: _Where) -> str:
                 )
             arguments.append(type_key(argument, where))
         return f"{type_expr.constructor}[{', '.join(arguments)}]"
+    reason = (
+        "; a function has no decidable equality, so a decision a rule depends on "
+        "is a guard that calls a computation, which may be a member of a module "
+        "parameter"
+        if isinstance(type_expr, QiecFunctionType)
+        else ""
+    )
     raise DataTypeError(
-        f"a deduction's data slot holds a declared family, not a "
-        f"{type(type_expr).__name__}",
+        f"an item cannot hold `{_emit_qiec_type(type_expr)}`: a slot holds Int, "
+        "String or a declared family, whose values the chart compares for "
+        f"equality{reason}",
         *where,
     )
 
@@ -852,6 +864,34 @@ def describe_data(
         If a data slot's type, or a field type reached from it, is not
         first-order data.
     """
+    return rule_variable_keys(statements, deduction)[0]
+
+
+def rule_variable_keys(
+    statements: tuple[Statement, ...], deduction: DeductionDecl
+) -> tuple[DeductionDecl, dict[str, dict[str, str | None]]]:
+    """Describe a deduction's data and read the kind of each rule variable.
+
+    Parameters
+    ----------
+    statements : tuple[Statement, ...]
+        The flat program's statements, which declare the families.
+    deduction : DeductionDecl
+        A deduction, composed.
+
+    Returns
+    -------
+    tuple of DeductionDecl and dict
+        The deduction as `describe_data` returns it, and for each rule by
+        name, the kind of each of its pattern variables: ``"String"`` for
+        a string, a data type's key for a value of that type, and
+        ``None`` for a position or an item of the deduction.
+
+    Raises
+    ------
+    DataTypeError
+        As `describe_data`.
+    """
     data_slots = [
         (constructor, position, slot.type)
         for constructor in deduction.item_constructors
@@ -865,10 +905,28 @@ def describe_data(
             f"slot {position} of item constructor {constructor.name!r}",
             (constructor.line, constructor.col),
         )
-    return type_patterns(
+    described, scopes = _typed(
         deduction.with_(data=tuple(describer.described.values())),
         _refined_atoms(statements, deduction),
+        frozenset(
+            statement.name
+            for statement in statements
+            if isinstance(statement, QiecComputationDecl)
+        ),
     )
+    return described, {
+        rule.name: {
+            name: (
+                TEXT_FIELD
+                if kind == _TEXT
+                else kind[1]
+                if kind is not None and kind[0] == "data"
+                else None
+            )
+            for name, kind in scopes.get(_node_key(rule), {}).items()
+        }
+        for rule in deduction.rules
+    }
 
 
 def _refined_atoms(
@@ -1093,12 +1151,19 @@ class _Typing:
         The deduction, with its data described.
     inherited : frozenset[str]
         The atoms and binders it takes from the deductions it refines.
+    computations : frozenset[str]
+        The names of the program's computations, which a pattern may not
+        call.
     """
 
     def __init__(
-        self, deduction: DeductionDecl, inherited: frozenset[str] = frozenset()
+        self,
+        deduction: DeductionDecl,
+        inherited: frozenset[str] = frozenset(),
+        computations: frozenset[str] = frozenset(),
     ) -> None:
         self.deduction = deduction
+        self.computations = computations
         self.types = {data.key: data for data in deduction.data}
         self.home = split_module(deduction.name)[0]
         self.rule_modules = {
@@ -1304,6 +1369,13 @@ class _Typing:
                 f"a {key}, and none does",
                 node,
             )
+        if name in self.computations:
+            self.fail(
+                f"{name!r} is a computation, applied where a {key} is expected; a "
+                "pattern names values by constructors and variables and does not "
+                f"call a computation, so write a constructor of {key} or a variable",
+                node,
+            )
         self.fail(
             f"{name!r} is written where a {key} is expected, and {key} has no "
             "constructor of that name",
@@ -1501,7 +1573,15 @@ class _Typing:
             return _TEXT
         if expected == _TEXT and not is_pattern_variable(expr, self.atoms):
             self.fail(
-                f"{_written(expr)} is written where a string is expected",
+                f"{_written(expr)} is written where a string is expected; a "
+                "string slot of a pattern holds a string literal or a variable",
+                node,
+            )
+        if isinstance(expr, ObjectCoproduct):
+            self.fail(
+                f"`{_emit_object_expr(expr)}` is written in a pattern, which "
+                "names values and does not compute them; a pattern adds only a "
+                "numeral to a variable, as in `I + 1`",
                 node,
             )
         if isinstance(expr, TypeName):
@@ -1908,12 +1988,13 @@ def _written(expr: ObjectExpr) -> str:
     Returns
     -------
     str
-        The identifier quoted, or the applied symbol's application.
+        The identifier quoted, the applied symbol's application, or the
+        pattern as written.
     """
     if isinstance(expr, TypeName):
         return f"{expr.name!r}"
     symbol = pattern_symbol(expr)
-    return f"an application of {symbol!r}" if symbol else f"a {expr.kind}"
+    return f"an application of {symbol!r}" if symbol else f"`{_emit_object_expr(expr)}`"
 
 
 class _Labeler:
@@ -2141,7 +2222,43 @@ def type_patterns(
         applied at the wrong arity or names no constructor of the type its
         slot holds, or a constructor name is ambiguous between two types.
     """
-    typing = _Typing(deduction, inherited)
+    return _typed(deduction, inherited)[0]
+
+
+def _typed(
+    deduction: DeductionDecl,
+    inherited: frozenset[str] = frozenset(),
+    computations: frozenset[str] = frozenset(),
+) -> tuple[DeductionDecl, dict[_NodeKey, dict[str, _Kind | None]]]:
+    """Fix which slots hold data and spell data constructors by their labels.
+
+    Parameters
+    ----------
+    deduction : DeductionDecl
+        A deduction whose data types `describe_data` has described.
+    inherited : frozenset[str]
+        The atoms and binders it takes from the deductions it refines,
+        which its patterns may write beside its own.
+    computations : frozenset[str]
+        The names of the program's computations, which a pattern may not
+        call.
+
+    Returns
+    -------
+    DeductionDecl
+        The deduction with each rule and fixed lexical category rewritten so
+        that a data constructor is applied under its label, and with
+        ``data_slots`` recording every item slot, declared or implicit, that
+        holds a value of a data type or a string.
+
+    Raises
+    ------
+    DataTypeError
+        If a slot or a variable holds two kinds, a data constructor is
+        applied at the wrong arity or names no constructor of the type its
+        slot holds, or a constructor name is ambiguous between two types.
+    """
+    typing = _Typing(deduction, inherited, computations)
     scopes = typing.solve()
     for structure in deduction.structure:
         for node in (*structure.operations, *structure.laws):
@@ -2195,11 +2312,14 @@ def type_patterns(
         )
         for item in deduction.structure
     )
-    return deduction.with_(
-        rules=rules,
-        lexicon=lexicon,
-        structure=structure,
-        data_slots=_resolved_slots(typing),
+    return (
+        deduction.with_(
+            rules=rules,
+            lexicon=lexicon,
+            structure=structure,
+            data_slots=_resolved_slots(typing),
+        ),
+        scopes,
     )
 
 

@@ -64,7 +64,7 @@ from quivers.dsl._symbol_families import (
 )
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.compiler._deduction_presentation import deduction_guard_names
-from quivers.qiec._deduction_guards import _check_guard_body
+from quivers.qiec._deduction_guards import GuardCarriers, _check_guard_body
 from quivers.qiec.rules import RuleError
 from quivers.qiec.canonical import (
     BUILTIN_TYPE_CONSTRUCTORS,
@@ -331,7 +331,6 @@ from quivers.qiec import (
     validate_module,
 )
 from quivers.qiec.names import (
-    member_name,
     source_spelling,
     split_module,
     value_reading,
@@ -2941,7 +2940,7 @@ class _Elaborator(
         self._validate_indexed_language()
         self._declare_program_instances()
         self._build_registry()
-        term_guards = self._uses_deduction_item_guards()
+        term_guards = self._uses_deduction_term_guards()
         if not term_guards:
             self._declare_deduction_guard_operations()
         self._declare_deduction_declarations(defer_guards=term_guards)
@@ -4079,39 +4078,42 @@ class _Elaborator(
                 self._fail(declaration, str(error), code=code)
             self.scoped_operations[name] = (operation, elaboration)
 
-    def _uses_deduction_item_guards(self) -> bool:
-        """Find guards needing deduction families before their type check."""
-        deductions = tuple(
-            item
-            for item in self._items(surface.DeductionDecl)
-            if isinstance(item, surface.DeductionDecl)
-        )
+    def _uses_deduction_term_guards(self) -> bool:
+        """Whether some guard reads a term and needs its deduction's declarations.
+
+        A guard all of whose parameters are ``Int`` reads matched
+        coordinates and is checked before the deductions are declared; a
+        guard that takes a string, an item or a data value is checked once
+        its deduction's item family and data types are declared.
+
+        Returns
+        -------
+        bool
+            True when some guard takes a parameter that is not ``Int``.
+        """
         names = frozenset(
             name
-            for deduction in deductions
+            for deduction in self._items(surface.DeductionDecl)
+            if isinstance(deduction, surface.DeductionDecl)
             for name in deduction_guard_names(deduction)
         )
-        item_types = {member_name(deduction.name, "Item") for deduction in deductions}
         return any(
-            (
+            not (
                 isinstance(parameter.type_expr, surface.QiecTypeName)
-                and parameter.type_expr.name in item_types
-            )
-            or (
-                isinstance(parameter.type_expr, surface.QiecTypeApplication)
-                and not parameter.type_expr.static_arguments
-                and not parameter.type_expr.indices
-                and parameter.type_expr.constructor in item_types
+                and parameter.type_expr.name == "Int"
             )
             for item in self._items(surface.QiecComputationDecl)
             if isinstance(item, surface.QiecComputationDecl) and item.name in names
             for parameter in item.parameters
         )
 
-    def _declare_deduction_guard_operations(
-        self, *, item_types: frozenset[TypeApplication] = frozenset()
-    ) -> None:
-        """Prepare the closed guard bodies before declaring guarded rules."""
+    def _declare_deduction_guard_operations(self) -> None:
+        """Prepare the closed guard bodies before declaring guarded rules.
+
+        Each body is checked as a guard against the families declared so
+        far, which include every deduction's item family when a guard
+        reads one.
+        """
         names = frozenset(
             name
             for declaration in self._items(surface.DeductionDecl)
@@ -4126,18 +4128,15 @@ class _Elaborator(
             for item in self._items(surface.QiecComputationDecl)
             if isinstance(item, surface.QiecComputationDecl) and item.name in names
         }
-        for body in self._declare_computations(only=names):
-            item_type = next(
-                (
-                    type_
-                    for parameter in body.parameters
-                    if isinstance(type_ := parameter.type, TypeApplication)
-                    and type_ in item_types
-                ),
-                None,
-            )
+        bodies = self._declare_computations(only=names)
+        # Lowering a body may generate families (the selector of a `case`
+        # without a motive), so the carriers are read after it.
+        carriers = GuardCarriers.of(
+            self.registry.families.values(), self.registry.constructors.values()
+        )
+        for body in bodies:
             try:
-                _check_guard_body(body, item_type)
+                _check_guard_body(body, carriers)
             except RuleError as error:
                 self._fail(
                     declarations[body.name],

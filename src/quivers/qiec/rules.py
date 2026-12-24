@@ -95,8 +95,6 @@ from quivers.structural.families import data_value_type
 from quivers.structural.signature import Signature, Term
 from quivers.qiec.types import (
     BOOL,
-    INT,
-    STRING,
     IndexConstructor,
     IndexInstantiation,
     IndexLiteral,
@@ -2067,8 +2065,28 @@ class RulePresentation(QiecModel):
                     for guard in captures[1:]
                 ):
                     raise RuleError("term guards require one shared owned item family")
-                families = (*families, first.item_family)
-                constructors = (*constructors, *first.item_constructors)
+                captured_families: dict[FamilyId, FamilyDecl] = {}
+                captured_constructors: dict[ConstructorId, ConstructorDecl] = {}
+                for guard in captures:
+                    guard_families, guard_constructors = guard.declarations
+                    for family in guard_families:
+                        if captured_families.setdefault(family.id, family) != family:
+                            raise RuleError(
+                                f"term guards capture two declarations of {family.name}"
+                            )
+                    for constructor in guard_constructors:
+                        if (
+                            captured_constructors.setdefault(
+                                constructor.id, constructor
+                            )
+                            != constructor
+                        ):
+                            raise RuleError(
+                                "term guards capture two declarations of "
+                                f"{constructor.name}"
+                            )
+                families = (*families, *captured_families.values())
+                constructors = (*constructors, *captured_constructors.values())
         return QiecModule(
             module=self.name,
             source_protocol=PRESENTATION_PROTOCOL,
@@ -2271,7 +2289,6 @@ def _validate_presentation(presentation: RulePresentation) -> None:
     names = [item.name for item in (*presentation.rules, *presentation.axioms)]
     if len(set(names)) != len(names):
         raise RuleError("a rule or slot name repeats")
-    conditions = {item.id: item for item in presentation.conditions}
     schematic = False
 
     def check_judgment(judgment: Judgment, where: str) -> None:
@@ -2377,9 +2394,7 @@ def _validate_presentation(presentation: RulePresentation) -> None:
         _check_schematic(rule, conclusion - bound, presentation)
         schematic = schematic or bool(conclusion - bound)
         if rule.side_condition is not None:
-            _check_side_condition(
-                rule, bound, conditions, structural=bool(presentation.laws)
-            )
+            _check_side_condition(rule, bound, presentation)
     for slot in presentation.axioms:
         check_judgment(slot.judgment, f"slot {slot.name!r}")
         used = {
@@ -2765,9 +2780,7 @@ def named_conditions(presentation: RulePresentation) -> tuple[SideCondition, ...
 def _check_side_condition(
     rule: Rule,
     bound: set[str],
-    conditions: Mapping[ComputationId, NamedComputation],
-    *,
-    structural: bool = False,
+    presentation: RulePresentation,
 ) -> None:
     """Require a side condition to be a pure ``Bool`` computation of the rule.
 
@@ -2782,10 +2795,8 @@ def _check_side_condition(
         The rule.
     bound : set of str
         The variables its premises bind.
-    conditions : Mapping[ComputationId, NamedComputation]
-        The presentation's conditions.
-    structural : bool
-        Whether the presentation has structural laws.
+    presentation : RulePresentation
+        The presentation the rule belongs to, with its conditions and laws.
 
     Raises
     ------
@@ -2794,11 +2805,11 @@ def _check_side_condition(
         not return ``Bool``, its parameters do not match the arguments,
         or under structural laws it reads a term.
     """
-    from quivers.qiec._deduction_guards import _TermGuard
+    from quivers.qiec._deduction_guards import matched_type
 
     condition = rule.side_condition
     assert condition is not None
-    computation = conditions.get(condition.computation)
+    computation = presentation.conditions_by_id.get(condition.computation)
     if computation is None:
         raise RuleError(
             f"the side condition of {rule.name!r} names an unknown computation"
@@ -2827,20 +2838,14 @@ def _check_side_condition(
                 "premises do not bind"
             )
         assert isinstance(binder, IndexBinder)
-        if structural and not isinstance(binder.sort, NatSort):
+        if presentation.laws and not isinstance(binder.sort, NatSort):
             raise RuleError(
                 f"the side condition of {rule.name!r} reads the term {name!r}, but "
                 "under structural laws a term stands for its class and a condition "
                 "would read one member's written shape; read natural numbers or "
                 "value fields only"
             )
-        expected = (
-            INT
-            if isinstance(binder.sort, NatSort)
-            else computation.item_type
-            if isinstance(computation, _TermGuard)
-            else STRING
-        )
+        expected = matched_type(computation, presentation, rule, name)
         if parameter.type != expected:
             raise RuleError(
                 f"the side condition of {rule.name!r} takes {name!r} at another type"

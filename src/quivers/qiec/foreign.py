@@ -711,7 +711,7 @@ class DeductionOutcomes(QiecModel):
                 guard = presentation.conditions_by_id[condition.computation]
                 if condition.arguments != _matched_arguments(rule, guard):
                     fields = (
-                        "ordered matched Int and owned Item fields"
+                        "ordered matched values"
                         if isinstance(guard, _TermGuard)
                         else "ordered matched Int fields"
                     )

@@ -102,16 +102,15 @@ from quivers.dsl.deduction_schemata import (
     shared_weight_key,
 )
 from quivers.qiec._deduction_guards import (
-    _TermGuard,
-    _check_guard_body,
-    _guard_in_scope,
+    GuardScope,
     _matched_arguments,
-    _term_guard_in_scope,
+    matched_type,
+    scoped_guard,
 )
 from quivers._values import HeldValue
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import ParameterId, PresentationId
-from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
+from quivers.qiec.declarations import FieldDef
 from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.kinds import NAT, TEXT, IndexBinder, IndexSort, UserIndexSort
 from quivers.qiec.module import NamedComputation
@@ -144,9 +143,7 @@ from quivers.qiec.rules import (
     text_ground,
 )
 from quivers.qiec.types import (
-    INT,
     STRING,
-    TypeApplication,
     IndexConstructor,
     IndexInstantiation,
     IndexLiteral,
@@ -159,7 +156,6 @@ from quivers.qiec.types import (
 from quivers.stochastic.agenda import Bindings, Computed, Pattern, Wildcard
 from quivers.stochastic.indexed import index_variables
 from quivers.structural.binding import level_name
-from quivers.qiec.names import MEMBER_SEPARATOR
 
 TERM_SORT = "Term"
 """The name of the closed sort of a deduction's non-position arguments."""
@@ -1576,7 +1572,7 @@ def deduction_presentation(
     decl: DeductionDecl,
     guards: Mapping[str, NamedComputation] | None = None,
     *,
-    item_declarations: tuple[FamilyDecl, tuple[ConstructorDecl, ...]] | None = None,
+    guard_scope: GuardScope | None = None,
     defer_guards: bool = False,
 ) -> DeductionPresentation:
     """Read a deduction into its rule presentation.
@@ -1587,8 +1583,9 @@ def deduction_presentation(
         The declaration.
     guards : Mapping of str to NamedComputation or None
         The module's checked rule guards, if any.
-    item_declarations
-        The owning generated item family and its constructors, when visible.
+    guard_scope
+        What the deduction's guards may read, when its item family is
+        visible.
     defer_guards
         Read the matched patterns while their item declarations are being prepared.
 
@@ -1970,14 +1967,14 @@ def deduction_presentation(
     return (
         prepared
         if defer_guards
-        else bind_deduction_guards(prepared, guards or {}, item_declarations)
+        else bind_deduction_guards(prepared, guards or {}, guard_scope)
     )
 
 
 def bind_deduction_guards(
     prepared: DeductionPresentation,
     guards: Mapping[str, NamedComputation],
-    item_declarations: tuple[FamilyDecl, tuple[ConstructorDecl, ...]] | None,
+    scope: GuardScope | None,
 ) -> DeductionPresentation:
     """Attach checked guards to the rule telescopes that already bind their fields.
 
@@ -1987,8 +1984,10 @@ def bind_deduction_guards(
         The rule presentation and patterns read once from the deduction.
     guards
         Named QIEC operations checked in the owning source module.
-    item_declarations
-        The owner's closed item declarations where term guards are permitted.
+    scope
+        What the deduction's guards may read: its terms and the module's
+        declarations, or ``None`` when the module declares no item family
+        for the deduction.
 
     Returns
     -------
@@ -2004,11 +2003,6 @@ def bind_deduction_guards(
     used: dict[str, NamedComputation] = {}
     rules: list[DeductionRule] = []
     owner = prepared.presentation.name
-    item_type = (
-        TypeApplication(constructor=item_declarations[0].type_constructor, arguments=())
-        if item_declarations is not None
-        else None
-    )
     for item in prepared.rules:
         source = item.source
         options = tuple(entry for entry in source.options if entry.key == "guard")
@@ -2032,23 +2026,7 @@ def bind_deduction_guards(
         checked = used.get(body.name)
         if checked is None:
             try:
-                if item_declarations is not None and any(
-                    parameter.type == item_type for parameter in body.parameters
-                ):
-                    checked = _term_guard_in_scope(body, owner, *item_declarations)
-                else:
-                    if item_type is not None and any(
-                        isinstance(parameter.type, TypeApplication)
-                        and parameter.type.constructor.name.endswith(
-                            f"{MEMBER_SEPARATOR}Item"
-                        )
-                        for parameter in body.parameters
-                    ):
-                        raise RuleError(
-                            "a term guard requires its own deduction's Item type"
-                        )
-                    _check_guard_body(body)
-                    checked = _guard_in_scope(body, owner)
+                checked = scoped_guard(body, owner, scope)
             except (RuleError, dx.ValidationError) as error:
                 raise DeductionPresentationError(
                     str(error), source.line, source.col
@@ -2071,23 +2049,36 @@ def bind_deduction_guards(
                     source.line,
                     source.col,
                 )
-        required = tuple(
-            INT if isinstance(binder, IndexBinder) and binder.sort == NAT else item_type
-            for binder in item.rule.telescope
-            if binder.name in arguments
-        )
-        if tuple(parameter.type for parameter in body.parameters) != required:
-            fields = (
-                "matched Int coordinates"
-                if not isinstance(checked, _TermGuard)
-                else "matched Int and owned Item fields"
-            )
+        if len(body.parameters) != len(arguments):
             raise DeductionPresentationError(
-                f"rule {source.name!r} guard {body.name!r} expects its "
-                f"{fields} in telescope order {arguments!r}",
+                f"rule {source.name!r} guard {body.name!r} takes "
+                f"{len(body.parameters)} values, and the rule matches "
+                f"{len(arguments)} in telescope order {arguments!r}",
                 source.line,
                 source.col,
             )
+        for parameter, name in zip(body.parameters, arguments, strict=True):
+            try:
+                expected = matched_type(checked, prepared.presentation, item.rule, name)
+            except RuleError as error:
+                raise DeductionPresentationError(
+                    str(error), source.line, source.col
+                ) from error
+            if expected is None:
+                raise DeductionPresentationError(
+                    f"rule {source.name!r} guard {body.name!r} reads {name!r}, "
+                    "which fills no position of a type a guard reads",
+                    source.line,
+                    source.col,
+                )
+            if parameter.type != expected:
+                raise DeductionPresentationError(
+                    f"rule {source.name!r} guard {body.name!r} takes "
+                    f"{parameter.name!r} at {render_static(parameter.type)}, and the "
+                    f"rule matches {name!r} at {render_static(expected)}",
+                    source.line,
+                    source.col,
+                )
         rules.append(
             item.with_(
                 rule=item.rule.with_(

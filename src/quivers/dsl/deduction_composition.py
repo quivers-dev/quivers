@@ -66,6 +66,8 @@ from quivers.dsl.ast_nodes import (
     LexiconCategoryRestricted,
     LexiconDecl,
     LexiconEntry,
+    LetExprNode,
+    LetExprVar,
     LexiconReference,
     Module,
     ObjectCoproduct,
@@ -87,6 +89,7 @@ from quivers.dsl.ast_nodes import (
     QiecIndexBinder,
     QiecIndexDecl,
     QiecReturnComputation,
+    QiecTypeExpr,
     QiecTypeName,
     QiecUserIndexSort,
     QiecValueParameter,
@@ -95,6 +98,7 @@ from quivers.dsl.ast_nodes import (
     SequentRule,
     Statement,
     SymbolOrigin,
+    TEXT_FIELD,
     TypeName,
     ViewDecl,
 )
@@ -110,8 +114,14 @@ from quivers.dsl.deduction_data import (
     data_constructors,
     data_families,
     describe_data,
+    rule_variable_keys,
 )
 from quivers.dsl.deduction_reification import ReificationError, reify_cores
+from quivers.dsl.let_expr_traversal import (
+    free_let_callees,
+    free_let_names,
+    substitute_let_expr,
+)
 from quivers.dsl.deduction_structure import (
     StructureError,
     read_structural_view,
@@ -871,8 +881,8 @@ def _hygienic(
     is a pattern variable or a bound name, which the rule binds. Composing
     the rule into a deduction that declares more symbols must not turn a
     variable into a constant, so a variable spelled like a symbol of the
-    composed deduction is renamed to a fresh name; the rule is the same
-    rule, its guards reading their arguments by position.
+    composed deduction is renamed to a fresh name, in its patterns and in
+    its guard alike, so the rule is the same rule.
 
     Parameters
     ----------
@@ -910,6 +920,14 @@ def _hygienic(
         conclusion=_renamed(rule.conclusion, renaming),
         parameters=tuple(
             _renamed_binder(binder, renaming) for binder in rule.parameters
+        ),
+        guard=(
+            substitute_let_expr(
+                rule.guard,
+                {old: LetExprVar(name=new) for old, new in renaming.items()},
+            )
+            if rule.guard is not None
+            else None
         ),
     )
 
@@ -1168,8 +1186,13 @@ def compose_deductions(module: Module) -> Module:
                 domains,
                 families,
             )
-            statement, guards = _lower_inline_guards(statement)
-            statements.extend(guards)
+            if any(rule.guard is not None for rule in statement.rules):
+                try:
+                    statement, kinds = rule_variable_keys(module.statements, statement)
+                except DataTypeError as error:
+                    raise CompositionError(str(error), error.line, error.col) from error
+                statement, guards = _lower_inline_guards(statement, kinds)
+                statements.extend(guards)
         statements.append(statement)
     try:
         return reify_cores(_described(module.with_(statements=tuple(statements))))
@@ -1214,12 +1237,117 @@ def _described(module: Module) -> Module:
     return module.with_(statements=described)
 
 
+def _slot_type(
+    deduction: str,
+    data_types: Mapping[str, QiecTypeExpr],
+    position: bool,
+    kind: str | None,
+) -> QiecTypeExpr:
+    """The type of the slots a rule variable fills, as a guard parameter.
+
+    Parameters
+    ----------
+    deduction : str
+        The deduction's name.
+    data_types : Mapping[str, QiecTypeExpr]
+        Its data types by key.
+    position : bool
+        Whether the variable fills a position or an integer field.
+    kind : str or None
+        The variable's kind from `rule_variable_keys`.
+
+    Returns
+    -------
+    QiecTypeExpr
+        ``Int`` for a position or an integer field, ``String`` for a
+        string, the data type for a value of one, and the deduction's
+        ``Item`` type for an item.
+    """
+    if position:
+        return QiecTypeName(name="Int")
+    if kind == TEXT_FIELD:
+        return QiecTypeName(name="String")
+    if kind is not None:
+        return data_types[kind]
+    return QiecTypeName(name=member_name(deduction, "Item"))
+
+
+def _resolved_condition(
+    deduction: DeductionDecl, condition: LetExprNode, variables: frozenset[str]
+) -> LetExprNode:
+    """A rule's condition with each symbol of its deduction resolved.
+
+    A condition's identifiers are the rule's pattern variables and the
+    deduction's symbols (atoms and item constructors), as in its patterns.
+    The computation the condition becomes is declared beside the
+    deduction, where a symbol is a member of it, so each symbol the
+    condition names, as a value or applied, is spelled as that member.
+
+    Parameters
+    ----------
+    deduction : DeductionDecl
+        The deduction.
+    condition : LetExprNode
+        The rule's condition as written.
+    variables : frozenset[str]
+        The rule's pattern variables.
+
+    Returns
+    -------
+    LetExprNode
+        The condition with its symbols spelled as members of the deduction.
+    """
+    symbols = frozenset(
+        (*deduction.atoms, *(item.name for item in deduction.item_constructors))
+    )
+    values = {
+        name: LetExprVar(name=member_name(deduction.name, name))
+        for name in free_let_names(condition)
+        if name in symbols and name not in variables
+    }
+    callees = {
+        name: member_name(deduction.name, name)
+        for name in free_let_callees(condition)
+        if name in symbols
+    }
+    if not values and not callees:
+        return condition
+    return substitute_let_expr(condition, values, callees=callees)
+
+
 def _lower_inline_guards(
-    deduction: DeductionDecl,
+    deduction: DeductionDecl, kinds: Mapping[str, Mapping[str, str | None]]
 ) -> tuple[DeductionDecl, tuple[QiecComputationDecl, ...]]:
-    """Give each inline condition the same checked ABI as a named guard."""
+    """Give each inline condition the same checked ABI as a named guard.
+
+    Each rule's condition becomes a computation of the variables its
+    patterns bind, each at the type of the slots it fills: ``Int`` for a
+    position or an integer field, ``String`` for a string, the declared
+    data type for a value of one, and the deduction's ``Item`` type for an
+    item.
+
+    Parameters
+    ----------
+    deduction : DeductionDecl
+        The deduction, composed and with its data described.
+    kinds : Mapping[str, Mapping[str, str | None]]
+        For each rule by name, the kind of each pattern variable, as
+        `rule_variable_keys` reads it.
+
+    Returns
+    -------
+    tuple of DeductionDecl and tuple of QiecComputationDecl
+        The deduction with each condition replaced by a ``guard`` option
+        naming its computation, and those computations.
+
+    Raises
+    ------
+    CompositionError
+        If a rule gives both an inline condition and a named guard.
+    """
     if all(rule.guard is None for rule in deduction.rules):
         return deduction, ()
+    data_types = {data.key: data.type for data in deduction.data}
     atoms = frozenset((*deduction.atoms, *deduction.binders))
     slots = position_slots(deduction)
     guards: list[QiecComputationDecl] = []
@@ -1243,14 +1371,16 @@ def _lower_inline_guards(
                 variables[pattern.name] = None
             else:
                 pending.extend(reversed(pattern_arguments(pattern)))
+        condition = _resolved_condition(deduction, rule.guard, frozenset(variables))
         guard = member_name(deduction.name, f"when_{rule.name}")
         parameters = tuple(
             QiecValueParameter(
                 name=name,
-                type_expr=QiecTypeName(
-                    name="Int"
-                    if name in positions
-                    else member_name(deduction.name, "Item")
+                type_expr=_slot_type(
+                    deduction.name,
+                    data_types,
+                    name in positions,
+                    kinds.get(rule.name, {}).get(name),
                 ),
             )
             for name in variables
@@ -1262,7 +1392,7 @@ def _lower_inline_guards(
                 result_type=QiecTypeName(name="Bool"),
                 effects=QiecEffectRow(),
                 body=QiecReturnComputation(
-                    value=rule.guard, line=rule.line, col=rule.col
+                    value=condition, line=rule.line, col=rule.col
                 ),
                 line=rule.line,
                 col=rule.col,
