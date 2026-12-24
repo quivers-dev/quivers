@@ -4494,7 +4494,9 @@ def _target_deduction_scope(module: QiecModule) -> QiecModule:
     computations = tuple(item for item in module.computations if item.id in retained)
     if len(computations) == len(module.computations):
         return module
-    return module.with_(computations=computations)
+    return module.with_(
+        computations=computations, abstract=module.abstract_among(computations)
+    )
 
 
 _OUTCOME_SEMANTICS = (
@@ -4645,15 +4647,17 @@ def _omit_target_declarations(
     module: QiecModule, affected: frozenset[StableId]
 ) -> QiecModule:
     """Omit declarations outside the selected target scope."""
+    computations = tuple(
+        computation
+        for computation in module.computations
+        if computation.id not in affected
+    )
     return module.with_(
         entries=tuple(
             entry for entry in module.entries if entry.computation not in affected
         ),
-        computations=tuple(
-            computation
-            for computation in module.computations
-            if computation.id not in affected
-        ),
+        computations=computations,
+        abstract=module.abstract_among(computations),
         handlers=tuple(
             handler for handler in module.handlers if handler.id not in affected
         ),

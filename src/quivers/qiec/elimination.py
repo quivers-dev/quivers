@@ -795,6 +795,7 @@ class _Specializer:
         self.made: dict[tuple[object, ...], NamedComputation] = {}
         self.pending: list[tuple[NamedComputation, tuple[tuple[object, ...], ...]]] = []
         self.sources: list[tuple[str, str]] = []
+        self.copies: dict[ComputationId, ComputationId] = {}
 
     def run(self) -> tuple[NamedComputation, ...]:
         """Specialize every template a non-template reaches.
@@ -978,8 +979,10 @@ class _Specializer:
         """
         name = _fresh_name(f"{callee.name}__at", self.names)
         self.sources.append((name, callee.name))
+        identity = ComputationId.derive("specialized", *key)
+        self.copies[identity] = callee.id
         return NamedComputation(
-            id=ComputationId.derive("specialized", *key),
+            id=identity,
             name=name,
             telescope=telescope,
             parameters=tuple(
@@ -2580,6 +2583,7 @@ class _FunctionSpecializer:
         self.constructors = closure_constructors
         self.names = names
         self.sources = sources
+        self.copies: dict[ComputationId, ComputationId] = {}
         self.made: dict[tuple[object, ...], NamedComputation] = {}
         self.pending: list[NamedComputation] = []
 
@@ -2814,8 +2818,10 @@ class _FunctionSpecializer:
                 static_arguments=own,
                 fields=tuple(Var(local=local) for local in captured),
             )
+        identity = ComputationId.derive("with-functions", *key)
+        self.copies[identity] = callee.id
         return callee.with_(
-            id=ComputationId.derive("with-functions", *key),
+            id=identity,
             name=name,
             telescope=tuple(telescope),
             parameters=tuple(parameters),
@@ -2925,6 +2931,7 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
     specializer = _Specializer(module.computations)
     computations = specializer.run()
     sources = list(specializer.sources)
+    copies = dict(specializer.copies)
     templates = tuple(
         computation.name
         for computation in module.computations
@@ -2950,9 +2957,11 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         for constructor, _, _ in family.constructors
     }
     if strategy == "specialize":
-        computations = _FunctionSpecializer(
+        function_specializer = _FunctionSpecializer(
             computations, closure_constructors, names, sources
-        ).run()
+        )
+        computations = function_specializer.run()
+        copies.update(function_specializer.copies)
     original = {computation.id for computation in module.computations}
     computations = _reachable(computations, original)
     families, constructors = _used_families(
@@ -2982,6 +2991,7 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         handlers=tuple(eraser.term(item) for item in module.handlers),
         computations=computations,
         entries=tuple(eraser.term(item) for item in module.entries),
+        abstract=module.abstract_among(computations, copies),
     )
     first_order = _weakened(draft, original)
     validate_module(first_order)

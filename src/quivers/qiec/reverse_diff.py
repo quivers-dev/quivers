@@ -1486,7 +1486,13 @@ def compile_multishot_reverse_diff(
         body=choice,
         type=ComputationType(effects=choice_row, result=fork_handler.output_type),
     )
-    validate_module(module.with_(computations=(scoped_entry,), entries=()))
+    validate_module(
+        module.with_(
+            computations=(scoped_entry,),
+            entries=(),
+            abstract=module.abstract_among((scoped_entry,)),
+        )
+    )
     discharged = discharge_computation(scoped_entry, module)
     if not isinstance(discharged, NamedComputation):
         code = _MULTISHOT_LIMIT if discharged.kind == "growth" else _MULTISHOT_SHAPE

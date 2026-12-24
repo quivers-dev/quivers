@@ -13,7 +13,7 @@ from quivers.qiec._string_graph_contract import validate_string_graph
 from quivers.qiec._text_relation_contract import validate_text_relation
 import didactic.api as dx
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from functools import cached_property, lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, get_args
@@ -429,6 +429,44 @@ class QiecModule(QiecModel):
         return MappingProxyType(
             {item.id: item for item in self.computations if item.id in abstract}
         )
+
+    def abstract_among(
+        self,
+        computations: Iterable[NamedComputation],
+        copies: Mapping[ComputationId, ComputationId] = MappingProxyType({}),
+    ) -> tuple[ComputationId, ...]:
+        """The abstract computations among those a rewriting of the module keeps.
+
+        A rewriting that drops a computation drops it from the abstract
+        ones, and a copy of an abstract computation, such as its
+        specialization at a call's static arguments, is abstract: its body
+        is the placeholder its source states.
+
+        Parameters
+        ----------
+        computations : Iterable[NamedComputation]
+            The rewritten module's computations.
+        copies : Mapping[ComputationId, ComputationId]
+            What each computation that is a copy was copied from, which may
+            itself be a copy; every other computation has its own identity.
+
+        Returns
+        -------
+        tuple[ComputationId, ...]
+            The identity of each computation that is abstract or a copy of
+            an abstract one, in the computations' order.
+        """
+        abstract = frozenset(self.abstract)
+        if not abstract:
+            return ()
+        found: list[ComputationId] = []
+        for item in computations:
+            source = item.id
+            while source in copies:
+                source = copies[source]
+            if source in abstract:
+                found.append(item.id)
+        return tuple(found)
 
     @dx.model_validator()
     def _validate_record(self) -> None:
