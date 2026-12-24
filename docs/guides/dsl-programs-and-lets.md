@@ -663,7 +663,7 @@ define lstm_state(state : Real[Fin 8], f : Real[Fin 4], i : Real[Fin 4], g : Rea
     let c_prev = slice(state, 4, 4)
     let c_new = f * c_prev + i * g
     let h_new = o * tanh(c_new)
-    let state_new = concat(h_new, c_new)
+    let state_new = reindex_axis[Fin 8](concat(h_new, c_new))
     return state_new
 ```
 
@@ -759,10 +759,10 @@ program p : Out -> Out
     let prob_telic_nodur <- sample Beta(concentration1=1.0, concentration0=1.0)
     let prob_telic_dur <- sample Beta(concentration1=1.0, concentration0=1.0)
     let class_probs = factor cls : Class in {
-        0 -> (1.0 - prob_dur) * (1.0 - prob_telic_nodur),
-        1 -> (1.0 - prob_dur) * prob_telic_nodur,
-        2 -> prob_dur * (1.0 - prob_telic_dur),
-        3 -> prob_dur * prob_telic_dur,
+        0 => (1.0 - prob_dur) * (1.0 - prob_telic_nodur),
+        1 => (1.0 - prob_dur) * prob_telic_nodur,
+        2 => prob_dur * (1.0 - prob_telic_dur),
+        3 => prob_dur * prob_telic_dur,
     }
     return prob_dur
 ```

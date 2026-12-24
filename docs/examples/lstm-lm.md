@@ -53,7 +53,7 @@ program lstm_step(x_t, state) : Vocab * State -> State
     let h = o * tanh(c)
     let logits = lm_head(h)
     observe next_token <- Categorical(logits=logits)
-    let state_new = concat(h, c)
+    let state_new = reindex_axis[Fin 16](concat(h, c))
     return state_new
 
 define run_all = scan(lstm_step)

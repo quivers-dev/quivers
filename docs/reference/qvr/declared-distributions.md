@@ -151,12 +151,12 @@ define innovation(s : Real) : Real !{random} =
 
 distribution Arma[n : Nat](loc : Real[Fin n], ar : Real[Fin 2], ma : Real[Fin 1], scale : Real) [scale=positive] : Real[Fin n]
     define log_density(y : Real[Fin n]) : Real !{} =
-        let eps = lfilter(concat([1.0], 0.0 - ar), concat([1.0], ma), y - loc)
+        let eps = lfilter(reindex_axis[Fin 3](concat([1.0], 0.0 - ar)), reindex_axis[Fin 2](concat([1.0], ma)), y - loc)
         let z = eps / scale
         return 0.0 - sum(0.5 * z * z + log(scale) + 0.9189385332046727)
     define sample() : Real[Fin n] !{random} =
         let eps <- traverse(loc, m -> innovation(scale))
-        return loc + lfilter(concat([1.0], ma), concat([1.0], 0.0 - ar), eps)
+        return loc + lfilter(reindex_axis[Fin 2](concat([1.0], ma)), reindex_axis[Fin 3](concat([1.0], 0.0 - ar)), eps)
 ```
 
 ## Declared bijectors
