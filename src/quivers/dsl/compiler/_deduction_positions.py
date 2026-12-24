@@ -230,7 +230,7 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
             register(argument)
 
     for rule in decl.rules:
-        for pattern in (*rule.premises, rule.conclusion):
+        for pattern in rule.patterns:
             register(pattern)
     if has_lexicon(decl):
         flags = ensure(SPAN_SYMBOL, 2)
@@ -277,7 +277,7 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
                     else:
                         walk(argument)
 
-            for pattern in (*rule.premises, rule.conclusion):
+            for pattern in rule.patterns:
                 walk(pattern)
             for name in positional:
                 for symbol, index in occurrences[name]:
@@ -406,7 +406,7 @@ def misplaced_positions(
                     )
                 walk(argument)
 
-        for pattern in (*rule.premises, rule.conclusion):
+        for pattern in rule.patterns:
             walk(pattern)
     return found
 
@@ -452,7 +452,7 @@ def rule_position_variables(
             else:
                 walk(argument)
 
-    for pattern in (*rule.premises, rule.conclusion):
+    for pattern in rule.patterns:
         walk(pattern)
     return frozenset(found)
 

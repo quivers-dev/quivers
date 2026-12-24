@@ -704,7 +704,9 @@ class DeductionOutcomes(QiecModel):
                 check_total_callees,
             )
 
-            used = set()
+            used = {
+                view.computation for rule in presentation.rules for view in rule.views
+            }
             for rule in presentation.rules:
                 condition = rule.side_condition
                 if condition is None:
@@ -979,7 +981,7 @@ def supports_boolean_chart(presentation: RulePresentation) -> bool:
     -------
     bool
         Whether every rule uses the unit weight and ordinary premises, and
-        has no side condition and no scope.
+        has no side condition, no scope and no view.
     """
     return not (
         presentation.conditions
@@ -988,6 +990,7 @@ def supports_boolean_chart(presentation: RulePresentation) -> bool:
             rule.weight is not None
             or rule.side_condition is not None
             or rule.scopes
+            or rule.views
             or rule.values
             or any(premise.hypotheses for premise in rule.premises)
             for rule in presentation.rules

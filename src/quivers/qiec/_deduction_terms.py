@@ -297,6 +297,10 @@ class DeductionTerms:
                     judgment.arguments, expected_of[judgment.family], strict=True
                 ):
                     self._check_term(argument, expected)
+            for view in rule.views:
+                self._check_term(
+                    view.pattern, presentation.view_computation(view).type.result
+                )
 
     def variable_types(
         self, presentation: RulePresentation, rule: Rule
@@ -359,6 +363,8 @@ class DeductionTerms:
             fields = (self.item_type,) if name == TERM_FORM else self._known(name)
             for argument, field in zip(judgment.arguments, fields, strict=True):
                 walk(argument, field)
+        for view in rule.views:
+            walk(view.pattern, presentation.view_computation(view).type.result)
         return found
 
     def _known(self, label: str) -> tuple[TypeExpr, ...]:

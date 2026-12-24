@@ -35,7 +35,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from fractions import Fraction
 from math import prod
-from functools import cached_property
+from functools import cached_property, lru_cache
 from types import MappingProxyType
 from typing import Literal, cast
 from weakref import WeakKeyDictionary
@@ -112,6 +112,9 @@ from quivers.qiec import _ground_binding
 
 type Binding = dict[str, Ground]
 """Values of the schematic variables of a rule."""
+
+VIEW_IMAGES = 65_536
+"""How many images a presentation's views keep, the last ones read."""
 
 
 class RuleError(ValueError):
@@ -260,6 +263,37 @@ class RuleScope(QiecModel):
     bound: str
 
 
+class RuleView(QiecModel):
+    """A pattern a rule matches through a computation of a matched value.
+
+    The computation, the view, is applied to the ground value of the
+    argument, and the rule has an instance only when the image matches the
+    pattern, which binds the pattern's remaining variables. The view is a
+    pure, total function, so an instance is a function of the premises the
+    rule matched, and the pattern is never read backwards: the argument is
+    bound by a premise or by an earlier view.
+
+    Parameters
+    ----------
+    argument : str
+        The rule variable whose value the view reads.
+    pattern : IndexTerm
+        The pattern the image matches.
+    computation : ComputationId or None
+        A one-parameter computation of the presentation's conditions that
+        captures the declarations it reads. None while a deduction is
+        being declared, before its item family exists for the computation
+        to capture; a presentation with such a view is checked and is
+        never run, and no module admits a handler that carries one.
+    """
+
+    argument: str
+    pattern: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    computation: ComputationId | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
 class ComputedRuleWeight(QiecModel):
     """A rule weight supplied by a named checked computation.
 
@@ -306,6 +340,10 @@ class Rule(QiecModel):
     scopes : tuple of RuleScope
         Bounds on the free variables of scoped variables; each instance
         satisfies every one.
+    views : tuple of RuleView
+        Patterns matched through computations of matched values, in the
+        order they bind, after the premises and before the scopes and the
+        side condition.
     """
 
     id: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -327,6 +365,9 @@ class Rule(QiecModel):
     scopes: tuple[RuleScope, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    views: tuple[RuleView, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @property
     def arity(self) -> int:
@@ -338,6 +379,22 @@ class Rule(QiecModel):
             The arity.
         """
         return len(self.premises)
+
+    @property
+    def written(self) -> Telescope:
+        """The telescope without the variables the rule's views read.
+
+        A rule matches a value it reads through a view by a pattern and
+        gives it no name, so no condition and no weight of the rule takes
+        it as an argument.
+
+        Returns
+        -------
+        Telescope
+            The binders of the variables the rule writes, in order.
+        """
+        read = {view.argument for view in self.views}
+        return tuple(binder for binder in self.telescope if binder.name not in read)
 
 
 class AxiomSlot(QiecModel):
@@ -683,6 +740,8 @@ def scope_width(rule: Rule, scope: RuleScope) -> int:
     ):
         for argument in judgment.arguments:
             visit(argument, 0)
+    for view in rule.views:
+        visit(view.pattern, 0)
     if len(widths) > 1:
         raise RuleError(
             f"{rule.name!r} scopes {scope.variable!r}, which it writes with "
@@ -1886,7 +1945,7 @@ class RulePresentation(QiecModel):
     axioms : tuple of AxiomSlot
         Its axiom slots.
     conditions : tuple of NamedComputation
-        The computations its side conditions name.
+        The computations its side conditions and views name.
     structure : ContextStructure
         The structural rules its contexts admit. The default admits none:
         exchange, weakening and contraction are never inferred.
@@ -2021,6 +2080,67 @@ class RulePresentation(QiecModel):
             Read-only; built once.
         """
         return MappingProxyType({item.id: item for item in self.conditions})
+
+    def view_computation(self, view: RuleView) -> NamedComputation:
+        """The computation a rule's view applies.
+
+        Parameters
+        ----------
+        view : RuleView
+            A view of one of the presentation's rules.
+
+        Returns
+        -------
+        NamedComputation
+            The condition it names.
+
+        Raises
+        ------
+        RuleError
+            If it names no condition of the presentation.
+        """
+        found = (
+            None
+            if view.computation is None
+            else self.conditions_by_id.get(view.computation)
+        )
+        if found is None:
+            raise RuleError(
+                f"the view of {view.argument!r} names no computation the "
+                "presentation carries"
+            )
+        return found
+
+    @cached_property
+    def view_images(self) -> Callable[[RuleView, Ground], Ground]:
+        """The image of a ground value under a view, evaluated once per value.
+
+        Returns
+        -------
+        Callable
+            ``(view, value) -> image``, which holds the images of the
+            values it met last.
+        """
+        from quivers.qiec._deduction_guards import view_image
+
+        def image(view: RuleView, value: Ground) -> Ground:
+            """Evaluate one view at one value.
+
+            Parameters
+            ----------
+            view : RuleView
+                The view.
+            value : Ground
+                The value.
+
+            Returns
+            -------
+            Ground
+                Its image.
+            """
+            return view_image(self, self.view_computation(view), value)
+
+        return lru_cache(maxsize=VIEW_IMAGES)(image)
 
     def declarations(
         self,
@@ -2406,6 +2526,7 @@ def _validate_presentation(presentation: RulePresentation) -> None:
                         f"premise {position} of {rule.name!r} has a sum with two "
                         "unbound summands, so it does not match deterministically"
                     )
+        _check_views(rule, bound, presentation)
         check_judgment(rule.conclusion, f"the conclusion of {rule.name!r}")
         telescope = {binder.name for binder in rule.telescope}
         used = {
@@ -2417,6 +2538,10 @@ def _validate_presentation(presentation: RulePresentation) -> None:
             )
             for argument in judgment.arguments
             for variable in _variables(argument)
+        } | {
+            variable.name
+            for view in rule.views
+            for variable in _variables(view.pattern)
         }
         if not used <= telescope:
             raise RuleError(
@@ -2456,6 +2581,64 @@ def _validate_presentation(presentation: RulePresentation) -> None:
     _check_laws(presentation)
     _check_groundness(presentation, schematic)
     validate_module(presentation.to_module())
+
+
+def _check_views(rule: Rule, bound: set[str], presentation: RulePresentation) -> None:
+    """Require each view of a rule to be a function of what is bound before it.
+
+    Parameters
+    ----------
+    rule : Rule
+        The rule.
+    bound : set of str
+        The variables its premises bind, extended in place by those each
+        view's pattern binds.
+    presentation : RulePresentation
+        The presentation the rule belongs to.
+
+    Raises
+    ------
+    RuleError
+        If a view reads a variable nothing before it binds, its pattern
+        does not match deterministically, or its computation is not
+        carried, has static parameters, effects or another number of
+        parameters than one, captures no declarations, or reads the
+        variable at another type or as an item, which under structural
+        laws stands for its class.
+    """
+    from quivers.qiec._deduction_guards import _TermGuard, matched_type
+
+    for view in rule.views:
+        where = f"the view of {view.argument!r} in {rule.name!r}"
+        if view.argument not in bound:
+            raise RuleError(
+                f"{where} reads a variable no premise and no earlier view binds"
+            )
+        if any(not item.arguments for item in _constructors(view.pattern)):
+            raise RuleError(
+                f"{where} matches a nullary index constructor; write it as an "
+                "IndexLiteral, its canonical form"
+            )
+        if not _bindable(view.pattern, bound):
+            raise RuleError(f"{where} has a pattern that does not match by itself")
+        if view.computation is None:
+            continue
+        computation = presentation.view_computation(view)
+        if not isinstance(computation, _TermGuard):
+            raise RuleError(f"{where} carries no declarations of the terms it reads")
+        if computation.telescope or len(computation.parameters) != 1:
+            raise RuleError(f"{where} is not a computation of one value")
+        if computation.type.effects != EMPTY_ROW:
+            raise RuleError(f"{where} is not pure")
+        (parameter,) = computation.parameters
+        read = matched_type(computation, presentation, rule, view.argument)
+        if read != parameter.type:
+            raise RuleError(f"{where} reads it at another type")
+        if read == computation.item_type:
+            raise RuleError(
+                f"{where} reads an item; a view reads a data value, since under "
+                "structural laws an item stands for its class"
+            )
 
 
 def _check_scopes(rule: Rule, used: set[str], bound: set[str]) -> None:
@@ -2500,7 +2683,7 @@ def _check_scopes(rule: Rule, used: set[str], bound: set[str]) -> None:
 
 
 def schematic_variables(rule: Rule) -> tuple[str, ...]:
-    """The variables of a rule's conclusion that no premise binds.
+    """The variables of a rule's conclusion that no premise or view binds.
 
     Such a variable is schematic: the rule stands for its instances at
     every value of it, and a derivation fixes it later, by unification.
@@ -2522,7 +2705,7 @@ def schematic_variables(rule: Rule) -> tuple[str, ...]:
         for judgment in (premise.judgment, *premise.hypotheses)
         for argument in judgment.arguments
         for variable in _variables(argument)
-    }
+    } | {variable.name for view in rule.views for variable in _variables(view.pattern)}
     return tuple(
         dict.fromkeys(
             variable.name
@@ -2651,9 +2834,10 @@ def open_variables(rule: Rule, slots: Set[tuple[FamilyId, int]]) -> set[str]:
     A variable is ground once the premises are matched if one of its
     occurrences lies in an argument that is not open: an item holds a
     ground term there, so the match fixes the variable to a ground value
-    whatever the other occurrences meet. A variable every occurrence of
-    which lies in an open argument may be left a metavariable, and so may
-    a schematic variable.
+    whatever the other occurrences meet. So does an occurrence in a view's
+    pattern, which matches the image of a ground value. A variable every
+    occurrence of which lies in an open argument may be left a
+    metavariable, and so may a schematic variable.
 
     Parameters
     ----------
@@ -2676,6 +2860,8 @@ def open_variables(rule: Rule, slots: Set[tuple[FamilyId, int]]) -> set[str]:
                 opened |= names
             else:
                 closed |= names
+    for view in rule.views:
+        closed |= {variable.name for variable in _variables(view.pattern)}
     return (opened - closed) | set(schematic_variables(rule))
 
 
@@ -2693,7 +2879,7 @@ def _check_groundness(presentation: RulePresentation, schematic: bool) -> None:
     Raises
     ------
     RuleError
-        If a rule's side condition or a scope's bound reads a variable that
+        If a rule's side condition, a view or a scope's bound reads a variable that
         a premise may bind to a term with a metavariable, which it cannot
         decide before the variable is fixed.
     """
@@ -2709,6 +2895,16 @@ def _check_groundness(presentation: RulePresentation, schematic: bool) -> None:
                     f"by {scope.bound!r}, which a premise may bind to a term a "
                     "schematic rule left open; a scope is bounded by a number"
                 )
+        # A view reads its value before its own and later patterns bind.
+        unread = open_variables(rule.with_(views=()), slots)
+        for view in rule.views:
+            if view.argument in unread:
+                raise RuleError(
+                    f"a view of {rule.name!r} reads {view.argument!r}, which a "
+                    "premise may bind to a term a schematic rule left open; a view "
+                    "is computed on ground terms only"
+                )
+            unread -= {variable.name for variable in _variables(view.pattern)}
         condition = rule.side_condition
         for name in () if condition is None else condition.arguments:
             if name in opened:
@@ -5084,10 +5280,41 @@ class ReferenceInterpretation:
                     quotient, premise.judgment, item, binding, premise=True
                 )
             ]
+        bindings = [
+            extended
+            for binding in bindings
+            if (extended := self._viewed(rule, binding)) is not None
+        ]
         bindings = [binding for binding in bindings if scopes_hold(rule, binding)]
         if rule.side_condition is None:
             return bindings
         return [binding for binding in bindings if self._holds(rule, binding)]
+
+    def _viewed(self, rule: Rule, binding: Binding) -> Binding | None:
+        """Extend a binding by what a rule's views match, evaluated afresh.
+
+        Parameters
+        ----------
+        rule : Rule
+            The rule.
+        binding : Binding
+            The variables its premises bind.
+
+        Returns
+        -------
+        Binding or None
+            The extended binding, or None when an image does not match its
+            pattern.
+        """
+        from quivers.qiec._deduction_guards import view_image
+
+        found = dict(binding)
+        for view in rule.views:
+            computation = self.presentation.view_computation(view)
+            image = view_image(self.presentation, computation, found[view.argument])
+            if not match_index(view.pattern, image, found, premise=True):
+                return None
+        return found
 
     def _holds(self, rule: Rule, binding: Binding) -> bool:
         """Evaluate a rule's side condition by the QIEC evaluator.

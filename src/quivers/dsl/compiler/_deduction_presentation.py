@@ -45,7 +45,7 @@ arguments.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Literal
 
@@ -149,6 +149,7 @@ from quivers.qiec.rules import (
     RuleError,
     RulePresentation,
     RuleScope,
+    RuleView,
     Ground,
     SideCondition,
     evaluate_index,
@@ -737,7 +738,7 @@ class _Reader:
         pending = [
             argument
             for rule in decl.rules
-            for expr in (*rule.premises, rule.conclusion)
+            for expr in rule.patterns
             for argument in pattern_arguments(expr)
         ]
         while pending:
@@ -772,7 +773,7 @@ class _Reader:
             and pattern.effect == SPAN_SYMBOL
             and len(pattern.args) >= 4
             for rule in decl.rules
-            for pattern in (*rule.premises, rule.conclusion)
+            for pattern in rule.patterns
         )
         self.fresh = 0
         self.binders = frozenset(decl.binders)
@@ -1691,6 +1692,22 @@ def deduction_guard_names(decl: DeductionDecl) -> frozenset[str]:
     )
 
 
+def deduction_view_names(decl: DeductionDecl) -> frozenset[str]:
+    """The computations through which a deduction's rules match a view.
+
+    Parameters
+    ----------
+    decl : DeductionDecl
+        The deduction, composed.
+
+    Returns
+    -------
+    frozenset of str
+        The computation of each `quivers.dsl.ast_nodes.RuleView`.
+    """
+    return frozenset(view.computation for rule in decl.rules for view in rule.views)
+
+
 def deduction_presentation(
     decl: DeductionDecl,
     guards: Mapping[str, NamedComputation] | None = None,
@@ -1761,6 +1778,7 @@ def deduction_presentation(
         tuple[
             SequentRule,
             list[tuple[str, tuple[_Read, ...]]],
+            tuple[_Read, ...],
             tuple[str, tuple[_Read, ...]],
             dict[str, bool],
         ]
@@ -1769,6 +1787,9 @@ def deduction_presentation(
         variables: dict[str, bool] = {}
         reader.start_rule()
         premises = [reader.judgment(item, variables, rule) for item in rule.premises]
+        views = tuple(
+            reader.term(view.pattern, False, variables, rule) for view in rule.views
+        )
         reader.concluding = True
         conclusion = reader.judgment(rule.conclusion, variables, rule)
         reader.check_binding(rule, variables)
@@ -1780,7 +1801,7 @@ def deduction_presentation(
                 "and as a position; a position is not an item",
                 rule,
             )
-        read.append((rule, premises, conclusion, variables))
+        read.append((rule, premises, views, conclusion, variables))
     names = {rule.name for rule in decl.rules}
     for rule in decl.rules:
         parent = find_option(rule.options, "parent")
@@ -1935,7 +1956,7 @@ def deduction_presentation(
         and isinstance(normalize.value, OptionName)
         and normalize.value.value == "lhs"
     )
-    for index, (rule, premises, conclusion, variables) in enumerate(read):
+    for index, (rule, premises, views, conclusion, variables) in enumerate(read):
         try:
             shared = shared_weight_key(rule)
         except SchemaError as error:
@@ -1990,7 +2011,7 @@ def deduction_presentation(
                 _instantiated(reader, item, choice, telescope)
                 for item in (*premises, conclusion)
             ]
-            scalars = _scalar_names(items)
+            scalars = _scalar_names([*items, (TERM_ITEM, views)])
             suffix = (
                 tuple(choice[key] for key in sorted(choice)) if len(choices) > 1 else ()
             )
@@ -2009,6 +2030,12 @@ def deduction_presentation(
                 premises=tuple(
                     Premise(judgment=judgment(head, arguments))
                     for head, arguments in items[:-1]
+                ),
+                views=tuple(
+                    RuleView(
+                        argument=view.variable, pattern=_index_term(pattern, term_sort)
+                    )
+                    for view, pattern in zip(rule.views, views, strict=True)
                 ),
                 conclusion=judgment(*items[-1]),
                 weight=weight,
@@ -2125,7 +2152,7 @@ def bind_deduction_guards(
     abstract: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
     callees: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
 ) -> DeductionPresentation:
-    """Attach checked guards to the rule telescopes that already bind their fields.
+    """Attach checked guards and views to the rules whose fields they read.
 
     Parameters
     ----------
@@ -2155,11 +2182,122 @@ def bind_deduction_guards(
     ------
     DeductionPresentationError
         If a guard name, ordered signature, or portable body fails checking,
-        or the rule set with its guards is not a valid presentation.
+        a view's operation is not one the kernel evaluates, or the rule set
+        with its guards is not a valid presentation.
     """
     used: dict[str, NamedComputation] = {}
     rules: list[DeductionRule] = []
     owner = prepared.presentation.name
+
+    def attached(body: NamedComputation, source: SequentRule) -> NamedComputation:
+        """A computation the rules name, checked in the presentation's module.
+
+        Parameters
+        ----------
+        body : NamedComputation
+            The computation of the owning module.
+        source : SequentRule
+            The rule that names it, which a refusal blames.
+
+        Returns
+        -------
+        NamedComputation
+            The computation with the declarations it reads.
+
+        Raises
+        ------
+        DeductionPresentationError
+            If it is not a pure, total and portable computation.
+        """
+        checked = used.get(body.name)
+        if checked is None:
+            try:
+                checked = scoped_guard(body, owner, scope, abstract, callees)
+            except (RuleError, dx.ValidationError) as error:
+                raise DeductionPresentationError(
+                    str(error), source.line, source.col
+                ) from error
+            used[body.name] = checked
+        return checked
+
+    def completed(rules: Sequence[DeductionRule]) -> DeductionPresentation:
+        """The presentation of rules with every computation attached so far.
+
+        Parameters
+        ----------
+        rules : Sequence of DeductionRule
+            The rules, each naming only attached computations.
+
+        Returns
+        -------
+        DeductionPresentation
+            The presentation, carrying the attached computations with the
+            recursive and the abstract ones they call.
+
+        Raises
+        ------
+        DeductionPresentationError
+            If the rule set with them is not a valid presentation.
+        """
+        carried = {
+            callee.id: callee
+            for guard in used.values()
+            for callee in total_callees(guard, callees, abstract, owner)
+        }
+        called = {
+            callee.id: callee
+            for guard in used.values()
+            for callee in abstract_callees(
+                guard, abstract, owner, tuple(carried.values())
+            )
+        }
+        try:
+            presentation = prepared.presentation.with_(
+                rules=tuple(item.rule for item in rules),
+                conditions=tuple(used.values()),
+                abstract=tuple(
+                    called[identity] for identity in sorted(called, key=str)
+                ),
+                total=tuple(carried[identity] for identity in sorted(carried, key=str)),
+            )
+        except dx.ValidationError as error:
+            # A guard or view the rule set cannot decide, such as one reading
+            # a term a schematic rule leaves open, is blamed on the first
+            # rule with one.
+            source = next(
+                item.source
+                for item in rules
+                if item.rule.side_condition is not None or item.rule.views
+            )
+            raise DeductionPresentationError(
+                "; ".join(entry.msg for entry in error.entries), source.line, source.col
+            ) from error
+        return prepared.with_(presentation=presentation, rules=tuple(rules))
+
+    # A condition may read what a view binds, at the type the view's
+    # computation gives it, so the views are attached first.
+    if any(item.source.views for item in prepared.rules):
+        prepared = completed(
+            [
+                item.with_(
+                    rule=item.rule.with_(
+                        views=tuple(
+                            view.with_(
+                                computation=attached(
+                                    guards[written.computation], item.source
+                                ).id
+                            )
+                            for view, written in zip(
+                                item.rule.views, item.source.views, strict=True
+                            )
+                        )
+                    )
+                )
+                if item.source.views
+                else item
+                for item in prepared.rules
+            ]
+        )
     for item in prepared.rules:
         source = item.source
         options = tuple(entry for entry in source.options if entry.key == "guard")
@@ -2180,15 +2318,7 @@ def bind_deduction_guards(
                 source.line,
                 source.col,
             )
-        checked = used.get(body.name)
-        if checked is None:
-            try:
-                checked = scoped_guard(body, owner, scope, abstract, callees)
-            except (RuleError, dx.ValidationError) as error:
-                raise DeductionPresentationError(
-                    str(error), source.line, source.col
-                ) from error
-            used[body.name] = checked
+        checked = attached(body, source)
         arguments = _matched_arguments(item.rule, checked)
         if prepared.presentation.laws:
             read = [
@@ -2248,37 +2378,7 @@ def bind_deduction_guards(
                 )
             )
         )
-    if not used:
-        return prepared
-    try:
-        carried = {
-            callee.id: callee
-            for guard in used.values()
-            for callee in total_callees(guard, callees, abstract, owner)
-        }
-        called = {
-            callee.id: callee
-            for guard in used.values()
-            for callee in abstract_callees(
-                guard, abstract, owner, tuple(carried.values())
-            )
-        }
-        presentation = prepared.presentation.with_(
-            rules=tuple(item.rule for item in rules),
-            conditions=tuple(used.values()),
-            abstract=tuple(called[identity] for identity in sorted(called, key=str)),
-            total=tuple(carried[identity] for identity in sorted(carried, key=str)),
-        )
-    except dx.ValidationError as error:
-        # A guard the rule set cannot decide, such as one reading a term a
-        # schematic rule leaves open, is blamed on the first guarded rule.
-        source = next(
-            item.source for item in rules if item.rule.side_condition is not None
-        )
-        raise DeductionPresentationError(
-            "; ".join(entry.msg for entry in error.entries), source.line, source.col
-        ) from error
-    return prepared.with_(presentation=presentation, rules=tuple(rules))
+    return completed(rules) if used else prepared
 
 
 def category_term(presentation: DeductionPresentation, expr: ObjectExpr) -> IndexTerm:

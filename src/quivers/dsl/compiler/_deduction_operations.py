@@ -43,7 +43,7 @@ from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import Evaluator, RuntimeConstructor
 from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.module import NamedComputation, QiecModule
-from quivers.qiec.rules import Ground, Rule
+from quivers.qiec.rules import Ground, Rule, _static, _variables, scopes_hold
 from quivers.qiec.types import (
     INT,
     IndexConstructor,
@@ -54,8 +54,14 @@ from quivers.qiec.types import (
     TypeApplication,
 )
 from quivers.qiec.types import index_variables
-from quivers.stochastic.agenda import Bindings, Wildcard, instantiate
-from quivers.stochastic.indexed import side_condition_holds
+from quivers.stochastic.agenda import (
+    Bindings,
+    Completion,
+    Wildcard,
+    instantiate,
+    match,
+)
+from quivers.stochastic.indexed import guard_holds
 from quivers.stochastic.semiring import ChartSemiring
 
 _LEVEL = re.compile(r"#v(\d+)\Z")
@@ -285,7 +291,7 @@ class ItemValues:
 
 
 def variable_depths(rule: Rule, binders: frozenset[str]) -> dict[str, int]:
-    """The number of binders around each variable of a rule where its premises bind it.
+    """The number of binders around each variable of a rule where it is bound.
 
     Parameters
     ----------
@@ -297,7 +303,8 @@ def variable_depths(rule: Rule, binders: frozenset[str]) -> dict[str, int]:
     Returns
     -------
     dict[str, int]
-        Each premise variable's depth at its first occurrence.
+        The depth of each variable of a premise or a view's pattern at its
+        first occurrence.
     """
     depths: dict[str, int] = {}
 
@@ -324,6 +331,8 @@ def variable_depths(rule: Rule, binders: frozenset[str]) -> dict[str, int]:
     for premise in rule.premises:
         for argument in premise.judgment.arguments:
             visit(argument, 0)
+    for view in rule.views:
+        visit(view.pattern, 0)
     return depths
 
 
@@ -404,7 +413,8 @@ def rule_guard(
 ) -> Callable[[Bindings], bool]:
     """The side condition the agenda checks before a rule's firing is a hyperedge.
 
-    It is the rule's guard and its scopes (`RuleScope`).
+    It is the rule's guard and its scopes (`RuleScope`). A rule's views
+    are matched before it (`rule_views`).
 
     Parameters
     ----------
@@ -458,9 +468,79 @@ def rule_guard(
             If a binding spells no ground term of the presentation.
         """
         values = _grounded(grounds, depths, names, with_fixed(bindings, fixed))
-        return side_condition_holds(presentation, rule, values)
+        return scopes_hold(rule, values) and guard_holds(presentation, rule, values)
 
     return holds
+
+
+def rule_views(
+    presented: DeductionPresentation,
+    rule: Rule,
+    fixed: Mapping[str, HeldValue],
+) -> Completion:
+    """What a rule's views bind once the agenda joins its premises.
+
+    Parameters
+    ----------
+    presented : DeductionPresentation
+        The presentation holding the rule and its views' computations.
+    rule : Rule
+        The rule whose views are matched; for a specialized rule, its
+        source.
+    fixed : Mapping[str, HeldValue]
+        The source rule's variables a specialization fixed, as chart values.
+
+    Returns
+    -------
+    Completion
+        The bindings of a firing extended by each view's pattern, matched
+        against the image of the value the view reads.
+    """
+    grounds = ChartGrounds(presented)
+    depths = variable_depths(rule, presented.binders)
+    presentation = presented.presentation
+    (sort,) = presentation.index_sorts
+    patterns = tuple(presented.chart_term(view.pattern) for view in rule.views)
+
+    def complete(bindings: Bindings) -> Bindings | None:
+        """Match every view of one firing.
+
+        Parameters
+        ----------
+        bindings : Bindings
+            The firing's chart values.
+
+        Returns
+        -------
+        Bindings or None
+            The bindings with what the patterns bind, or ``None`` when an
+            image does not match its pattern.
+
+        Raises
+        ------
+        OperationError
+            If a binding spells no ground term of the presentation.
+        """
+        found = with_fixed(bindings, fixed)
+        for view, pattern in zip(rule.views, patterns, strict=True):
+            read = _grounded(grounds, depths, (view.argument,), found)
+            image = presentation.view_images(view, read[view.argument])
+            matched = match(pattern, presented.chart_term(_static(image, sort)), found)
+            if matched is None:
+                return None
+            found = matched
+        return found
+
+    return Completion(
+        binds=tuple(
+            dict.fromkeys(
+                variable.name
+                for view in rule.views
+                for variable in _variables(view.pattern)
+            )
+        ),
+        complete=complete,
+    )
 
 
 def rule_computed_weight(
@@ -496,7 +576,7 @@ def rule_computed_weight(
     """
     grounds = ChartGrounds(presented)
     depths = variable_depths(rule, presented.binders)
-    binders = [binder for binder in rule.telescope if isinstance(binder, IndexBinder)]
+    binders = [binder for binder in rule.written if isinstance(binder, IndexBinder)]
     names = [binder.name for binder in binders]
     positional = [binder.sort == NAT for binder in binders]
     evaluator = Evaluator(module=module)
@@ -555,6 +635,7 @@ __all__ = [
     "OperationError",
     "rule_computed_weight",
     "rule_guard",
+    "rule_views",
     "variable_depths",
     "with_fixed",
 ]

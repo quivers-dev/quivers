@@ -1142,6 +1142,13 @@ def extract_deduction_schema(compiler: Compiler) -> panproto.Schema:
                     )
                 elif source.weight is not None:
                     builder.constraint(rule_vid, "weight", str(source.weight))
+                for position, view in enumerate(source.views):
+                    builder.constraint(
+                        rule_vid,
+                        "view",
+                        f"{position}:{view.computation}:{view.argument}:"
+                        f"{view.pattern!r}",
+                    )
                 if source.side_condition is not None:
                     guard = source.side_condition
                     builder.constraint(

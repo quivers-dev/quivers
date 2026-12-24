@@ -45,6 +45,7 @@ from quivers.dsl.ast_nodes import (
     constructor_spellings,
     DeductionDecl,
     DeductionItemConstructor,
+    DeductionView,
     LexiconCategoryFixed,
     ObjectCoproduct,
     ObjectEffectApply,
@@ -67,6 +68,7 @@ from quivers.dsl.ast_nodes import (
     QiecTypeKind,
     QiecTypeName,
     QiecUserIndexSort,
+    RuleView,
     SequentRule,
     Statement,
     StructuralLawDecl,
@@ -745,6 +747,79 @@ class _Describer:
                 *located,
             )
 
+    def view_codomains(self, deduction: DeductionDecl) -> None:
+        """Describe the codomain of each view through which a slot's values are read.
+
+        A view (`DeductionView`) reads a value of an abstract type as a
+        value of a declared family, whose constructors a pattern then
+        writes; its codomain is described when a slot of the deduction
+        holds the view's abstract type.
+
+        Parameters
+        ----------
+        deduction : DeductionDecl
+            The deduction, its item slots described.
+
+        Raises
+        ------
+        DataTypeError
+            If a codomain is not first-order data.
+        """
+        self.rule_views(
+            tuple(
+                dict.fromkeys(
+                    view for rule in deduction.rules for view in rule.readable
+                )
+            ),
+            deduction.item_constructors,
+            (deduction.line, deduction.col),
+        )
+
+    def rule_views(
+        self,
+        views: tuple[DeductionView, ...],
+        constructors: tuple[DeductionItemConstructor, ...],
+        where: _Where,
+    ) -> None:
+        """Describe the codomains of the views of the types some slots hold.
+
+        Parameters
+        ----------
+        views : tuple of DeductionView
+            The views in scope.
+        constructors : tuple of DeductionItemConstructor
+            The item constructors, their slots described.
+        where : tuple[int, int]
+            What a refusal blames.
+
+        Raises
+        ------
+        DataTypeError
+            If a codomain is not first-order data.
+        """
+        pending = list(views)
+        while pending:
+            held = {
+                *self.described,
+                *(
+                    field
+                    for data in self.described.values()
+                    for constructor in data.constructors
+                    for field in constructor.fields
+                ),
+                *(key for item in constructors for key in slot_data_keys(item)),
+            }
+            found = [view for view in pending if slot_key(view.type, where) in held]
+            if not found:
+                return
+            for view in found:
+                pending.remove(view)
+                self.field_key(
+                    _substituted(view.codomain, {}),
+                    f"the codomain of view {view.member!r}",
+                    where,
+                )
+
     def field_key(self, type_expr: QiecTypeExpr, culprit: str, where: _Where) -> str:
         """Resolve one field or slot type to its key, describing it if data.
 
@@ -1059,6 +1134,7 @@ def rule_variable_keys(
     describer = _Describer(data_families(statements))
     for constructor in deduction.item_constructors:
         describer.item_slots(constructor)
+    describer.view_codomains(deduction)
     described, scopes = _typed(
         deduction.with_(data=tuple(describer.described.values())),
         _refined_atoms(statements, deduction),
@@ -1121,6 +1197,8 @@ def data_constructors(
     families: DataFamilies,
     constructors: tuple[DeductionItemConstructor, ...],
     module: str | None,
+    views: tuple[DeductionView, ...] = (),
+    where: _Where = (0, 0),
 ) -> frozenset[str]:
     """The spellings of the constructors of the data item constructors hold.
 
@@ -1132,6 +1210,11 @@ def data_constructors(
         Item constructors.
     module : str | None
         The module whose rules spell them, ``None`` for the root.
+    views : tuple[DeductionView, ...]
+        The views through which the rules read values of the slots' types,
+        whose codomains' constructors the rules spell as well.
+    where : tuple[int, int]
+        What a refusal of a view's codomain blames.
 
     Returns
     -------
@@ -1142,12 +1225,13 @@ def data_constructors(
     Raises
     ------
     DataTypeError
-        If a data slot's type, or a field type reached from it, is not
-        first-order data.
+        If a data slot's type, a field type reached from it, or a view's
+        codomain is not first-order data.
     """
     describer = _Describer(families)
     for constructor in constructors:
         describer.item_slots(constructor)
+    describer.rule_views(views, constructors, where)
     return frozenset(
         spelling
         for data in describer.described.values()
@@ -1368,6 +1452,27 @@ class _Typing:
         self.parameters: dict[_NodeKey, dict[str, list[_Kind | None]]] = {}
         # Per rule, the names its scopes bind.
         self.scoped: dict[_NodeKey, set[str]] = {}
+        # Per rule, the views through which its patterns read a value of an
+        # abstract type, by that type's key, each with its codomain's key.
+        self.views: dict[_NodeKey, dict[str, list[tuple[DeductionView, str]]]] = {}
+        for rule in deduction.rules:
+            for view in rule.readable:
+                codomain = slot_key(view.codomain, (rule.line, rule.col))
+                if codomain in self.types:
+                    self.views.setdefault(_node_key(rule), {}).setdefault(
+                        slot_key(view.type, (rule.line, rule.col)), []
+                    ).append((view, codomain))
+        # Per rule, each distinct pattern it reads through a view, by the
+        # view's operation and the pattern as written, in the order the
+        # rule writes them.
+        self.view_uses: dict[
+            _NodeKey, dict[tuple[str, str], tuple[ObjectExpr, DeductionView, str]]
+        ] = {}
+        # Whether an application at a slot whose kind is not yet known is
+        # left for later: under views a constructor reads differently at a
+        # slot of an abstract type, so it is read once the other clauses
+        # have fixed what they can (`solve`).
+        self.deferring = bool(self.views)
         self.changed = True
 
     def fail(self, message: str, node: _Node) -> NoReturn:
@@ -1757,6 +1862,9 @@ class _Typing:
                     node,
                 )
             return _TEXT
+        if self.through_view(expr, expected, node) is not None:
+            assert expected is not None
+            return self.view_pattern(expr, expected, variables, node, bound)
         if expected == _INT and _is_numeral(expr):
             return _INT
         if (
@@ -1835,6 +1943,14 @@ class _Typing:
             constructor = self.constructor(expected[1], symbol, node)
             self.arguments(constructor, arguments, variables, node, bound)
             return expected
+        if (
+            self.deferring
+            and expected is None
+            and isinstance(expr, ObjectEffectApply)
+            and symbol not in self.declared
+            and symbol not in self.atoms
+        ):
+            return None
         owners = self.owners_of(symbol, node)
         if (
             isinstance(expr, ObjectEffectApply)
@@ -1862,6 +1978,131 @@ class _Typing:
                     kinds[index], found, f"slot {index + 1} of {symbol!r}", node
                 )
         return _PLAIN
+
+    def through_view(
+        self, expr: ObjectExpr, expected: _Kind | None, node: _Node
+    ) -> tuple[DeductionView, str] | None:
+        """The view a pattern written at a slot of an abstract type reads through.
+
+        A slot of a type that a view reads (`DeductionView`) holds values
+        no pattern can take apart directly, since the type has no
+        constructors where the deduction is written. A constructor
+        written there is a constructor of a view's codomain, and the
+        pattern matches a value whose image under that view it matches.
+        A name that is no constructor of a codomain is a variable.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The pattern.
+        expected : tuple[str, ...] or None
+            The slot's kind, when known.
+        node : _Node
+            What writes it.
+
+        Returns
+        -------
+        tuple[DeductionView, str] | None
+            The view and its codomain's key, or ``None`` when no view of
+            the rule reads the slot's type or the pattern is a variable or
+            a literal.
+
+        Raises
+        ------
+        DataTypeError
+            If the pattern applies a constructor of no codomain of the
+            type's views or a constructor of several.
+        """
+        if expected is None or expected == _PLAIN:
+            return None
+        key = expected[1]
+        views = self.views.get(_node_key(node), {}).get(key, [])
+        if not views:
+            return None
+        symbol = expr.name if isinstance(expr, TypeName) else pattern_symbol(expr)
+        if symbol is None or symbol.isdigit() or symbol in self.atoms:
+            return None
+        found = [
+            (view, codomain)
+            for view, codomain in views
+            if self.named(codomain, symbol, node) is not None
+        ]
+        if isinstance(expr, TypeName) and (
+            not found or any(self.named(c, symbol, node).fields for _, c in found)
+        ):
+            return None
+        if not found:
+            if not isinstance(expr, ObjectEffectApply):
+                return None
+            readings = ", ".join(
+                f"`{view.member}` to {codomain}" for view, codomain in views
+            )
+            self.fail(
+                f"{symbol!r} is written where a {key} is expected; {key} is "
+                f"abstract here, so a pattern reads it through a view of its "
+                f"signature ({readings}), and no codomain has a constructor "
+                f"{symbol!r}",
+                node,
+            )
+        if len(found) > 1:
+            self.fail(
+                f"{symbol!r} is written where a {key} is expected, and it is a "
+                "constructor of the codomain of several views of the signature ("
+                + ", ".join(f"`{view.member}` to {c}" for view, c in found)
+                + "), so the pattern does not say which one reads the value",
+                node,
+            )
+        return found[0]
+
+    def view_pattern(
+        self,
+        expr: ObjectExpr,
+        expected: _Kind,
+        variables: dict[str, _Kind | None],
+        node: _Node,
+        bound: tuple[tuple[str, _Kind], ...],
+    ) -> _Kind:
+        """Constrain a pattern that reads a value of an abstract type through a view.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The pattern, a constructor of the view's codomain.
+        expected : tuple[str, ...]
+            The slot's kind, a data type a view reads.
+        variables : dict[str, tuple[str, ...] | None]
+            The rule's variables' kinds.
+        node : _Node
+            The rule.
+        bound : tuple[tuple[str, tuple[str, ...]], ...]
+            The names bound around the pattern.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The slot's kind: the pattern stands for a value of the
+            abstract type.
+
+        Raises
+        ------
+        DataTypeError
+            As `arguments`, for the codomain's constructor.
+        """
+        found = self.through_view(expr, expected, node)
+        assert found is not None
+        view, codomain = found
+        uses = self.view_uses.setdefault(_node_key(node), {})
+        written = (view.operation, _emit_object_expr(expr))
+        if written not in uses:
+            uses[written] = (expr, view, codomain)
+            self.changed = True
+        if isinstance(expr, TypeName):
+            return expected
+        symbol = pattern_symbol(expr)
+        assert symbol is not None
+        constructor = self.constructor(codomain, symbol, node)
+        self.arguments(constructor, pattern_arguments(expr), variables, node, bound)
+        return expected
 
     def arguments(
         self,
@@ -2130,6 +2371,9 @@ class _Typing:
             for node, pattern in self.patterns():
                 variables = scopes.setdefault(_node_key(node), {})
                 self.walk(pattern, _PLAIN, variables, node)
+            if not self.changed and self.deferring:
+                self.deferring = False
+                self.changed = True
         for node, _ in self.patterns():
             both = sorted(
                 self.scoped.get(_node_key(node), set()) & set(scopes[_node_key(node)])
@@ -2229,6 +2473,9 @@ class _Labeler:
 
     def __init__(self, typing: _Typing) -> None:
         self.typing = typing
+        # Per rule, the hidden variable each pattern it reads through a
+        # view stands for, by the view's operation and the written pattern.
+        self.hidden: dict[_NodeKey, dict[tuple[str, str], str]] = {}
 
     def rewrite(
         self,
@@ -2261,6 +2508,14 @@ class _Labeler:
             under a scope at none.
         """
         typing = self.typing
+        read = typing.through_view(expr, expected, node)
+        if read is not None:
+            written = (read[0].operation, _emit_object_expr(expr))
+            return TypeName(
+                name=self.hidden[_node_key(node)][written],
+                line=expr.line,
+                col=expr.col,
+            )
         syntax = (
             expected is not None
             and expected[0] == "data"
@@ -2493,15 +2748,20 @@ def _typed(
     for rule in deduction.rules:
         _check_scoped(typing, rule, scopes.get(_node_key(rule), {}))
     labeler = _Labeler(typing)
-    rules = tuple(
-        rule.with_(
-            premises=tuple(
-                labeler.rewrite(premise, _PLAIN, rule) for premise in rule.premises
-            ),
-            conclusion=labeler.rewrite(rule.conclusion, _PLAIN, rule),
-        )
-        for rule in deduction.rules
-    )
+    for rule in deduction.rules:
+        key = _node_key(rule)
+        uses = typing.view_uses.get(key, {})
+        variables = scopes.setdefault(key, {})
+        names = labeler.hidden.setdefault(key, {})
+        for written, (_, view, _) in uses.items():
+            index = len(names)
+            while f"__view{index}" in variables:
+                index += 1
+            names[written] = f"__view{index}"
+            variables[names[written]] = _field_kind(
+                slot_key(view.type, (rule.line, rule.col))
+            )
+    rules = tuple(_viewed(typing, labeler, rule) for rule in deduction.rules)
     templates = frozenset(item.name for item in deduction.templates)
     lexicon = tuple(
         entry.with_(
@@ -2543,6 +2803,110 @@ def _typed(
         ),
         scopes,
     )
+
+
+def _viewed(typing: _Typing, labeler: _Labeler, rule: SequentRule) -> SequentRule:
+    """Rewrite a rule's patterns, each read through a view as its hidden variable.
+
+    A pattern a rule reads through a view stands for one hidden variable,
+    bound where the pattern occurs in a premise; the rule matches the
+    value the variable holds when the view's image of it matches the
+    pattern. A pattern written several times in a rule is one variable,
+    so its occurrences hold one value. The views are ordered so that each
+    reads a variable a premise or an earlier view binds.
+
+    Parameters
+    ----------
+    typing : _Typing
+        The solved inference.
+    labeler : _Labeler
+        The labeler, holding each rule's hidden variables.
+    rule : SequentRule
+        The rule as written.
+
+    Returns
+    -------
+    SequentRule
+        The rule with its patterns labeled and its views recorded.
+
+    Raises
+    ------
+    DataTypeError
+        If a pattern read through a view occurs where no premise, and no
+        pattern of another view the rule matches, holds its value.
+    """
+    premises = tuple(
+        labeler.rewrite(premise, _PLAIN, rule) for premise in rule.premises
+    )
+    conclusion = labeler.rewrite(rule.conclusion, _PLAIN, rule)
+    key = _node_key(rule)
+    uses = typing.view_uses.get(key, {})
+    if not uses:
+        return rule.with_(premises=premises, conclusion=conclusion)
+    names = labeler.hidden[key]
+    pending = [
+        RuleView(
+            variable=names[written],
+            view=view,
+            codomain=codomain,
+            pattern=labeler.rewrite(expr, _data_kind(codomain), rule),
+        )
+        for written, (expr, view, codomain) in uses.items()
+    ]
+    bound = {name for premise in premises for name in _pattern_names(premise)}
+    ordered: list[RuleView] = []
+    while pending:
+        ready = [view for view in pending if view.variable in bound]
+        if not ready:
+            unbound = next(
+                expr
+                for written, (expr, _, _) in uses.items()
+                if names[written] == pending[0].variable
+            )
+            typing.fail(
+                f"rule {rule.name!r} reads {_emit_object_expr(unbound)} through "
+                f"view `{pending[0].view.member}` where no premise holds the value; "
+                "a view is applied to a value a premise matched and is never "
+                "inverted, so a premise must hold the value it reads",
+                rule,
+            )
+        for view in ready:
+            ordered.append(view)
+            bound.update(_pattern_names(view.pattern))
+            pending.remove(view)
+    return rule.with_(premises=premises, conclusion=conclusion, views=tuple(ordered))
+
+
+def _pattern_names(expr: ObjectExpr) -> set[str]:
+    """The identifiers a pattern writes, each atom and variable among them.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The pattern.
+
+    Returns
+    -------
+    set[str]
+        The names of its identifiers, the variable of each offset, and the
+        variable of each instantiation.
+    """
+    found: set[str] = set()
+    pending = [expr]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, TypeName):
+            found.add(current.name)
+        elif isinstance(current, ObjectOffset):
+            found.add(current.variable)
+        elif isinstance(current, ObjectInstantiation):
+            found.add(current.variable)
+            pending.extend(current.values)
+        elif isinstance(current, ObjectScope):
+            pending.append(current.body)
+        else:
+            pending.extend(pattern_arguments(current))
+    return found
 
 
 def _reaches_variables(types: Mapping[str, DeductionDataType], key: str) -> bool:

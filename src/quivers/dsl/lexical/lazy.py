@@ -240,6 +240,12 @@ def specialize(
                 conclusion,
                 chosen,
                 unifier,
+                tuple(
+                    from_object(
+                        view.pattern, is_atom, owner=f"{owner}: rule {rule.name!r}"
+                    )
+                    for view in rule.views
+                ),
                 f"{rule.name}__{suffix}{number}",
                 wrap,
             )
@@ -483,6 +489,7 @@ def _specialized_rule(
     conclusion: Term,
     chosen: dict[int, tuple[Instance, str]],
     unifier: dict[str, Term],
+    images: Sequence[Term],
     name: str,
     wrap: Callable[[Term], Term] | None,
 ) -> SequentRule:
@@ -500,6 +507,8 @@ def _specialized_rule(
         The instance and placeholder at each specialized premise.
     unifier : dict[str, Term]
         Their joint unifier.
+    images : Sequence[Term]
+        The pattern each of its views matches, as a term.
     name : str
         The specialized rule's name.
     wrap : Callable[[Term], Term] | None
@@ -530,9 +539,10 @@ def _specialized_rule(
         else:
             written.append(substitute(premise, unifier))
     result = substitute(conclusion, unifier)
-    kept = {v for term in (*written, result) for v in variables_of(term)}
+    matched = [substitute(image, unifier) for image in images]
+    kept = {v for term in (*written, *matched, result) for v in variables_of(term)}
     source_variables = {
-        v for term in (*premises, conclusion) for v in variables_of(term)
+        v for term in (*premises, *images, conclusion) for v in variables_of(term)
     }
     fixed = tuple(
         FixedBinding(
@@ -552,6 +562,10 @@ def _specialized_rule(
         line=line,
         col=col,
         weight_source=SpecializedWeight(rule=rule.name, bindings=fixed),
+        views=tuple(
+            view.with_(pattern=to_object(image, line, col))
+            for view, image in zip(rule.views, matched, strict=True)
+        ),
     )
 
 

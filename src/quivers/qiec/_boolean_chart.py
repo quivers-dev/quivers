@@ -284,6 +284,7 @@ def validate_boolean_chart(
         )
         for term in judgment.arguments
     ]
+    terms.extend(view.pattern for rule in presentation.rules for view in rule.views)
     while terms:
         term = terms.pop()
         if isinstance(term, IndexConstructor):

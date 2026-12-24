@@ -599,10 +599,13 @@ class _Rule(QiecModel):
         The premise patterns, read from the presentation's judgments.
     conclusion
         The conclusion pattern, read likewise.
+    views
+        The pattern each view's image matches, read likewise.
     """
 
     presented: DeductionRule = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     premises: tuple[Pattern, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    views: tuple[Pattern, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     conclusion: Pattern = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
     @property
@@ -1565,7 +1568,9 @@ def _attach_deduction_guards(elaborator: _Elaborator, system: _System) -> None:
 
 
 def _rule_positions(system: _System, rule: _Rule) -> list[str]:
-    """The variables a rule uses in integer slots, in first-occurrence order.
+    """The variables a rule uses at chart positions, in first-occurrence order.
+
+    An item's position slots hold them; a data value holds none.
 
     Parameters
     ----------
@@ -1589,7 +1594,7 @@ def _rule_positions(system: _System, rule: _Rule) -> list[str]:
         pattern : Pattern
             The pattern.
         """
-        if not isinstance(pattern, _App):
+        if not isinstance(pattern, _App) or pattern.symbol in system.data_labels:
             return
         sorts = system.symbols[pattern.symbol]
         for position, argument in enumerate(pattern.args):
@@ -3031,8 +3036,13 @@ class _DeductionElaboration:
                 for premise in item.rule.premises
             )
             conclusion = self._judgment_pattern(item.rule.conclusion, system)
+            views = tuple(
+                self._term_pattern(view.pattern, system) for view in item.rule.views
+            )
             bound = {
-                name for premise in premises for name in _pattern_variables(premise)
+                name
+                for pattern in (*premises, *views)
+                for name in _pattern_variables(pattern)
             }
             unbound = [
                 name for name in _pattern_variables(conclusion) if name not in bound
@@ -3065,7 +3075,12 @@ class _DeductionElaboration:
                     code="qiec-deduction-rule-weight",
                 )
             system.rules.append(
-                _Rule(presented=item, premises=premises, conclusion=conclusion)
+                _Rule(
+                    presented=item,
+                    premises=premises,
+                    views=views,
+                    conclusion=conclusion,
+                )
             )
         self._read_lexicon(declaration, atoms, system)
         mode, mode_refusal = normalization_mode(declaration)
@@ -4139,15 +4154,15 @@ class _DeductionElaboration:
             source = rule.presented.rule
             names = tuple(
                 binder.name
-                for binder in source.telescope
+                for binder in source.written
                 if isinstance(binder, IndexBinder)
             )
             bound = {
                 name
-                for premise in rule.premises
-                for name in _pattern_variables(premise)
+                for pattern in (*rule.premises, *rule.views)
+                for name in _pattern_variables(pattern)
             }
-            if len(names) != len(source.telescope) or not bound.issuperset(names):
+            if len(names) != len(source.written) or not bound.issuperset(names):
                 self._fail(
                     rule.presented.source,
                     f"rule {source.name!r} computed weight needs each telescope field bound by a premise",
@@ -4155,7 +4170,7 @@ class _DeductionElaboration:
                 )
             parameters = tuple(
                 scalar_sort_type(binder.sort) or system.item
-                for binder in source.telescope
+                for binder in source.written
                 if isinstance(binder, IndexBinder)
             )
             operation = self.computation_signatures.get(weight.operation)
@@ -5665,31 +5680,9 @@ class _Context:
                         return Return(
                             value=self.primitive("concat", text, _string(")"))
                         )
-                    local = fields[position]
-                    if local.type == INT:
-                        return piece(
-                            position + 1,
-                            [
-                                *rendered,
-                                self.primitive("int_to_string", Var(local=local)),
-                            ],
-                        )
-                    if local.type == STRING:
-                        return piece(
-                            position + 1,
-                            [
-                                *rendered,
-                                self.primitive("quote_string", Var(local=local)),
-                            ],
-                        )
-                    return self.bind(
-                        "text",
-                        STRING,
-                        self.call(
-                            self.system.term_names(local.type, "show"),
-                            (Var(local=local),),
-                        ),
-                        lambda text: piece(position + 1, [*rendered, Var(local=text)]),
+                    return self.shown(
+                        fields[position],
+                        lambda text: piece(position + 1, [*rendered, text]),
                     )
 
                 return piece(0, [])
@@ -7456,11 +7449,22 @@ class _Context:
         Computation
             The weighted conclusion.
         """
-        return self.computed(
-            rule.conclusion,
+        return self.viewed(
+            rule,
             bindings,
-            lambda: self.fail(self.system.item, "derive", "rule", index, "instance"),
-            lambda computed: self.concluded(index, rule, computed, then),
+            self.system.item,
+            lambda: self.fail(self.system.item, "derive", "rule", index, "view"),
+            lambda matched: self.computed(
+                rule.conclusion,
+                matched,
+                lambda: self.fail(
+                    self.system.item, "derive", "rule", index, "instance"
+                ),
+                lambda computed: self.concluded(index, rule, computed, then),
+            ),
+            "derive",
+            "rule",
+            index,
         )
 
     def concluded(
@@ -7510,6 +7514,94 @@ class _Context:
                 ),
             )
         return self.weighted_conclusion(index, rule, bindings, conclusion, then)
+
+    def viewed(
+        self,
+        rule: _Rule,
+        bindings: dict[str, Local],
+        result: TypeExpr,
+        rejected: Callable[[], Computation],
+        then: _Continuation,
+        *path: str | int,
+    ) -> Computation:
+        """Match a rule's views on what its premises bind, then continue.
+
+        Each view's computation runs on the value it reads, and its image
+        is matched against the view's pattern, which binds the rest of the
+        pattern's variables.
+
+        Parameters
+        ----------
+        rule : _Rule
+            The rule.
+        bindings : dict[str, Local]
+            What the premises bind.
+        result : TypeExpr
+            The type the continuation produces.
+        rejected : Callable[[], Computation]
+            What runs when an image does not match its pattern.
+        then : _Continuation
+            What runs with the extended bindings.
+        *path : str | int
+            The path of the matches.
+
+        Returns
+        -------
+        Computation
+            The views in order, innermost the continuation.
+        """
+        presentation = self.system.presentation_cell[0]
+        assert presentation is not None
+
+        def step(position: int, current: dict[str, Local]) -> Computation:
+            """Match the views from one position on.
+
+            Parameters
+            ----------
+            position : int
+                The next view.
+            current : dict[str, Local]
+                The bindings so far.
+
+            Returns
+            -------
+            Computation
+                The remaining matches.
+            """
+            if position == len(rule.views):
+                return then(current)
+            view = rule.presented.rule.views[position]
+            computation = presentation.presentation.view_computation(view)
+            return self.bind(
+                "image",
+                computation.type.result,
+                Call(
+                    callee=computation.id,
+                    name=computation.name,
+                    static_arguments=(),
+                    arguments=(Var(local=current[view.argument]),),
+                    result_type=computation.type.result,
+                    effects=EMPTY_ROW,
+                    origin=self.elaborator._origin(
+                        rule.presented.source,
+                        (*self.path, "rules", rule.presented.index, "view", position),
+                        "deduction-rule-view",
+                    ),
+                ),
+                lambda image: self.match(
+                    image,
+                    rule.views[position],
+                    current,
+                    result,
+                    lambda extended: step(position + 1, extended),
+                    *path,
+                    "view",
+                    position,
+                    failed=rejected,
+                ),
+            )
+
+        return step(0, bindings)
 
     def guard_application(
         self,
@@ -7707,7 +7799,7 @@ class _Context:
                     static_arguments=(),
                     arguments=tuple(
                         Var(local=bindings[binder.name])
-                        for binder in source.rule.telescope
+                        for binder in source.rule.written
                         if isinstance(binder, IndexBinder)
                     ),
                     result_type=LOG_WEIGHT,
@@ -9088,6 +9180,33 @@ class _Context:
         """
         return _rule_positions(self.system, rule)
 
+    def shown(self, local: Local, then: Callable[[Value], Computation]) -> Computation:
+        """Render a matched value, then continue with its text.
+
+        Parameters
+        ----------
+        local : Local
+            An item, a data value, an integer or a string.
+        then : Callable[[Value], Computation]
+            What to run with the text: an integer in decimal, a string
+            quoted, and a constructor with its fields rendered likewise.
+
+        Returns
+        -------
+        Computation
+            The rendering, innermost the continuation.
+        """
+        if local.type == INT:
+            return then(self.primitive("int_to_string", Var(local=local)))
+        if local.type == STRING:
+            return then(self.primitive("quote_string", Var(local=local)))
+        return self.bind(
+            "text",
+            STRING,
+            self.call(self.system.term_names(local.type, "show"), (Var(local=local),)),
+            lambda text: then(Var(local=text)),
+        )
+
     def rule_weight(
         self,
         rule: _Rule,
@@ -9101,7 +9220,8 @@ class _Context:
         bindings (categories and logical forms) rendered in name order,
         which is the keying the agenda engine uses: chart positions
         never enter the key, so one weight serves the rule at every
-        position and sentence length. A bounded rule's raw parameter is
+        position and sentence length, and neither does a value the rule
+        reads only through a view. A bounded rule's raw parameter is
         mapped below zero, and a parented rule adds its parent's weight
         on the same bindings.
 
@@ -9121,7 +9241,11 @@ class _Context:
         Computation
             The reads, innermost the continuation.
         """
-        positions = set(self.position_variables(rule))
+        keyed = {
+            binder.name
+            for binder in rule.presented.rule.written
+            if not (isinstance(binder, IndexBinder) and binder.sort == NAT)
+        }
         # A rule a refinement inherits reads its base rule's weight, on the
         # forgetful images of its bindings, under the base's parameter
         # names.
@@ -9135,7 +9259,7 @@ class _Context:
         by_name = {item.source.name: item for item in source_system.rules}
         target = by_name[inherited.rule] if inherited is not None else rule
         forget = member_name(member_name(self.system.decl.name, "Item"), "forget")
-        names = sorted(name for name in bindings if name not in positions)
+        names = sorted(name for name in bindings if name in keyed)
 
         def render(
             position: int, rendered: list[Value], then: Callable[[Value], Computation]
@@ -9163,15 +9287,13 @@ class _Context:
                         suffix = self.primitive("concat", suffix, _string("|"))
                     suffix = self.primitive("concat", suffix, part)
                 return then(suffix)
-            value: Value = Var(local=bindings[names[position]])
-            if not crossing:
-                return self.bind(
-                    "text",
-                    STRING,
-                    self.call(self.system.name("show"), (value,)),
-                    lambda text: render(
-                        position + 1, [*rendered, Var(local=text)], then
-                    ),
+            local = bindings[names[position]]
+            value: Value = Var(local=local)
+            # Data is the same value in the deduction a rule is inherited
+            # from; only an item has a forgetful image.
+            if not crossing or local.type != self.system.item:
+                return self.shown(
+                    local, lambda text: render(position + 1, [*rendered, text], then)
                 )
             return self.bind(
                 "forgotten",

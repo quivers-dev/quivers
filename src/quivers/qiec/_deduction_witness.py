@@ -89,6 +89,7 @@ from quivers.stochastic.indexed import (
     IndexedChart,
     index_variables_of,
     side_condition_holds,
+    views_match,
 )
 
 
@@ -121,8 +122,13 @@ def witness_refusal(presentation: RulePresentation) -> str | None:
         if any(premise.hypotheses for premise in rule.premises):
             return f"rule {rule.name!r} has a premise with hypotheses"
         bound = index_variables_of(
-            tuple(
-                term for premise in rule.premises for term in premise.judgment.arguments
+            (
+                *(
+                    term
+                    for premise in rule.premises
+                    for term in premise.judgment.arguments
+                ),
+                *(view.pattern for view in rule.views),
             )
         )
         schematic = set(schematic_variables(rule))
@@ -1026,8 +1032,8 @@ def _rule_step(
     Raises
     ------
     _Malformed
-        If arity, premise matching, the conclusion, the depth bound or a
-        guard fails. Under structural laws the premises are the instances
+        If arity, premise matching, a view, the conclusion, the depth bound
+        or a guard fails. Under structural laws the premises are the instances
         the rule matched, and the conclusion, after the recorded steps,
         must be the goal itself.
     """
@@ -1046,6 +1052,8 @@ def _rule_step(
             for term, value in zip(pattern.arguments, item.arguments, strict=True)
         ):
             raise _Malformed(f"{rule.name!r} rejects premise {position}")
+    if not views_match(presentation, rule, binding):
+        raise _Malformed(f"{rule.name!r} rejects the image of a view")
     if any(name not in binding for name in schematic_variables(rule)):
         binding = _schematic_binding(presentation, rule, goal, binding, normal)
     if not instances_defined(rule, binding):

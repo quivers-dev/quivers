@@ -1041,7 +1041,9 @@ class _TermGuard(NamedComputation):
         carriers = GuardCarriers.of(families, constructors)
         abstract = MappingProxyType({item.id: item for item in self.abstract})
         total = MappingProxyType({item.id: item for item in self.total})
-        _check_guard_body(self, carriers, abstract, total)
+        # A condition returns Bool, which the rule reading it requires
+        # (`quivers.qiec.rules.RulePresentation`); a view returns any carrier.
+        _check_guard_body(self, carriers, abstract, total, result=None)
         check_total_callees(self, total, carriers, abstract)
 
     def read(self, value: Ground, type_: TypeExpr) -> Ground | RuntimeConstructor | str:
@@ -1134,10 +1136,11 @@ def _matched_arguments(rule: Rule, guard: NamedComputation) -> tuple[str, ...]:
     Returns
     -------
     tuple of str
-        The coordinate-only projection or the whole matched telescope.
+        The coordinate-only projection, or every variable the rule writes
+        (`quivers.qiec.rules.Rule.written`).
     """
     if reads_terms(guard):
-        return tuple(binder.name for binder in rule.telescope)
+        return tuple(binder.name for binder in rule.written)
     return _coordinate_arguments(rule)
 
 
@@ -1218,6 +1221,48 @@ def _matched_value(
     if not any(binder.name == name for binder in rule.telescope):
         raise RuleError(f"term guard argument {name!r} is not matched by the rule")
     return guard.read(value, parameter.type)
+
+
+def view_image(
+    presentation: RulePresentation, view: NamedComputation, value: Ground
+) -> Ground:
+    """Evaluate a view at a ground value and read its image as a ground term.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The presentation whose rule matches through the view.
+    view : NamedComputation
+        The view, a condition of the presentation that captures the
+        declarations it reads and builds.
+    value : Ground
+        The value the rule matched.
+
+    Returns
+    -------
+    Ground
+        The image, as the presentation's patterns match it.
+
+    Raises
+    ------
+    RuleError
+        If the view captures no declarations, as an abstract computation
+        of a checking program does not, or the value or the image is no
+        value of its type.
+    """
+    if not isinstance(view, _TermGuard):
+        raise RuleError(
+            f"the view {view.name!r} has no body to evaluate; only a checking "
+            "program leaves one abstract, and it is not run"
+        )
+    (parameter,) = view.parameters
+    image = presentation.guard_evaluator().evaluate(
+        view.body, {parameter: view.read(value, parameter.type)}
+    )
+    try:
+        return view.terms.read(image, view.type.result)
+    except MalformedTerm as error:
+        raise RuleError(f"the view {view.name!r} built no matched term") from error
 
 
 def _guard_in_scope(

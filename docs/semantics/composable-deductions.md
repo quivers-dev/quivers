@@ -446,3 +446,40 @@ is exact for every instance: each metavariable in it has a scope at or below the
 variable, so no instance puts a named variable where the metavariable stands. Otherwise it lowers
 those scopes, which keeps a subset of the instances and so stays sound, and it reports a closure
 that finishes without the goal as incomplete, never refuted.
+
+## 11. Views in patterns
+
+Let $\tau$ be a type that the signature of a module parameter leaves abstract, and
+$v : \tau \to T$ a total pure operation the signature states, with $T$ an application of a
+declared family. A pattern $p$ of $T$ written in a rule where a value of $\tau$ is expected is an
+abbreviation: the rule holds a fresh variable $x : \tau$ in its place, one for each distinct $p$,
+and the equation $v(x) = p$ among its premises. A rule with premises $P_1, \dots, P_n$, equations
+$v_1(x_1) = p_1, \dots, v_m(x_m) = p_m$ and conclusion $C$ thus derives $\beta(C)$ exactly for the
+ground substitutions $\beta$ of all its variables under which every $\beta(P_i)$ is derived and
+$v_j(\beta(x_j)) = \beta(p_j)$ for each $j$.
+
+The elaborator orders the equations so that $x_j$ occurs in a premise or in some $p_i$ with
+$i < j$, and refuses a rule for which no such order exists. Given the premises' matches, each
+$\beta(x_j)$ is then ground when $v_j$ is applied to it, and matching the ground value
+$v_j(\beta(x_j))$ against $p_j$ has at most one solution, which extends $\beta$ or contradicts
+it. It follows that
+
+1. the equations leave a rule at most one instance per match of its premises, so a weight counts
+   each derivation as the rule over the concrete constructors would;
+2. the immediate consequence operator of the rules is monotone and the least fixed point is the
+   meaning of the deduction, as with rule guards, since $v_j$ is a function of matched values
+   alone; and
+3. a certificate records $\beta$ on every variable, the $x_j$ included, and its replay evaluates
+   each $v_j$ again, so that a certificate whose values contradict an equation is refused.
+
+Let $h$ be an instance of the functor at a type with constructors, whose view sends each
+constructor application $c(\vec{y})$ to a constructor application of $T$ over the same variables,
+with distinct constructors sent to patterns that do not unify. The rule at $h$ derives what the
+rules obtained by replacing each $p$ by every $c(\vec{y})$ whose image it matches derive, in every
+semiring. For a view that is not injective a pattern has several such preimages, and the
+equations read it as their disjunction; this is why no pattern stands in a conclusion alone.
+
+In a schematic search (section 9) a view's argument must be ground, so the groundness analysis
+refuses a rule whose view may read an open term. No premise relation contains the variables an
+equation binds, so a rule with one is matched premise by premise, and a planner refuses it a
+multiway join.

@@ -69,6 +69,7 @@ __all__ = [
     "join_plans",
     "guard_holds",
     "side_condition_holds",
+    "views_match",
 ]
 
 
@@ -189,9 +190,12 @@ def generic_joinable(rule: Rule) -> bool:
     Returns
     -------
     bool
-        True when no pattern of the rule has a sum of two variables and
-        no premise has hypotheses.
+        True when no pattern of the rule has a sum of two variables, no
+        premise has hypotheses, and the rule has no view, whose variables
+        are in no premise's relation.
     """
+    if rule.views:
+        return False
     judgments = [premise.judgment for premise in rule.premises] + [rule.conclusion]
     return all(not premise.hypotheses for premise in rule.premises) and all(
         flat_pattern(argument)
@@ -377,6 +381,39 @@ def join_plans(
     return plans
 
 
+def views_match(presentation: RulePresentation, rule: Rule, binding: Binding) -> bool:
+    """Match a rule's views, extending the binding by what they bind.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The presentation, which holds the views' computations.
+    rule : Rule
+        The rule.
+    binding : Binding
+        The variables its premises bind, ground; extended in place by the
+        variables of each view's pattern, as `quivers.qiec.rules.match_index`
+        extends it.
+
+    Returns
+    -------
+    bool
+        Whether every image matches its pattern; true without views.
+
+    Raises
+    ------
+    MatchError
+        If a view reads a variable the binding lacks.
+    """
+    for view in rule.views:
+        if view.argument not in binding:
+            raise MatchError(f"a view of {rule.name!r} reads {view.argument!r}")
+        image = presentation.view_images(view, binding[view.argument])
+        if not match_index(view.pattern, image, binding, premise=True):
+            return False
+    return True
+
+
 def guard_holds(presentation: RulePresentation, rule: Rule, binding: Binding) -> bool:
     """Evaluate a rule's side condition with the QIEC evaluator.
 
@@ -418,7 +455,7 @@ def guard_holds(presentation: RulePresentation, rule: Rule, binding: Binding) ->
 def side_condition_holds(
     presentation: RulePresentation, rule: Rule, binding: Binding
 ) -> bool:
-    """Check a ground instance against a rule's scopes and side condition.
+    """Check a ground instance against a rule's views, scopes and side condition.
 
     Parameters
     ----------
@@ -427,15 +464,16 @@ def side_condition_holds(
     rule : Rule
         The rule.
     binding : Binding
-        Its variables, ground.
+        Its variables, ground; extended in place by those the rule's
+        views bind (`views_match`).
 
     Returns
     -------
     bool
-        Whether every scope (`quivers.qiec.rules.scopes_hold`) and the
+        Whether every view matches, every scope (`quivers.qiec.rules.scopes_hold`) and the
         condition hold and every instantiation of the conclusion is
         defined (`quivers.qiec.rules.instances_defined`); true when the
-        rule has neither scopes, condition, nor instantiations.
+        rule has neither views, scopes, condition, nor instantiations.
 
     Raises
     ------
@@ -443,7 +481,8 @@ def side_condition_holds(
         If the condition or a scope reads a variable the binding lacks.
     """
     return (
-        scopes_hold(rule, binding)
+        views_match(presentation, rule, binding)
+        and scopes_hold(rule, binding)
         and instances_defined(rule, binding)
         and guard_holds(presentation, rule, binding)
     )
@@ -612,26 +651,27 @@ class IndexedChart:
         return index.get(key, [])
 
     def holds(self, rule: Rule, binding: Binding) -> bool:
-        """Evaluate a rule's side condition, counting the evaluation.
+        """Match a rule's views and evaluate its side condition, counting both once.
 
         Parameters
         ----------
         rule : Rule
             The rule.
         binding : Binding
-            Its variables.
+            Its variables, extended in place by those its views bind.
 
         Returns
         -------
         bool
-            Whether the condition holds; true without one.
+            Whether the views match and the condition holds; true without
+            either.
 
         Raises
         ------
         MatchError
             If the condition reads a variable the binding lacks.
         """
-        if rule.side_condition is not None:
+        if rule.side_condition is not None or rule.views:
             if self.spend is not None:
                 self.spend()
             self.work["conditions"] += 1

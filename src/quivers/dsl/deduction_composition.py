@@ -100,6 +100,7 @@ from quivers.dsl.ast_nodes import (
     QiecValueParameter,
     RuleInstantiation,
     SchemaConstraint,
+    RuleView,
     SequentRule,
     Statement,
     SymbolOrigin,
@@ -763,9 +764,10 @@ class _Composition:
         """Refuse a signature rule applying a symbol the signature lacks.
 
         A rule may apply the atoms, binders and item constructors of the
-        signature and of those it extends, and the constructors of the data
-        their item constructors' slots hold; a deduction that extends the
-        signature types each data pattern by its slot.
+        signature and of those it extends, the constructors of the data
+        their item constructors' slots hold, and those of the codomains of
+        the views the rule reads such data through; a deduction that
+        extends the signature types each data pattern by its slot.
 
         Parameters
         ----------
@@ -790,6 +792,12 @@ class _Composition:
                     if declared.origin in closure
                 ),
                 split_module(name)[0],
+                tuple(
+                    dict.fromkeys(
+                        view for rule in signature.rules for view in rule.readable
+                    )
+                ),
+                (signature.line, signature.col),
             )
         except DataTypeError as error:
             raise CompositionError(str(error), error.line, error.col) from error
@@ -1463,7 +1471,8 @@ def _needs_composition(statement: Statement) -> bool:
             or statement.lexicons
             or statement.instantiations
             or any(
-                is_schema(rule) or rule.guard is not None for rule in statement.rules
+                is_schema(rule) or rule.guard is not None or rule.readable
+                for rule in statement.rules
             )
         )
     return False
@@ -1587,13 +1596,14 @@ def assemble_deductions(module: Module) -> Module:
                 domains,
                 families,
             )
-            if any(rule.guard is not None for rule in statement.rules):
+            if any(rule.guard is not None or rule.readable for rule in statement.rules):
                 try:
                     statement, kinds = rule_variable_keys(module.statements, statement)
                 except DataTypeError as error:
                     raise CompositionError(str(error), error.line, error.col) from error
                 statement, guards = _lower_inline_guards(statement, kinds, computations)
-                statements.extend(guards)
+                statement, applied = _apply_views(statement)
+                statements.extend((*guards, *applied))
         statements.append(statement)
     return module.with_(statements=tuple(statements))
 
@@ -1714,11 +1724,14 @@ def _resolved_condition(
 def _matched_variables(rule: SequentRule, atoms: frozenset[str]) -> dict[str, None]:
     """The variables a rule's patterns bind, in the order its telescope binds them.
 
-    A variable is bound where it first occurs, reading the premises and
-    then the conclusion left to right: a variable written alone, the
+    A variable is bound where it first occurs, reading the premises, the
+    patterns read through views and then the conclusion left to right: a
+    variable written alone, the
     variable of an offset ``K + 1``, and the variable of an instantiation
     ``M[x]`` before its values. A guard's parameters take this order,
-    which is the order of the rule's telescope.
+    which is the order of the rule's telescope. The variable that holds
+    a value read through a view has no name in the rule, so no condition
+    reads it and it is left out.
 
     Parameters
     ----------
@@ -1733,11 +1746,13 @@ def _matched_variables(rule: SequentRule, atoms: frozenset[str]) -> dict[str, No
         The variables, in order, each once.
     """
     variables: dict[str, None] = {}
-    pending: list[ObjectExpr] = list(reversed((*rule.premises, rule.conclusion)))
+    hidden = {view.variable for view in rule.views}
+    pending: list[ObjectExpr] = list(reversed(rule.patterns))
     while pending:
         pattern = pending.pop()
         if isinstance(pattern, TypeName) and is_pattern_variable(pattern, atoms):
-            variables.setdefault(pattern.name)
+            if pattern.name not in hidden:
+                variables.setdefault(pattern.name)
         elif isinstance(pattern, ObjectOffset):
             variables.setdefault(pattern.variable)
         elif isinstance(pattern, ObjectInstantiation):
@@ -1835,6 +1850,64 @@ def _lower_inline_guards(
         )
         rules.append(rule.with_(guard=None, options=options))
     return deduction.with_(rules=tuple(rules)), tuple(guards)
+
+
+def _apply_views(
+    deduction: DeductionDecl,
+) -> tuple[DeductionDecl, tuple[QiecComputationDecl, ...]]:
+    """Give each view a deduction's rules match through a computation of its own.
+
+    The computation applies the view's operation to the value a rule
+    matched. The deduction carries it with the declarations it reads, as
+    it carries a condition, whether the operation has a body to inline,
+    is recursive, or is abstract in the program being checked.
+
+    Parameters
+    ----------
+    deduction : DeductionDecl
+        The deduction, its data described.
+
+    Returns
+    -------
+    tuple of DeductionDecl and tuple of QiecComputationDecl
+        The deduction with each `RuleView` naming its computation, its
+        rules' patterns typed and so no longer reading a view in scope,
+        and those computations, one per view some rule matches through.
+    """
+    names: dict[str, str] = {}
+    applied: list[QiecComputationDecl] = []
+    rules: list[SequentRule] = []
+    for rule in deduction.rules:
+        views: list[RuleView] = []
+        for item in rule.views:
+            view = item.view
+            if view.operation not in names:
+                names[view.operation] = member_name(
+                    deduction.name, f"view_{len(names)}"
+                )
+                applied.append(
+                    QiecComputationDecl(
+                        name=names[view.operation],
+                        parameters=(
+                            QiecValueParameter(name="value", type_expr=view.type),
+                        ),
+                        result_type=view.codomain,
+                        effects=QiecEffectRow(),
+                        body=QiecCallComputation(
+                            callee=view.operation,
+                            arguments=(
+                                LetExprVar(name="value", line=rule.line, col=rule.col),
+                            ),
+                            line=rule.line,
+                            col=rule.col,
+                        ),
+                        line=rule.line,
+                        col=rule.col,
+                    )
+                )
+            views.append(item.with_(computation=names[view.operation]))
+        rules.append(rule.with_(readable=(), views=tuple(views)))
+    return deduction.with_(rules=tuple(rules)), tuple(applied)
 
 
 def _sequenced_condition(

@@ -257,6 +257,101 @@ so two items render alike exactly when they are one.
 | a string in a slot of another type | `the string "true" is written where a value of Formula is expected` |
 | a variable in slots of two types | `variable 'N' holds both a string and a value of Formula` |
 
+### Slots of an abstract type
+
+A deduction in the body of a [functor](modules.md) can hold values of a type its module
+parameter leaves abstract, which has no constructors there for a pattern to write. The
+parameter's signature may then state a *view*: a pure operation of one value of the
+abstract type whose result is a declared family. A rule pattern that applies a
+constructor of that family, where a value of the abstract type is expected, matches the
+values whose image under the view it matches.
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+family Direction : Type deriving (Eq, Show)
+    constructor Leftward : Direction
+    constructor Rightward : Direction
+
+family Shape[Fm : Type] : Type deriving (Eq, Show)
+    constructor Atomic : Shape[Fm]
+    constructor Residual : Direction, Fm, Fm -> Shape[Fm]
+
+signature Formulas
+    family Formula : Type
+    define view(a : Formula) : Shape[Formula] !{}
+
+module Calculus(F : Formulas)
+    export deduction D[W = std.semiring.Boolean] : Domain -> Domain
+        constructor have : F.Formula -> Item
+        constructor got : F.Formula -> Item
+        rule over_elim : have(Residual(Rightward, A, B)), have(B) |- got(A)
+        rule under_elim : have(B), have(Residual(Leftward, A, B)) |- got(A)
+
+module Slashes
+    export family Formula : Type deriving (Eq, Show)
+        constructor Atom : String -> Formula
+        constructor Over : Formula, Formula -> Formula
+        constructor Under : Formula, Formula -> Formula
+    export define view(a : Formula) : Shape[Formula] !{} =
+        case a
+            Atom(s) =>
+                return Atomic
+            Over(x, y) =>
+                return Residual(Rightward, x, y)
+            Under(x, y) =>
+                return Residual(Leftward, x, y)
+
+module Written = Calculus(Slashes)
+
+define derives(f : Slashes.Formula, g : Slashes.Formula, a : Slashes.Formula) : Bool !{} =
+    let facts = Written.D.weighted_cons(Written.D.have(f), true, Written.D.weighted_cons(Written.D.have(g), true, Written.D.weighted_nil))
+    let r <- Written.D.Certificate.search(facts, Written.D.got(a), 10, 1000)
+    case r
+        Written.D.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "both slashes are residuals" =
+    let p = Slashes.Atom("p")
+    let q = Slashes.Atom("q")
+    expect derives(Slashes.Over(p, q), q, p)
+    expect derives(Slashes.Under(p, q), q, p)
+    expect not derives(Slashes.Over(p, q), p, q)
+```
+
+Every operation the parameter's signature states with that type is a view, and nothing
+else marks it as one: one argument, of a type the signature leaves abstract; no static
+parameters; the empty effect row; and an application of a family the signature does not
+leave abstract as its result. A view must be total, by the
+[check a rule guard passes](#inline-rule-guards), and may be recursive.
+
+`have(Residual(Rightward, A, B))` reads as follows. The premise matches any item
+`have(F)`; the rule applies when `view(F)` is `Residual(Rightward, A, B)`, and this match
+binds `A` and `B`. The variable `F` has no name in the rule, so a `when` condition reads
+`A` and `B` alone, and a learned weight is keyed by them. A pattern may occur inside
+another, `have(Residual(Leftward, Residual(Rightward, A, B), C))`, where the inner one
+matches the value the outer one binds. A pattern written twice in a rule stands for one
+value, so `have(Atomic), have(Atomic) |- got(Atomic)` takes one formula twice and
+concludes it.
+
+A view is applied to a value and never inverted, since it need not be injective: several
+formulas may have one image. The conclusion may thus write such a pattern only where a
+premise writes the same one.
+
+| Refused | Diagnostic |
+| --- | --- |
+| a constructor of no view's codomain | `'Tensor' is written where a F.Formula is expected; F.Formula is abstract here, so a pattern reads it through a view of its signature (...), and no codomain has a constructor 'Tensor'` |
+| a constructor of the codomains of two views | `... it is a constructor of the codomain of several views of the signature (...), so the pattern does not say which one reads the value` |
+| a pattern in the conclusion that no premise writes | ``rule 'r' reads Residual(Rightward, A, B) through view `view` where no premise holds the value; a view is applied to a value a premise matched and is never inverted, so a premise must hold the value it reads`` |
+
+A rule keeps the views of the module that writes it. A deduction outside the functor that
+extends a deduction signature of an instance takes its rules with their views, and its
+own rules write the formula type's own constructors.
+
 ### Terms with bound variables
 
 A slot whose sort has a binding constructor holds terms with

@@ -17,8 +17,14 @@ and the checker that checks every QIEC declaration checks the presentation:
 [`declarations`][quivers.qiec.rules.RulePresentation.declarations] lowers it to families and
 constructors, and construction runs [`validate_module`][quivers.qiec.module.validate_module] on the
 result. The presentation adds only what the checker cannot see: every variable of a conclusion and
-of a side condition is bound by the premises, and every premise pattern can be matched from left to
+of a side condition is bound by the premises and the views, and every premise pattern can be matched from left to
 right without search.
+
+A [`RuleView`][quivers.qiec.rules.RuleView] of a rule matches a pattern against the image of a
+matched value under a checked computation. It is applied once the premises are matched, before
+the scopes and the side condition, and binds the pattern's variables, which the later views,
+the condition and the conclusion may read. Since the image is a function of what the premises
+bind, a rule has no more instances than its premises have matches.
 
 ## Semantics
 

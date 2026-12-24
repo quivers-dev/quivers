@@ -141,6 +141,7 @@ def export_lexical_proofs(
                 conclusion=judgment(rule.conclusion),
                 telescope=telescope(rule.telescope),
                 side_condition=None,
+                views=(),
                 premises=tuple(
                     premise.with_(
                         judgment=judgment(premise.judgment),

@@ -787,6 +787,7 @@ def instantiate(
         name="_".join((rule.name, *(render_value(value) for value in assignment))),
         premises=tuple(substitute(premise) for premise in rule.premises),
         conclusion=substitute(rule.conclusion),
+        readable=rule.readable,
         guard=rule.guard,
         schema=rule.name,
         parameters=scoped_binders(rule),

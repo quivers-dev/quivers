@@ -605,7 +605,7 @@ class _Expander:
         # still mentions it.
         mentioned: dict[str, None] = {}
         for rule in rules:
-            for expr in (*rule.premises, rule.conclusion):
+            for expr in rule.patterns:
                 _symbols(expr, mentioned)
         for entry in language_entries:
             _symbols(entry.category.category, mentioned)
@@ -1455,7 +1455,7 @@ def _constructor_images(
     symbols["span"] = None
     symbols["bound"] = None
     for rule in plain.rules:
-        for expr in (*rule.premises, rule.conclusion):
+        for expr in rule.patterns:
             _symbols(expr, symbols)
     for entry in plain.lexicon:
         category = getattr(entry.category, "category", None)

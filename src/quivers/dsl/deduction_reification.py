@@ -252,7 +252,7 @@ def _arities(decl: DeductionDecl) -> dict[str, int]:
                 form(argument)
 
     for rule in decl.rules:
-        for pattern in (*rule.premises, rule.conclusion):
+        for pattern in rule.patterns:
             visit(pattern)
     for entry in decl.lexicon:
         if isinstance(entry.category, LexiconCategoryFixed):
@@ -293,7 +293,7 @@ def open_atoms(decl: DeductionDecl) -> frozenset[str]:
             visit(argument)
 
     for rule in decl.rules:
-        for pattern in (*rule.premises, rule.conclusion):
+        for pattern in rule.patterns:
             visit(pattern)
     return frozenset(atom for atom in decl.atoms if atom not in mentioned)
 
@@ -427,7 +427,7 @@ def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
                 forced.setdefault(slot, "item")
                 visit(argument)
 
-        for pattern in (*rule.premises, rule.conclusion):
+        for pattern in rule.patterns:
             visit(pattern)
     decided: dict[tuple[str, int], str] = {}
     for slot, sort in forced.items():

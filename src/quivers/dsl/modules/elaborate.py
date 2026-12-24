@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Set
 from typing import Literal, TypeAlias
 
 import didactic.api as dx
@@ -48,6 +48,7 @@ from quivers.dsl.ast_nodes import (
     QiecProductType,
     QiecFamilyConstructor,
     DeductionDecl,
+    DeductionView,
     DeductionExtension,
     DataSlot,
     DeductionItemConstructor,
@@ -1553,6 +1554,38 @@ def signature_interface(
     )
 
 
+def _is_view(statement: QiecComputationSpec, abstract: Set[str]) -> bool:
+    """Whether a signature's operation reads an abstract type as a declared family.
+
+    Parameters
+    ----------
+    statement : QiecComputationSpec
+        The operation, walked at the module parameter.
+    abstract : Set of str
+        The flat names of the types the signature leaves abstract.
+
+    Returns
+    -------
+    bool
+        Whether it is a pure operation of one value, an abstract type's, to
+        a type the signature does not leave abstract.
+    """
+    if (
+        statement.binders
+        or len(statement.parameters) != 1
+        or statement.effects.entries
+        or statement.effects.tail is not None
+    ):
+        return False
+    argument = statement.parameters[0].type_expr
+    result = statement.result_type
+    if not isinstance(argument, QiecTypeName) or argument.name not in abstract:
+        return False
+    if isinstance(result, QiecTypeApplication):
+        return result.constructor not in abstract
+    return isinstance(result, QiecTypeName) and result.name not in abstract
+
+
 class ModuleSystem:
     """The module language of a loaded graph: values, realizations, programs.
 
@@ -1582,6 +1615,9 @@ class ModuleSystem:
             tuple[ModuleIdentity, str], SignatureValue
         ] = {}
         self._composed_cache: dict[ModuleIdentity, DeductionDecl] = {}
+        self._views_cache: dict[
+            tuple[ModuleIdentity, str], tuple[DeductionView, ...]
+        ] = {}
         self._evaluating: list[ModuleIdentity] = []
         self._seals: dict[ModuleIdentity, Seal] = {}
         self._realized: dict[tuple[ModuleIdentity, str, Mode], Realization] = {}
@@ -6387,7 +6423,117 @@ class ModuleSystem:
         # still the root), never the checking walk's skolems.
         if collect and walked.experiments and self._is_root(context.identity):
             self.experiments = (*self.experiments, *walked.experiments)
-        return tuple(self.expand(statement) for statement in walked.statements)
+        statements = tuple(self.expand(statement) for statement in walked.statements)
+        if not any(
+            isinstance(statement, DeductionDecl | DeductionSignatureDecl)
+            and statement.rules
+            for statement in statements
+        ):
+            return statements
+        views = self._deduction_views(context, mode)
+        if not views:
+            return statements
+        return tuple(
+            statement.with_(
+                rules=tuple(rule.with_(readable=views) for rule in statement.rules)
+            )
+            if isinstance(statement, DeductionDecl | DeductionSignatureDecl)
+            else statement
+            for statement in statements
+        )
+
+    def _deduction_views(
+        self, context: Context, mode: Mode
+    ) -> tuple[DeductionView, ...]:
+        """The views a rule written in a region instance may match through.
+
+        A view is an operation of a module parameter's signature, in scope
+        where the region is declared, from a type the signature leaves
+        abstract to a family it does not: ``define view(a : Formula) :
+        Shape[Formula]``. Only the signature's own declarations count, so
+        the operations an argument module has beyond its signature never
+        change which view a pattern reads through.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance.
+        mode : Mode
+            The program being built.
+
+        Returns
+        -------
+        tuple[DeductionView, ...]
+            Each view of each parameter of the region and of the regions
+            around it, named as the instance names it.
+        """
+        key = (context.identity, mode)
+        found = self._views_cache.get(key)
+        if found is not None:
+            return found
+        parameters: dict[ParameterModule, ModuleIdentity] = {
+            generic: realized
+            for generic, realized in context.substitution.items()
+            if isinstance(generic, ParameterModule)
+        }
+        region: RegionRef | None = context.region
+        identity: ModuleIdentity | None = next(
+            (
+                generic
+                for generic, realized in context.substitution.items()
+                if realized == context.identity
+            ),
+            context.identity,
+        )
+        while region is not None and identity is not None:
+            info = self.info(region)
+            if info is None:
+                break
+            for parameter in info.parameters:
+                generic = ParameterModule(functor=identity, name=parameter.name)
+                parameters.setdefault(
+                    generic, context.substitution.get(generic, generic)
+                )
+            region = (
+                RegionRef(file=region.file, vid=info.parent) if info.parent else None
+            )
+            identity = identity.parent if isinstance(identity, NestedModule) else None
+        views: list[DeductionView] = []
+        for generic, realized in parameters.items():
+            signature = self.parameter_signature(generic)
+            if signature.deduction is not None:
+                continue
+            # What the signature leaves abstract is read off its items at the
+            # parameter itself, where no argument has given a type a meaning.
+            stated = self.walk_items(signature, generic, "checking")
+            abstract = {
+                statement.name
+                for statement in stated.values()
+                if isinstance(statement, QiecFamilySpec)
+                and statement.definition is None
+            }
+            names = [
+                name
+                for name, statement in stated.items()
+                if isinstance(statement, QiecComputationSpec)
+                and _is_view(statement, abstract)
+            ]
+            if not names:
+                continue
+            items = self.walk_items(signature, realized, mode)
+            for name in names:
+                statement = self.expand(items[name])
+                assert isinstance(statement, QiecComputationSpec)
+                views.append(
+                    DeductionView(
+                        type=statement.parameters[0].type_expr,
+                        codomain=statement.result_type,
+                        operation=statement.name,
+                        member=name,
+                    )
+                )
+        self._views_cache[key] = tuple(views)
+        return self._views_cache[key]
 
     def walk_items(
         self, signature: SignatureValue, module: ModuleIdentity, mode: Mode

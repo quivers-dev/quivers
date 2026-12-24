@@ -463,6 +463,72 @@ class ExportDecl(Statement):
 # ---------------------------------------------------------------------------
 
 
+class DeductionView(dx.Model):
+    """An operation through which a pattern matches a value of an abstract type.
+
+    A deduction declared in the body of a functor can hold values of a
+    type its module parameter's signature leaves abstract. The signature
+    may state an operation from that type to a declared family, such as
+    ``define view(a : Formula) : Shape[Formula]``; a rule pattern then
+    matches a value of the abstract type by a constructor of that family,
+    reading the value through the operation. The module system records,
+    on each rule it walks in such a body, every operation of the
+    parameter's signature from one of its abstract types to a declared
+    family, with the flat names of the instance being walked. The views
+    belong to the rule, since a deduction elsewhere may extend the
+    signature that states it and write its own rules over the type's own
+    constructors.
+
+    Parameters
+    ----------
+    type : QiecTypeExpr
+        The abstract type, as the instance names it.
+    codomain : QiecTypeExpr
+        The operation's result type, an application of a declared family.
+    operation : str
+        The flat name of the operation in the instance.
+    member : str
+        The operation's name in the signature, for diagnostics.
+    """
+
+    type: QiecTypeExpr
+    codomain: QiecTypeExpr
+    operation: str
+    member: str
+
+
+class RuleView(dx.Model):
+    """A value a rule reads through a view, and the pattern it matches.
+
+    A pattern ``K(...)`` written where a value of an abstract type is
+    expected, with ``K`` a constructor of a view's codomain, stands for a
+    hidden variable bound where the pattern occurs, whose value the view
+    maps to a value matching ``K(...)``. Each distinct pattern of a rule
+    is one such variable.
+
+    Parameters
+    ----------
+    variable : str
+        The hidden variable, which no source can spell, so no condition
+        of the rule reads it.
+    view : DeductionView
+        The view.
+    codomain : str
+        The key of the data type its codomain is described under.
+    pattern : ObjectExpr
+        The pattern its image matches, a value of the view's codomain.
+    computation : str
+        The flat name of the computation that applies the view to the
+        variable, generated when the deduction is composed; empty before.
+    """
+
+    variable: str
+    view: DeductionView
+    codomain: str
+    pattern: ObjectExpr
+    computation: str = ""
+
+
 class SequentRule(dx.Model):
     """A named sequent inside a deduction block.
 
@@ -498,6 +564,10 @@ class SequentRule(dx.Model):
     (`quivers.dsl.lexical`) specializes to a lazily instantiated entry:
     such a rule reads its source rule's learned weight on the source's
     own bindings.
+
+    ``readable`` holds the views in scope where the rule is written, and
+    ``views`` the patterns the rule reads through one, recorded when its
+    slots are typed, in the order they bind.
     """
 
     name: str
@@ -510,6 +580,24 @@ class SequentRule(dx.Model):
     parameters: tuple[QiecBinder, ...] = ()
     weight_source: SpecializedWeight | None = None
     schema: str | None = None
+    readable: tuple[DeductionView, ...] = ()
+    views: tuple[RuleView, ...] = ()
+
+    @property
+    def patterns(self) -> tuple[ObjectExpr, ...]:
+        """Every pattern of the rule, in the order they bind its variables.
+
+        Returns
+        -------
+        tuple of ObjectExpr
+            The premises, the patterns read through views, and the
+            conclusion.
+        """
+        return (
+            *self.premises,
+            *(view.pattern for view in self.views),
+            self.conclusion,
+        )
 
 
 class LexiconCategory(dx.TaggedUnion, discriminator="kind"):

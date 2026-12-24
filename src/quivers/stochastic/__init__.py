@@ -497,6 +497,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "IndexedChart": "quivers.stochastic.indexed",
     "bound_variables": "quivers.stochastic.indexed",
     "guard_holds": "quivers.stochastic.indexed",
+    "views_match": "quivers.stochastic.indexed",
     "JoinStep": "quivers.stochastic.indexed",
     "RuleJoinPlan": "quivers.stochastic.indexed",
     "index_variables": "quivers.stochastic.indexed",
@@ -926,9 +927,11 @@ if TYPE_CHECKING:
     from quivers.stochastic.indexed import (
         bound_variables,
         guard_holds,
+        views_match,
     )
 
 __all__ += [
     "bound_variables",
     "guard_holds",
+    "views_match",
 ]

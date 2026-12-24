@@ -67,7 +67,10 @@ from quivers.dsl._symbol_families import (
     unknown_symbol,
 )
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
-from quivers.dsl.compiler._deduction_presentation import deduction_guard_names
+from quivers.dsl.compiler._deduction_presentation import (
+    deduction_guard_names,
+    deduction_view_names,
+)
 from quivers.qiec._deduction_guards import (
     GuardCarriers,
     _check_guard_body,
@@ -4530,19 +4533,21 @@ class _Elaborator(
         )
 
     def _deduction_guard_closure(self) -> _GuardClosure:
-        """The guards of the module's deductions and the computations they reach.
+        """The guards and views of the module's deductions, and what they reach.
 
         Returns
         -------
         _GuardClosure
-            The guard names, every computation a guard reaches through its
-            calls (the guards included), and the declarations by name.
+            The names of the guards and of the computations the rules match
+            views through, every computation one reaches through its calls
+            (themselves included), and the declarations by name.
         """
         guards = frozenset(
             name
             for deduction in self._items(surface.DeductionDecl)
             if isinstance(deduction, surface.DeductionDecl)
             for name in deduction_guard_names(deduction)
+            | deduction_view_names(deduction)
         )
         declarations = {
             item.name: item
@@ -4573,11 +4578,18 @@ class _Elaborator(
         deduction's item family when a guard reads one or calls a
         computation. In a checking program, a call of an abstract
         computation (a member of a module parameter) stays, and the guard
-        is checked relative to it.
+        is checked relative to it. A guard returns ``Bool``, and a
+        computation a rule matches a view through returns any carrier.
         """
         closure = self._deduction_guard_closure()
         if not closure.guards:
             return
+        views = {
+            name
+            for deduction in self._items(surface.DeductionDecl)
+            if isinstance(deduction, surface.DeductionDecl)
+            for name in deduction_view_names(deduction)
+        }
         self._declare_computation_signatures(only=closure.reached)
         bodies = self._declare_computations(only=closure.reached)
         by_id = {body.id: body for body in bodies}
@@ -4602,7 +4614,13 @@ class _Elaborator(
                         guard, by_id, self._abstract_guard_callees
                     )
                 }
-                _check_guard_body(guard, carriers, self._abstract_guard_callees, total)
+                _check_guard_body(
+                    guard,
+                    carriers,
+                    self._abstract_guard_callees,
+                    total,
+                    result=None if body.name in views else BOOL,
+                )
                 check_total_callees(
                     guard, total, carriers, self._abstract_guard_callees
                 )

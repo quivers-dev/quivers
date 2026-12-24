@@ -120,6 +120,7 @@ from quivers.dsl.compiler._deduction_operations import (
     ItemValues,
     rule_computed_weight,
     rule_guard,
+    rule_views,
     with_fixed,
 )
 from quivers.dsl.ast_nodes.plans import AgendaPlan
@@ -152,6 +153,7 @@ from quivers.dsl.compiler._deduction_presentation import (
     category_term,
     chart_category,
     deduction_guard_names,
+    deduction_view_names,
     deduction_presentation,
 )
 from quivers.qiec.names import member_name
@@ -594,11 +596,10 @@ BASE_WEIGHT_KEY = "BASE"
 def _bindings_key(bindings: dict) -> str:
     """Stable string key over a binding map.
 
-    `nn.ParameterDict` keys must be valid Python identifiers (no
-    dots, no spaces) under PyTorch's parameter-name validator; we
-    thus canonicalise the binding map to a sorted, JSON-flavoured
-    string and replace structural punctuation with underscore
-    sequences. The function is total over any hashable, JSON-stable
+    PyTorch refuses a dot in the name of a parameter, so a binding map
+    is written as a sorted sequence of tagged values joined by
+    underscores, in which a text's own underscore is doubled and its dot
+    is ``_d``. The function is total over any hashable, JSON-stable
     binding values the runtime emits (atoms as `("atom", "S")`,
     slashed categories as nested tuples, integers, …). The caller
     passes only the non-position bindings; the empty map keys as
@@ -619,7 +620,7 @@ def _bindings_key(bindings: dict) -> str:
         if isinstance(v, tuple):
             return "T" + "_".join(encode(x) for x in v) + "E"
         if isinstance(v, str):
-            return "S" + v.replace("_", "__")
+            return "S" + v.replace("_", "__").replace(".", "_d")
         if isinstance(v, int):
             return f"I{v}"
         if isinstance(v, float):
@@ -775,6 +776,43 @@ def _deferred_premises(
     binds = tuple(dict.fromkeys(name for item in abstractions for name in item.binds))
     return cast(tuple[Pattern, ...], rewritten), Completion(
         binds=binds, complete=complete
+    )
+
+
+def _in_turn(first: Completion | None, second: Completion | None) -> Completion | None:
+    """Two completions of a rule's bindings, the second on what the first binds.
+
+    Parameters
+    ----------
+    first, second : Completion or None
+        The completions; ``None`` owes nothing.
+
+    Returns
+    -------
+    Completion or None
+        Their composite, ``None`` when neither owes anything.
+    """
+    if first is None or second is None:
+        return first or second
+
+    def complete(bindings: Bindings) -> Bindings | None:
+        """Run both completions, stopping where one fails.
+
+        Parameters
+        ----------
+        bindings : Bindings
+            The join's bindings.
+
+        Returns
+        -------
+        Bindings or None
+            The bindings both extend, or ``None``.
+        """
+        extended = first.complete(bindings)
+        return None if extended is None else second.complete(extended)
+
+    return Completion(
+        binds=tuple(dict.fromkeys((*first.binds, *second.binds))), complete=complete
     )
 
 
@@ -1359,9 +1397,9 @@ def _guard_scope(module: QiecModule, decl: DeductionDecl) -> GuardScope | None:
     The labels of the deduction's terms are read off the checked
     declarations: an item constructor by its name below the deduction, and
     a data constructor by its type's key and name. Each data type's
-    applied family is the type of the item field that holds it, and a
-    data type reached only through another one is the type of that
-    constructor's field.
+    applied family is the type of the item field that holds it or the
+    result of the view that reads it, and a data type reached only
+    through another one is the type of that constructor's field.
 
     Parameters
     ----------
@@ -1392,6 +1430,12 @@ def _guard_scope(module: QiecModule, decl: DeductionDecl) -> GuardScope | None:
         field = by_symbol[slot.symbol].fields[slot.slot].type
         if slot.key not in SCALAR_FIELDS and isinstance(field, TypeApplication):
             types[slot.key] = field
+    results = {item.name: item.type.result for item in module.computations}
+    for rule in decl.rules:
+        for item in rule.views:
+            result = results[item.computation]
+            if isinstance(result, TypeApplication):
+                types.setdefault(item.codomain, result)
     labels: list[tuple[str, ConstructorId]] = [
         (symbol, constructor.id) for symbol, constructor in by_symbol.items()
     ]
@@ -1589,7 +1633,7 @@ class _DeductionsMixin:
         # (the Prolog and Datalog convention), and a span pattern gains
         # a logical form slot when any rule or the ``binders`` block
         # uses one.
-        guard_names = deduction_guard_names(decl)
+        guard_names = deduction_guard_names(decl) | deduction_view_names(decl)
         module = cast(_ProgramsMixin, self).qiec_module if guard_names else None
         guards = (
             {
@@ -1933,6 +1977,9 @@ class _DeductionsMixin:
                 for binder in presented_rule.rule.telescope
                 if isinstance(binder, IndexBinder) and binder.sort == NAT
             )
+            # Neither a position nor a value the rule reads only through a
+            # view distinguishes the applications a learned weight rates.
+            positions |= {view.variable for view in sr.views}
             rule_positions[sr.name] = (
                 rule_positions.get(sr.name, frozenset()) | positions
             )
@@ -1956,6 +2003,10 @@ class _DeductionsMixin:
                 if sr.weight_source is not None
                 else {}
             )
+            if operated.rule.views:
+                completion = _in_turn(
+                    completion, rule_views(presented, operated.rule, fixed_values)
+                )
             if isinstance(operated.rule.weight, ComputedRuleWeight):
                 assert module is not None and item_values is not None
                 weight_fn = rule_computed_weight(
@@ -2086,6 +2137,8 @@ class _DeductionsMixin:
                 for pattern in (*rule.premises, rule.conclusion)
                 for name in _pattern_wildcards(pattern)
             }
+            if rule.completion is not None:
+                variables.update(rule.completion.binds)
             if variables - rule_positions[rule.name]:
                 continue
             current: str | None = rule.name

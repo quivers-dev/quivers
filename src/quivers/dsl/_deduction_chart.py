@@ -1600,11 +1600,19 @@ class _Chart:
             Computation
                 The chart with the conclusion added.
             """
-            return c.computed(
-                rule.conclusion,
+            return c.viewed(
+                rule,
                 bindings,
+                self.type,
                 lambda: Return(value=accumulated),
-                concluded,
+                lambda extended: c.computed(
+                    rule.conclusion,
+                    extended,
+                    lambda: Return(value=accumulated),
+                    concluded,
+                ),
+                "chart",
+                index,
             )
 
         def concluded(bindings: dict[str, Local]) -> Computation:

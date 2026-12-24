@@ -51,6 +51,7 @@ from quivers.qiec.rules import (
     Rule,
     RulePresentation,
     UndefinedInstance,
+    _variables,
     evaluate_index,
     ground_literal,
     abstraction_indices,
@@ -1402,7 +1403,7 @@ class SchematicSearch:
         -------
         tuple of Unifier and Item, or None
             The unifier and the conclusion, or ``None`` when a pattern, an
-            arithmetic constraint, a scope or the guard fails.
+            arithmetic constraint, a view, a scope or the guard fails.
 
         Raises
         ------
@@ -1444,6 +1445,8 @@ class SchematicSearch:
             value = self.instantiate(term, variables, unifier, term.depth)
             if not unifier.unify(metavariable(number), value, term.depth):
                 return None
+        if not self.views(rule, variables, unifier):
+            return None
         for scope in rule.scopes:
             bound = unifier.resolve(metavariable(variables[scope.bound]))
             if not isinstance(bound, int):
@@ -1468,6 +1471,50 @@ class SchematicSearch:
             for term in rule.conclusion.arguments
         )
         return unifier, Item(family=rule.conclusion.family, arguments=arguments)
+
+    def views(self, rule: Rule, variables: Mapping[str, int], unifier: Unifier) -> bool:
+        """Match a rule's views on the ground terms its premises matched.
+
+        Parameters
+        ----------
+        rule : Rule
+            The rule.
+        variables : Mapping of str to int
+            The metavariable of each rule variable.
+        unifier : Unifier
+            The unifier, extended in place by what each pattern binds.
+
+        Returns
+        -------
+        bool
+            Whether every image matches its pattern.
+
+        Raises
+        ------
+        ValueError
+            If a view reads a term with a metavariable, which the static
+            analysis excludes.
+        """
+        for view in rule.views:
+            read = self.ground_binding((view.argument,), variables, unifier)
+            if read is None:
+                raise ValueError(
+                    f"a view of {rule.name!r} reads a term a schematic rule left open"
+                )
+            image = self.presentation.view_images(view, read[view.argument])
+            matched: Binding = {}
+            for variable in _variables(view.pattern):
+                matched.update(
+                    self.ground_binding((variable.name,), variables, unifier) or {}
+                )
+            if not match_index(view.pattern, image, matched, premise=True):
+                return False
+            if not all(
+                unifier.unify(metavariable(variables[name]), value, 0)
+                for name, value in matched.items()
+            ):
+                return False
+        return True
 
     def solve(
         self,
@@ -2323,6 +2370,7 @@ def _body_levels(rule: Rule, binders: Binders) -> dict[str, int]:
         )
         for argument in judgment.arguments
     ]
+    pending.extend((view.pattern, 0) for view in rule.views)
     while pending:
         term, depth = pending.pop()
         if isinstance(term, IndexVariable):
