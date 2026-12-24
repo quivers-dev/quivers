@@ -100,6 +100,7 @@ from quivers.qiec.evaluator import (
     Evaluator,
     RuntimeAttachments,
     RuntimeConstructor,
+    RuntimeInjection,
     RuntimeRequest,
 )
 from quivers.qiec.identifiers import SiteProvenance, SourceOrigin
@@ -145,14 +146,17 @@ type HostValue = (
     | str
     | TorchSampleable
     | RuntimeConstructor
+    | RuntimeInjection
     | tuple[HostValue, ...]
     | list[HostValue]
     | None
 )
 """A value a host step produces or consumes: a tensor, a number, a
-string, a sampleable, ``None``, a constructor value whose fields are such
-values, a tuple of such values (a product), or a list of them (a
-collection whose items have no tensor form)."""
+string, a sampleable, ``None``, a data value of the erased core (a
+constructor value whose fields are such values, or an element of a
+positional sum whose summand's element is one), a tuple of such values
+(a product), or a list of them (a collection whose items have no tensor
+form)."""
 
 type HostDatum = (
     torch.Tensor
@@ -191,7 +195,8 @@ def host_value(value: object) -> TypeIs[HostValue]:
     -------
     bool
         True for tensors, numbers, strings, sampleables, ``None``,
-        constructor values whose fields are such values, and tuples and
+        constructor values whose fields are such values, elements of a
+        positional sum whose summand's element is one, and tuples and
         lists of such values. The kernel checks the terms statically; the
         host convention is that every tensor carries the batch axis in
         front of the shape its type names.
@@ -200,6 +205,8 @@ def host_value(value: object) -> TypeIs[HostValue]:
         return all(host_value(item) for item in value)
     if isinstance(value, RuntimeConstructor):
         return all(host_value(field) for field in value.fields)
+    if isinstance(value, RuntimeInjection):
+        return host_value(value.payload)
     return value is None or isinstance(
         value, torch.Tensor | int | float | bool | str | TorchSampleable
     )

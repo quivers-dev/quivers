@@ -27,7 +27,7 @@ from quivers.effects.sites import TorchSampleable
 from quivers.effects.trace_types import SampleSite, Trace
 from quivers.effects.units import SiteUnits
 from quivers.qiec.distributions import RuntimeDistribution
-from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.evaluator import RuntimeConstructor, RuntimeInjection
 from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.builtins import (
     COMPUTE_APPLY,
@@ -747,12 +747,13 @@ class TraceHandler(EffectHandler):
             index = occurrence
         value = event.result
         if step.kind != "score" and isinstance(
-            value, tuple | list | RuntimeConstructor
+            value, tuple | list | RuntimeConstructor | RuntimeInjection
         ):
             # A let binding a tuple holds a product of values, one binding a
             # list a collection of values with no tensor form (records,
-            # products, text), and one binding a constructor value a value
-            # of a declared type, rather than one tensor; the trace records
+            # products, text), one binding a constructor value a value of a
+            # declared type, and one binding a sum element a summand's
+            # element at its position, rather than one tensor; the trace records
             # tensor-valued bindings, and the components are bindings of
             # their own once a let projects them.
             return

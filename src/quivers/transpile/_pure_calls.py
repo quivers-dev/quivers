@@ -109,6 +109,7 @@ from quivers.qiec.terms import (
     Return,
     Rowwise,
     StaticArgument,
+    SumInjection,
     TensorKernel,
     TensorValue,
     TupleValue,
@@ -264,11 +265,35 @@ VALUE_CALL = "$value"
 #: function value with: ``$function(term, a0, a1, ...)``, where ``term`` is
 #: the serialized lambda and ``a0, a1, ...`` are the locals it captures.
 FUNCTION_CALL = "$function"
-#: The internal let function the compiled runtime builds a constructor
-#: value with: ``$constructor(term, f0, f1, ...)``, where ``term`` is the
-#: serialized constructor occurrence, which names the constructor, its
-#: static arguments and its type, and ``f0, f1, ...`` are its fields.
-CONSTRUCTOR_CALL = "$constructor"
+#: The internal let function the compiled runtime builds a data value
+#: with: ``$data(term, o0, o1, ...)``, where ``term`` is the serialized
+#: checked data value, which names its constructor or summand and its
+#: type, and ``o0, o1, ...`` are its operands (`data_operands`).
+DATA_CALL = "$data"
+
+DataValue = ConstructorValue | SumInjection
+"""A data value of the erased core: a constructor applied to its fields, or
+an element of a positional sum, which erasure keeps (a record and a variant
+are erased to these). Each is a fixed tag over operands computed in the
+model body."""
+
+
+def data_operands(value: DataValue) -> tuple[Value, ...]:
+    """The operands of a data value, in the order ``$data`` takes them.
+
+    Parameters
+    ----------
+    value : DataValue
+        The checked data value.
+
+    Returns
+    -------
+    tuple[Value, ...]
+        A constructor's fields, or a summand's element.
+    """
+    if isinstance(value, ConstructorValue):
+        return value.fields
+    return (value.payload,)
 
 
 #: Primitives that are conversions the target's arithmetic performs on
@@ -1475,16 +1500,16 @@ def _expression(
             f"qvr-{target}",
             [f"qiec:expression:log_density:{program}"],
         )
-    if isinstance(value, ConstructorValue) and target == RUNTIME_TARGET:
-        # The compiled runtime holds a constructor value as the checked
-        # machine does, its fields computed as the model body's values.
+    if isinstance(value, DataValue) and target == RUNTIME_TARGET:
+        # The compiled runtime holds a data value as the checked machine
+        # does, its operands computed as the model body's values.
         return LetExprCall(
-            func=CONSTRUCTOR_CALL,
+            func=DATA_CALL,
             args=(
                 LetExprString(value=serialized(value)),
                 *(
-                    _expression(field, cards, target, program, families=families)
-                    for field in value.fields
+                    _expression(operand, cards, target, program, families=families)
+                    for operand in data_operands(value)
                 ),
             ),
         )

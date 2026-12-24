@@ -229,7 +229,7 @@ from quivers.dsl.compiler._deduction_terms import (
     substitute,
 )
 from quivers.dsl.compiler._call_lowering import (
-    builds_family_values,
+    builds_data_values,
     draws_a_law,
     draws_a_parameter_law,
     has_structural_lets,
@@ -245,7 +245,9 @@ from quivers.transpile._pure_calls import (
     LOOP_CALL,
     VALUE_CALL,
     FUNCTION_CALL,
-    CONSTRUCTOR_CALL,
+    DATA_CALL,
+    DataValue,
+    data_operands,
 )
 from quivers.dsl.compiler.sugar import desugar_step
 from quivers.dsl.draw_value_calls import hoist_value_calls
@@ -331,7 +333,7 @@ from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.terms import Call as CheckedCall, Computation, Local
 from quivers.qiec.terms import ConstructorValue as CheckedConstructor
 from quivers._values import HeldValue
-from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.evaluator import RuntimeConstructor, RuntimeInjection
 from quivers.qiec.serialization import loads as load_term
 from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.families import FAMILIES, DistributionFamily
@@ -1552,6 +1554,7 @@ type LetValue = (
     | ContinuousMorphism
     | FamilyCatalog
     | RuntimeConstructor
+    | RuntimeInjection
     | Callable[[dict[str, "LetValue"]], "LetValue"]
 )
 
@@ -1679,13 +1682,42 @@ _LET_SPECIAL_CALLS: frozenset[str] = frozenset(
         LOOP_CALL,
         VALUE_CALL,
         FUNCTION_CALL,
-        CONSTRUCTOR_CALL,
+        DATA_CALL,
     }
 )
 
 
 type _LetClosure = Callable[[dict], LetValue]
 """A compiled let expression: a function of the environment."""
+
+
+def _held_data(
+    term: DataValue, operands: tuple[HeldValue, ...]
+) -> RuntimeConstructor | RuntimeInjection:
+    """A data value as the checked machine holds it, over computed operands.
+
+    Parameters
+    ----------
+    term : DataValue
+        The checked data value, which fixes its tag and type.
+    operands : tuple[HeldValue, ...]
+        Its operands' values, in the order `data_operands` gives them.
+
+    Returns
+    -------
+    RuntimeConstructor | RuntimeInjection
+        The constructor over its fields, or the summand's element at its
+        position.
+    """
+    if isinstance(term, CheckedConstructor):
+        return RuntimeConstructor(
+            constructor=term.constructor,
+            static_arguments=term.static_arguments,
+            fields=operands,
+            result_type=term.result_type,
+        )
+    (payload,) = operands
+    return RuntimeInjection(position=term.position, payload=payload)
 
 
 def _let_free_names(node: LetExprNode) -> frozenset[str]:
@@ -4082,9 +4114,9 @@ class _ProgramsMixin:
 
         A let that builds a record or reads a field of a bound record is
         lowered from its checked form too, which holds the record as the
-        product of its fields, and so is a let that builds a value of a
-        declared family, which the compiled runtime holds as the
-        constructor applied to its fields.
+        product of its fields, and so is a let that builds a data value (a
+        constructor, a variant, or an element of a positional sum), which
+        the compiled runtime holds as its tag over its operands.
 
         Parameters
         ----------
@@ -4115,7 +4147,7 @@ class _ProgramsMixin:
                     draws_a_law(
                         steps, frozenset(item.name for item in module.computations)
                     )
-                    or builds_family_values(module, program)
+                    or builds_data_values(module, program)
                 )
             )
         ):
@@ -10939,29 +10971,29 @@ class _ProgramsMixin:
 
                 return _loop
 
-            if func_name == CONSTRUCTOR_CALL:
-                # A constructor value, which has no tensor form, held as the
-                # checked machine holds it, over the fields computed here.
+            if func_name == DATA_CALL:
+                # A data value, which has no tensor form, held as the checked
+                # machine holds it, over the operands computed here.
                 text = node.args[0]
                 if not isinstance(text, LetExprString):
-                    raise CompileError("a constructor value names its occurrence")
+                    raise CompileError("a data value names its occurrence")
                 term = load_term(text.value)
-                assert isinstance(term, CheckedConstructor)
-                if len(term.fields) != len(arg_fns) - 1:
+                if not isinstance(term, DataValue):
                     raise CompileError(
-                        "a constructor value is called on each of its fields"
+                        f"a data value is a constructor or a sum element, not "
+                        f"{type(term).__name__}"
                     )
-                field_fns = tuple(arg_fns[1:])
+                if len(data_operands(term)) != len(arg_fns) - 1:
+                    raise CompileError("a data value is called on each of its operands")
+                operand_fns = tuple(arg_fns[1:])
+                data = term
 
-                def _constructor(env: dict) -> LetValue:
-                    return RuntimeConstructor(
-                        constructor=term.constructor,
-                        static_arguments=term.static_arguments,
-                        fields=tuple(cast(HeldValue, read(env)) for read in field_fns),
-                        result_type=term.result_type,
+                def _data(env: dict) -> LetValue:
+                    return _held_data(
+                        data, tuple(cast(HeldValue, read(env)) for read in operand_fns)
                     )
 
-                return _constructor
+                return _data
             if func_name in (VALUE_CALL, FUNCTION_CALL):
                 # A pure value or function compiled once to torch code: a
                 # comprehension is batched over its axis, a sum of products

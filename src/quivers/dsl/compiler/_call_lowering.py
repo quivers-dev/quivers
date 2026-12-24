@@ -104,10 +104,12 @@ from quivers.qiec.terms import (
     Resume,
     Return,
     SiteValue,
+    SumInjection,
     TensorValue,
     Traverse,
     Value,
     Var,
+    VariantInjection,
     WeightSum,
     WithTraceAddresses,
 )
@@ -1284,13 +1286,24 @@ def _checked_bindings(body: Computation | None) -> dict[str, tuple[Local, Comput
     return bindings
 
 
-def _builds_family_value(binding: tuple[Local, Computation] | None) -> bool:
-    """Whether a let's checked value builds a value of a declared family.
+BuiltData = ConstructorValue | VariantInjection | SumInjection
+"""A checked value that is a data value (`DataValue`) once erased: a
+constructor, a variant injection, which erasure makes the constructor of
+the variant's generated family, or an element of a positional sum. A
+program's checked computation is read before erasure
+(`builds_data_values`) and its lets after it (`CallLowering`), so the set
+holds both forms of a variant."""
 
-    The compiled runtime holds such a value as the constructor applied to
-    its fields, which only the checked value states, so the let is lowered
-    from its checked form wherever the surface writes it: a constructor,
-    a constructor applied to fields, or a tuple holding either.
+
+def _builds_data_value(binding: tuple[Local, Computation] | None) -> bool:
+    """Whether a let's checked value builds a data value.
+
+    A let builds a data value (`DataValue`) when its checked value, before
+    or after erasure, holds a `BuiltData` node. The compiled
+    runtime holds one as its tag over its operands, which only the checked
+    value states, so the let is lowered from its checked form wherever the
+    surface writes it: a constructor, a constructor applied to fields, a
+    variant, an annotated sum injection, or a tuple holding any of these.
 
     Parameters
     ----------
@@ -1300,18 +1313,18 @@ def _builds_family_value(binding: tuple[Local, Computation] | None) -> bool:
     Returns
     -------
     bool
-        Whether the defining computation returns a value with a
-        constructor in it.
+        Whether the defining computation returns a value with a data
+        value in it.
     """
     return (
         binding is not None
         and isinstance(binding[1], Return)
-        and any(isinstance(node, ConstructorValue) for node in nodes(binding[1].value))
+        and any(isinstance(node, BuiltData) for node in nodes(binding[1].value))
     )
 
 
-def builds_family_values(module: QiecModule, program: str) -> bool:
-    """Whether a program has a let that builds a value of a declared family.
+def builds_data_values(module: QiecModule, program: str) -> bool:
+    """Whether a program has a let that builds a data value.
 
     Parameters
     ----------
@@ -1324,7 +1337,7 @@ def builds_family_values(module: QiecModule, program: str) -> bool:
     -------
     bool
         Whether a let of the program's checked computation returns a value
-        with a constructor in it, which the let is lowered from.
+        with a data value in it, which the let is lowered from.
     """
     entry = next((item for item in module.entries if item.name == program), None)
     computation = next(
@@ -1336,7 +1349,7 @@ def builds_family_values(module: QiecModule, program: str) -> bool:
         None,
     )
     return computation is not None and any(
-        _builds_family_value(binding)
+        _builds_data_value(binding)
         for binding in _checked_bindings(computation.body).values()
     )
 
@@ -1894,7 +1907,7 @@ class CallLowering:
                 _structural_query(step.value)
                 or _reads_records(step.value, self.heads)
                 or _applies_kernel_options(step.value)
-                or (isinstance(step, LetStep) and _builds_family_value(binding))
+                or (isinstance(step, LetStep) and _builds_data_value(binding))
                 or (
                     _folds(step.value)
                     and binding is not None
