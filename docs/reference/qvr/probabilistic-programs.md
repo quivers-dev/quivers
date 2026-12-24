@@ -872,6 +872,7 @@ machine's:
 | a pure callee: no effect, no static arguments, pure bindings ending in a return | `let` steps, the callee's bindings under fresh names |
 | a pure callee that calls other pure computations | the same, with each nested call inlined in turn |
 | a pure callee whose body branches with `if c then e1 else e2` between pure branches | `select(c, e1, e2)`, which evaluates both branches, so a branch undefined where it is not selected (a `log` of a negative number) gives a NaN gradient |
+| a callee that takes apart with `case` a constructor or an element of a positional sum whose tag is known at the call: one a `let` of the program binds, the call's argument builds, or the callee builds | the branch at that tag, its fields read as the value's |
 | a callee that installs authored handlers, with or without [parameters](effects-and-handlers.md#handler-parameters), that can be [discharged](effects-and-handlers.md#discharged-handlers) | the callee's steps with each request replaced by its clause's answer |
 | the same with a grade `0` clause reached under an `if` between pure branches | `select` between the clause's answer and the rest of the computation |
 | the same with a grade `omega` clause that resumes once per entry of a tensor of statically known extent | the tensor of the answers, whose `logsumexp` is the marginal over the entries |
@@ -894,8 +895,8 @@ or by two calls, is `noise@0`, `noise@1`, and so on in run order.
 
 When a well-typed call cannot be expressed as a chain of steps, the program becomes a
 [`CheckedProgram`][quivers.effects.checked_program.CheckedProgram] and runs on tensors on the
-reference machine. This includes recursive calls, case analysis, and handlers that remain
-in the computation. A draw `let y <- program sub(...)` inlines `sub`'s body with its calls lowered
+reference machine. This includes recursive calls, a `case` on a tag chosen at run time, as of a
+parameter of the program, and handlers that remain in the computation. A draw `let y <- program sub(...)` inlines `sub`'s body with its calls lowered
 as they are when `sub` is compiled. When one of them has no chain of steps, the drawing program
 becomes a `CheckedProgram` too, keeping the reason located at the call in `sub`. Such a program loads, runs, and passes `qvr check`, which prints a `note[checked-program]` at the call it could not lower with the reason; the reason is also the program's [`refusal`][quivers.effects.checked_program.CheckedProgram.refusal]. A program that scans a program cell which runs as a `CheckedProgram` becomes one too, with the cell's reason, since the scan has no chain of steps to run at each position. MCMC and SVI read site types and addresses from a trace and use the
 program's differentiable log joint. A call scores or draws its runs in one pass when the runs
@@ -911,7 +912,9 @@ predictive sampling. Draw from a program with `let y <- program sub(...)`.
 Dynamic transpile targets emit every reachable call. The static targets state an inlined call as
 deterministic statements, Stan also accepts a callee that is a closed, monomorphic scalar
 computation with no effects as a user-defined function, and BUGS and JAGS refuse a call they cannot
-inline ([transpilation](execution-and-tooling.md#transpilation)).
+inline ([transpilation](execution-and-tooling.md#transpilation)). No target has an expression for a
+value of a declared family that a `let` of the program binds, so each refuses such a program at the
+`let`; build the value in the computation that takes it apart.
 
 ## Exact marginalization
 
