@@ -233,16 +233,18 @@ class SelectedIndex(QiecModel):
 
     Parameters
     ----------
-    position : int
+    position : int or None
         The position, among the selected value's dimensions, of the axis
-        the selection rule matched the index to.
+        the selection rule matched the index to. In a selection refused
+        for its order, the axis the index matches by type, or ``None``
+        from the first index after the refused one that matches no axis.
     binder_axis : TypeExpr or None
         The declared axis ``Fin e`` of the binder the index is, when it is
         the binder of a tabulation or reduction over a positional axis;
         ``None`` for any other index.
     """
 
-    position: int
+    position: int | None
     binder_axis: TypeExpr | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -331,7 +333,7 @@ def observe_kernel_call(
 def observe_selection(
     authored: surface.LetExprIndex,
     dimensions: tuple[IndexTerm, ...],
-    positions: tuple[int, ...],
+    positions: tuple[int | None, ...],
     fin_binders: Mapping[str, IndexTerm],
 ) -> None:
     """Tell the axis observer, if one is set, about a selection.
@@ -342,10 +344,10 @@ def observe_selection(
         The selection.
     dimensions : tuple[IndexTerm, ...]
         The selected value's dimensions, in layout order.
-    positions : tuple[int, ...]
+    positions : tuple[int | None, ...]
         The axis each index selects, in written order. For a selection
-        refused for its order, the axes the indices match by type, for the
-        longest prefix of the indices that each match one.
+        refused for its order, the axis each index matches by type, and
+        ``None`` from the first later index that matches no axis.
     fin_binders : Mapping[str, IndexTerm]
         The extent of each binder over a positional axis in scope, by the
         name its body reads it through.
@@ -354,8 +356,7 @@ def observe_selection(
     if observer is None:
         return
     indices: list[SelectedIndex] = []
-    written = authored.indices[: len(positions)]
-    for index, position in zip(written, positions, strict=True):
+    for index, position in zip(authored.indices, positions, strict=True):
         extent = (
             fin_binders.get(index.name)
             if isinstance(index, surface.LetExprVar)
@@ -2321,8 +2322,8 @@ class _AxisElaboration:
         Each index is given the axis it matches by type alone, with no
         apartness check: the indices before the refused one keep the axes
         they selected, the refused one has the axis it matched, and each
-        later one is matched among the axes still free. The observation
-        stops before the first later index that matches no axis.
+        later one is matched among the axes still free, up to the first
+        that matches no axis, which and every index after it has no axis.
 
         Parameters
         ----------
@@ -2346,7 +2347,7 @@ class _AxisElaboration:
             The axis the refused index matches by type.
         """
         taken: dict[int, Value] = {**selected, matched: self._int(0)}
-        positions = [*selected, matched]
+        positions: list[int | None] = [*selected, matched]
         for later in range(written + 1, len(authored.indices)):
             try:
                 position, ordinal = self._match_axis(
@@ -2362,6 +2363,7 @@ class _AxisElaboration:
                 break
             taken[position] = ordinal
             positions.append(position)
+        positions.extend([None] * (len(authored.indices) - len(positions)))
         observe_selection(authored, dimensions, tuple(positions), self._fin_binders)
 
     def _match_axis(

@@ -147,7 +147,9 @@ module F = Sums(Square)
 """
 
 
-def _refused_selections(source: str) -> list[tuple[int, int, list[str], list[int]]]:
+def _refused_selections(
+    source: str,
+) -> list[tuple[int, int, list[str], list[int | None]]]:
     seen: list[AxisObservation] = []
     token = AXIS_OBSERVER.set(seen.append)
     try:
@@ -175,7 +177,7 @@ def test_a_selection_refused_for_its_order_is_observed_with_the_axes_its_indices
     ]
 
 
-def test_a_refused_selection_is_observed_up_to_its_first_index_that_matches_no_axis() -> (
+def test_a_refused_selection_gives_no_axis_from_its_first_index_that_matches_none() -> (
     None
 ):
     source = REFUSED.replace(
@@ -186,7 +188,12 @@ def test_a_refused_selection_is_observed_up_to_its_first_index_that_matches_no_a
         "sum over r : S.Rows. sum over d : S.Depth. m[c, true, d]",
     )
     assert _refused_selections(source) == [
-        (8, 74, ["main.Sums#S:Rows", "main.Sums#S:Cols", "main.Sums#S:Depth"], [1]),
+        (
+            8,
+            74,
+            ["main.Sums#S:Rows", "main.Sums#S:Cols", "main.Sums#S:Depth"],
+            [1, None, None],
+        ),
     ]
 
 
