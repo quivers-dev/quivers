@@ -1598,6 +1598,9 @@ class ModuleSystem:
         # The computations the checking program states and does not define,
         # by flat name; `skolem_statements` fills it.
         self.abstract: list[str] = []
+        # The computations of the run program that specialize generic code,
+        # by flat name; `emit` fills it.
+        self.specialized: list[str] = []
         self.witnesses: list[Witness] = []
         self.laws: list[LawObligation] = []
         self.tests: tuple[TestDecl, ...] = ()
@@ -6550,8 +6553,38 @@ class ModuleSystem:
                 continue
             specialized = self.specialize(scoped, context, mode, out, emitted)
             self.check_markers(specialized, context)
+            self._record_specialized(specialized, context, mode)
             out.append(specialized)
         return active
+
+    def _record_specialized(
+        self, statement: Statement, context: Context, mode: Mode
+    ) -> None:
+        """Record a run program's computation that specializes generic code.
+
+        Generic code (a functor's body, a computation with module
+        parameters) is checked once, in the checking program, at its
+        parameters' signatures; a case analysis there is judged against
+        the bound, which may admit constructors no instance has yet. Its
+        instances in the run program are not judged again for coverage or
+        redundancy (`quivers.dsl.ast_nodes.Module.specialized`); its
+        ``where`` definitions are lowered with it.
+
+        Parameters
+        ----------
+        statement : Statement
+            A statement emitted into the program.
+        context : Context
+            The region instance it comes from.
+        mode : Mode
+            The program being built.
+        """
+        if (
+            mode == "runtime"
+            and isinstance(statement, QiecComputationDecl)
+            and self.is_generic(self.generic(context.region))
+        ):
+            self.specialized.append(statement.name)
 
     def _notation_resolvers(self, context: Context) -> tuple[ModuleNotations, ...]:
         """Who resolves notation references in a region: it, then its file."""
@@ -6750,6 +6783,7 @@ class ModuleSystem:
                 continue
             specialized = self.specialize(scoped, context, mode, out, emitted)
             self.check_markers(specialized, context)
+            self._record_specialized(specialized, context, mode)
             out.append(specialized)
 
     def specialize(

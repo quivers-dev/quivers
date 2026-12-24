@@ -993,8 +993,12 @@ family `Item` and the constructors from `S`, such as `D.span` and `D.Fwd` (and `
 the bound-variable item, when `S` has binders), and the members every deduction provides
 ([below](#what-every-deduction-provides)). The body is checked
 once against an item family with the core constructors and an unnamed constructor that
-represents extensions. A case must also cover the extension constructor. If it covers
-only the core, the checker reports `module-abstraction`. A constructor outside the core is
+represents extensions, and only there. A case must also cover the extension constructor, with a
+last case (`_ =>`). A case that covers only the core is refused where it is written
+(`qiec-coverage`), whatever deductions it is applied to. The last case is never redundant at an
+instance, even one that adds no constructor, and no instance judges the case's coverage or
+redundancy again. A case that repeats a core case is still refused (`qiec-redundant`). A
+constructor outside the core is
 unknown (`name-unknown`). Each call `category(CCG, item)` is specialized at the deduction passed
 ([signatures and functors](signatures-and-functors.md#module-parameters-of-computations)); a
 deduction that does not extend `S`, a module passed instead of a deduction, and a deduction that
@@ -1010,9 +1014,11 @@ extension, not a gap in it. A program folds the items of a particular deduction 
 fold, `N.Item.fold`, and generic code may build items of `D` with the core's constructors for such
 a program to fold.
 
-A constructor's slots are typed as `S`'s own rules type them. A slot that holds data, such as the
-slot of `constructor hyp : Formula -> Item` or a slot the rules fill with a `Formula`, holds that
-type in every extension and in the skolem. A slot they fill with a numeral (or a variable shared
+A constructor's slots are typed as `S`'s own declarations and rules type them. A slot that holds
+data, such as the slot of `constructor hyp : Formula -> Item` or a slot the rules fill with a
+`Formula`, holds that type in every extension and in the skolem. A slot a declared constructor
+writes `Int` or `Item`, such as both slots of `constructor pair : Item, Item -> Item`, holds that
+sort. A slot the rules fill with a numeral (or a variable shared
 with such a slot) is `Int`; a slot they fill with an atom or an application, a
 binder's bound variable, and any slot a variable connects to one, is an item; every other slot
 belongs to an *open class*, the slots a shared variable connects, whose sort each extension fixes.

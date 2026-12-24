@@ -75,6 +75,7 @@ from quivers.dsl.ast_nodes import (
     DeductionDecl,
     DerivingClass,
     DerivingDecl,
+    IntSlot,
     LetExprCall,
     LetExprNode,
     LexiconCategoryFixed,
@@ -86,6 +87,7 @@ from quivers.dsl.ast_nodes import (
     QiecTypeExpr,
     QiecTypeName,
     Statement,
+    SubItemSlot,
     TestDecl,
     TypeName,
 )
@@ -342,6 +344,8 @@ def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     * the data sort of a type (`data_sort`) when the slot holds data,
       which a declared item constructor's slot or the typing of the
       signature's patterns decides (`DeductionDecl.data_slots`);
+    * ``"int"`` or ``"item"`` when a declared item constructor's slot is
+      written ``Int`` or ``Item``;
     * ``"item"`` when they fill it with an atom or an application (which
       no position slot holds), when it is a binder's bound variable, or
       when a variable connects it with such a slot;
@@ -376,6 +380,12 @@ def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
         parent[find(left)] = find(right)
 
     forced: dict[tuple[str, int], str] = dict(_data_slots(decl))
+    for constructor in decl.item_constructors:
+        for position, slot in enumerate(constructor.slots):
+            if isinstance(slot, IntSlot):
+                forced[(constructor.name, position)] = "int"
+            elif isinstance(slot, SubItemSlot):
+                forced[(constructor.name, position)] = "item"
     for symbol, marks in flags.items():
         if _is_label(symbol):
             continue

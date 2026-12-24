@@ -580,7 +580,8 @@ def qiec_projection(module: surface.Module) -> surface.Module:
     surface.Module
         A module of the QIEC statements alone, in source order, a checking
         program when the input is, with the abstract computations it
-        states. The complement is `non_qiec_projection`, and the two
+        states, or a run program with the computations that specialize
+        generic code. The complement is `non_qiec_projection`, and the two
         partition the input, so nothing is dropped between the two routes.
     """
 
@@ -592,6 +593,7 @@ def qiec_projection(module: surface.Module) -> surface.Module:
         ),
         checking=module.checking,
         abstract=module.abstract,
+        specialized=module.specialized,
     )
 
 
@@ -2970,6 +2972,11 @@ class _Elaborator(
         # site literal or an integral literal standing for a real; the
         # kernel still checks the body against its declared type.
         self._expected_result: TypeExpr | None = None
+        # Whether the body being lowered specializes generic code, whose case
+        # analyses the checking program judged against the bound
+        # (`surface.Module.specialized`); coverage and redundancy are then
+        # not judged again.
+        self._cases_decided = False
         # The handler clause whose body is being lowered, as it is written
         # (``each.pick resumes 1``), and its grade: a traversal over a
         # symbolic extent resumes a number of times only the data fixes,
@@ -4478,11 +4485,14 @@ class _Elaborator(
         )
         path = ("computations", name, "body")
         enclosing = self._expected_result
+        judged = self._cases_decided
         self._expected_result = result_type
+        self._cases_decided = declaration.name in self.source.syntax.specialized
         try:
             body = self._lower_computation_body(declaration, telescope, context, path)
         finally:
             self._expected_result = enclosing
+            self._cases_decided = judged
         computation = NamedComputation(
             id=ComputationId.derive(
                 self.source.module_name,

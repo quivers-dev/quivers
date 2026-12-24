@@ -1652,49 +1652,54 @@ class _PatternElaboration:
                     error.node, error.message, code=error.code, operand=error.operand
                 )
             self._check_pattern_vocabularies(resolved[-1])
-        report = check_coverage(
-            tuple(
-                Clause(pattern=pattern, guarded=clause.guard is not None)
-                for pattern, clause in zip(resolved, clauses, strict=True)
-            ),
-            scrutinee_type,
-            self._structure,
-            given_equations(context.givens),
-        )
-        if report.redundant:
-            self._report_redundancy(
-                report.redundant[0],
-                clauses,
-                resolved,
+        # An instance of generic code is not judged again: the checking
+        # program judged this analysis once, against the bound, which may
+        # admit constructors the instance lacks, so a last case the bound
+        # requires is never redundant at an instance.
+        if not self._cases_decided:
+            report = check_coverage(
+                tuple(
+                    Clause(pattern=pattern, guarded=clause.guard is not None)
+                    for pattern, clause in zip(resolved, clauses, strict=True)
+                ),
                 scrutinee_type,
+                self._structure,
                 given_equations(context.givens),
             )
-        if report.hidden:
-            families = ", ".join(report.hidden)
-            verb = "is" if len(report.hidden) == 1 else "are"
-            listing = ", ".join(report.witnesses)
-            self._fail(
-                authored,
-                f"{'the pattern of this let' if subject == 'let' else 'case'} is not "
-                f"exhaustive: {families} {verb} abstract here, so a value built by a "
-                "constructor no client can name reaches no branch; add a wildcard "
-                f"or variable arm (no branch matches {listing})",
-                code="qiec-coverage",
-            )
-        if report.witnesses:
-            listing = ", ".join(report.witnesses)
-            if subject == "let":
-                message = (
-                    "the pattern of this let does not match every value of "
-                    f"{render_static(scrutinee_type)}; it misses {listing}. Use a "
-                    "case with a branch for each"
+            if report.redundant:
+                self._report_redundancy(
+                    report.redundant[0],
+                    clauses,
+                    resolved,
+                    scrutinee_type,
+                    given_equations(context.givens),
                 )
-            else:
-                message = (
-                    f"case is not exhaustive: no branch matches {listing}; add a "
-                    "branch for it"
+            if report.hidden:
+                families = ", ".join(report.hidden)
+                verb = "is" if len(report.hidden) == 1 else "are"
+                listing = ", ".join(report.witnesses)
+                self._fail(
+                    authored,
+                    f"{'the pattern of this let' if subject == 'let' else 'case'} is not "
+                    f"exhaustive: {families} {verb} abstract here, so a value built by a "
+                    "constructor no client can name reaches no branch; add a wildcard "
+                    f"or variable arm (no branch matches {listing})",
+                    code="qiec-coverage",
                 )
-            self._fail(authored, message, code="qiec-coverage")
+            if report.witnesses:
+                listing = ", ".join(report.witnesses)
+                if subject == "let":
+                    message = (
+                        "the pattern of this let does not match every value of "
+                        f"{render_static(scrutinee_type)}; it misses {listing}. Use a "
+                        "case with a branch for each"
+                    )
+                else:
+                    message = (
+                        f"case is not exhaustive: no branch matches {listing}; add a "
+                        "branch for it"
+                    )
+                self._fail(authored, message, code="qiec-coverage")
         tree = compile_match(
             tuple(
                 (pattern, clause.guard is not None)

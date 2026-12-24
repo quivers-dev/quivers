@@ -904,9 +904,10 @@ def _judged(flat: FlatProgram, parsed: Module, path: str) -> CheckedFlatProgram:
     ModuleError, CompileError, QiecDiagnosticError
         As `quivers.dsl.check_flat_program` raises them.
     """
-    extended = Module(
+    extended = parsed.with_(
         statements=(*parsed.statements, *_binder_declarations(parsed)),
-        imported=parsed.imported,
+        tests=(),
+        experiments=(),
     )
     return check_flat_program(
         flat.with_(module=extended), module_name=Path(path).stem, file_path=path

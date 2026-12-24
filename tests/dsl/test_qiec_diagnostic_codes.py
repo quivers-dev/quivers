@@ -88,6 +88,17 @@ _CASES: dict[str, tuple[str, str]] = {
         "define dropped(x : Real[Fin 2]) : Real[Fin 2] !{} =\n    return dropout(x)\n",
         "qiec-builtin:host-only",
     ),
+    "a branch every earlier branch already matches": (
+        "define flip(b : Bool) : Int !{} =\n"
+        "    case b\n"
+        "        true =>\n"
+        "            return 1\n"
+        "        false =>\n"
+        "            return 0\n"
+        "        _ =>\n"
+        "            return 2\n",
+        "qiec-redundant",
+    ),
 }
 
 

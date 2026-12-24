@@ -896,6 +896,7 @@ def _interpret_module_language(
             tests=system.tests,
             experiments=system.experiments,
             imported=_imported_code(graph, spans),
+            specialized=tuple(system.specialized),
         ),
         root=graph.root,
         source_map=SourceMap(spans=tuple(spans)),
