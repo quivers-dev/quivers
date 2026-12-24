@@ -105,6 +105,32 @@ def with_declared_members(statements: Sequence[Statement]) -> tuple[Statement, .
     return tuple(expanded)
 
 
+def sampler_names(statements: Sequence[Statement]) -> frozenset[str]:
+    """The computations that are the samplers of declared distributions.
+
+    The role of a sampler states what it may perform: draws on the module's
+    ``Random`` instances. Its declared row is thus a bound, which a sampler
+    that draws nothing, as a point mass's does, meets with a smaller one.
+
+    Parameters
+    ----------
+    statements : Sequence[Statement]
+        A module's statements.
+
+    Returns
+    -------
+    frozenset[str]
+        The name of each ``sample`` member's computation.
+    """
+    return frozenset(
+        member_name(statement.name, member.name)
+        for statement in statements
+        if isinstance(statement, QiecDistributionDecl)
+        for member in statement.members
+        if member.name == "sample"
+    )
+
+
 def _options(
     declaration: QiecDistributionDecl | QiecBijectorDecl,
     keys: frozenset[str],
@@ -290,5 +316,6 @@ __all__ = [
     "declare_laws",
     "member_computations",
     "member_name",
+    "sampler_names",
     "with_declared_members",
 ]

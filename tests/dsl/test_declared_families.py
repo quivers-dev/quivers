@@ -262,6 +262,73 @@ def test_drawing_from_a_family_without_a_sampler_is_refused() -> None:
         sample_program(_lower(UNSAMPLED + PROGRAMS), "draw", data={})
 
 
+POINT = """instance random : Random
+
+distribution Point(value : Real) : Real
+    define log_density(y : Real) : Real !{} =
+        return log(select(y == value, 1.0, 0.0))
+    define sample() : Real !{random} =
+        return value
+
+object One : FinSet 1
+object Row : FinSet 3
+program one(at : Real) : One -> One
+    let w <- sample Point(value=at)
+    return w
+program many(at : Real[Fin Row]) : Row -> Row
+    let w : Row <- sample Point(value=at)
+    return w
+export one
+export many
+"""
+
+
+@pytest.mark.parametrize("row", ["!{random}", "!{}"])
+def test_a_sampler_that_draws_nothing_gives_a_point_mass(row: str) -> None:
+    """Every draw is the returned value, on both runtimes and over a plate."""
+    source = POINT.replace("!{random}", row)
+    module = _lower(source)
+    run = sample_program(module, "one", data={"at": 2.5})
+    assert float(torch.as_tensor(run.value)) == 2.5
+    assert float(run.log_joint) == 0.0
+    plate = sample_program(module, "many", data={"at": [0.5, -1.0, 4.0]})
+    assert torch.as_tensor(plate.value).tolist() == [0.5, -1.0, 4.0]
+    draws = (
+        Model(source, entry="one").bind({"at": 2.5}).prior_draws(num_samples=5, seed=0)
+    )
+    assert isinstance(draws, PriorDraws)
+    assert draws.samples["w"].reshape(-1).tolist() == [2.5] * 5
+
+
+def test_a_pure_sampler_keeps_its_row_across_the_wire() -> None:
+    """The module records what the sampler may perform and what it does."""
+    module = _lower(POINT)
+    sampler = next(item for item in module.computations if item.name == "Point.sample")
+    assert [entry.effect.name for entry in sampler.type.effects.entries] == ["Random"]
+    assert loads(dumps(module)) == module
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        (
+            FAMILY.replace("!{random}", "!{}"),
+            r"body has effect row !\{random : Random\}, not declared row !\{\}",
+        ),
+        (
+            "instance random : Random\ndefine f(x : Real) : Real !{random} =\n"
+            "    return x\n",
+            r"body has effect row !\{\}, not declared row !\{random : Random\}",
+        ),
+    ],
+    ids=["a sampler exceeding its row", "a computation outside a declaration"],
+)
+def test_only_a_sampler_row_is_a_bound(source: str, message: str) -> None:
+    """A sampler may perform less than its row, and nothing may perform more."""
+    with pytest.raises(QiecDiagnosticError, match=message):
+        _lower(source)
+
+
 def test_a_declared_family_is_a_law_value_in_a_signature() -> None:
     """A ``define`` returning ``Sampleable[Real]`` builds one, and a step observes it."""
     source = (

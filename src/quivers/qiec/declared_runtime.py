@@ -721,19 +721,19 @@ class DeclaredFamilyBackend:
         Raises
         ------
         ValueError
-            If the sampler has no random handler or checked runtime.
+            If the sampler has no checked runtime to serve its draws.
+
+        Notes
+        -----
+        A sampler whose row names no ``Random`` instance draws nothing, and
+        runs as it is: its law is the point mass at the value it returns.
         """
         del rng
         name = self._names_by_id[self._member("sample")]
-        wrapped = entries._draw_wrapper(self.module, name)
-        if wrapped is None:
-            raise ValueError(
-                f"the sampler of distribution {self.family.name!r} does not draw "
-                "from the module's random instance"
-            )
-        runtime = entries._with_draw_handler(
-            program_runtime.computation_runtime(*wrapped)
-        )
+        drawing = entries._draw_wrapper(self.module, name)
+        wrapped = (self.module, name) if drawing is None else drawing
+        served = program_runtime.computation_runtime(*wrapped)
+        runtime = served if drawing is None else entries._with_draw_handler(served)
         if runtime is None:
             raise ValueError(
                 f"the sampler of distribution {self.family.name!r} has no core "

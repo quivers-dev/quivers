@@ -39,7 +39,11 @@ from quivers.dsl import ast_nodes as surface
 from quivers.dsl.static_arguments import StaticIndexError, static_as_index
 from quivers.dsl._import_scope import ImportScope, ScopedNames, in_own_module
 from quivers.dsl.ast_nodes.module import ImportedCode
-from quivers.dsl._declared_laws import declare_laws, with_declared_members
+from quivers.dsl._declared_laws import (
+    declare_laws,
+    sampler_names,
+    with_declared_members,
+)
 from quivers.qiec.declared_families import DeclaredBijector, DeclaredFamily
 from quivers.dsl._bijections import (
     BijectionError,
@@ -222,7 +226,11 @@ from quivers.qiec.terms import (
     RecordFieldValue,
     RecordValue,
 )
-from quivers.qiec.module import row_theory
+from quivers.qiec.module import (
+    _strict_closed_subrow,
+    _WeakenedComputation,
+    row_theory,
+)
 from quivers.qiec.hefty import (
     HigherOrderElaboration,
     elaborate_higher_order,
@@ -3215,6 +3223,8 @@ class _Elaborator(
     def __init__(self, source: QvrQiecSource) -> None:
         self.source = source
         self.statements = with_declared_members(source.syntax.statements)
+        # the computations whose declared row bounds what the body performs
+        self._row_bounded = sampler_names(self.statements)
         # the distribution families and bijectors the module declares, in
         # source order, recorded once their members' signatures are known
         self.declared_families: list[DeclaredFamily] = []
@@ -5084,6 +5094,20 @@ class _Elaborator(
                 code="qiec-kind",
                 expected=computation.type.result,
                 actual=actual.result,
+            )
+        if name in self._row_bounded and _strict_closed_subrow(
+            actual.effects, computation.type.effects
+        ):
+            return _WeakenedComputation(
+                id=computation.id,
+                name=computation.name,
+                telescope=computation.telescope,
+                parameters=computation.parameters,
+                body=computation.body,
+                type=computation.type,
+                origin=computation.origin,
+                predicates=computation.predicates,
+                body_effects=actual.effects,
             )
         if not computation_type_conforms(
             actual, computation.type

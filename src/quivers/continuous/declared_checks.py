@@ -45,8 +45,10 @@ from quivers.continuous.declared_laws import (
     DeclaredTorchDistribution,
     support_constraint,
 )
+from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.declared_bijectors import DeclaredBijection
 from quivers.qiec.module import QiecModule
+from quivers.qiec.types import BOOL, INT, REAL, TypeExpr, render_static
 from quivers.special import gauss_legendre
 
 QUADRATURE_TOLERANCE = 1e-6
@@ -169,6 +171,60 @@ class DeclarationCheckReport(dx.Model):
             )
 
 
+def _declared_arguments(
+    owner: str,
+    names: tuple[str, ...],
+    types: tuple[TypeExpr, ...],
+    arguments: Mapping[str, float | torch.Tensor],
+) -> dict[str, torch.Tensor]:
+    """A declaration's arguments as tensors of their declared element types.
+
+    Parameters
+    ----------
+    owner : str
+        The declaration, for the diagnostic.
+    names : tuple[str, ...]
+        Its parameters' names.
+    types : tuple[TypeExpr, ...]
+        Its parameters' types, in the same order.
+    arguments : Mapping[str, float or torch.Tensor]
+        The arguments by parameter name.
+
+    Returns
+    -------
+    dict[str, torch.Tensor]
+        Each argument: ``float64`` for a real parameter, ``int64`` for an
+        integer one, and ``bool`` for a Boolean one.
+
+    Raises
+    ------
+    ValueError
+        If the arguments are not exactly the parameters, or one holds a
+        number its parameter's element type does not.
+    """
+    if set(arguments) != set(names):
+        raise ValueError(
+            f"{owner!r} takes the parameters {', '.join(names)}, not "
+            f"{', '.join(arguments)}"
+        )
+    dtypes = {REAL: torch.float64, INT: torch.int64, BOOL: torch.bool}
+    typed: dict[str, torch.Tensor] = {}
+    for name, type_ in zip(names, types, strict=True):
+        shape = tensor_shape(type_)
+        element = type_ if shape is None else shape[0]
+        given = torch.as_tensor(arguments[name])
+        if element == REAL and not isinstance(arguments[name], torch.Tensor):
+            given = torch.as_tensor(arguments[name], dtype=torch.float64)
+        converted = given.to(dtypes[element])
+        if element != REAL and not bool((converted == given).all()):
+            raise ValueError(
+                f"parameter {name!r} of {owner!r} is declared "
+                f"{render_static(type_)}, which {arguments[name]} does not inhabit"
+            )
+        typed[name] = converted
+    return typed
+
+
 def check_declared_family(
     module: QiecModule,
     name: str,
@@ -188,7 +244,8 @@ def check_declared_family(
     name : str
         The family.
     arguments : Mapping[str, float or torch.Tensor]
-        One point of its parameters.
+        One point of its parameters, each a number or tensor of its
+        parameter's declared element type.
     event_shape : tuple[int, ...]
         The extents of one value.
     draws : int
@@ -208,10 +265,12 @@ def check_declared_family(
     KeyError
         If the module declares no family of that name.
     ValueError
-        If the family has vector values on a support other than the reals,
-        which a Gaussian proposal cannot cover, or vector values and no
-        sampler to fit the proposal to, or discrete values, no sampler, and
-        no mass where the summation starts.
+        If the arguments are not exactly the parameters or one does not
+        inhabit its declared type, or the family has vector values on a
+        support other than the reals, which a Gaussian proposal cannot
+        cover, or vector values and no sampler to fit the proposal to, or
+        discrete values, no sampler, and no mass within `SEARCH_RADIUS` of
+        where the summation starts.
     """
     family = next(
         (item for item in module.declared_families if item.name == name), None
@@ -219,10 +278,9 @@ def check_declared_family(
     if family is None:
         raise KeyError(f"the module declares no distribution {name!r}")
     law = DeclaredLawFactory(module, family).at_event(
-        {
-            key: torch.as_tensor(value, dtype=torch.float64)
-            for key, value in arguments.items()
-        },
+        _declared_arguments(
+            name, family.contract.parameter_names, family.parameter_types, arguments
+        ),
         event_shape,
     )
     sample: torch.Tensor | None = None
@@ -448,6 +506,96 @@ def _continuous_checks(
     return checks
 
 
+NEGLIGIBLE_MASS = 1e-14
+"""The mass below which a summation takes a block of integers to be empty."""
+
+SUMMATION_BLOCK = 64
+"""How many consecutive integers a summation adds, or finds empty, at a time."""
+
+SEARCH_RADIUS = 4096
+"""How far from its start a summation without draws looks for mass."""
+
+
+def _summation_range(
+    law: DeclaredTorchDistribution,
+    sample: torch.Tensor | None,
+    floor: int | None,
+    ceiling: int | None,
+) -> np.ndarray:
+    """The integers that hold a discrete family's mass.
+
+    The range starts from the draws, or without a sampler from the integer
+    nearest the declared mean (or zero) in a block with mass, and grows by
+    blocks at each end until a block there is empty. A gap in the support
+    shorter than a block thus does not end it.
+
+    Parameters
+    ----------
+    law : DeclaredTorchDistribution
+        The law.
+    sample : torch.Tensor or None
+        Its draws, or ``None`` for a family that declares no sampler.
+    floor : int or None
+        The support's least integer, or ``None`` when it has none.
+    ceiling : int or None
+        The support's greatest integer, or ``None`` when it has none.
+
+    Returns
+    -------
+    numpy.ndarray
+        Consecutive integers of the support, ascending.
+
+    Raises
+    ------
+    ValueError
+        If there are no draws and no mass within `SEARCH_RADIUS` of the
+        start.
+    """
+
+    def block(low: int, high: int) -> tuple[int, int] | None:
+        low = low if floor is None else max(low, floor)
+        high = high if ceiling is None else min(high, ceiling)
+        return None if low > high else (low, high)
+
+    def holds_mass(span: tuple[int, int] | None) -> bool:
+        if span is None:
+            return False
+        points = torch.arange(span[0], span[1] + 1, dtype=torch.float64)
+        return float(law.log_prob(points).detach().exp().sum()) > NEGLIGIBLE_MASS
+
+    if sample is not None:
+        low, high = int(sample.min()), int(sample.max())
+    else:
+        start = round(float(law.mean)) if law.has_member("mean") else 0
+        for distance in range(0, SEARCH_RADIUS, SUMMATION_BLOCK):
+            end = distance + SUMMATION_BLOCK - 1
+            found = [
+                span
+                for span in (
+                    block(start + distance, start + end),
+                    block(start - end, start - distance),
+                )
+                if holds_mass(span) and span is not None
+            ]
+            if found:
+                low = min(span[0] for span in found)
+                high = max(span[1] for span in found)
+                break
+        else:
+            raise ValueError(
+                f"no integer within {SEARCH_RADIUS} of {start} has mass, and "
+                "without a sampler the summation has no draws to start from; "
+                "declare a sampler or a mean"
+            )
+    while holds_mass(below := block(low - SUMMATION_BLOCK, low - 1)):
+        assert below is not None
+        low = below[0]
+    while holds_mass(above := block(high + 1, high + SUMMATION_BLOCK)):
+        assert above is not None
+        high = above[1]
+    return np.arange(low, high + 1)
+
+
 def _discrete_checks(
     law: DeclaredTorchDistribution, sample: torch.Tensor | None, support: str
 ) -> list[DeclarationCheck]:
@@ -458,8 +606,7 @@ def _discrete_checks(
     law : DeclaredTorchDistribution
         The law.
     sample : torch.Tensor or None
-        Its draws, or ``None`` for a family that declares no sampler, whose
-        mass is then summed outward from its declared mean, or from zero.
+        Its draws, or ``None`` for a family that declares no sampler.
     support : str
         Its support.
 
@@ -471,37 +618,12 @@ def _discrete_checks(
     Raises
     ------
     ValueError
-        If the family declares no sampler and has no mass at the point the
-        summation starts from.
+        If the family declares no sampler and no mass is found near the
+        point the summation starts from.
     """
     floor = 0 if support in {"nonnegative_integer", "boolean"} else None
     ceiling = 1 if support == "boolean" else None
-
-    def mass_at(point: int) -> float:
-        return float(law.log_prob(torch.tensor(float(point))).detach().exp())
-
-    if sample is None:
-        start = round(float(law.mean)) if law.has_member("mean") else 0
-        if mass_at(start) <= 1e-14:
-            raise ValueError(
-                f"the mass at {start} is negligible, and without a sampler the "
-                "summation has no draws to start from; declare a sampler or a mean"
-            )
-        low = high = start
-    else:
-        low = int(sample.min())
-        high = int(sample.max())
-
-    while (floor is None or low > floor) and mass_at(low - 1) > 1e-14:
-        low -= 1
-    while (ceiling is None or high < ceiling) and mass_at(high + 1) > 1e-14:
-        high += 1
-    if floor is not None:
-        low = max(low - 1, floor)
-    else:
-        low -= 1
-    high = high + 1 if ceiling is None else min(high + 1, ceiling)
-    points = np.arange(low, high + 1)
+    points = _summation_range(law, sample, floor, ceiling)
     mass = (
         law.log_prob(torch.as_tensor(points, dtype=torch.float64))
         .detach()
@@ -518,10 +640,15 @@ def _discrete_checks(
         )
     ]
     levels = [0.05, 0.25, 0.5, 0.75, 0.95]
+    last = points.size - 1
+
+    def reaching(level: float) -> float:
+        # A mass that falls short of a level reaches it nowhere, which the
+        # normalization reports; the last point stands for it here.
+        return float(points[min(int(np.searchsorted(cumulative, level)), last)])
+
     if sample is None:
-        probes = np.unique(
-            [float(points[np.searchsorted(cumulative, level)]) for level in levels]
-        )
+        probes = np.unique([reaching(level) for level in levels])
     else:
         values = sample.numpy()
         empirical = np.array([float((values <= point).mean()) for point in points])
@@ -559,12 +686,7 @@ def _discrete_checks(
     if law.has_member("quantile"):
         levels = np.array([0.05, 0.25, 0.5, 0.75, 0.95])
         quantiles = law.icdf(torch.as_tensor(levels)).detach().numpy()
-        expected = np.array(
-            [
-                float(points[np.searchsorted(cumulative, level - 1e-12)])
-                for level in levels
-            ]
-        )
+        expected = np.array([reaching(level - 1e-12) for level in levels])
         checks.append(
             DeclarationCheck(
                 name="quantile",
@@ -851,10 +973,12 @@ def check_declared_bijector(
     bijection = DeclaredBijection(
         module,
         bijector,
-        {
-            key: torch.as_tensor(value, dtype=torch.float64)
-            for key, value in arguments.items()
-        },
+        _declared_arguments(
+            name,
+            tuple(parameter.name for parameter in bijector.contract.parameters),
+            bijector.parameter_types,
+            arguments,
+        ),
     )
     codomain_shape = bijection.image_shape(domain_shape)
     inputs = math.prod(domain_shape)
