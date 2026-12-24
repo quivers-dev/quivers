@@ -284,10 +284,10 @@ import std.data as D
 family Tree : Type deriving (Fold)
     constructor Leaf : Int -> Tree
     constructor Rows : D.List[Int * Tree] -> Tree
-    constructor Branch : (Bool -> Tree) -> Tree
+    constructor Fork : (Bool -> Tree) -> Tree
 
 define total(t : Tree) : Int !{} =
-    Tree.fold[Int](leaf, rows, branch, t)
+    Tree.fold[Int](leaf, rows, fork, t)
 where
     define leaf(n : Int) : Int !{} =
         return n
@@ -298,7 +298,7 @@ where
             D.Cons(row, rest) =>
                 let others <- rows(rest)
                 return row[1] + others
-    define branch(choose : Bool -> Int) : Int !{} =
+    define fork(choose : Bool -> Int) : Int !{} =
         let yes <- choose(true)
         let no <- choose(false)
         return yes + no

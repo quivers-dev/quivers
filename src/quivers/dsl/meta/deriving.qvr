@@ -2280,26 +2280,26 @@ define types_containers(scope : FoldScope, owner : String, field : String, binde
 #! the parameter alone. The applications reached are infinitely many exactly
 #! when some cycle of flows grows, since going round it again makes a larger
 #! argument, and without one no argument is larger than the growing flows on
-#! a path without repetition make it. `Flow` is one such flow: the
+#! a path without repetition make it. `FoldFlow` is one such flow: the
 #! parameters it leads from and to, and whether it grows.
-family Flow : Type
-    constructor Flow : String, String, Bool -> Flow
+family FoldFlow : Type
+    constructor FoldFlow : String, String, Bool -> FoldFlow
 
 #! A container and those of its parameters whose arguments hold the group:
 #! the fold acts on the applications in its fields that mention one of them.
-family FlowState : Type
-    constructor FlowState : String, Seq[String] -> FlowState
+family FoldFlowState : Type
+    constructor FoldFlowState : String, Seq[String] -> FoldFlowState
 
 #! Refuse an application of a container from which infinitely many
 #! applications are reached.
 define finitely_applied(scope : FoldScope, owner : String, field : String, t : SynType) : Bool !{refusal} =
     let members <- scope_members(scope)
     let start <- flow_state(scope, members, t)
-    let flows <- state_flows(scope, SeqCons(start, SeqNil), SeqNil, (SeqNil : Seq[Flow]))
+    let flows <- state_flows(scope, SeqCons(start, SeqNil), SeqNil, (SeqNil : Seq[FoldFlow]))
     let grows <- growing_cycle(flows, flows)
     if grows then
         case start
-            FlowState(head, _) =>
+            FoldFlowState(head, _) =>
                 let refused <- refuse[Bool]("field " + field + " of constructor " + owner + " holds the group inside " + head + ", whose fields reach ever larger arguments; the action through such a nested family needs a helper at every one of infinitely many types")
                 return refused
     else
@@ -2307,14 +2307,14 @@ define finitely_applied(scope : FoldScope, owner : String, field : String, t : S
 
 #! The state an application enters: its family, and the parameters whose
 #! arguments mention one of the marked names.
-define flow_state(scope : FoldScope, marks : Seq[String], t : SynType) : FlowState !{refusal} =
+define flow_state(scope : FoldScope, marks : Seq[String], t : SynType) : FoldFlowState !{refusal} =
     case t
         TypeApply(head, statics, _) =>
             let names <- described_parameters(scope, head)
             let marked <- marked_parameters(names, statics, marks)
-            return FlowState(head, marked)
+            return FoldFlowState(head, marked)
         _ =>
-            let refused <- refuse[FlowState]("the fold follows only applications of a family")
+            let refused <- refuse[FoldFlowState]("the fold follows only applications of a family")
             return refused
 
 define marked_parameters(names : Seq[String], statics : Seq[SynStatic], marks : Seq[String]) : Seq[String] !{} =
@@ -2341,9 +2341,9 @@ define described_parameters(scope : FoldScope, head : String) : Seq[String] !{} 
         SeqNil =>
             return SeqNil
 
-define state_name(state : FlowState) : String !{} =
+define state_name(state : FoldFlowState) : String !{} =
     case state
-        FlowState(head, marks) =>
+        FoldFlowState(head, marks) =>
             let marked <- names_key(marks)
             return head + "[" + marked + "]"
 
@@ -2356,7 +2356,7 @@ define names_key(names : Seq[String]) : String !{} =
             return name + "," + rest
 
 #! The flows of every state reached from those listed.
-define state_flows(scope : FoldScope, states : Seq[FlowState], seen : Seq[String], flows : Seq[Flow]) : Seq[Flow] !{refusal} =
+define state_flows(scope : FoldScope, states : Seq[FoldFlowState], seen : Seq[String], flows : Seq[FoldFlow]) : Seq[FoldFlow] !{refusal} =
     case states
         SeqNil =>
             return flows
@@ -2368,17 +2368,17 @@ define state_flows(scope : FoldScope, states : Seq[FlowState], seen : Seq[String
                 return rest
             else
                 case state
-                    FlowState(head, marks) =>
+                    FoldFlowState(head, marks) =>
                         let sources <- described_parameters(scope, head)
                         let applied <- family_applications(scope, head, marks)
                         let targets <- flow_states(scope, marks, applied)
                         let here <- application_flows(scope, name, sources, applied, targets)
-                        let flows2 <- seq_append[Flow](flows, here)
-                        let states2 <- seq_append[FlowState](targets, tail)
+                        let flows2 <- seq_append[FoldFlow](flows, here)
+                        let states2 <- seq_append[FoldFlowState](targets, tail)
                         let rest <- state_flows(scope, states2, SeqCons(name, seen), flows2)
                         return rest
 
-define flow_states(scope : FoldScope, marks : Seq[String], applied : Seq[SynType]) : Seq[FlowState] !{refusal} =
+define flow_states(scope : FoldScope, marks : Seq[String], applied : Seq[SynType]) : Seq[FoldFlowState] !{refusal} =
     case applied
         SeqNil =>
             return SeqNil
@@ -2542,7 +2542,7 @@ define reached_names(families : Seq[Desc], exposed : Seq[String], ts : Seq[SynTy
 
 #! The flows from a state's parameters into the states its applications
 #! enter.
-define application_flows(scope : FoldScope, source : String, parameters : Seq[String], applied : Seq[SynType], targets : Seq[FlowState]) : Seq[Flow] !{refusal} =
+define application_flows(scope : FoldScope, source : String, parameters : Seq[String], applied : Seq[SynType], targets : Seq[FoldFlowState]) : Seq[FoldFlow] !{refusal} =
     case (applied, targets)
         (SeqNil, SeqNil) =>
             return SeqNil
@@ -2551,23 +2551,23 @@ define application_flows(scope : FoldScope, source : String, parameters : Seq[St
             let target_name <- state_name(target)
             let here <- argument_flows(source, parameters, target_name, entered, statics)
             let rest <- application_flows(scope, source, parameters, atail, ttail)
-            let all <- seq_append[Flow](here, rest)
+            let all <- seq_append[FoldFlow](here, rest)
             return all
         _ =>
-            let refused <- refuse[Seq[Flow]]("the fold follows only applications of a family, each into one state")
+            let refused <- refuse[Seq[FoldFlow]]("the fold follows only applications of a family, each into one state")
             return refused
 
-define argument_flows(source : String, parameters : Seq[String], target : String, entered : Seq[String], statics : Seq[SynStatic]) : Seq[Flow] !{} =
+define argument_flows(source : String, parameters : Seq[String], target : String, entered : Seq[String], statics : Seq[SynStatic]) : Seq[FoldFlow] !{} =
     case (entered, statics)
         (SeqCons(name, ntail), SeqCons(argument, stail)) =>
             let here <- parameter_flows(source, parameters, target + "." + name, argument)
             let rest <- argument_flows(source, parameters, target, ntail, stail)
-            let all <- seq_append[Flow](here, rest)
+            let all <- seq_append[FoldFlow](here, rest)
             return all
         _ =>
             return SeqNil
 
-define parameter_flows(source : String, parameters : Seq[String], target : String, argument : SynStatic) : Seq[Flow] !{} =
+define parameter_flows(source : String, parameters : Seq[String], target : String, argument : SynStatic) : Seq[FoldFlow] !{} =
     case parameters
         SeqNil =>
             return SeqNil
@@ -2576,16 +2576,16 @@ define parameter_flows(source : String, parameters : Seq[String], target : Strin
             let mentioned <- statics_mention(SeqCons(argument, SeqNil), name)
             if mentioned then
                 let alone <- static_is_name(argument, name)
-                return SeqCons(Flow(source + "." + name, target, not alone), rest)
+                return SeqCons(FoldFlow(source + "." + name, target, not alone), rest)
             else
                 return rest
 
 #! Whether some flow of the list grows and leads back to where it starts.
-define growing_cycle(remaining : Seq[Flow], flows : Seq[Flow]) : Bool !{} =
+define growing_cycle(remaining : Seq[FoldFlow], flows : Seq[FoldFlow]) : Bool !{} =
     case remaining
         SeqNil =>
             return false
-        SeqCons(Flow(source, target, grows), tail) =>
+        SeqCons(FoldFlow(source, target, grows), tail) =>
             if not grows then
                 let rest <- growing_cycle(tail, flows)
                 return rest
@@ -2599,7 +2599,7 @@ define growing_cycle(remaining : Seq[Flow], flows : Seq[Flow]) : Bool !{} =
                     return rest
 
 #! The nodes reached from those listed.
-define flow_closure(flows : Seq[Flow], nodes : Seq[String]) : Seq[String] !{} =
+define flow_closure(flows : Seq[FoldFlow], nodes : Seq[String]) : Seq[String] !{} =
     let grown <- flow_step(flows, nodes)
     let before <- seq_length[String](nodes)
     let after <- seq_length[String](grown)
@@ -2609,11 +2609,11 @@ define flow_closure(flows : Seq[Flow], nodes : Seq[String]) : Seq[String] !{} =
         let closed <- flow_closure(flows, grown)
         return closed
 
-define flow_step(flows : Seq[Flow], nodes : Seq[String]) : Seq[String] !{} =
+define flow_step(flows : Seq[FoldFlow], nodes : Seq[String]) : Seq[String] !{} =
     case flows
         SeqNil =>
             return nodes
-        SeqCons(Flow(source, target, _), tail) =>
+        SeqCons(FoldFlow(source, target, _), tail) =>
             let from_here <- seq_contains(nodes, source)
             let known <- seq_contains(nodes, target)
             if from_here && (not known) then
@@ -3297,17 +3297,17 @@ define structural_body(scope : FoldScope, algebras : Seq[SynParam], t : SynType,
             let branches <- alternative_branches(scope, entries, result_type)
             return CompMatch(ValueVar("x"), branches)
         TypeFunction(_, result) =>
-            let acted <- pure_action(scope, algebras, result, ValueCall("x", SeqCons(ValueVar("_a"), SeqNil)), Acted(SeqNil, SeqNil, ValueUnit))
+            let acted <- pure_action(scope, algebras, result, ValueCall("x", SeqCons(ValueVar("_a"), SeqNil)), FoldAction(SeqNil, SeqNil, ValueUnit))
             let applied <- acted_value(acted)
             let body <- hoisted_return(acted, ValueLambda("_a", applied))
             return body
         TypeEffectful(_, result, _) =>
-            let acted <- pure_action(scope, algebras, result, ValueCall("x", SeqCons(ValueVar("_a"), SeqNil)), Acted(SeqNil, SeqNil, ValueUnit))
+            let acted <- pure_action(scope, algebras, result, ValueCall("x", SeqCons(ValueVar("_a"), SeqNil)), FoldAction(SeqNil, SeqNil, ValueUnit))
             let applied <- acted_value(acted)
             let body <- hoisted_return(acted, ValueLambda("_a", applied))
             return body
         TypeTensor(element, axes) =>
-            let acted <- pure_action(scope, algebras, element, ValueVar("_e"), Acted(SeqNil, SeqNil, ValueUnit))
+            let acted <- pure_action(scope, algebras, element, ValueVar("_e"), FoldAction(SeqNil, SeqNil, ValueUnit))
             let entry <- acted_value(acted)
             let mapped <- mapped_axes(axes, entry)
             let body <- hoisted_return(acted, ValueCall("map", SeqCons(ValueVar("x"), SeqCons(mapped, SeqNil))))
@@ -3359,18 +3359,18 @@ define mapped_axes(axes : Seq[SynType], entry : SynValue) : SynValue !{} =
 #! bound, outside, to a local function value, ascribed the function type at
 #! which the occurrence uses it, and applied in place. The locals bound so
 #! far, their values, and the value acted on.
-family Acted : Type
-    constructor Acted : Seq[String], Seq[SynValue], SynValue -> Acted
+family FoldAction : Type
+    constructor FoldAction : Seq[String], Seq[SynValue], SynValue -> FoldAction
 
-define acted_value(acted : Acted) : SynValue !{} =
+define acted_value(acted : FoldAction) : SynValue !{} =
     case acted
-        Acted(_, _, value) =>
+        FoldAction(_, _, value) =>
             return value
 
 #! Bind the locals an action needs, then return the value.
-define hoisted_return(acted : Acted, value : SynValue) : SynComp !{} =
+define hoisted_return(acted : FoldAction, value : SynValue) : SynComp !{} =
     case acted
-        Acted(names, values, _) =>
+        FoldAction(names, values, _) =>
             let body <- hoisted(names, values, CompReturn(value))
             return body
 
@@ -3392,9 +3392,9 @@ define parameter_types(parameters : Seq[SynParam]) : Seq[SynType] !{} =
 
 #! Apply the fold or helper `callee` to the algebras and `value`, through a
 #! new local bound to `callee` at the function type of that use.
-define applied_through(scope : FoldScope, algebras : Seq[SynParam], callee : String, t : SynType, value : SynValue, sofar : Acted) : Acted !{refusal} =
+define applied_through(scope : FoldScope, algebras : Seq[SynParam], callee : String, t : SynType, value : SynValue, sofar : FoldAction) : FoldAction !{refusal} =
     case (scope, sofar)
-        (FoldScope(_, _, _, _, _, _, algebra_values), Acted(names, values, _)) =>
+        (FoldScope(_, _, _, _, _, _, algebra_values), FoldAction(names, values, _)) =>
             let count <- seq_length[String](names)
             let local = "_through" + string(count)
             let algebra_types <- parameter_types(algebras)
@@ -3405,14 +3405,14 @@ define applied_through(scope : FoldScope, algebras : Seq[SynParam], callee : Str
             let arguments <- seq_append[SynValue](algebra_values, SeqCons(value, SeqNil))
             let names2 <- seq_append[String](names, SeqCons(local, SeqNil))
             let values2 <- seq_append[SynValue](values, SeqCons(bound, SeqNil))
-            return Acted(names2, values2, ValueCall(local, arguments))
+            return FoldAction(names2, values2, ValueCall(local, arguments))
 
-define pure_action(scope : FoldScope, algebras : Seq[SynParam], t : SynType, value : SynValue, sofar : Acted) : Acted !{refusal} =
+define pure_action(scope : FoldScope, algebras : Seq[SynParam], t : SynType, value : SynValue, sofar : FoldAction) : FoldAction !{refusal} =
     let inside <- in_group(scope, t)
     case sofar
-        Acted(names, values, _) =>
+        FoldAction(names, values, _) =>
             if not inside then
-                return Acted(names, values, value)
+                return FoldAction(names, values, value)
             else
                 let members <- scope_members(scope)
                 case t
@@ -3439,7 +3439,7 @@ define pure_action(scope : FoldScope, algebras : Seq[SynParam], t : SynType, val
                         let acted <- pure_entries(scope, algebras, entries, value, sofar, SeqNil)
                         return acted
                     TypeFin(_) =>
-                        return Acted(names, values, value)
+                        return FoldAction(names, values, value)
                     TypeSum(_) =>
                         let helper <- container_helper_name(scope, t)
                         let acted <- applied_through(scope, algebras, helper, t, value, sofar)
@@ -3461,12 +3461,12 @@ define pure_action(scope : FoldScope, algebras : Seq[SynParam], t : SynType, val
                         let acted <- applied_through(scope, algebras, helper, t, value, sofar)
                         return acted
 
-define pure_components(scope : FoldScope, algebras : Seq[SynParam], types : Seq[SynType], value : SynValue, position : Int, sofar : Acted, done : Seq[SynValue]) : Acted !{refusal} =
+define pure_components(scope : FoldScope, algebras : Seq[SynParam], types : Seq[SynType], value : SynValue, position : Int, sofar : FoldAction, done : Seq[SynValue]) : FoldAction !{refusal} =
     case types
         SeqNil =>
             case sofar
-                Acted(names, values, _) =>
-                    return Acted(names, values, ValueTuple(done))
+                FoldAction(names, values, _) =>
+                    return FoldAction(names, values, ValueTuple(done))
         SeqCons(t, tail) =>
             let acted <- pure_action(scope, algebras, t, ValueProject(value, position), sofar)
             let here <- acted_value(acted)
@@ -3474,12 +3474,12 @@ define pure_components(scope : FoldScope, algebras : Seq[SynParam], types : Seq[
             let rest <- pure_components(scope, algebras, tail, value, position + 1, acted, done2)
             return rest
 
-define pure_entries(scope : FoldScope, algebras : Seq[SynParam], entries : Seq[SynLabeled], value : SynValue, sofar : Acted, done : Seq[SynLabeledValue]) : Acted !{refusal} =
+define pure_entries(scope : FoldScope, algebras : Seq[SynParam], entries : Seq[SynLabeled], value : SynValue, sofar : FoldAction, done : Seq[SynLabeledValue]) : FoldAction !{refusal} =
     case entries
         SeqNil =>
             case sofar
-                Acted(names, values, _) =>
-                    return Acted(names, values, ValueRecord(done))
+                FoldAction(names, values, _) =>
+                    return FoldAction(names, values, ValueRecord(done))
         SeqCons(LabeledType(label, t), tail) =>
             let acted <- pure_action(scope, algebras, t, ValueField(value, label), sofar)
             let here <- acted_value(acted)
