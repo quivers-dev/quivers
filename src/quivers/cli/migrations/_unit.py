@@ -34,7 +34,17 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.cli.migrations._common import MigrationError
-from quivers.dsl.loading import module_stem
+from quivers.dsl._axis_elaboration import (
+    AXIS_OBSERVER,
+    KernelCallObservation,
+    SelectionObservation,
+)
+from quivers.dsl.compiler import CompileError
+from quivers.dsl.compiler._checked_verdicts import (
+    DirectVerdicts,
+    using_checked_verdicts,
+)
+from quivers.dsl.loading import check_flat_program, module_stem
 from quivers.dsl.modules import MappingLoader, ModuleGraph, load_source_graph
 from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
 from quivers.dsl.modules.errors import ModuleError
@@ -48,6 +58,14 @@ from quivers.packages.workspace import (
     package_module_of,
 )
 from quivers.packages.workspace import Resolution as WorkspaceResolution
+
+
+def _same_file(label: str, path: str) -> bool:
+    """Whether a compiler's file label names a unit's file."""
+    if label == path:
+        return True
+    left, right = Path(label), Path(path)
+    return left.exists() and right.exists() and left.resolve() == right.resolve()
 
 
 class FileMigrationError(MigrationError):
@@ -152,6 +170,48 @@ class Referent(dx.Model):
     name: str
 
 
+class LocatedObservation(dx.Model):
+    """A reshaping call or a selection the compiler elaborated in a file.
+
+    Parameters
+    ----------
+    line : int
+        The 1-based line in the file.
+    column : int
+        The 0-based character column: a call's function name, or the
+        first character of the selected value.
+    observation : KernelCallObservation | SelectionObservation
+        What the compiler was told: the operands' dimensions and written
+        options of a call, or the dimensions and chosen axes of a
+        selection.
+    """
+
+    line: int
+    column: int
+    observation: KernelCallObservation | SelectionObservation = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
+class AxisReads(dx.Model):
+    """How the compiler reads the axes of one file of a unit.
+
+    Parameters
+    ----------
+    observations : tuple[LocatedObservation, ...]
+        Every reshaping call and selection of the file, as each program
+        that elaborates it (the checking program, the run-time program,
+        each instance of a functor) observed it; a site may occur more
+        than once.
+    failure : str or None
+        The compiler's diagnostic when the file's program does not check;
+        the observations then cover what was elaborated before it.
+    """
+
+    observations: tuple[LocatedObservation, ...]
+    failure: str | None = None
+
+
 class MigrationUnit(ValueModel):
     """The files a hop migrates together, and their resolved meaning.
 
@@ -168,6 +228,8 @@ class MigrationUnit(ValueModel):
     graphs : dict[str, ModuleGraph]
         The loaded module graph rooted at each file already asked for, by
         path; filled on demand.
+    reads : dict[str, AxisReads]
+        How the compiler reads each file's axes, by path; filled on demand.
     """
 
     files: tuple[UnitFile, ...]
@@ -178,6 +240,9 @@ class MigrationUnit(ValueModel):
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     graphs: dict[str, ModuleGraph] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    reads: dict[str, AxisReads] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -214,6 +279,7 @@ class MigrationUnit(ValueModel):
             memo={},
             builds={},
             graphs={},
+            reads={},
         )
 
     def source(self, path: str) -> bytes:
@@ -366,6 +432,62 @@ class MigrationUnit(ValueModel):
     def _flat_program(self, path: str) -> FlatProgram:
         """Interpret the module graph rooted at one file of the unit."""
         return interpret(self.graph(path))
+
+    def axis_reads(self, path: str) -> AxisReads:
+        """How the compiler reads the axes of one file of the unit.
+
+        The program rooted at the file is checked as every entry point
+        checks it (`quivers.dsl.loading.check_flat_program`, each verdict
+        made afresh), with the axis observer set; each reshaping call and
+        selection elaborated in the file is kept with its place in it.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+
+        Returns
+        -------
+        AxisReads
+            The file's observations, and the check's diagnostic when the
+            program does not check.
+
+        Raises
+        ------
+        MigrationError
+            If the file's module graph does not load or resolve.
+        """
+        found = self.reads.get(path)
+        if found is not None:
+            return found
+        try:
+            flat = self._flat_program(path)
+        except (ModuleError, PackageError) as error:
+            raise MigrationError(
+                f"{path}: the hop reads how the source's axes are selected, and "
+                f"the source does not resolve: {error}"
+            ) from error
+        seen: list[KernelCallObservation | SelectionObservation] = []
+        failure: str | None = None
+        token = AXIS_OBSERVER.set(seen.append)
+        try:
+            with using_checked_verdicts(DirectVerdicts()):
+                check_flat_program(flat, module_name=module_stem(path), file_path=path)
+        except (ModuleError, PackageError, CompileError, QiecDiagnosticError) as error:
+            failure = str(error)
+        finally:
+            AXIS_OBSERVER.reset(token)
+        located: list[LocatedObservation] = []
+        for item in seen:
+            place = flat.source_map.locate(item.line, item.col)
+            if place is None or not _same_file(place.file, path):
+                continue
+            located.append(
+                LocatedObservation(line=place.line, column=item.col, observation=item)
+            )
+        found = AxisReads(observations=tuple(located), failure=failure)
+        self.reads[path] = found
+        return found
 
     def referent(self, path: str, offset: int) -> Referent | None:
         """The module-level declaration the name token at an offset names.
@@ -553,6 +675,8 @@ UnitMigrator = Callable[[MigrationUnit], UnitMigration]
 
 
 __all__ = [
+    "AxisReads",
+    "LocatedObservation",
     "FileContext",
     "FileMigrationError",
     "Referent",

@@ -141,6 +141,10 @@ FEATURE = Feature(
     name="order_statistic_positions",
     unit_collectors=(positions,),
     site_bound=site_bound,
+    semantic=(
+        "the order statistics give elements at the target, and the rewrite "
+        "converts each to its Int position, so the core gains the conversion"
+    ),
     probes=(
         IdentityProbe(
             name="other-reductions",

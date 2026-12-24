@@ -19,6 +19,14 @@ library's own files, or a unit holding a copy of the declaration) is its
 implementation, changed by its owner, so such a feature does not run on
 it; it migrates the clients in every other unit, and every other feature
 runs on the declaring unit as on any other.
+
+A feature whose rewrite depends on a type reads it from the target
+compiler: the unit checks each file's program with the axis observer set
+(`quivers.cli.migrations._unit.MigrationUnit.axis_reads`), and the feature
+applies the released rule to the dimensions the compiler elaborated at
+each site, at every program that elaborates it. It never infers a type
+from text. A file holding such a site must check once migrated, or the
+hop refuses it, since its sites could not all be read.
 """
 
 from quivers.cli.migrations._features import (
