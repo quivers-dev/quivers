@@ -170,8 +170,8 @@ def test_a_declared_type_other_than_the_sum_is_refused(
 
 _SIZES = """\
 signature Sizes
-    family Words : Type
-    family Slots : Type
+    family Words : FinSet
+    family Slots : FinSet
 
 module Two : Sizes
     export family Words : Type = Fin 2

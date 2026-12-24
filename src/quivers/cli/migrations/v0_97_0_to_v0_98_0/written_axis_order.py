@@ -482,18 +482,5 @@ FEATURE = Feature(
             b"Real[Item, Subject] !{} =\n"
             b"    return for i : Item, s : Subject. ability[s] - difficulty[i]\n",
         ),
-        IdentityProbe(
-            name="abstract-families-keep-written-order",
-            source=b"signature Shape\n"
-            b"    family Rows : Type\n"
-            b"    family Cols : Type\n\n"
-            b"module Sums(S : Shape)\n"
-            b"    export define row_sums(m : Real[S.Rows, S.Cols]) : Real[S.Rows] !{} =\n"
-            b"        return for r : S.Rows. sum over c : S.Cols. m[r, c]\n\n"
-            b"module Square : Shape\n"
-            b"    export family Rows : Type = Fin 2\n"
-            b"    export family Cols : Type = Fin 2\n\n"
-            b"module F = Sums(Square)\n",
-        ),
     ),
 )

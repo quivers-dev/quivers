@@ -12,11 +12,15 @@ from quivers.cli.migrations._common import (
     SchemaView,
     parse_validated_source,
 )
-from quivers.cli.migrations._features import Feature, IdentityProbe, migrate_unit_with
+from quivers.cli.migrations._features import Feature, migrate_unit_with
 from quivers.cli.migrations._unit import CheckedFile, FileContext, MigrationUnit
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.selection_order import FEATURE
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/axes/functor_axis_order"
+_RELEASED = (
+    (_FIXTURE / "column_sums.qvr").read_bytes().replace(b": FinSet", b": Type")
+)
+"""The fixture as v0.97.0 wrote it: a signature stated no type finite."""
 _CHANGE = (
     "a selection's indices now select the tensor's axes in written order, and "
     "v0.97.0 read this selection by the types each instance gave its axes, which "
@@ -45,7 +49,7 @@ def test_column_sums_is_refused_at_its_selection(tmp_path: Path) -> None:
     compute ``[4.0, 6.0]`` and change what the released program computed, so
     no rewrite keeps its meaning.
     """
-    source = (_FIXTURE / "column_sums.qvr").read_bytes()
+    source = _RELEASED
     with pytest.raises(MigrationError) as caught:
         _migrate(tmp_path / "column_sums.qvr", source, hop.FEATURES)
     message = str(caught.value)
@@ -55,7 +59,7 @@ def test_column_sums_is_refused_at_its_selection(tmp_path: Path) -> None:
 
 
 def test_without_the_row_the_refusal_does_not_name_the_change(tmp_path: Path) -> None:
-    source = (_FIXTURE / "column_sums.qvr").read_bytes()
+    source = _RELEASED
     others = tuple(item for item in hop.FEATURES if item.name != FEATURE.name)
     with pytest.raises(MigrationError) as caught:
         _migrate(tmp_path / "column_sums.qvr", source, others)
@@ -63,7 +67,7 @@ def test_without_the_row_the_refusal_does_not_name_the_change(tmp_path: Path) ->
 
 
 def test_an_axis_refusal_off_the_selection_is_not_the_rows(tmp_path: Path) -> None:
-    source = (_FIXTURE / "column_sums.qvr").read_bytes()
+    source = _RELEASED
     path = tmp_path / "column_sums.qvr"
     path.write_bytes(source)
     unit = MigrationUnit.of(((str(path), source),))
@@ -77,15 +81,6 @@ def test_an_axis_refusal_off_the_selection_is_not_the_rows(tmp_path: Path) -> No
     view = SchemaView(parse_validated_source("HEAD", source), source)
     (collect,) = FEATURE.unit_collectors
     assert collect(view, FileContext(unit=unit, path=str(path), notes=[])) == []
-
-
-@pytest.mark.parametrize("probe", FEATURE.probes, ids=lambda probe: probe.name)
-def test_a_selection_in_axis_order_migrates_unchanged(
-    tmp_path: Path, probe: IdentityProbe
-) -> None:
-    assert _migrate(tmp_path / "ordered.qvr", probe.source, hop.FEATURES) == (
-        probe.source
-    )
 
 
 def test_the_row_rewrites_nothing() -> None:

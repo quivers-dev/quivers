@@ -25,10 +25,15 @@ from quivers.qiec import (
 from quivers.qiec.abstract_families import (
     enumerable,
     hides_constructors,
-    representative_id,
+    representative,
     representative_name,
+    stated_finite,
 )
-from quivers.qiec.axes import ElementTree, axis_size, is_abstract_alphabet
+from quivers.qiec.axes import (
+    ElementTree,
+    axis_size,
+    is_abstract_alphabet,
+)
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.types import size_atom
@@ -46,7 +51,7 @@ _UNLISTED = FamilyDecl(
     id=ITEM_ID, name="D.Item", parameters=(), indices=(), constructors=()
 )
 REPRESENTATIVE = ConstructorDecl(
-    id=representative_id(_UNLISTED),
+    id=ConstructorId.declared(ITEM_ID, representative_name("D.Item")),
     family=ITEM_ID,
     name=representative_name("D.Item"),
     telescope=(),
@@ -56,8 +61,8 @@ REPRESENTATIVE = ConstructorDecl(
 ITEM_DECL = _UNLISTED.with_(constructors=(SPAN.id, REPRESENTATIVE.id))
 ITEM = TypeApplication(constructor=ITEM_DECL.type_constructor)
 REFUSAL = (
-    "D.Item cannot index a tensor axis: a family a module hides has no "
-    "constructor list its clients know"
+    "D.Item cannot index a tensor axis: its signature leaves some of its "
+    "constructors open"
 )
 
 
@@ -78,8 +83,40 @@ def test_the_family_is_hidden_closed_and_not_enumerable() -> None:
     assert ITEM_DECL.closed
     assert hides_constructors(ITEM_DECL)
     assert not enumerable(ITEM_DECL)
-    assert is_abstract_alphabet(ITEM, TABLES)
-    assert axis_size(ITEM, TABLES) == size_atom(ITEM)
+    assert representative(ITEM_DECL) == REPRESENTATIVE.id
+    assert not is_abstract_alphabet(ITEM, TABLES)
+    with pytest.raises(FiniteAxisError) as refused:
+        axis_size(ITEM, TABLES)
+    assert str(refused.value) == REFUSAL
+
+
+def test_a_family_stated_finite_has_a_size_and_no_listed_elements() -> None:
+    """Its size is an atom: finite, with no number and no elements to list."""
+    finite = ConstructorDecl(
+        id=ConstructorId.declared(ITEM_ID, representative_name("D.Item", finite=True)),
+        family=ITEM_ID,
+        name=representative_name("D.Item", finite=True),
+        telescope=(),
+        fields=(),
+        result_indices=(),
+    )
+    declared = _UNLISTED.with_(constructors=(finite.id,))
+
+    class Tables:
+        families: Mapping[FamilyId, FamilyDecl] = {ITEM_ID: declared}
+        constructors: Mapping[ConstructorId, ConstructorDecl] = {finite.id: finite}
+
+    tables = Tables()
+    assert representative(declared) == finite.id
+    assert stated_finite(declared)
+    assert is_abstract_alphabet(ITEM, tables)
+    assert axis_size(ITEM, tables) == size_atom(ITEM)
+    with pytest.raises(FiniteAxisError) as refused:
+        axis_elements(ITEM, tables)
+    assert str(refused.value) == (
+        "D.Item cannot index a tensor axis: its signature states that it is finite "
+        "and lists no values"
+    )
 
 
 def test_the_elements_of_a_hidden_family_are_not_listed() -> None:

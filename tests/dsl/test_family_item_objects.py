@@ -22,7 +22,7 @@ from quivers.testing.runner import run_module
 
 JOINED = """\
 signature Joined
-    family Component : Type
+    family Component : FinSet
     define rest() : Real[Component] !{}
 
 module Plain : Joined

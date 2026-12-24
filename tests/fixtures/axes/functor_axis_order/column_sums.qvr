@@ -1,6 +1,6 @@
 signature Shape
-    family Rows : Type
-    family Cols : Type
+    family Rows : FinSet
+    family Cols : FinSet
 
 module Sums(S : Shape)
     export define col_sums(m : Real[S.Rows, S.Cols]) : Real[S.Cols] !{} =

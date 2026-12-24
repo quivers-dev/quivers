@@ -34,7 +34,7 @@ VOCABULARY = """\
 object Word : {w0, w1, w2}
 
 signature Vocabulary
-    family Words : Type
+    family Words : FinSet
 
 module Small : Vocabulary
     export family Words : Type = Word

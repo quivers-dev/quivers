@@ -131,6 +131,11 @@ finite set of $n$ elements for `Fin n`, the space `Real n` for `Real[Fin n]`, an
 values for any other type. An object whose type
 has unboundedly many values is never an axis: it has no cardinality, so a plate over it is refused.
 
+The kind $\mathrm{FinSet}$ classifies the types with finitely many values. One judgement decides it
+for a tensor axis, a plate, the argument of a program's binder `[K : FinSet]`, and the type that
+matches a signature's `family T : FinSet`. In a functor's body such a `T` is an unknown finite set:
+its cardinality $|T|$ is an atom of the size polynomials, and an application replaces it by a number.
+
 A set given by enumeration is determined by its labels: two such sets with the same number of
 elements and different labels are different objects. A `category C_1, ..., C_n` declaration binds
 no object: it adds atomic syntactic categories ([Schemas §1](schemas.md#1-category-atoms)). There is one

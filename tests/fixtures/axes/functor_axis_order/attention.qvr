@@ -4,10 +4,10 @@ define attend[n : Nat, d : Nat, k : Nat, g : Nat](p : Attn[d, k, g], x : Real[Fi
     return for i : Fin n, j : Fin d. x[i, j] * p.gain[j] + p.key[0, j, 0]
 
 signature Shape
-    family Rows : Type
-    family Width : Type
-    family Key : Type
-    family Banks : Type
+    family Rows : FinSet
+    family Width : FinSet
+    family Key : FinSet
+    family Banks : FinSet
 
 module Attention(S : Shape)
     export family P : Type = {gain : Real[S.Width], key : Real[S.Banks, S.Width, S.Key]}

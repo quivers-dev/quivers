@@ -49,6 +49,28 @@ class QiecTypeKind(QiecKindExpr):
     kind: Literal["qiec_type_kind"] = "qiec_type_kind"
 
 
+class QiecFiniteKind(QiecKindExpr):
+    """The kind ``FinSet`` of the value types with finitely many values.
+
+    A signature's ``family T : FinSet`` is matched by any type a tensor axis
+    ranges over, so generic code uses ``T`` as an axis, a ``for`` range or a
+    plate, its size known only where a module is given.
+
+    Parameters
+    ----------
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"qiec_finite_kind"``.
+    """
+
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_finite_kind"] = "qiec_finite_kind"
+
+
 class QiecEffectKind(QiecKindExpr):
     """The kind ``Effect`` of effect interfaces.
 
@@ -2755,6 +2777,7 @@ class QiecStringGraphScoreDecl(Statement):
 
 __all__ = [
     "QiecKindExpr",
+    "QiecFiniteKind",
     "QiecTypeKind",
     "QiecEffectKind",
     "QiecIndexExpr",

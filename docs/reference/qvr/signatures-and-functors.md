@@ -15,6 +15,7 @@ and its soundness argument.
 | Item | States |
 | --- | --- |
 | `family T : Type` | an *abstract* family: matching modules choose it, generic code cannot look inside |
+| `family T : FinSet` | an abstract family whose values are finitely many, so generic code may use it as an axis or a plate |
 | `family T : Type = Real` | a *manifest* family: a family that equals a type |
 | `define f(x : T) : U !{e}` | a computation by its type and effect row |
 | `deduction G : A -> B` | a deduction by its header |
@@ -98,6 +99,38 @@ of one name and kind are one family, so `include Carrier` and `include Unit` sha
 declares it abstractly. A signature's own `family T : Type = Int`, or a family with constructors,
 refines an included abstract `T`. Any other name declared twice is refused (`signature-item`), and a
 signature that includes itself, directly or through others, is refused (`module-recursion`).
+
+### Finite types
+
+A tensor axis, a `for` and a plate each range over a finite type. Generic code ranges over a type of
+its parameter when the signature states that the type is finite:
+
+<!-- compile: standalone -->
+```qvr
+signature Layout
+    family Row : FinSet
+
+module Totals(L : Layout)
+    export define total(y : Real[L.Row]) : Real !{} =
+        return sum(y)
+
+module Four
+    export family Row : Type = Fin 4
+
+module FourTotals = Totals(Four)
+```
+
+`family Row : FinSet` is matched by any finite type: `Fin n`, `Bool`, an enumerated object, an index
+sort whose constructors take no arguments, and a record, variant or family of finite types. The
+number of its values is known only at the application, as an alphabet's is, and generic code cannot
+name them. A family with parameters, `family Row[n : Nat] : FinSet`, is finite at every argument. A
+type with infinitely many values, such as `Real[Fin 2]`, is refused where the functor is applied
+(`signature-mismatch`). A program's binder `[K : FinSet]` takes the same types, given by name.
+
+Over `family Row : Type` the signature admits types with infinitely many values, so `Real[L.Row]`,
+`for r : L.Row` and a plate over `L.Row` are refused in the body (`qiec-axis`). An alphabet is a finite
+type that also enumerates its symbols: an `alphabet` item satisfies a signature that asks for a
+`FinSet` family, and a `FinSet` family does not satisfy one that asks for an alphabet.
 
 ### Alphabet and relation interfaces
 

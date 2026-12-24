@@ -32,8 +32,8 @@ object Word : {w0, w1, w2}
 object Slot : {s0, s1}
 
 signature Vocabulary
-    family Words : Type
-    family Slots : Type
+    family Words : FinSet
+    family Slots : FinSet
 
 module Small : Vocabulary
     export family Words : Type = Word
@@ -97,7 +97,7 @@ def test_an_alias_of_a_family_has_its_atom() -> None:
 
 WRAP = """\
 signature Box
-    family Item : Type
+    family Item : FinSet
 
 module Wrap(S : Vocabulary) :> Box
     export family Item : Type = S.Words
@@ -195,7 +195,7 @@ def _atoms_in(root: QiecModel) -> tuple[IndexVariable, ...]:
 
 OWNERS = """\
 signature Shape
-    family Width : Type
+    family Width : FinSet
 
 module Small : Shape
     export family Width : Type = Fin 2

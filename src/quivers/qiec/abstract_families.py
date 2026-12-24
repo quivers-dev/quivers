@@ -18,9 +18,11 @@ representative, so the kernel asks them separately.
   exactly when it covers the representative, which only a wildcard or a
   variable arm can do, since no source names it.
 - **Enumeration.** The family's values are not known to its clients, so it
-  is not a finite type they can enumerate: as a tensor axis it is an
-  abstract axis, which no realization is known to differ from, and it has
-  no list of elements or cardinality.
+  has no list of elements or cardinality. Whether they are finitely many is
+  what its signature states: ``family X : FinSet`` is matched by finite
+  types alone, so ``X`` is an abstract axis, of a size known only where a
+  module is given, while ``family X : Type`` states no such thing and is no
+  axis. The representative records which was stated.
 
 This module is the one place that recognizes the representative.
 """
@@ -46,25 +48,30 @@ from quivers.qiec.types import (
 ABSTRACT_CONSTRUCTOR = "#abstract"
 """The suffix that turns a family's name into its representative's name."""
 
+FINITE_CONSTRUCTOR = "#finite"
+"""The suffix of the representative of a family stated to be finite."""
 
-def representative_name(family: str) -> str:
+
+def representative_name(family: str, *, finite: bool = False) -> str:
     """The name of the representative of a family a module hides.
 
     Parameters
     ----------
     family : str
         The family's declared name.
+    finite : bool
+        Whether its signature states that its values are finitely many.
 
     Returns
     -------
     str
         The generated constructor's name.
     """
-    return family + ABSTRACT_CONSTRUCTOR
+    return family + (FINITE_CONSTRUCTOR if finite else ABSTRACT_CONSTRUCTOR)
 
 
-def representative_id(family: FamilyDecl) -> ConstructorId:
-    """The identity a family's representative has, if it has one.
+def _representative_id(family: FamilyDecl, *, finite: bool) -> ConstructorId:
+    """The identity a representative of a family has.
 
     A declared constructor's identity derives from its family's identity
     and its name, and the representative's does too.
@@ -73,6 +80,8 @@ def representative_id(family: FamilyDecl) -> ConstructorId:
     ----------
     family : FamilyDecl
         The family.
+    finite : bool
+        Whether the representative records a family stated to be finite.
 
     Returns
     -------
@@ -80,7 +89,30 @@ def representative_id(family: FamilyDecl) -> ConstructorId:
         The identity of the constructor named `representative_name` of
         the family's name.
     """
-    return ConstructorId.declared(family.id, representative_name(family.name))
+    return ConstructorId.declared(
+        family.id, representative_name(family.name, finite=finite)
+    )
+
+
+def representative(family: FamilyDecl) -> ConstructorId | None:
+    """The constructor that stands for the values a module hides.
+
+    Parameters
+    ----------
+    family : FamilyDecl
+        The family.
+
+    Returns
+    -------
+    ConstructorId | None
+        The identity of the family's representative, or None when every
+        constructor is one the source names.
+    """
+    for finite in (False, True):
+        identity = _representative_id(family, finite=finite)
+        if identity in family.constructors:
+            return identity
+    return None
 
 
 def hides_constructors(family: FamilyDecl) -> bool:
@@ -96,7 +128,24 @@ def hides_constructors(family: FamilyDecl) -> bool:
     bool
         True when one of the family's constructors is its representative.
     """
-    return representative_id(family) in family.constructors
+    return representative(family) is not None
+
+
+def stated_finite(family: FamilyDecl) -> bool:
+    """Whether a hidden family's signature states that its values are finite.
+
+    Parameters
+    ----------
+    family : FamilyDecl
+        The family.
+
+    Returns
+    -------
+    bool
+        True for the family of an item ``family T : FinSet``, whose
+        matching modules each give a finite type.
+    """
+    return _representative_id(family, finite=True) in family.constructors
 
 
 def enumerable(family: FamilyDecl) -> bool:
@@ -288,6 +337,7 @@ __all__ = [
     "concrete_use",
     "enumerable",
     "hides_constructors",
-    "representative_id",
+    "representative",
     "representative_name",
+    "stated_finite",
 ]

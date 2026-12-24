@@ -34,15 +34,21 @@ deduction Grammar[W = std.semiring.Counting] : Word -> Word [start=S, depth=4]
 """
 
 
-def _reader(arms: str, scrutinee: str = "item", parameters: str = "item : D.Item") -> str:
+def _reader(
+    arms: str, scrutinee: str = "item", parameters: str = "item : D.Item"
+) -> str:
     return (
         GRAMMAR
         + f"define read(module D : Deduction extends English, {parameters}) : Bool !{{}} =\n"
         + f"    case {scrutinee}\n"
         + arms
-        + "\ntest \"generic code reads the items of a grammar\" =\n"
+        + '\ntest "generic code reads the items of a grammar" =\n'
         + "    expect read(Grammar, "
-        + ("Grammar.span(0, 2, Grammar.S)" if scrutinee == "item" else "(Grammar.span(0, 2, Grammar.S), true)")
+        + (
+            "Grammar.span(0, 2, Grammar.S)"
+            if scrutinee == "item"
+            else "(Grammar.span(0, 2, Grammar.S), true)"
+        )
         + ")\n"
     )
 
@@ -96,7 +102,11 @@ def test_a_wildcard_under_a_known_constructor_covers_the_inner_hidden_family() -
 
 def test_a_hidden_family_at_depth_without_a_catch_all_is_refused() -> None:
     with pytest.raises(QiecDiagnosticError) as refused:
-        loads(_reader(PAIR_NO_CATCH_ALL, scrutinee="pair", parameters="pair : D.Item * Bool"))
+        loads(
+            _reader(
+                PAIR_NO_CATCH_ALL, scrutinee="pair", parameters="pair : D.Item * Bool"
+            )
+        )
     message = str(refused.value)
     assert ": D.Item, " in message
     assert "are abstract here" in message
@@ -104,9 +114,9 @@ def test_a_hidden_family_at_depth_without_a_catch_all_is_refused() -> None:
     assert "add a wildcard or variable arm" in message
 
 
-def test_a_hidden_family_is_an_abstract_axis() -> None:
-    """Selecting ``Side`` past ``D.Item`` is an axis-order refusal, so ``D.Item`` is an abstract axis."""
-    with pytest.raises(QiecDiagnosticError, match="after passing") as caught:
+def test_an_open_item_family_is_no_axis() -> None:
+    """A deduction extending ``English`` may add items without bound."""
+    with pytest.raises(QiecDiagnosticError) as caught:
         loads(
             GRAMMAR
             + "index Side = Left | Right\n\n"
@@ -116,8 +126,6 @@ def test_a_hidden_family_is_an_abstract_axis() -> None:
         )
     assert caught.value.code == "qiec-axis"
     assert caught.value.message == (
-        "the index selects the axis Side of this tensor's axes [D.Item, Side] after "
-        "passing D.Item, which may be the same type once modules are supplied for a "
-        "functor's parameters, and would then be selected instead; write the indices "
-        "in the order of the tensor's axes"
+        "D.Item cannot index a tensor axis: its signature leaves some of its "
+        "constructors open"
     )

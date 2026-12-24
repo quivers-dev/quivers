@@ -6495,19 +6495,41 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         except TemplateError as error:
             self._fail(node, error.message, code="qiec-program")
-        for parameter, argument in bindings.objects.items():
-            if argument not in self._program_objects:
-                self._fail(
-                    node,
-                    f"object {argument!r} passed as {parameter!r} of program "
-                    f"{name!r} is not declared",
-                    code="qiec-program",
-                )
         expected_objects = dict(self._program_objects)
+        passed: dict[str, ObjectInfo] = {}
         for parameter in template.type_params or ():
             if not isinstance(parameter, ObjectParam):
                 continue
-            actual = self._program_objects[bindings.objects[parameter.name]]
+            argument = bindings.objects[parameter.name]
+            actual = self._program_objects.get(argument)
+            typed = (
+                self._names_value_type(argument)
+                if actual is None
+                else actual.declared_type is not None
+            )
+            if actual is None and not typed:
+                self._fail(
+                    node,
+                    f"object {argument!r} passed as {parameter.name!r} of program "
+                    f"{name!r} is not declared",
+                    code="qiec-program",
+                )
+            if actual is None or (typed and parameter.universe == "FinSet"):
+                # A type is a finite set exactly when an axis ranges over it.
+                actual = (
+                    ObjectInfo(
+                        extent=self._axis(argument, node).size,
+                        finite=True,
+                        elements=(
+                            QiecTypeName(name=argument)
+                            if actual is None
+                            else actual.declared_type
+                        ),
+                    )
+                    if parameter.universe == "FinSet"
+                    else ObjectInfo(declared_type=QiecTypeName(name=argument))
+                )
+            passed[parameter.name] = actual
             if (
                 parameter.universe == "FinSet"
                 and not actual.finite
@@ -6566,10 +6588,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for object_name, info in self._program_objects.items()
             if info.extent is not None
         }
-        for parameter, argument in bindings.objects.items():
-            extent = self._program_objects[argument].extent
-            if extent is not None:
-                static_bindings[parameter] = _extent(extent)
+        for formal, info in passed.items():
+            if info.extent is not None:
+                static_bindings[formal] = _extent(info.extent)
         for parameter in template.binders:
             if not isinstance(
                 parameter, QiecIndexBinder | QiecTypeBinder | QiecEffectBinder
@@ -13386,12 +13407,20 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Raises
         ------
         QiecDiagnosticError
-            If the name is no object with a static extent.
+            If the name is no object with a static extent, or the object
+            of a type that is not finite (``qiec-axis``).
         """
         info = self._program_objects.get(name)
-        if (info is None or info.extent is None) and self._names_finite_type(name):
+        written = None if info is None else info.declared_type
+        if written is None and self._names_value_type(name):
+            written = QiecTypeName(name=name)
+        if (info is None or info.extent is None) and written is not None:
             extent = self._axis_dimension(
-                QiecTypeName(name=name, line=getattr(node, "line", 0)), (), None
+                written.with_(
+                    line=getattr(node, "line", 0), col=getattr(node, "col", 0)
+                ),
+                (),
+                None,
             )
             return PlateAxis(name=axis_name(extent), size=extent)
         if info is None or info.extent is None:

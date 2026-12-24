@@ -2,8 +2,8 @@ define first_column[d : Nat, k : Nat](m : Real[Fin d, Fin k]) : Real[Fin d] !{} 
     return for i : Fin d. m[i, 0]
 
 signature Shape
-    family Rows : Type
-    family Cols : Type
+    family Rows : FinSet
+    family Cols : FinSet
 
 module Reader(S : Shape)
     export define apply(m : Real[S.Rows, S.Cols]) : Real[S.Rows] !{} =

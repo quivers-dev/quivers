@@ -27,7 +27,7 @@ imports among the unit's files and then beside itself.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 
 import didactic.api as dx
@@ -40,6 +40,7 @@ from quivers.dsl._axis_elaboration import (
     KernelCallObservation,
     SelectionObservation,
 )
+from quivers.dsl.ast_nodes import QiecFamilyDecl
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.compiler._checked_verdicts import (
     DirectVerdicts,
@@ -70,6 +71,8 @@ from quivers.dsl.qiec_lowering import PreparedSources, keeping_prepared_sources
 from quivers.dsl.source_files import sources_loaded
 from quivers.dsl.step_resolution import StepResolutionError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
+from quivers.qiec.abstract_families import representative_name
+from quivers.qiec.axes import FAMILY_ITEM_AXIS_OBSERVER
 from quivers.qiec.types import IndexTerm
 from quivers.packages.lockfile import LockfileError
 from quivers.packages.manifest import ManifestError, find_package_root
@@ -370,6 +373,33 @@ class LocatedClassDraw(dx.Model):
     extent: int | None
 
 
+class FamilyItem(dx.Model):
+    """A signature's abstract ``family`` item, as one parameter provides it.
+
+    Parameters
+    ----------
+    name : str
+        The family's name in the flat program: the functor and parameter,
+        or the sealed module, then the item (``main.F#S:Rows``).
+    finite : bool
+        Whether the item states that the family is finite.
+    axis : bool
+        Whether generic code uses the family as a tensor axis, including
+        an application that needs it to be one.
+    file : str or None
+        The file that declares the item, or ``None`` when the family has no
+        declaration in the program's sources.
+    line : int
+        The item's 1-based line in it, or 0.
+    """
+
+    name: str
+    finite: bool
+    axis: bool
+    file: str | None = None
+    line: int = 0
+
+
 class CheckedFile(dx.Model):
     """What the target compiler finds when it checks one file of a unit.
 
@@ -389,6 +419,11 @@ class CheckedFile(dx.Model):
     class_draws : tuple[LocatedClassDraw, ...]
         Every draw of the file the compiler reads as an element of its
         kernel's finite codomain.
+    family_items : tuple[FamilyItem, ...]
+        Every abstract ``family`` item of the program's functor parameters
+        and sealed modules, in whichever file declares it. The check reads
+        an axis over one as an abstract alphabet, as v0.97.0 did, whether
+        or not the item states that it is finite.
     failure : str or None
         The compiler's diagnostic when the file's program does not check;
         the observations then cover what was elaborated before it.
@@ -411,6 +446,7 @@ class CheckedFile(dx.Model):
     )
     codomains: tuple[LocatedCodomain, ...] = ()
     class_draws: tuple[LocatedClassDraw, ...] = ()
+    family_items: tuple[FamilyItem, ...] = ()
     failure: str | None = None
     failure_code: str | None = None
     failure_file: str | None = None
@@ -888,6 +924,10 @@ class MigrationUnit(ValueModel):
         tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
         compared: list[CodomainFactor] = []
         drawn: list[ClassDraw] = []
+        ranged: set[str] = set()
+        item_token = FAMILY_ITEM_AXIS_OBSERVER.set(
+            lambda family: ranged.add(family.name)
+        )
         token = AXIS_OBSERVER.set(seen.append)
         codomain_token = CODOMAIN_OBSERVER.set(compared.append)
         draw_token = CLASS_DRAW_OBSERVER.set(drawn.append)
@@ -910,6 +950,7 @@ class MigrationUnit(ValueModel):
             CODOMAIN_OBSERVER.reset(codomain_token)
             TABULATION_OBSERVER.reset(tabulation_token)
             AXIS_OBSERVER.reset(token)
+            FAMILY_ITEM_AXIS_OBSERVER.reset(item_token)
         codomains: list[LocatedCodomain] = []
         for factor in compared:
             program_place = flat.source_map.locate(
@@ -971,6 +1012,7 @@ class MigrationUnit(ValueModel):
             tabulations=tuple(tabulations),
             codomains=tuple(codomains),
             class_draws=tuple(class_draws),
+            family_items=_family_items(flat, ranged),
             failure=failure,
             failure_code=code,
             failure_file=failed_in,
@@ -1059,6 +1101,45 @@ class MigrationUnit(ValueModel):
             item.path == file or Path(item.path).resolve(strict=False) == target
             for item in self.files
         )
+
+
+def _family_items(flat: FlatProgram, ranged: Collection[str]) -> tuple[FamilyItem, ...]:
+    """The abstract ``family`` items a program's generic code is checked at.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The program.
+    ranged : Collection[str]
+        The names of the families its check used as axes.
+
+    Returns
+    -------
+    tuple[FamilyItem, ...]
+        One per family item of a functor parameter or a sealed module, at
+        the line of the signature item it comes from.
+    """
+    if flat.checking is None:
+        return ()
+    found: list[FamilyItem] = []
+    for statement in flat.checking.statements:
+        if not isinstance(statement, QiecFamilyDecl):
+            continue
+        finite = representative_name(statement.name, finite=True)
+        written = [constructor.name for constructor in statement.constructors]
+        if written not in ([finite], [representative_name(statement.name)]):
+            continue
+        place = flat.source_map.locate(statement.line)
+        found.append(
+            FamilyItem(
+                name=statement.name,
+                finite=written == [finite],
+                axis=statement.name in ranged,
+                file=None if place is None else place.file,
+                line=0 if place is None else place.line,
+            )
+        )
+    return tuple(found)
 
 
 def _package_module(path: str) -> tuple[Workspace, str] | None:

@@ -54,6 +54,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.modules.elaborate import (
     ast_children,
+    at_line,
     LawObligation,
     ModuleSystem,
     uses_module_language,
@@ -879,9 +880,11 @@ def _interpret_module_language(
     for index, witness in enumerate(system.witnesses):
         line = next_line + index
         for generated in witness.statements:
-            statement = generated.with_(line=line)
-            if isinstance(statement, QiecComputationDecl):
-                statement = statement.with_(body=statement.body.with_(line=line))
+            statement = (
+                at_line(generated, line)
+                if isinstance(generated, QiecComputationDecl)
+                else generated.with_(line=line)
+            )
             if isinstance(statement, ProgramDecl):
                 programs.append(
                     statement.with_(

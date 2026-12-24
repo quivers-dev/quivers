@@ -43,6 +43,7 @@ from quivers.dsl.ast_nodes import (
     QiecEffectDecl,
     QiecIndexBinder,
     QiecTypeBinder,
+    QiecFiniteKind,
     QiecTypeKind,
     QiecFunctionType,
     QiecProductType,
@@ -1421,6 +1422,32 @@ def map_type(
     result = _map_node(node, rewrite)
     if not isinstance(result, QiecTypeExpr):
         raise TypeError(f"a type was rewritten to {type(result).__name__}")
+    return result
+
+
+def at_line(statement: QiecComputationDecl, line: int) -> QiecComputationDecl:
+    """A generated computation with every node of it at one line.
+
+    Parameters
+    ----------
+    statement : QiecComputationDecl
+        The computation.
+    line : int
+        The line that stands for what generated it.
+
+    Returns
+    -------
+    QiecComputationDecl
+        The computation, whose refusal at any part is located at the line.
+    """
+
+    def moved(node: dx.Model) -> dx.Model | None:
+        located = "line" in type(node).__field_specs__
+        return node.with_(line=line) if located else None
+
+    result = _map_node(statement, moved)
+    if not isinstance(result, QiecComputationDecl):
+        raise TypeError(f"a computation moved to {type(result).__name__}")
     return result
 
 
@@ -2960,12 +2987,12 @@ class ModuleSystem:
 
     def _family_kinds(
         self, signature: ModuleIdentity, item: SignatureItem
-    ) -> tuple[tuple[str, ...], int]:
-        """The parameter kinds and index count of an abstract family item."""
+    ) -> tuple[tuple[str, ...], int, str]:
+        """The parameter kinds, index count and kind of an abstract family item."""
         spec = self.walk_item(signature, item)
         if not isinstance(spec, QiecFamilySpec):
             raise TypeError(f"family item {item.name!r} walked to {type(spec)}")
-        return _kinds(spec.parameters), len(spec.indices)
+        return _kinds(spec.parameters), len(spec.indices), spec.result_kind.kind
 
     def item_region(self, signature: ModuleIdentity, item: SignatureItem) -> Context:
         """The signature region whose body declares an item.
@@ -4820,7 +4847,9 @@ class ModuleSystem:
             if (
                 item.kind not in entry.kinds
                 and not (item.form == "alphabet" and "index" in entry.kinds)
-                and not (item.form == "abstract" and "object" in entry.kinds)
+                and not (
+                    item.form == "abstract" and {"object", "index"} & set(entry.kinds)
+                )
             ):
                 raise module_error(
                     "signature-mismatch",
@@ -5405,6 +5434,8 @@ class ModuleSystem:
                     "an index sort, or an enumerated object",
                     location,
                 )
+            if isinstance(spec.result_kind, QiecFiniteKind):
+                self._witness_finite(item, spec, symbol, prefix, location, probe)
             return
         if declared is None:
             raise module_error(
@@ -5471,6 +5502,72 @@ class ModuleSystem:
                 + _difference(spec, declared),
                 location,
             )
+
+    def _witness_finite(
+        self,
+        item: SignatureItem,
+        spec: QiecFamilySpec,
+        symbol: Symbol,
+        prefix: str,
+        location: SourceLocation,
+        probe: ModuleIdentity,
+    ) -> None:
+        """Witness that the type matching a ``FinSet`` family item is finite.
+
+        The witness computes with a table over the type, so it checks
+        exactly when the type is one a tensor axis ranges over, at every
+        value of the family's static parameters.
+
+        Parameters
+        ----------
+        item : SignatureItem
+            The item, specified ``family T : FinSet``.
+        spec : QiecFamilySpec
+            Its specification.
+        symbol : Symbol
+            The matching module's declaration.
+        prefix : str
+            The opening of a mismatch report.
+        location : SourceLocation
+            Where the match happens.
+        probe : ModuleIdentity
+            The identity the match's generated names belong to.
+        """
+        actual = self.realize(symbol, "checking")
+        binders = spec.parameters
+        if isinstance(actual, TypeRealization):
+            binders = tuple(
+                binder.with_(name=name)
+                for binder, name in zip(binders, actual.binders, strict=True)
+            )
+            type_ = actual.type_expr
+        elif isinstance(actual, NamedRealization):
+            arguments = tuple(QiecTypeName(name=name) for name in _binder_names(binders))
+            type_ = (
+                QiecTypeApplication(constructor=actual.name, static_arguments=arguments)
+                if arguments
+                else QiecTypeName(name=actual.name)
+            )
+        else:
+            raise TypeError(f"family item {item.name!r} realized as {actual.kind}")
+        table = QiecTypeApplication(constructor="Real", static_arguments=(type_,))
+        self.witnesses.append(
+            Witness(
+                QiecComputationDecl(
+                    name=flat_name(probe, item.name),
+                    binders=binders,
+                    parameters=(
+                        QiecValueParameter(name=PROGRAM_RESULT, type_expr=table),
+                    ),
+                    result_type=table,
+                    effects=QiecEffectRow(),
+                    body=QiecReturnComputation(value=LetExprVar(name=PROGRAM_RESULT)),
+                ),
+                f"{prefix}: family {item.name!r} is not finite, and the signature "
+                "specifies `FinSet`",
+                location,
+            )
+        )
 
     def _match_program(
         self,
@@ -8844,10 +8941,13 @@ def _skolem(statement: Statement) -> Statement:
             name=statement.name,
             parameters=statement.parameters,
             indices=statement.indices,
-            result_kind=statement.result_kind,
+            result_kind=QiecTypeKind(line=statement.line, col=statement.col),
             constructors=(
                 QiecFamilyConstructor(
-                    name=representative_name(statement.name),
+                    name=representative_name(
+                        statement.name,
+                        finite=isinstance(statement.result_kind, QiecFiniteKind),
+                    ),
                     binders=statement.indices,
                     result=result,
                     line=statement.line,

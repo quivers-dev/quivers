@@ -96,7 +96,9 @@ def test_an_instance_laid_out_otherwise_than_written_is_refused(tmp_path: Path) 
 
 def test_a_site_no_instance_reads_is_noted(tmp_path: Path) -> None:
     result = _run(tmp_path / "open.qvr", _SHAPE.encode())
-    assert result.files[0].source == _SHAPE.encode()
+    assert result.files[0].source == _SHAPE.replace(
+        "Rows : Type", "Rows : FinSet"
+    ).encode()
     lines = sorted((note.line, note.column) for note in result.notes)
     assert lines == [(7, 29), (7, 51)]
     assert all(

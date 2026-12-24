@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextvars import ContextVar
 from itertools import product as cartesian
 from typing import Protocol, cast
 
@@ -62,7 +63,11 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.abstract_families import enumerable, hides_constructors
+from quivers.qiec.abstract_families import (
+    enumerable,
+    hides_constructors,
+    stated_finite,
+)
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId, TypeId
@@ -598,8 +603,19 @@ def _trees(
         if not family.closed:
             raise _not_finite(axis, "an opaque family has no constructor list")
         if hides_constructors(family):
+            if stated_finite(family):
+                raise _not_finite(
+                    axis, "its signature states that it is finite and lists no values"
+                )
+            if len(family.constructors) > 1:
+                raise _not_finite(
+                    axis, "its signature leaves some of its constructors open"
+                )
             raise _not_finite(
-                axis, "a family a module hides has no constructor list its clients know"
+                axis,
+                "its signature does not state that its values are finitely many; "
+                "a signature states that with `family "
+                f"{family.name.rpartition(':')[2]} : FinSet`",
             )
         if family.indices:
             raise _not_finite(
@@ -1140,13 +1156,47 @@ def _not_element(axis: AxisType, tree: ElementTree) -> FiniteAxisError:
     )
 
 
+FAMILY_ITEM_AXIS_OBSERVER: ContextVar[Callable[[FamilyDecl], None] | None] = ContextVar(
+    "FAMILY_ITEM_AXIS_OBSERVER", default=None
+)
+"""The observer of axes over the ``family`` items of signatures, if any.
+
+A migration sets it around a check to read source whose signatures state no
+finiteness. Each axis over an item ``family T : Type`` or
+``family T : FinSet`` is then reported, and either is read as an abstract
+alphabet; without an observer an axis over the first is refused."""
+
+
+def _family_item_axis(family: FamilyDecl) -> bool:
+    """Report an axis over a signature's family, and say whether it is one.
+
+    Parameters
+    ----------
+    family : FamilyDecl
+        The family an axis ranges over.
+
+    Returns
+    -------
+    bool
+        True when its signature states that the family is finite, or an
+        observer reads it so; False for a family with any named constructor.
+    """
+    if not hides_constructors(family) or len(family.constructors) != 1:
+        return False
+    observer = FAMILY_ITEM_AXIS_OBSERVER.get()
+    if observer is not None:
+        observer(family)
+    return observer is not None or stated_finite(family)
+
+
 def is_abstract_alphabet(axis: AxisType, registry: Declarations) -> bool:
     """Whether a type is an abstract alphabet.
 
-    An abstract alphabet is a family without parameters or indices whose
-    constructors are not all known where it is used, such as the
-    ``alphabet`` or abstract ``family`` item of a functor's parameter in
-    the functor's body (`quivers.qiec.abstract_families`).
+    An abstract alphabet is a finite type whose elements are not all known
+    where it is used: the ``alphabet`` item of a functor's parameter, or a
+    ``family T : FinSet`` item at its static arguments, in the functor's
+    body (`quivers.qiec.abstract_families`). A ``family T : Type`` item is
+    none, since its signature does not state that ``T`` is finite.
 
     Parameters
     ----------
@@ -1165,9 +1215,8 @@ def is_abstract_alphabet(axis: AxisType, registry: Declarations) -> bool:
     family = family_of(axis, registry)
     return (
         family is not None
-        and not enumerable(family)
-        and not family.parameters
         and not family.indices
+        and (not family.closed or _family_item_axis(family))
     )
 
 

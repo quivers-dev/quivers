@@ -25,7 +25,7 @@ from typing import Literal, Protocol, cast
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
-from quivers.qiec.abstract_families import representative_id
+from quivers.qiec.abstract_families import representative
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.coverage import (
     BranchRefinement,
@@ -320,7 +320,7 @@ class FamilyStructure(ValueModel):
             The alternatives; the representative of a family a module hides
             is the ``"hidden"`` alternative named by the family.
         """
-        hidden = representative_id(self.family)
+        hidden = representative(self.family)
         return tuple(
             Alternative(
                 key=str(constructor.id),

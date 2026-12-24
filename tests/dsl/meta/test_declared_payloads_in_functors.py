@@ -43,7 +43,7 @@ _BODY = """\
 
 _SHAPES = """\
 signature Shape
-    family Width : Type
+    family Width : FinSet
 
 module Small : Shape
     export family Width : Type = Fin 2

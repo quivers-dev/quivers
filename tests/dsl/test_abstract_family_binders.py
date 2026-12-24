@@ -16,7 +16,7 @@ from quivers.dsl import loads
 
 _SOURCE = """\
 signature Shape
-    family Rows : Type
+    family Rows : FinSet
 
 module Three : Shape
     export index Row = R0 | R1 | R2

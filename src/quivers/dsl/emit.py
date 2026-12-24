@@ -371,6 +371,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecTypeBinder,
     QiecStaticArgument,
     QiecTypeExpr,
+    QiecFiniteKind,
     QiecTypeKind,
     QiecTypeName,
     QiecUserIndexSort,
@@ -1999,6 +2000,8 @@ def _emit_qiec_index_sort(sort: QiecIndexSort) -> str:
 def _emit_qiec_kind(kind) -> str:
     if isinstance(kind, QiecTypeKind):
         return "Type"
+    if isinstance(kind, QiecFiniteKind):
+        return "FinSet"
     if isinstance(kind, QiecRowKind):
         return "Row"
     raise EmitError(f"emit: QIEC kind {type(kind).__name__!r} has no surface form")

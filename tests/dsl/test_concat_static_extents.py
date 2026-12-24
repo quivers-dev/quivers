@@ -264,8 +264,8 @@ def test_a_join_at_literal_extents_keeps_its_selections() -> None:
 
 _SIZES = """\
 signature Sizes
-    family Words : Type
-    family Slots : Type
+    family Words : FinSet
+    family Slots : FinSet
 
 module Two : Sizes
     export family Words : Type = Fin 2

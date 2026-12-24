@@ -225,7 +225,7 @@ def test_an_object_is_not_a_type() -> None:
 
 
 def test_no_plate_ranges_over_a_value_set() -> None:
-    """The values of `Shape` have no cardinality, so they index no plate."""
+    """The values of `Shape` hold reals, so they are not finitely many."""
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(
             _program(
@@ -234,7 +234,10 @@ def test_no_plate_ranges_over_a_value_set() -> None:
                 "    let x : Shapes <- sample Normal(loc=0.0, scale=1.0)\n    return x\n",
             )
         )
-    assert "axis 'Shapes' names no object with a static extent" in raised.value.message
+    assert raised.value.code == "qiec-axis"
+    assert raised.value.message == (
+        "Real cannot index a tensor axis: its values are not finitely many"
+    )
 
 
 @pytest.mark.parametrize("width", [1, 3])

@@ -91,10 +91,9 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
         # program's string literal does, so the two denote one value.
         return ObjectText(value=t.text(vid)[1:-1], line=line, col=col)
     if k == "object_atom":
+        # `Real` and `Complex` as type arguments are atoms of one keyword.
         kids = t.positional(vid)
-        if not kids:
-            raise ParseError(f"object_atom {vid} has no child")
-        return TypeName(name=t.text(kids[0]), line=line, col=col)
+        return TypeName(name=t.text(kids[0] if kids else vid), line=line, col=col)
     if k == "object_paren":
         return _walk_type(t, t.positional(vid)[0])
     if k == "object_product":

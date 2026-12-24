@@ -19,7 +19,7 @@ writes the indices in the order of the axes they must select.
 
 from __future__ import annotations
 
-from quivers.cli.migrations._features import Feature, IdentityProbe
+from quivers.cli.migrations._features import Feature
 from quivers.cli.migrations.v0_97_0_to_v0_98_0._refusals import (
     NewRefusal,
     no_sites,
@@ -44,17 +44,4 @@ FEATURE = Feature(
     name="selection_order",
     unit_collectors=(refused_at(_REFUSAL),),
     site_bound=no_sites,
-    probes=(
-        IdentityProbe(
-            name="selection-in-axis-order",
-            source=b"""signature Shape
-    family Rows : Type
-    family Cols : Type
-
-module Sums(S : Shape)
-    export define col_sums(m : Real[S.Rows, S.Cols]) : Real[S.Cols] !{} =
-        return for c : S.Cols. sum over r : S.Rows. m[r, c]
-""",
-        ),
-    ),
 )

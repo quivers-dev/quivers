@@ -121,6 +121,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecTypeApplication,
     QiecTypeBinder,
     QiecTypeExpr,
+    QiecFiniteKind,
     QiecTypeKind,
     QiecTypeName,
     QiecUserIndexSort,
@@ -1151,6 +1152,8 @@ def _walk_kind(t: _Tree, vid: str):
     kind = t.kind(vid)
     if kind == "qiec_type_kind":
         return QiecTypeKind(line=line, col=col)
+    if kind == "qiec_finite_kind":
+        return QiecFiniteKind(line=line, col=col)
     if kind == "qiec_row_kind":
         return QiecRowKind()
     raise ParseError(f"unexpected QIEC kind {kind!r} at {vid}")

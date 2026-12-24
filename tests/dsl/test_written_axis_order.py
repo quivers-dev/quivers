@@ -56,8 +56,8 @@ def _reader(rows: str, cols: str, realization: str) -> str:
         FIRST_COLUMN
         + f"""
 signature Shape
-    family {rows} : Type
-    family {cols} : Type
+    family {rows} : FinSet
+    family {cols} : FinSet
 
 module Reader(S : Shape)
     export define apply(m : Real[S.{rows}, S.{cols}]) : Real[S.{rows}] !{{}} =
@@ -199,8 +199,8 @@ def test_renaming_the_families_changes_no_verdict_type_or_value(
 
 def _sums(rows: str, cols: str, indices: str, realization: str) -> str:
     return f"""signature Shape
-    family {rows} : Type
-    family {cols} : Type
+    family {rows} : FinSet
+    family {cols} : FinSet
 
 module Sums(S : Shape)
     export define col_sums(m : Real[S.{rows}, S.{cols}]) : Real[S.{cols}] !{{}} =
@@ -272,7 +272,7 @@ def test_a_body_that_needs_two_families_equal_is_refused() -> None:
     source = (
         "define diagonal[n : Nat](m : Real[Fin n, Fin n]) : Real[Fin n] !{} =\n"
         "    return for i : Fin n. m[i, i]\n\n"
-        "signature Shape\n    family Rows : Type\n    family Cols : Type\n\n"
+        "signature Shape\n    family Rows : FinSet\n    family Cols : FinSet\n\n"
         "module Diag(S : Shape)\n"
         "    export define apply(m : Real[S.Rows, S.Cols]) : Real[S.Rows] !{} =\n"
         "        diagonal(m)\n"
@@ -303,9 +303,9 @@ def _middle(banks: str, width: str, key: str) -> str:
     return for j : Fin d. x[0, j, 0]
 
 signature Shape
-    family {banks} : Type
-    family {width} : Type
-    family {key} : Type
+    family {banks} : FinSet
+    family {width} : FinSet
+    family {key} : FinSet
 
 module Reader(S : Shape)
     export define apply(x : Real[S.{banks}, S.{width}, S.{key}]) : Real[S.{width}] !{{}} =
@@ -345,7 +345,7 @@ def test_returning_the_argument_with_its_axes_exchanged_is_refused_at_the_functo
     None
 ):
     source = (
-        "signature Shape\n    family Rows : Type\n    family Cols : Type\n\n"
+        "signature Shape\n    family Rows : FinSet\n    family Cols : FinSet\n\n"
         "module Swap(S : Shape)\n"
         "    export define same(m : Real[S.Rows, S.Cols]) : Real[S.Cols, S.Rows] !{} =\n"
         "        return m\n"
@@ -364,7 +364,7 @@ def test_returning_the_argument_with_its_axes_exchanged_is_refused_at_the_functo
 RECORD = (
     "define first_field[d : Nat, k : Nat](p : {m : Real[Fin d, Fin k]}) : Real[Fin d] !{} =\n"
     "    return for i : Fin d. p.m[i, 0]\n\n"
-    "signature Shape\n    family Rows : Type\n    family Cols : Type\n\n"
+    "signature Shape\n    family Rows : FinSet\n    family Cols : FinSet\n\n"
     "module Reader(S : Shape)\n"
     "    export define apply(p : {m : Real[S.Rows, S.Cols]}) : Real[S.Rows] !{} =\n"
     "        first_field(p)\n\n"
@@ -389,7 +389,7 @@ def test_a_record_field_keeps_its_written_axis_order(tmp_path: Path) -> None:
 
 NESTED = (
     FIRST_COLUMN
-    + "\nsignature Shape\n    family Rows : Type\n    family Cols : Type\n\n"
+    + "\nsignature Shape\n    family Rows : FinSet\n    family Cols : FinSet\n\n"
     "module Reader(S : Shape)\n"
     "    export define apply(m : Real[S.Rows, S.Cols]) : Real[S.Rows] !{} =\n"
     "        first_column(m)\n\n"
@@ -419,7 +419,7 @@ def test_a_functor_applied_inside_a_functor_keeps_the_written_order(
 
 SEALED = (
     FIRST_COLUMN
-    + "\nsignature Shape\n    family Rows : Type\n    family Cols : Type\n\n"
+    + "\nsignature Shape\n    family Rows : FinSet\n    family Cols : FinSet\n\n"
     + _small("Rows", "Cols")
     + "\nmodule Sm = Small :> Shape\n\n"
     "define column() : Real[Sm.Rows] !{} =\n"
@@ -444,7 +444,7 @@ def test_client_code_of_a_sealed_module_reads_its_axes_in_written_order() -> Non
 def test_a_closed_and_an_abstract_axis_are_not_apart() -> None:
     source = (
         "record World {linguist : Bool, knows : Bool}\n\n"
-        "signature Shape\n    family Rows : Type\n\n"
+        "signature Shape\n    family Rows : FinSet\n\n"
         "module Pick(S : Shape)\n"
         "    export define pick(t : Real[World, S.Rows]) : Real[World] !{} =\n"
         "        return for w : World. sum over r : S.Rows. t[r, w]\n"
@@ -465,7 +465,7 @@ def test_a_closed_and_an_abstract_axis_are_not_apart() -> None:
 
 def test_an_int_may_not_pass_an_abstract_axis() -> None:
     source = (
-        "signature Shape\n    family Rows : Type\n\n"
+        "signature Shape\n    family Rows : FinSet\n\n"
         "module Pick(S : Shape)\n"
         "    export define pick(t : Real[S.Rows, Fin 3]) : Real[S.Rows] !{} =\n"
         "        return for r : S.Rows. t[r, 2]\n\n"
@@ -558,7 +558,7 @@ def _instance(body: str, rows: str, cols: str, objects: str, sealed: bool) -> st
         FIRST_COLUMN
         + "\n"
         + objects
-        + "\nsignature Shape\n    family Rows : Type\n    family Cols : Type\n\n"
+        + "\nsignature Shape\n    family Rows : FinSet\n    family Cols : FinSet\n\n"
         "module Body(S : Shape)\n"
         f"    {body}\n\n"
         "module Small : Shape\n"

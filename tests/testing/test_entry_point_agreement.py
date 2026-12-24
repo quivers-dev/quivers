@@ -117,8 +117,8 @@ ASSUMED_VIEW = UNESTABLISHED_VIEW.replace(
 )
 
 SELECTION = """signature Shape
-    family Rows : Type
-    family Cols : Type
+    family Rows : FinSet
+    family Cols : FinSet
 
 module Sums(S : Shape)
     export define col_sums(m : Real[S.Rows, S.Cols]) : Real[S.Cols] !{} =
@@ -132,8 +132,8 @@ SELECTION_REFUSAL = (
 """The refusal's own text; its code, ``qiec-axis``, is a field of each report."""
 
 ROWS = """signature Shape
-    family Rows : Type
-    family Cols : Type
+    family Rows : FinSet
+    family Cols : FinSet
 
 module Sums(S : Shape)
     export define row_sums(m : Real[S.Rows, S.Cols]) : Real[S.Rows] !{} =
