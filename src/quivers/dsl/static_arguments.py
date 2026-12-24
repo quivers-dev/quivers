@@ -1,0 +1,220 @@
+"""Static arguments as syntax: their source spelling, their reading as sizes, and renaming.
+
+A static argument is written with the type grammar in every position: a
+computation's ``f[n + 1]``, a type application's ``Vec[A, 2 * n]``, a
+program draw's ``p[k](x)``. It is resolved by the binder it instantiates,
+so one written argument is a type at a type binder and a size at an index
+binder. These helpers work on the written form, before that resolution:
+
+* `static_as_index` reads it as an index term, a sum as ``nat_add`` and a
+  product as ``nat_mul``, for a position known to be an index binder;
+* `rename_static_argument` substitutes static arguments for the names
+  inside one, as applying a template to its static arguments does.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from quivers.dsl.ast_nodes.axes import QiecFinType, QiecTensorType
+from quivers.dsl.ast_nodes.qiec import (
+    QiecFunctionType,
+    QiecIndexApplication,
+    QiecIndexExpr,
+    QiecIndexLiteral,
+    QiecIndexName,
+    QiecProductType,
+    QiecShapeIndex,
+    QiecStaticArgument,
+    QiecSumType,
+    QiecTypeApplication,
+    QiecTypeExpr,
+    QiecTypeName,
+)
+from quivers.dsl.ast_nodes.rows import QiecRecordType, QiecRowField, QiecVariantType
+from quivers.dsl.emit import EmitError, static_argument_to_source
+
+
+class StaticIndexError(ValueError):
+    """Raised when a static argument read at an index binder is not size syntax."""
+
+
+def static_as_index(argument: QiecStaticArgument) -> QiecIndexExpr:
+    """Read a static argument as an index term.
+
+    A name is the index name, a literal the index literal, a sum the
+    ``nat_add`` and a product the ``nat_mul`` of its operands, grouped as
+    the argument is nested, and a type application with no static
+    arguments the index application of its indices.
+
+    Parameters
+    ----------
+    argument : QiecStaticArgument
+        The argument, written at a position known to be an index binder.
+
+    Returns
+    -------
+    QiecIndexExpr
+        The index term.
+
+    Raises
+    ------
+    StaticIndexError
+        If the argument is type syntax with no reading as a size, such as
+        a function type or ``Fin n``.
+    """
+    if isinstance(argument, QiecIndexLiteral):
+        return argument
+    if isinstance(argument, QiecTypeName):
+        return QiecIndexName(name=argument.name, line=argument.line, col=argument.col)
+    if isinstance(argument, QiecSumType | QiecProductType):
+        operator = "nat_add" if isinstance(argument, QiecSumType) else "nat_mul"
+        operands = (
+            argument.summands
+            if isinstance(argument, QiecSumType)
+            else argument.components
+        )
+        term = static_as_index(operands[0])
+        for operand in operands[1:]:
+            term = QiecIndexApplication(
+                constructor=operator,
+                arguments=(term, static_as_index(operand)),
+                line=argument.line,
+                col=argument.col,
+            )
+        return term
+    if isinstance(argument, QiecTypeApplication) and not argument.static_arguments:
+        return QiecIndexApplication(
+            constructor=argument.constructor,
+            arguments=argument.indices,
+            line=argument.line,
+            col=argument.col,
+        )
+    try:
+        written = static_argument_to_source(argument)
+    except EmitError:
+        written = argument.kind
+    raise StaticIndexError(
+        f"line {argument.line}, col {argument.col}: {written} is a type, but a "
+        "size is expected here"
+    )
+
+
+def rename_static_argument(
+    argument: QiecStaticArgument, names: Mapping[str, QiecStaticArgument]
+) -> QiecStaticArgument:
+    """Substitute static arguments for the names inside a static argument.
+
+    Parameters
+    ----------
+    argument : QiecStaticArgument
+        The argument.
+    names : Mapping[str, QiecStaticArgument]
+        The argument each substituted name stands for.
+
+    Returns
+    -------
+    QiecStaticArgument
+        The argument with every substituted name replaced: in a type
+        position by the argument itself, in an index position by its
+        reading as a size.
+
+    Raises
+    ------
+    StaticIndexError
+        If a name in an index position stands for type syntax with no
+        reading as a size.
+    """
+    if isinstance(argument, QiecIndexLiteral):
+        return argument
+    # a name replaced by a product or sum stays one operand of an enclosing
+    # chain, a nested node, as a parenthesized operand is
+    return _rename_type(argument, names)
+
+
+def _rename_type(
+    type_expr: QiecTypeExpr, names: Mapping[str, QiecStaticArgument]
+) -> QiecStaticArgument:
+    if isinstance(type_expr, QiecTypeName):
+        return names.get(type_expr.name, type_expr)
+    if isinstance(type_expr, QiecProductType):
+        return type_expr.with_(
+            components=tuple(
+                rename_static_argument(c, names) for c in type_expr.components
+            )
+        )
+    if isinstance(type_expr, QiecSumType):
+        return type_expr.with_(
+            summands=tuple(rename_static_argument(s, names) for s in type_expr.summands)
+        )
+    if isinstance(type_expr, QiecTypeApplication):
+        return type_expr.with_(
+            static_arguments=tuple(
+                rename_static_argument(a, names) for a in type_expr.static_arguments
+            ),
+            indices=tuple(_rename_index(i, names) for i in type_expr.indices),
+        )
+    if isinstance(type_expr, QiecFinType):
+        return type_expr.with_(extent=_rename_index(type_expr.extent, names))
+    if isinstance(type_expr, QiecFunctionType):
+        return type_expr.with_(
+            parameter=_as_type(_rename_type(type_expr.parameter, names), type_expr),
+            result=_as_type(_rename_type(type_expr.result, names), type_expr),
+        )
+    if isinstance(type_expr, QiecTensorType):
+        return type_expr.with_(
+            element=_as_type(_rename_type(type_expr.element, names), type_expr),
+            axes=tuple(
+                _as_type(_rename_type(a, names), type_expr) for a in type_expr.axes
+            ),
+        )
+    if isinstance(type_expr, QiecRecordType | QiecVariantType):
+        return type_expr.with_(
+            fields=tuple(
+                _rename_field(field, names, type_expr) for field in type_expr.fields
+            )
+        )
+    return type_expr
+
+
+def _rename_field(
+    field: QiecRowField,
+    names: Mapping[str, QiecStaticArgument],
+    owner: QiecTypeExpr,
+) -> QiecRowField:
+    if field.type is None:
+        return field
+    return field.with_(type=_as_type(_rename_type(field.type, names), owner))
+
+
+def _as_type(argument: QiecStaticArgument, owner: QiecTypeExpr) -> QiecTypeExpr:
+    if isinstance(argument, QiecIndexLiteral):
+        raise StaticIndexError(
+            f"line {owner.line}, col {owner.col}: the size {argument.value} is "
+            "substituted where a type is expected"
+        )
+    return argument
+
+
+def _rename_index(
+    index: QiecIndexExpr, names: Mapping[str, QiecStaticArgument]
+) -> QiecIndexExpr:
+    if isinstance(index, QiecIndexName):
+        replacement = names.get(index.name)
+        return index if replacement is None else static_as_index(replacement)
+    if isinstance(index, QiecIndexApplication):
+        return index.with_(
+            arguments=tuple(_rename_index(a, names) for a in index.arguments)
+        )
+    if isinstance(index, QiecShapeIndex):
+        return index.with_(
+            dimensions=tuple(_rename_index(d, names) for d in index.dimensions)
+        )
+    return index
+
+
+__all__ = [
+    "StaticIndexError",
+    "rename_static_argument",
+    "static_as_index",
+]

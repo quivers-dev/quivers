@@ -269,10 +269,17 @@ class LetExprInjection(LetExprNode):
 class LetExprCaseBranch(dx.Model):
     """One branch ``l(x) => body`` of a ``case`` function.
 
+    A branch ``inj[k](x) => body`` of a function on a positional sum names
+    its summand by position instead.
+
     Parameters
     ----------
     label
-        The alternative the branch handles.
+        The alternative the branch handles, or the injection ``inj`` of a
+        branch on a sum.
+    positions
+        The static positions written in brackets after the label, as in
+        ``inj[1]``; empty for a branch on a variant.
     binder
         The name its payload is bound to, or None when the branch ignores
         it.
@@ -285,6 +292,7 @@ class LetExprCaseBranch(dx.Model):
     """
 
     label: str
+    positions: tuple[int, ...] = ()
     binder: str | None = None
     body: LetExprNode
     line: int = 0

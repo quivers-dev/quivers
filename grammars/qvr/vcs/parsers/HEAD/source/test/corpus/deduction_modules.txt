@@ -449,7 +449,7 @@ Deduction item constructors
 deduction signature Facts
     atoms at, answer, flag
     constructor word : Int -> Item
-    constructor silence : Int * Item -> Item
+    constructor silence : Int, Item -> Item
     rule close : at(0, P) |- answer(P)
 
 deduction G : Word -> Word
@@ -503,7 +503,7 @@ Deduction item constructors with data slots
 deduction signature Sequents
     atoms need, proved
     constructor hyp : Formula -> Item
-    constructor goal : F.Formula * Item * Bool -> Item
+    constructor goal : F.Formula, Item, Bool -> Item
     constructor pair : Pair[Formula] -> Item
 
 ---
@@ -543,7 +543,7 @@ Deduction rules matching strings
 
 deduction signature Named
     atoms need, done
-    constructor named : String * Item -> Item
+    constructor named : String, Item -> Item
     rule truth : need(named("x", A)) |- done(named("x", A))
 
 ---

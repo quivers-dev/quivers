@@ -33,7 +33,7 @@ from quivers._observation import ObservationEvent
 from quivers.dsl.ast_nodes._shared import AxisSpec, OptionEntry
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.objects import ObjectExpr
-from quivers.dsl.ast_nodes.qiec import QiecCallComputation
+from quivers.dsl.ast_nodes.qiec import QiecCallComputation, QiecStaticArgument
 
 
 class DrawArg(dx.TaggedUnion, discriminator="kind"):
@@ -227,7 +227,7 @@ class SampleStep(ProgramStep):
     morphism: str
     operation: Literal["sample", "program", "apply"] = "sample"
     args: tuple[DrawArg, ...] | None = None
-    static_args: tuple[DrawArg, ...] = ()
+    static_args: tuple[QiecStaticArgument, ...] = ()
     index: ObjectExpr | None = None
     axes: AxisSpec | None = None
     options: tuple[OptionEntry, ...] = ()
@@ -253,7 +253,7 @@ class ObserveStep(ProgramStep):
     vars: tuple[str, ...]
     morphism: str
     args: tuple[DrawArg, ...] | None = None
-    static_args: tuple[DrawArg, ...] = ()
+    static_args: tuple[QiecStaticArgument, ...] = ()
     index: ObjectExpr | None = None
     axes: AxisSpec | None = None
     via: str | None = None
@@ -280,7 +280,7 @@ class MarginalizeStep(ProgramStep):
     var: str
     morphism: str
     args: tuple[DrawArg, ...] | None = None
-    static_args: tuple[DrawArg, ...] = ()
+    static_args: tuple[QiecStaticArgument, ...] = ()
     index: ObjectExpr | None = None
     over: str | None = None
     over_objs: tuple[str, ...] | None = None
@@ -380,14 +380,35 @@ class ScoreStep(ProgramStep):
 
 
 class ReturnStep(ProgramStep):
-    """``return v`` or ``return (a, b)`` or ``return (a: x, b: y)`` step.
+    """``return e``: the terminal step of a program body.
 
-    Always the terminal step of a program body. ``labels`` is
-    non-``None`` for the labelled-tuple form ``return (a: x, b: y)``.
+    A program returns a value as a definition does. A returned name, a
+    parenthesized name, or a tuple of names reads as the bound variables it
+    names, ``vars``; any other value, such as ``return 0`` or
+    ``return x + y``, is ``value``. The labelled form
+    ``return (a: x, b: y)`` names the program's outputs.
+
+    Parameters
+    ----------
+    vars
+        The returned variables, in order; empty when ``value`` is set.
+    labels
+        The output labels of the labelled form, parallel to ``vars``, or
+        ``None``.
+    value
+        The returned value when it is not a name or a tuple of names, or
+        ``None``.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"return_step"``.
     """
 
-    vars: tuple[str, ...]
+    vars: tuple[str, ...] = ()
     labels: tuple[str, ...] | None = None
+    value: LetExprNode | None = None
     line: int = 0
     col: int = 0
     kind: Literal["return_step"] = "return_step"

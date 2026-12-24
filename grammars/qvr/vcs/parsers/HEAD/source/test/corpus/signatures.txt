@@ -9,7 +9,7 @@ syntax Lam (E, T)
         emb : data [dim=64]
     constructors
         app : term, term -> term
-        unit : -> term
+        unit : term
         lam : (x : term).term -> term
         anno : (a : emb), (x : term : a).term -> term
     vertex_kinds

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import struct
+import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -190,6 +193,7 @@ def test_the_library_cache_is_keyed_on_platform_and_flags(
 def test_a_library_is_published_whole_into_the_cache(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    _as_process(monkeypatch, machine="arm64", system="darwin", archflags="")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     cache = tmp_path / "quivers"
     written: list[Path] = []
@@ -198,13 +202,13 @@ def test_a_library_is_published_whole_into_the_cache(
         # the compiler writes beside the cache, never at the published name
         assert output.parent.parent == cache
         assert not grammar_build._shared_lib_path(_GRAMMAR, cache).exists()
-        output.write_bytes(b"native")
+        output.write_bytes(_mach_o("arm64"))
         written.append(output)
 
     monkeypatch.setattr(grammar_build, "_compile_shared_lib_to", compile_to)
     library = grammar_build._build_shared_lib(_GRAMMAR)
     assert library == grammar_build._shared_lib_path(_GRAMMAR, cache)
-    assert library.read_bytes() == b"native"
+    assert library.read_bytes() == _mach_o("arm64")
     assert written and written[0] != library
     assert sorted(path.name for path in cache.iterdir()) == [library.name]
     # a second process with the same identity finds it without compiling
@@ -214,3 +218,158 @@ def test_a_library_is_published_whole_into_the_cache(
         lambda _grammar, _output: pytest.fail("a cached library was rebuilt"),
     )
     assert grammar_build._build_shared_lib(_GRAMMAR) == library
+
+
+_CPU_TYPES = {"arm64": 0x0100000C, "x86_64": 0x01000007}
+
+
+def _mach_o(*architectures: str) -> bytes:
+    """The header of a Mach-O library with the given slices.
+
+    Parameters
+    ----------
+    *architectures : str
+        One name for a thin library, several for a universal one.
+
+    Returns
+    -------
+    bytes
+        A 64-bit thin header, or a universal header listing each slice.
+    """
+    if len(architectures) == 1:
+        return struct.pack("<II", 0xFEEDFACF, _CPU_TYPES[architectures[0]]) + bytes(24)
+    entries = b"".join(
+        struct.pack(">IIIII", _CPU_TYPES[name], 0, 4096 * (index + 1), 0, 14)
+        for index, name in enumerate(architectures)
+    )
+    return struct.pack(">II", 0xCAFEBABE, len(architectures)) + entries
+
+
+def _as_process(
+    monkeypatch: pytest.MonkeyPatch, *, machine: str, system: str, archflags: str
+) -> None:
+    """Give this process the identity a build reads.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Sets the identity.
+    machine : str
+        What `platform.machine` answers.
+    system : str
+        What `sys.platform` is.
+    archflags : str
+        The ``ARCHFLAGS`` environment variable.
+    """
+    monkeypatch.setattr(grammar_build.platform, "machine", lambda: machine)
+    monkeypatch.setattr(grammar_build.sys, "platform", system)
+    monkeypatch.setenv("ARCHFLAGS", archflags)
+
+
+@pytest.mark.parametrize(
+    ("system", "archflags", "expected"),
+    [
+        ("darwin", "", ["-arch", "arm64"]),
+        ("darwin", "-arch x86_64", ["-arch", "x86_64"]),
+        ("linux", "", []),
+    ],
+)
+def test_a_build_names_the_architecture_it_targets(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    system: str,
+    archflags: str,
+    expected: Sequence[str],
+) -> None:
+    # under Rosetta the universal driver would otherwise compile for the
+    # architecture its process tree inherited, not this interpreter's
+    _as_process(monkeypatch, machine="arm64", system=system, archflags=archflags)
+    command = grammar_build._compile_command(
+        "cc", tmp_path, [tmp_path / "parser.c"], tmp_path / "qvr.dylib"
+    )
+    named = [value for flag, value in zip(command, command[1:]) if flag == "-arch"]
+    assert named == list(expected[1::2])
+
+
+@pytest.mark.parametrize(
+    ("slices", "expected"),
+    [
+        (("arm64",), {"arm64"}),
+        (("x86_64",), {"x86_64"}),
+        (("x86_64", "arm64"), {"x86_64", "arm64"}),
+    ],
+)
+def test_a_libraries_architectures_are_read_from_its_header(
+    tmp_path: Path, slices: tuple[str, ...], expected: set[str]
+) -> None:
+    library = tmp_path / "qvr.dylib"
+    library.write_bytes(_mach_o(*slices))
+    assert grammar_build._mach_o_architectures(library) == expected
+
+
+def test_a_file_that_is_not_mach_o_is_refused(tmp_path: Path) -> None:
+    library = tmp_path / "qvr.dylib"
+    library.write_bytes(b"\x7fELF" + bytes(60))
+    with pytest.raises(OSError, match="not a 64-bit or universal Mach-O"):
+        grammar_build._mach_o_architectures(library)
+
+
+@pytest.mark.parametrize(
+    ("slices", "archflags", "refused"),
+    [
+        (("x86_64",), "", True),
+        (("arm64",), "", False),
+        (("x86_64", "arm64"), "", False),
+        (("x86_64",), "-arch x86_64", False),
+        (("arm64",), "-arch arm64 -arch x86_64", True),
+    ],
+)
+def test_a_library_lacking_a_target_architecture_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    slices: tuple[str, ...],
+    archflags: str,
+    refused: bool,
+) -> None:
+    _as_process(monkeypatch, machine="arm64", system="darwin", archflags=archflags)
+    library = tmp_path / "qvr.dylib"
+    library.write_bytes(_mach_o(*slices))
+    if refused:
+        with pytest.raises(OSError, match="was built for"):
+            grammar_build._require_target_architectures(library)
+    else:
+        grammar_build._require_target_architectures(library)
+
+
+def test_a_compiler_that_targets_another_architecture_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _as_process(monkeypatch, machine="arm64", system="darwin", archflags="")
+    output = tmp_path / "out" / "qvr.dylib"
+
+    def compile_for_rosetta(
+        command: Sequence[str], **_options: Path | bool
+    ) -> subprocess.CompletedProcess[bytes]:
+        output.write_bytes(_mach_o("x86_64"))
+        return subprocess.CompletedProcess(list(command), 0)
+
+    monkeypatch.setattr(grammar_build.subprocess, "run", compile_for_rosetta)
+    with pytest.raises(OSError, match="built for x86_64, but this process needs arm64"):
+        grammar_build._compile_shared_lib_to(_GRAMMAR, output)
+
+
+def test_a_cached_library_for_another_architecture_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _as_process(monkeypatch, machine="arm64", system="darwin", archflags="")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    cache = tmp_path / "quivers"
+    cache.mkdir()
+    grammar_build._shared_lib_path(_GRAMMAR, cache).write_bytes(_mach_o("x86_64"))
+    monkeypatch.setattr(
+        grammar_build,
+        "_compile_shared_lib_to",
+        lambda _grammar, _output: pytest.fail("the cached library was rebuilt"),
+    )
+    with pytest.raises(OSError, match="remove it and build again"):
+        grammar_build._build_shared_lib(_GRAMMAR)

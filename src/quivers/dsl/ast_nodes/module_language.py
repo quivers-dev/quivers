@@ -39,7 +39,11 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 
 
-class SharingConstraint(dx.Model):
+class SignatureConstraint(dx.TaggedUnion, discriminator="kind"):
+    """A sharing constraint refining a signature."""
+
+
+class SharingConstraint(SignatureConstraint):
     """``with family T = U``: an abstract family of a signature made manifest.
 
     Attributes
@@ -50,12 +54,37 @@ class SharingConstraint(dx.Model):
         The type it equals.
     line, col : int
         The location of the constraint.
+    kind : str
+        The discriminator; always ``"sharing_constraint"``.
     """
 
     name: str
     type_expr: QiecTypeExpr
     line: int = 0
     col: int = 0
+    kind: Literal["sharing_constraint"] = "sharing_constraint"
+
+
+class AlphabetSharing(SignatureConstraint):
+    """``with alphabet A = B``: an alphabet of a signature made the alphabet a path names.
+
+    Attributes
+    ----------
+    name : str
+        The alphabet item of the refined signature.
+    alphabet : str
+        The path of the alphabet it equals, as written.
+    line, col : int
+        The location of the constraint.
+    kind : str
+        The discriminator; always ``"alphabet_sharing"``.
+    """
+
+    name: str
+    alphabet: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["alphabet_sharing"] = "alphabet_sharing"
 
 
 class SignatureExpr(dx.Model):
@@ -74,8 +103,8 @@ class SignatureExpr(dx.Model):
     semiring : DeductionSemiring | None
         For ``Deduction[W = I] extends S``, the semiring parameter fixing
         the weights; ``None`` otherwise.
-    constraints : tuple[SharingConstraint, ...]
-        The ``with family`` constraints, in order.
+    constraints : tuple[SignatureConstraint, ...]
+        The ``with family`` and ``with alphabet`` constraints, in order.
     line, col : int
         The location of the reference.
     """
@@ -83,7 +112,7 @@ class SignatureExpr(dx.Model):
     base: str = ""
     core: str = ""
     semiring: DeductionSemiring | None = None
-    constraints: tuple[SharingConstraint, ...] = ()
+    constraints: tuple[SignatureConstraint, ...] = ()
     line: int = 0
     col: int = 0
 
@@ -524,7 +553,9 @@ __all__ = [
     "ProgramSpec",
     "QiecComputationSpec",
     "QiecFamilySpec",
+    "AlphabetSharing",
     "SharingConstraint",
+    "SignatureConstraint",
     "SignatureDecl",
     "SignatureExpr",
     "SignatureInclude",

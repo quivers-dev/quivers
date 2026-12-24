@@ -1469,6 +1469,10 @@
             "named": true
           },
           {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
             "type": "qiec_tensor_type",
             "named": true
           },
@@ -1580,6 +1584,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -1843,6 +1851,10 @@
           },
           {
             "type": "CholeskyFactor",
+            "named": false
+          },
+          {
+            "type": "Complex",
             "named": false
           },
           {
@@ -3212,7 +3224,15 @@
             "named": true
           },
           {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -4386,6 +4406,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -7145,6 +7169,10 @@
             "named": true
           },
           {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
             "type": "qiec_tensor_type",
             "named": true
           },
@@ -7528,6 +7556,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -7976,6 +8008,10 @@
             "named": true
           },
           {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
             "type": "qiec_tensor_type",
             "named": true
           },
@@ -8289,6 +8325,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -8905,6 +8945,16 @@
             "named": true
           }
         ]
+      },
+      "positions": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_index_literal",
+            "named": true
+          }
+        ]
       }
     }
   },
@@ -9292,6 +9342,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -11929,11 +11983,7 @@
         "required": false,
         "types": [
           {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "signed_number",
+            "type": "qiec_static_argument",
             "named": true
           }
         ]
@@ -12858,11 +12908,7 @@
         "required": false,
         "types": [
           {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "signed_number",
+            "type": "qiec_static_argument",
             "named": true
           }
         ]
@@ -14591,11 +14637,7 @@
         "required": false,
         "types": [
           {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "signed_number",
+            "type": "qiec_static_argument",
             "named": true
           }
         ]
@@ -15610,6 +15652,10 @@
             "named": true
           },
           {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
             "type": "qiec_tensor_type",
             "named": true
           },
@@ -15723,6 +15769,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -16644,6 +16694,10 @@
             "named": true
           },
           {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
             "type": "qiec_tensor_type",
             "named": true
           },
@@ -16700,7 +16754,15 @@
             "named": true
           },
           {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -16771,6 +16833,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -16878,6 +16944,16 @@
             "named": true
           }
         ]
+      },
+      "positions": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_index_literal",
+            "named": true
+          }
+        ]
       }
     }
   },
@@ -16949,6 +17025,10 @@
           },
           {
             "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_named_argument",
             "named": true
           },
           {
@@ -17312,6 +17392,10 @@
             "named": true
           },
           {
+            "type": "qiec_index_paren",
+            "named": true
+          },
+          {
             "type": "qiec_shape_index",
             "named": true
           }
@@ -17345,6 +17429,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -17395,6 +17483,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -18228,11 +18320,19 @@
             "named": true
           },
           {
+            "type": "qiec_index_binary",
+            "named": true
+          },
+          {
             "type": "qiec_index_literal",
             "named": true
           },
           {
             "type": "qiec_index_name",
+            "named": true
+          },
+          {
+            "type": "qiec_index_paren",
             "named": true
           },
           {
@@ -18247,6 +18347,86 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_index_binary",
+    "named": true,
+    "fields": {
+      "left": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_index_application",
+            "named": true
+          },
+          {
+            "type": "qiec_index_binary",
+            "named": true
+          },
+          {
+            "type": "qiec_index_literal",
+            "named": true
+          },
+          {
+            "type": "qiec_index_name",
+            "named": true
+          },
+          {
+            "type": "qiec_index_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_shape_index",
+            "named": true
+          }
+        ]
+      },
+      "op": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "*",
+            "named": false
+          },
+          {
+            "type": "+",
+            "named": false
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_index_application",
+            "named": true
+          },
+          {
+            "type": "qiec_index_binary",
+            "named": true
+          },
+          {
+            "type": "qiec_index_literal",
+            "named": true
+          },
+          {
+            "type": "qiec_index_name",
+            "named": true
+          },
+          {
+            "type": "qiec_index_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_shape_index",
             "named": true
           }
         ]
@@ -18334,11 +18514,19 @@
             "named": true
           },
           {
+            "type": "qiec_index_binary",
+            "named": true
+          },
+          {
             "type": "qiec_index_literal",
             "named": true
           },
           {
             "type": "qiec_index_name",
+            "named": true
+          },
+          {
+            "type": "qiec_index_paren",
             "named": true
           },
           {
@@ -18383,6 +18571,42 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "qiec_index_paren",
+    "named": true,
+    "fields": {
+      "term": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_index_application",
+            "named": true
+          },
+          {
+            "type": "qiec_index_binary",
+            "named": true
+          },
+          {
+            "type": "qiec_index_literal",
+            "named": true
+          },
+          {
+            "type": "qiec_index_name",
+            "named": true
+          },
+          {
+            "type": "qiec_index_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_shape_index",
             "named": true
           }
         ]
@@ -18596,6 +18820,10 @@
             "named": true
           },
           {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
             "type": "qiec_tensor_type",
             "named": true
           },
@@ -18688,6 +18916,10 @@
             "named": true
           },
           {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
             "type": "qiec_tensor_type",
             "named": true
           },
@@ -18728,7 +18960,15 @@
             "named": true
           },
           {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -18799,6 +19039,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -18974,11 +19218,19 @@
             "named": true
           },
           {
+            "type": "qiec_index_literal",
+            "named": true
+          },
+          {
             "type": "qiec_product_type",
             "named": true
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -19024,11 +19276,19 @@
             "named": true
           },
           {
+            "type": "qiec_index_literal",
+            "named": true
+          },
+          {
             "type": "qiec_product_type",
             "named": true
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -19936,6 +20196,10 @@
             "named": true
           },
           {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
             "type": "qiec_tensor_type",
             "named": true
           },
@@ -20112,11 +20376,19 @@
             "named": true
           },
           {
+            "type": "qiec_index_binary",
+            "named": true
+          },
+          {
             "type": "qiec_index_literal",
             "named": true
           },
           {
             "type": "qiec_index_name",
+            "named": true
+          },
+          {
+            "type": "qiec_index_paren",
             "named": true
           },
           {
@@ -20157,6 +20429,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -20216,6 +20492,128 @@
     }
   },
   {
+    "type": "qiec_sum_type",
+    "named": true,
+    "fields": {
+      "left": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_fin_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_index_literal",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
+            "type": "qiec_tensor_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_hole",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_fin_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_index_literal",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
+            "type": "qiec_tensor_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_hole",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "qiec_symbol_pattern",
     "named": true,
     "fields": {
@@ -20257,6 +20655,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -20390,11 +20792,19 @@
             "named": true
           },
           {
+            "type": "qiec_index_binary",
+            "named": true
+          },
+          {
             "type": "qiec_index_literal",
             "named": true
           },
           {
             "type": "qiec_index_name",
+            "named": true
+          },
+          {
+            "type": "qiec_index_paren",
             "named": true
           },
           {
@@ -20496,6 +20906,10 @@
             "named": true
           },
           {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
             "type": "qiec_tensor_type",
             "named": true
           },
@@ -20585,6 +20999,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -22965,34 +23383,119 @@
         "required": true,
         "types": [
           {
-            "type": "identifier",
+            "type": "arrow_compose_expr",
+            "named": true
+          },
+          {
+            "type": "let_binop",
+            "named": true
+          },
+          {
+            "type": "let_bool",
+            "named": true
+          },
+          {
+            "type": "let_call",
+            "named": true
+          },
+          {
+            "type": "let_case_value",
+            "named": true
+          },
+          {
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_reduction",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
+            "type": "let_tabulation",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           },
           {
             "type": "return_labeled_tuple",
             "named": true
-          },
-          {
-            "type": "return_tuple",
-            "named": true
           }
         ]
       }
-    }
-  },
-  {
-    "type": "return_tuple",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "identifier",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -23398,11 +23901,7 @@
         "required": false,
         "types": [
           {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "signed_number",
+            "type": "qiec_static_argument",
             "named": true
           }
         ]
@@ -23813,10 +24312,6 @@
         "multiple": true,
         "required": true,
         "types": [
-          {
-            "type": ",",
-            "named": false
-          },
           {
             "type": "identifier",
             "named": true
@@ -24317,6 +24812,16 @@
     "type": "sharing_constraint",
     "named": true,
     "fields": {
+      "alphabet": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
       "name": {
         "multiple": false,
         "required": true,
@@ -24329,7 +24834,7 @@
       },
       "type": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "qiec_effectful_function_type",
@@ -24349,6 +24854,10 @@
           },
           {
             "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
             "named": true
           },
           {
@@ -26000,6 +26509,10 @@
             "named": true
           },
           {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
             "type": "qiec_tensor_type",
             "named": true
           },
@@ -27314,6 +27827,10 @@
             "named": true
           },
           {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
             "type": "qiec_tensor_type",
             "named": true
           },
@@ -27723,6 +28240,10 @@
   },
   {
     "type": "CholeskyFactor",
+    "named": false
+  },
+  {
+    "type": "Complex",
     "named": false
   },
   {

@@ -464,9 +464,14 @@ def build_head_library(report: Report) -> None:
             + ", ".join(changed),
         )
         return
-    report.ok(
-        "HEAD parser library", str((HEAD_SNAPSHOT / "qvr.dylib").relative_to(ROOT))
-    )
+    library = HEAD_SNAPSHOT / f"qvr{build_parsers._LIB_EXT}"
+    builder = _load_standalone("_qvr_grammar_build", GRAMMAR_BUILD)
+    try:
+        builder._require_target_architectures(library)
+    except OSError as error:
+        report.fail("HEAD parser library", str(error))
+        return
+    report.ok("HEAD parser library", str(library.relative_to(ROOT)))
 
 
 def index_schema(report: Report) -> None:

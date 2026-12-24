@@ -795,7 +795,12 @@ class ProgramDecl(Statement):
     records object/morphism specialization and scalar partial application.
     ``value_parameters`` declares checked runtime values; ``params`` names
     domain factors when their types are inferred from the domain instead.
-    The body contains executable steps and a terminal return.
+    The body contains executable steps and a terminal return: the returned
+    variables ``return_vars``, labelled by ``return_labels`` in the form
+    ``return (a: x, b: y)``, or a returned value ``return_value`` that is
+    not a name or a tuple of names, such as ``return 0``. A returned value
+    is also the final step, a let of `RETURNED_VALUE`, which
+    ``return_vars`` names.
     """
 
     name: str
@@ -809,13 +814,24 @@ class ProgramDecl(Statement):
     draws: tuple[ProgramStep, ...] = ()
     return_vars: tuple[str, ...] = ()
     return_labels: tuple[str, ...] | None = None
+    return_value: LetExprNode | None = None
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["program_decl"] = "program_decl"
 
 
+RETURNED_VALUE = "return$value"
+"""The local a program's returned value is bound to, as ``return 0`` reads.
+
+A program that returns a value that is not a name or a tuple of names
+binds it with a final let to this name, which no source spells (``$`` is
+no identifier character), and returns the name; every consumer then reads
+one returned name, and the emitter writes the value back."""
+
+
 __all__ = [
+    "RETURNED_VALUE",
     "BundleDecl",
     "CategoryDecl",
     "CompositionDecl",

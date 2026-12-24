@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import re
 
+from quivers.dsl.ast_nodes.declarations import RETURNED_VALUE
 from quivers.dsl.ast_nodes import (
+    LetStep,
+    ReturnStep,
     EquationDecl,
     ArgumentDecl,
     BoundVariableDecl,
@@ -101,7 +104,7 @@ from quivers.dsl.parser.semirings import (
 from quivers.dsl.parser.program_steps import (
     _walk_program_param,
     _walk_program_step,
-    _walk_return_pattern,
+    _walk_return_step,
 )
 from quivers.dsl.parser.meta import META_STATEMENT_KINDS, walk_meta_statement
 from quivers.dsl.parser.notation import (
@@ -1143,18 +1146,25 @@ def _walk_program_decl(t: _Tree, vid: str, line: int, col: int) -> ProgramDecl:
     steps: list[ProgramStep] = []
     for sv in t.fields(vid, "steps"):
         steps.append(_walk_program_step(t, sv))
-    ret_vars: tuple[str, ...] = ()
-    ret_labels: tuple[str, ...] | None = None
+    returned = ReturnStep()
     # The terminal return_step is a positional child (the grammar
     # spells it out after the `repeat($._program_step)` and before
     # the dedent).
     for child in t.positional(vid):
         if t.kind(child) == "return_step":
-            ret_vid = t.field(child, "return")
-            if ret_vid is None:
-                raise ParseError(f"return_step missing return at {child}")
-            ret_vars, ret_labels = _walk_return_pattern(t, ret_vid)
+            returned = _walk_return_step(t, child)
             break
+    returned_vars = returned.vars
+    if returned.value is not None:
+        steps.append(
+            LetStep(
+                name=RETURNED_VALUE,
+                value=returned.value,
+                line=returned.line,
+                col=returned.col,
+            )
+        )
+        returned_vars = (RETURNED_VALUE,)
     return ProgramDecl(
         name=_required_text(t, name_vid, vid, "name"),
         params=params,
@@ -1165,8 +1175,9 @@ def _walk_program_decl(t: _Tree, vid: str, line: int, col: int) -> ProgramDecl:
         codomain=_walk_type(t, cod_vid),
         options=options,
         draws=tuple(steps),
-        return_vars=ret_vars,
-        return_labels=ret_labels,
+        return_vars=returned_vars,
+        return_labels=returned.labels,
+        return_value=returned.value,
         docs=_decl_docs(t, vid),
         line=line,
         col=col,

@@ -81,4 +81,5 @@ program arrows : A -> B
         args: (let_var
           (identifier))))
     (return_step
-      return: (identifier))))
+      return: (let_var
+        (identifier)))))

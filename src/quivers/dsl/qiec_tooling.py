@@ -93,7 +93,7 @@ from quivers.qiec.effects import EffectDef, OperationDef
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.kinds import ArrowKind, EffectBinder, IndexBinder, TypeBinder
 from quivers.qiec.names import member_name
-from quivers.qiec.types import render_static
+from quivers.qiec.types import FunctionType, TypeExpr, render_static
 
 
 type QiecBindingKind = Literal[
@@ -1323,18 +1323,37 @@ def render_operation(operation: OperationDef) -> str:
     Returns
     -------
     str
-        ``name[binders] : Arg * Arg -> Result``, the arguments joined by
-        ``*`` as the surface writes them, or ``name : Result`` for an
-        operation with no arguments.
+        ``name[binders] : Arg, Arg -> Result``, the arguments separated by
+        commas as the surface writes them, or ``name : Result`` for an
+        operation with no arguments. An argument that is a function type is
+        parenthesized, as is the result of an operation with no arguments
+        when it is one, since the first arrow ends the arguments.
     """
     head = f"{operation.name}{_render_telescope(operation.telescope)}"
     result = render_static(operation.result_type)
     if not operation.arguments:
-        return f"{head} : {result}"
-    arguments = " * ".join(
-        render_static(argument.type) for argument in operation.arguments
+        return f"{head} : {_arity_entry(operation.result_type)}"
+    arguments = ", ".join(
+        _arity_entry(argument.type) for argument in operation.arguments
     )
     return f"{head} : {arguments} -> {result}"
+
+
+def _arity_entry(type_: TypeExpr) -> str:
+    """Render one entry of an operation's arity.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The entry's type.
+
+    Returns
+    -------
+    str
+        The type, parenthesized when it is a function type.
+    """
+    rendered = render_static(type_)
+    return f"({rendered})" if isinstance(type_, FunctionType) else rendered
 
 
 def render_effect(effect: EffectDef) -> str:
@@ -1711,7 +1730,7 @@ def qualified_operation_signature(module: Module, spelling: str) -> str | None:
     str | None
         The operation's declaration line under the given spelling, with
         an instance's static arguments substituted for the interface's
-        binders (``cell.get : Unit -> Int`` for ``instance cell :
+        binders (``cell.get : Int`` for ``instance cell :
         State[Int]``), or ``None`` when nothing of that spelling exists.
     """
     owner, _, member = spelling.partition(".")

@@ -62,6 +62,7 @@ from quivers.dsl.ast_nodes import (
     ObjectProduct,
     ObjectSlash,
 )
+from quivers.dsl.ast_nodes.qiec import QiecStaticArgument
 from quivers.dsl.parser._helpers import _required_field, _required_text
 from quivers.dsl.ast_nodes.objects import (
     ObjectFeatures,
@@ -392,7 +393,10 @@ def _walk_expr(t: _Tree, vid: str) -> Expr:
             raise ParseError(f"morphism_call missing callee at {vid}")
         reference, members = split_member_path(t, callee_vid)
         arg_vids = tuple(t.fields(vid, "args"))
-        static_args = tuple(t.text(av) for av in t.fields(vid, "static_args"))
+        static_args = tuple(
+            _QIEC_STATIC_WALKERS[t.kind(av)](t, av)
+            for av in t.fields(vid, "static_args")
+        )
         if members:
             if static_args:
                 raise ParseError(
@@ -800,6 +804,11 @@ _BINARY_OPERATORS = frozenset(
 )
 
 
+_QIEC_STATIC_WALKERS: dict[str, Callable[[_Tree, str], QiecStaticArgument]] = {}
+"""The walker of a ``qiec_static_argument`` wrapper, registered by the QIEC
+parser module on import for the same reason as `_QIEC_VALUE_WALKERS`."""
+
+
 _QIEC_VALUE_WALKERS: dict[str, Callable[[_Tree, str], LetExprNode]] = {}
 """Walkers for the QIEC value forms that sit inside the expression tree.
 
@@ -810,11 +819,29 @@ expressions in turn.
 
 
 def _walk_let_arguments(
-    t: _Tree, vid: str
+    t: _Tree, vid: str, field: str = "args"
 ) -> tuple[tuple[LetExprNode, ...], tuple[str, ...]]:
+    """Walk the arguments of an application, positional or named.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The application vertex.
+    field : str
+        The field its arguments sit under.
+
+    Returns
+    -------
+    tuple[tuple[LetExprNode, ...], tuple[str, ...]]
+        The argument values in written order, and their parallel names
+        with an empty name for a positional argument; the names are empty
+        when every argument is positional.
+    """
     args: list[LetExprNode] = []
     names: list[str] = []
-    for argument in t.fields(vid, "args"):
+    for argument in t.fields(vid, field):
         if t.kind(argument) == "let_named_argument":
             names.append(t.text(_required_field(t, argument, "name")))
             args.append(_walk_let_arith(t, _required_field(t, argument, "value")))

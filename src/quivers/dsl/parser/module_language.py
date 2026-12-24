@@ -26,7 +26,9 @@ from quivers.dsl.ast_nodes.module_language import (
     QiecComputationSpec,
     QiecFamilySpec,
     RelationSpec,
+    AlphabetSharing,
     SharingConstraint,
+    SignatureConstraint,
     SignatureDecl,
     SignatureExpr,
     SignatureInclude,
@@ -74,6 +76,44 @@ _MODULE_PARAMETER_KINDS = frozenset(
 )
 
 
+def _walk_sharing_constraint(t: _Tree, vid: str) -> SignatureConstraint:
+    """Walk one sharing constraint of a signature expression.
+
+    Parameters
+    ----------
+    t : _Tree
+        The tree.
+    vid : str
+        A ``sharing_constraint`` vertex.
+
+    Returns
+    -------
+    SignatureConstraint
+        A ``with alphabet`` constraint when the vertex has an ``alphabet``
+        field, else a ``with family`` constraint.
+
+    Raises
+    ------
+    ParseError
+        If a ``with family`` constraint lacks its type.
+    """
+    line, col = t.line_col(vid)
+    alphabet = t.field(vid, "alphabet")
+    if alphabet is not None:
+        return AlphabetSharing(
+            name=_field_text(t, vid, "name"),
+            alphabet=t.text(alphabet),
+            line=line,
+            col=col,
+        )
+    return SharingConstraint(
+        name=_field_text(t, vid, "name"),
+        type_expr=_walk_type(t, _required_field(t, vid, "type")),
+        line=line,
+        col=col,
+    )
+
+
 def walk_signature_expr(t: _Tree, vid: str) -> SignatureExpr:
     """Walk a signature reference and its sharing constraints, or a deduction bound.
 
@@ -101,13 +141,7 @@ def walk_signature_expr(t: _Tree, vid: str) -> SignatureExpr:
     return SignatureExpr(
         base=_field_text(t, vid, "base"),
         constraints=tuple(
-            SharingConstraint(
-                name=_field_text(t, item, "name"),
-                type_expr=_walk_type(t, _required_field(t, item, "type")),
-                line=t.line_col(item)[0],
-                col=t.line_col(item)[1],
-            )
-            for item in t.fields(vid, "constraints")
+            _walk_sharing_constraint(t, item) for item in t.fields(vid, "constraints")
         ),
         line=line,
         col=col,

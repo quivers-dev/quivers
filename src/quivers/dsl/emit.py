@@ -84,9 +84,17 @@ from quivers.dsl.ast_nodes.module_language import (
     ProgramSpec,
     QiecComputationSpec,
     QiecFamilySpec,
+    AlphabetSharing,
+    SharingConstraint,
+    SignatureConstraint,
     SignatureDecl,
     SignatureExpr,
     SignatureInclude,
+)
+from quivers.dsl.ast_nodes.qiec import (
+    QiecModuleAlphabetSharing,
+    QiecModuleConstraint,
+    QiecModuleSharing,
 )
 from quivers.dsl.ast_nodes.qiec import DerivingClass
 from quivers.dsl.ast_nodes.deduction_modules import (
@@ -102,6 +110,7 @@ from quivers.dsl.ast_nodes.deduction_parts import (
 )
 from quivers.dsl.ast_nodes.deduction_parts import DataSlot, IntSlot, ItemSlot
 from quivers.dsl.ast_nodes.declarations import (
+    RETURNED_VALUE,
     BundleDecl,
     CategoryDecl,
     CompositionDecl,
@@ -352,6 +361,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecNatSort,
     QiecPerformComputation,
     QiecProductType,
+    QiecSumType,
     QiecReturnComputation,
     QiecSequenceComputation,
     QiecShapeIndex,
@@ -710,12 +720,12 @@ def _emit_relation_weight(weight: QiecRelationWeight) -> str:
     return weight.name
 
 
-def _emit_relation_binder(binder: QiecRelationBinder, separator: str) -> str:
+def _emit_relation_binder(binder: QiecRelationBinder) -> str:
     domain = binder.domain
     text = (
         domain.object if domain.object is not None else f"{domain.low}..{domain.high}"
     )
-    return f"{binder.name}{separator}{text}"
+    return f"{binder.name} : {text}"
 
 
 _GUARD_PRECEDENCE: dict[type[QiecRelationGuard], int] = {
@@ -767,7 +777,7 @@ def _emit_relation_item(item: QiecRelationItem, indent: int) -> list[str]:
             name
             + (
                 "["
-                + ", ".join(_emit_relation_binder(binder, " : ") for binder in binders)
+                + ", ".join(_emit_relation_binder(binder) for binder in binders)
                 + "]"
                 if binders
                 else ""
@@ -777,7 +787,7 @@ def _emit_relation_item(item: QiecRelationItem, indent: int) -> list[str]:
         return [f"{pad}state {states}"]
     if isinstance(item, QiecRelationSchema):
         head = "for " + ", ".join(
-            _emit_relation_binder(binder, " in ") for binder in item.binders
+            _emit_relation_binder(binder) for binder in item.binders
         )
         if item.guard is not None:
             head += f" when {_emit_relation_guard(item.guard)}"
@@ -1084,7 +1094,11 @@ def _emit_expr(e: Expr) -> str:
     if isinstance(e, ExprMorphismCall):
         return (
             f"{e.callee}"
-            + ("[" + ", ".join(e.static_args) + "]" if e.static_args else "")
+            + (
+                "[" + ", ".join(map(_emit_qiec_static_argument, e.static_args)) + "]"
+                if e.static_args
+                else ""
+            )
             + f"({', '.join(e.args)})"
         )
     raise EmitError(f"emit: unknown Expr kind {type(e).__name__!r}")
@@ -1218,11 +1232,10 @@ def _emit_let_expr(e: LetExprNode) -> str:
         return f"<{e.label} = {_emit_injection_payload(e.payload)}>"
     if isinstance(e, LetExprCaseValue):
         branches = ", ".join(
-            (
-                f"{branch.label} => "
-                if branch.binder is None
-                else f"{branch.label}({branch.binder}) => "
-            )
+            branch.label
+            + _emit_positions(branch.positions)
+            + ("" if branch.binder is None else f"({branch.binder})")
+            + " => "
             + _emit_let_expr(branch.body)
             for branch in e.branches
         )
@@ -1376,7 +1389,7 @@ def _emit_let_factor(e: LetExprFactor) -> str:
         raise EmitError("emit: factor expression with no binders")
     binders = ", ".join(f"{b.var} : {_emit_object_expr(b.index)}" for b in e.binders)
     if e.cases:
-        cases = ", ".join(f"{c.label} -> {_emit_let_expr(c.value)}" for c in e.cases)
+        cases = ", ".join(f"{c.label} => {_emit_let_expr(c.value)}" for c in e.cases)
         return f"factor {binders} in {{{cases}}}"
     if e.body is None:
         raise EmitError("emit: factor expression with neither body nor cases")
@@ -1424,7 +1437,7 @@ def draw_call_to_source(
     head: str,
     args: tuple[DrawArg, ...] | None,
     *,
-    static_args: tuple[DrawArg, ...] = (),
+    static_args: tuple[QiecStaticArgument, ...] = (),
 ) -> str:
     """A draw's right-hand side as QVR source.
 
@@ -1434,7 +1447,7 @@ def draw_call_to_source(
         The family or morphism drawn from.
     args : tuple[DrawArg, ...] or None
         The draw's runtime arguments, keyword or positional.
-    static_args : tuple[DrawArg, ...]
+    static_args : tuple[QiecStaticArgument, ...]
         Static specialization arguments, written in square brackets.
 
     Returns
@@ -1451,7 +1464,9 @@ def draw_call_to_source(
         If an argument has no source spelling.
     """
     static = (
-        "[" + ", ".join(_emit_draw_arg(argument) for argument in static_args) + "]"
+        "["
+        + ", ".join(_emit_qiec_static_argument(argument) for argument in static_args)
+        + "]"
         if static_args
         else ""
     )
@@ -1481,7 +1496,9 @@ def _emit_return_pattern(
     if len(labels) != len(names):
         raise EmitError("emit: labelled return with mismatched label/var arity")
     pairs = ", ".join(f"{lab}: {var}" for lab, var in zip(labels, names))
-    return f"({pairs})"
+    # one labelled output keeps its comma: ``(a: x)`` is the value ``a``
+    # checked against the type ``x``
+    return f"({pairs},)" if len(labels) == 1 else f"({pairs})"
 
 
 def _emit_draw_head(
@@ -1492,11 +1509,11 @@ def _emit_draw_head(
     args: tuple[DrawArg, ...] | None,
     options: tuple[OptionEntry, ...],
     indent: int,
-    static_args: tuple[DrawArg, ...] = (),
+    static_args: tuple[QiecStaticArgument, ...] = (),
     operation: str = "",
 ) -> str:
     static = (
-        "[" + ", ".join(_emit_draw_arg(a) for a in static_args) + "]"
+        "[" + ", ".join(_emit_qiec_static_argument(a) for a in static_args) + "]"
         if static_args
         else ""
     )
@@ -1594,6 +1611,8 @@ def _emit_program_step(step: ProgramStep, indent: int) -> list[str]:
     if isinstance(step, ScoreStep):
         return [f"{_pad(indent)}score {step.name} = {_emit_let_expr(step.value)}"]
     if isinstance(step, ReturnStep):
+        if step.value is not None:
+            return [f"{_pad(indent)}return {_emit_let_expr(step.value)}"]
         pattern = _emit_return_pattern(step.vars, step.labels)
         return [f"{_pad(indent)}return {pattern}"]
     if isinstance(step, BindStep):
@@ -2046,7 +2065,36 @@ def _emit_qiec_index_telescope(binders: tuple[QiecIndexBinder, ...]) -> str:
     return "(" + ", ".join(_emit_qiec_binder(binder) for binder in binders) + ")"
 
 
-def _emit_qiec_index(index: QiecIndexExpr) -> str:
+_INDEX_INFIX: dict[str, tuple[str, int]] = {"nat_add": ("+", 1), "nat_mul": ("*", 2)}
+"""The infix spelling and precedence of each size function: ``nat_add(a, b)``
+is written ``a + b`` and ``nat_mul(a, b)`` is ``a * b``, ``*`` binding
+tighter, both grouping to the left."""
+
+_INDEX_PREC_ATOM = 3
+
+
+def _emit_qiec_index(index: QiecIndexExpr, minimum: int = 0) -> str:
+    """Emit an index term.
+
+    Parameters
+    ----------
+    index : QiecIndexExpr
+        The term.
+    minimum : int
+        The least precedence the position admits without parentheses:
+        ``_INDEX_PREC_ATOM`` for the extent of ``Fin``, 0 where any term
+        stands.
+
+    Returns
+    -------
+    str
+        The term's source, size arithmetic written infix.
+
+    Raises
+    ------
+    EmitError
+        If an application has no arguments or the term is of unknown kind.
+    """
     if isinstance(index, QiecIndexName):
         return index.name
     if isinstance(index, QiecIndexLiteral):
@@ -2056,6 +2104,15 @@ def _emit_qiec_index(index: QiecIndexExpr) -> str:
             raise EmitError(
                 f"emit: QIEC index application {index.constructor!r} has no arguments"
             )
+        infix = _INDEX_INFIX.get(index.constructor)
+        if infix is not None and len(index.arguments) == 2:
+            operator, precedence = infix
+            left, right = index.arguments
+            text = (
+                f"{_emit_qiec_index(left, precedence)} {operator} "
+                f"{_emit_qiec_index(right, precedence + 1)}"
+            )
+            return f"({text})" if precedence < minimum else text
         arguments = ", ".join(_emit_qiec_index(arg) for arg in index.arguments)
         return f"{index.constructor}({arguments})"
     if isinstance(index, QiecShapeIndex):
@@ -2064,20 +2121,23 @@ def _emit_qiec_index(index: QiecIndexExpr) -> str:
 
 
 _QIEC_TYPE_PREC_FUNCTION = 1
-_QIEC_TYPE_PREC_PRODUCT = 2
-_QIEC_TYPE_PREC_ATOM = 3
+_QIEC_TYPE_PREC_SUM = 2
+_QIEC_TYPE_PREC_PRODUCT = 3
+_QIEC_TYPE_PREC_ATOM = 4
 
 
-def _qiec_type_prec(type_expr: QiecTypeExpr) -> int:
+def _qiec_type_prec(type_expr: QiecStaticArgument) -> int:
     if isinstance(type_expr, QiecFunctionType):
         return _QIEC_TYPE_PREC_FUNCTION
+    if isinstance(type_expr, QiecSumType):
+        return _QIEC_TYPE_PREC_SUM
     if isinstance(type_expr, QiecProductType):
         return _QIEC_TYPE_PREC_PRODUCT
     return _QIEC_TYPE_PREC_ATOM
 
 
-def _emit_qiec_type_child(type_expr: QiecTypeExpr, minimum: int) -> str:
-    text = _emit_qiec_type(type_expr)
+def _emit_qiec_type_child(type_expr: QiecStaticArgument, minimum: int) -> str:
+    text = _emit_qiec_static_argument(type_expr)
     return f"({text})" if _qiec_type_prec(type_expr) < minimum else text
 
 
@@ -2092,11 +2152,11 @@ def _emit_item_slot(slot: ItemSlot) -> str:
     Returns
     -------
     str
-        ``Int``, ``Item``, or the data type at the precedence of a factor
-        of the slots' ``*`` separator.
+        ``Int``, ``Item``, or the data type as an arity entry: a function
+        type is parenthesized, a product is one slot.
     """
     if isinstance(slot, DataSlot):
-        return _emit_qiec_type_child(slot.type, _QIEC_TYPE_PREC_ATOM)
+        return _emit_qiec_type_child(slot.type, _QIEC_TYPE_PREC_SUM)
     return "Int" if isinstance(slot, IntSlot) else "Item"
 
 
@@ -2125,9 +2185,18 @@ def _emit_qiec_type(type_expr: QiecTypeExpr) -> str:
     if isinstance(type_expr, QiecProductType):
         if len(type_expr.components) < 2:
             raise EmitError("emit: QIEC product type requires at least two components")
+        # a component that is itself a product was parenthesized, and keeps
+        # its parentheses so that it stays one component
         return " * ".join(
-            _emit_qiec_type_child(component, _QIEC_TYPE_PREC_PRODUCT)
+            _emit_qiec_type_child(component, _QIEC_TYPE_PREC_PRODUCT + 1)
             for component in type_expr.components
+        )
+    if isinstance(type_expr, QiecSumType):
+        if len(type_expr.summands) < 2:
+            raise EmitError("emit: QIEC sum type requires at least two summands")
+        return " + ".join(
+            _emit_qiec_type_child(summand, _QIEC_TYPE_PREC_SUM + 1)
+            for summand in type_expr.summands
         )
     if isinstance(type_expr, QiecRecordType | QiecVariantType):
         return _emit_qiec_row_type(type_expr)
@@ -2149,7 +2218,7 @@ def _emit_qiec_type(type_expr: QiecTypeExpr) -> str:
             return f"{parameter} -> {result}"
         return f"{parameter} -> {result} {_emit_qiec_row(type_expr.row)}"
     if isinstance(type_expr, QiecFinType):
-        return f"Fin {_emit_qiec_index(type_expr.extent)}"
+        return f"Fin {_emit_qiec_index(type_expr.extent, _INDEX_PREC_ATOM)}"
     if isinstance(type_expr, QiecTensorType):
         element = _emit_qiec_type(type_expr.element)
         if not isinstance(type_expr.element, QiecTensorType):
@@ -2273,19 +2342,38 @@ def _emit_qiec_index_map_decl(decl: QiecIndexMapDecl, indent: int) -> str:
     return "\n".join(lines)
 
 
+def _emit_qiec_arity(arguments: tuple[QiecTypeExpr, ...], result: QiecTypeExpr) -> str:
+    """Emit the arity of a constructor or operation.
+
+    Parameters
+    ----------
+    arguments : tuple[QiecTypeExpr, ...]
+        The argument types, one per argument.
+    result : QiecTypeExpr
+        The result type.
+
+    Returns
+    -------
+    str
+        ``A, B -> T``, the arguments separated by commas, or ``T`` for a
+        constant. An argument that is a function type is parenthesized, as
+        is the type of a constant that is one, since the first arrow ends
+        the arguments; a product argument ``A * B`` is one argument.
+    """
+    if not arguments:
+        return _emit_qiec_type_child(result, _QIEC_TYPE_PREC_SUM)
+    entries = ", ".join(
+        _emit_qiec_type_child(argument, _QIEC_TYPE_PREC_SUM) for argument in arguments
+    )
+    return f"{entries} -> {_emit_qiec_type(result)}"
+
+
 def _emit_qiec_family_constructor(
     constructor: QiecFamilyConstructor, indent: int
 ) -> str:
     head = f"{_pad(indent)}constructor {constructor.name}"
     head += _emit_qiec_telescope(constructor.binders)
-    head += " : "
-    if constructor.arguments:
-        head += " * ".join(
-            _emit_qiec_type_child(argument, _QIEC_TYPE_PREC_PRODUCT + 1)
-            for argument in constructor.arguments
-        )
-        head += " -> "
-    return head + _emit_qiec_type(constructor.result)
+    return head + " : " + _emit_qiec_arity(constructor.arguments, constructor.result)
 
 
 def _emit_qiec_family_decl(decl: QiecFamilyDecl, indent: int) -> str:
@@ -2307,14 +2395,7 @@ def _emit_qiec_family_decl(decl: QiecFamilyDecl, indent: int) -> str:
 def _emit_qiec_operation(operation, indent: int) -> str:
     head = f"{_pad(indent)}{operation.name}"
     head += _emit_qiec_telescope(operation.binders)
-    head += " : "
-    if operation.arguments:
-        head += " * ".join(
-            _emit_qiec_type_child(argument, _QIEC_TYPE_PREC_PRODUCT + 1)
-            for argument in operation.arguments
-        )
-        head += " -> "
-    return head + _emit_qiec_type(operation.result)
+    return head + " : " + _emit_qiec_arity(operation.arguments, operation.result)
 
 
 def _emit_qiec_effect_decl(decl: QiecEffectDecl, indent: int) -> str:
@@ -2435,11 +2516,34 @@ def _emit_qiec_value(value: QiecValue) -> str:
         static = ", ".join(
             _emit_qiec_static_argument(argument) for argument in value.static_arguments
         )
-        fields = ", ".join(_emit_qiec_value(field) for field in value.fields)
-        return f"{value.constructor}[{static}]({fields})"
+        fields = tuple(_emit_qiec_value(field) for field in value.fields)
+        if value.field_names:
+            fields = tuple(
+                f"{name}={field}" if name else field
+                for name, field in zip(value.field_names, fields, strict=True)
+            )
+        return f"{value.constructor}[{static}](" + ", ".join(fields) + ")"
     if isinstance(value, QiecAnnotatedValue):
         return f"({_emit_qiec_value(value.value)} : {_emit_qiec_type(value.type_expr)})"
     return _emit_let_expr(value)
+
+
+def _emit_positions(positions: tuple[int, ...]) -> str:
+    """Emit the static positions of an injection, as in ``inj[1]``.
+
+    Parameters
+    ----------
+    positions : tuple[int, ...]
+        The positions.
+
+    Returns
+    -------
+    str
+        ``[k, ...]``, or nothing when there are none.
+    """
+    if not positions:
+        return ""
+    return "[" + ", ".join(str(position) for position in positions) + "]"
 
 
 def _emit_qiec_pattern(pattern: QiecPattern) -> str:
@@ -2478,7 +2582,8 @@ def _emit_qiec_pattern(pattern: QiecPattern) -> str:
             text += (
                 "[" + ", ".join(binder.name for binder in pattern.static_binders) + "]"
             )
-        if pattern.arguments or not pattern.static_binders:
+        text += _emit_positions(pattern.positions)
+        if pattern.arguments or not (pattern.static_binders or pattern.positions):
             text += (
                 "("
                 + ", ".join(
@@ -2774,8 +2879,7 @@ def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:
             else binder.signature
         )
         text = f"module {binder.name} : {signature}" + "".join(
-            f" with family {item.name} = {_emit_qiec_type(item.type_expr)}"
-            for item in binder.constraints
+            _emit_sharing_constraint(item) for item in binder.constraints
         )
         rendered.insert(binder.position, "{" + text + "}" if binder.implicit else text)
     parameters = ", ".join(rendered)
@@ -2838,9 +2942,35 @@ def _emit_signature_expr(signature: SignatureExpr) -> str:
     if signature.core:
         return _emit_deduction_bound(signature.core, signature.semiring)
     return signature.base + "".join(
-        f" with family {item.name} = {_emit_qiec_type(item.type_expr)}"
-        for item in signature.constraints
+        _emit_sharing_constraint(item) for item in signature.constraints
     )
+
+
+def _emit_sharing_constraint(
+    item: SignatureConstraint | QiecModuleConstraint,
+) -> str:
+    """Emit one sharing constraint, with its leading space.
+
+    Parameters
+    ----------
+    item : SignatureConstraint or QiecModuleConstraint
+        A ``with family`` or ``with alphabet`` constraint.
+
+    Returns
+    -------
+    str
+        `` with family T = U`` or `` with alphabet A = B``.
+
+    Raises
+    ------
+    EmitError
+        If the constraint is of neither form.
+    """
+    if isinstance(item, AlphabetSharing | QiecModuleAlphabetSharing):
+        return f" with alphabet {item.name} = {item.alphabet}"
+    if isinstance(item, SharingConstraint | QiecModuleSharing):
+        return f" with family {item.name} = {_emit_qiec_type(item.type_expr)}"
+    raise EmitError(f"emit: unknown sharing constraint {type(item).__name__}")
 
 
 def _emit_module_expr(expr: ModuleExpr) -> str:
@@ -3069,7 +3199,7 @@ def _emit_schema(decl: SchemaDecl, indent: int) -> str:
     if not decl.parameters:
         raise EmitError(f"emit: schema {decl.name!r} requires at least one parameter")
     params = ", ".join(
-        f"{_emit_names(p.names)} : {_emit_object_expr(p.type_expr)}"
+        f"{' '.join(p.names)} : {_emit_object_expr(p.type_expr)}"
         for p in decl.parameters
     )
     text = (
@@ -3161,7 +3291,7 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
     if decl.atoms:
         lines.append(_emit_atoms(decl, indent + 1))
     for constructor in decl.item_constructors:
-        fields = " * ".join(map(_emit_item_slot, constructor.slots))
+        fields = ", ".join(map(_emit_item_slot, constructor.slots))
         lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
@@ -3266,7 +3396,7 @@ def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
     if decl.atoms:
         lines.append(_emit_atoms(decl, indent + 1))
     for constructor in decl.item_constructors:
-        fields = " * ".join(map(_emit_item_slot, constructor.slots))
+        fields = ", ".join(map(_emit_item_slot, constructor.slots))
         lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
@@ -3749,7 +3879,7 @@ def _emit_theory(decl: TheoryDecl, indent: int) -> str:
         pad2 = _pad(indent + 2)
         for operation in decl.operations:
             inputs = ", ".join(_emit_theory_input(i) for i in operation.inputs)
-            arrow = f"{inputs} -> " if inputs else "-> "
+            arrow = f"{inputs} -> " if inputs else ""
             lines.append(
                 f"{pad2}{operation.name} : {arrow}{_emit_object_term(operation.output)}"
             )
@@ -3889,7 +4019,7 @@ def _emit_constructor_decl(ctor: ConstructorDecl, indent: int) -> str:
     if ctor.arguments:
         domain = ", ".join(_emit_constructor_argument(a) for a in ctor.arguments)
         return f"{_pad(indent)}{ctor.name} : {domain} -> {ctor.codomain}"
-    return f"{_pad(indent)}{ctor.name} : -> {ctor.codomain}"
+    return f"{_pad(indent)}{ctor.name} : {ctor.codomain}"
 
 
 def _emit_constructor_argument(argument: ArgumentDecl) -> str:
@@ -4095,12 +4225,26 @@ def _emit_program_header(decl: ProgramDecl | ProgramSpec) -> str:
 def _emit_program(decl: ProgramDecl, indent: int) -> str:
     lines = _doc_lines(decl.docs, indent)
     lines.append(f"{_pad(indent)}{_emit_program_header(decl)}")
-    for step in decl.draws:
+    draws = decl.draws
+    if decl.return_value is not None:
+        # the final let binds the returned value, which `return` writes
+        binding = draws[-1] if draws else None
+        if not (isinstance(binding, LetStep) and binding.name == RETURNED_VALUE):
+            raise EmitError(
+                f"emit: program {decl.name!r} returns a value without its final "
+                f"binding of {RETURNED_VALUE!r}"
+            )
+        draws = draws[:-1]
+    for step in draws:
         lines.extend(_emit_program_step(step, indent + 1))
-    if not decl.return_vars:
+    returned = ReturnStep(
+        vars=() if decl.return_value is not None else decl.return_vars,
+        labels=decl.return_labels,
+        value=decl.return_value,
+    )
+    if not returned.vars and returned.value is None:
         raise EmitError(f"emit: program {decl.name!r} has no return step")
-    pattern = _emit_return_pattern(decl.return_vars, decl.return_labels)
-    lines.append(f"{_pad(indent + 1)}return {pattern}")
+    lines.extend(_emit_program_step(returned, indent + 1))
     return "\n".join(lines)
 
 

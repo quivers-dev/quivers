@@ -98,7 +98,7 @@ factor with case block
 ==================
 
 loss faccase
-    factor c : FinSet 3 in {0 -> 1.0, 1 -> 0.5, 2 -> 0.1}
+    factor c : FinSet 3 in {0 => 1.0, 1 => 0.5, 2 => 0.1}
 
 ---
 

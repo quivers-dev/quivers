@@ -36,6 +36,8 @@ from quivers.dsl.ast_nodes import (
     AxisSpec,
     CallStep,
     QiecBinder,
+    QiecStaticArgument,
+    QiecTypeName,
     QiecValueParameter,
     QiecIndexBinder,
     QiecTypeBinder,
@@ -77,6 +79,7 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.ast_nodes.program_steps import ApplyBinding
+from quivers.dsl.static_arguments import rename_static_argument
 from quivers.dsl.draw_value_calls import NotAValue, argument_expression
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.let_expr_traversal import (
@@ -963,19 +966,31 @@ def _rename_value_name(
 
 
 def _rename_static_args(
-    arguments: tuple[DrawArg, ...], bindings: TemplateBindings
-) -> tuple[DrawArg, ...]:
-    """Substitute static names without moving runtime values across stages."""
-    names = {**bindings.objects, **bindings.morphisms}
-    rewritten: list[DrawArg] = []
-    for argument in arguments:
-        if isinstance(argument, DrawArgName):
-            if argument.text in names:
-                argument = argument.with_(text=names[argument.text])
-            else:
-                argument = bindings.statics.get(argument.text, argument)
-        rewritten.append(argument)
-    return tuple(rewritten)
+    arguments: tuple[QiecStaticArgument, ...], bindings: TemplateBindings
+) -> tuple[QiecStaticArgument, ...]:
+    """Substitute a template's static arguments into the statics of a step.
+
+    Parameters
+    ----------
+    arguments : tuple[QiecStaticArgument, ...]
+        The statics a step of the template writes.
+    bindings : TemplateBindings
+        The template's application: the object and morphism each such
+        parameter takes, and the argument of each other static binder.
+
+    Returns
+    -------
+    tuple[QiecStaticArgument, ...]
+        The statics with every bound name replaced; runtime values never
+        enter a static.
+    """
+    names: dict[str, QiecStaticArgument] = {
+        name: QiecTypeName(name=target)
+        for name, target in {**bindings.objects, **bindings.morphisms}.items()
+    }
+    for name, argument in bindings.statics.items():
+        names.setdefault(name, argument)
+    return tuple(rename_static_argument(argument, names) for argument in arguments)
 
 
 def _rename_morphism(

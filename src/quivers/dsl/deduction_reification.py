@@ -757,7 +757,7 @@ def _family(
             spelled if sort == "item" or sort.startswith("slot") else "Int"
             for sort in sorts.get(symbol, ())
         ]
-        signature = " * ".join(fields) + f" -> {spelled}" if fields else spelled
+        signature = ", ".join(fields) + f" -> {spelled}" if fields else spelled
         lines.append(f"    constructor __c{position} : {signature}")
     (statement,) = _parse_statements(
         "\n".join(lines) + "\n", deduction.line, deduction.col, spelling

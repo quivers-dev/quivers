@@ -20,7 +20,8 @@ program p : A -> B
       (identifier)
       (identifier))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 program with static and typed runtime parameters
@@ -80,7 +81,8 @@ program q[s : FinSet, sp : Space, ob : Object, m : Mor[A, B * C]](alpha : Real, 
       (identifier)
       (identifier))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 sample step forms
@@ -156,7 +158,8 @@ program draws : A -> B
           (identifier)
           (identifier))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 observe step forms
@@ -195,7 +198,8 @@ program evidence : A -> B
       (identifier)
       (identifier))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 marginalize with scope
@@ -236,7 +240,8 @@ program marg : A -> B
           (let_literal
             (float)))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 let and score steps
@@ -287,7 +292,8 @@ program scored (alpha : Real) : A -> B
         (let_var
           (identifier))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 return tuple forms
@@ -324,9 +330,11 @@ program labeled_tuple : A -> B * C
       (identifier)
       (identifier))
     (return_step
-      (return_tuple
-        (identifier)
-        (identifier))))
+      (let_tuple
+        (let_var
+          (identifier))
+        (let_var
+          (identifier)))))
   (program_decl
     (identifier)
     (object_atom
@@ -402,7 +410,8 @@ program calls : A -> B
         (let_var
           (identifier))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 named distribution argument
@@ -428,7 +437,8 @@ program categorical_logits : A -> K
         (identifier)
         (identifier)))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 report steps
@@ -464,4 +474,5 @@ program reported (alpha : Real) : A -> B
         (let_var
           (identifier))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))

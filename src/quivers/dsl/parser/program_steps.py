@@ -9,6 +9,7 @@ from quivers.dsl.ast_nodes import (
     CallStep,
     LetExprLiteral,
     LetExprNode,
+    LetExprTuple,
     LetExprVar,
     LetStep,
     MarginalizeStep,
@@ -26,13 +27,14 @@ from quivers.dsl.ast_nodes import (
     ScoreStep,
 )
 from quivers.dsl.ast_nodes.program_steps import MODEL_BIND_OPERATIONS, ApplyBinding
-from quivers.dsl.parser._helpers import _walk_draw_arg
+from quivers.dsl.parser._helpers import _required_field, _walk_draw_arg
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_let_arith, _walk_type
 from quivers.dsl.parser.options import _walk_option_block
 from quivers.dsl.parser.qiec import (
     _walk_binding_head,
     _walk_call_computation,
+    _walk_static_arguments,
     _walk_value,
 )
 
@@ -97,9 +99,7 @@ def _walk_sample_step(t: _Tree, vid: str) -> SampleStep:
         morphism=t.text(morph_vid),
         operation=cast(Literal["sample", "program", "apply"], operation),
         args=args,
-        static_args=tuple(
-            _walk_draw_arg(t, child) for child in t.fields(vid, "static_args")
-        ),
+        static_args=_walk_static_arguments(t, vid, "static_args"),
         index=index,
         axes=axes,
         options=options,
@@ -226,9 +226,7 @@ def _walk_observe_step(t: _Tree, vid: str) -> ObserveStep:
         vars=vars_t,
         morphism=t.text(morph_vid),
         args=args,
-        static_args=tuple(
-            _walk_draw_arg(t, child) for child in t.fields(vid, "static_args")
-        ),
+        static_args=_walk_static_arguments(t, vid, "static_args"),
         index=index,
         via=via,
         via_axes=via_axes,
@@ -278,9 +276,7 @@ def _walk_marginalize_step(t: _Tree, vid: str) -> MarginalizeStep:
         var=t.text(var_vid),
         morphism=t.text(morph_vid),
         args=args,
-        static_args=tuple(
-            _walk_draw_arg(t, child) for child in t.fields(vid, "static_args")
-        ),
+        static_args=_walk_static_arguments(t, vid, "static_args"),
         index=index,
         over=over,
         over_objs=over_objs,
@@ -376,12 +372,51 @@ def _walk_score_step(t: _Tree, vid: str) -> ScoreStep:
 
 
 def _walk_return_step(t: _Tree, vid: str) -> ReturnStep:
+    """Walk ``return e``.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``return_step`` vertex.
+
+    Returns
+    -------
+    ReturnStep
+        The step: the variables of a returned name or tuple of names, the
+        labelled outputs of ``(a: x, b: y)``, or any other returned value.
+
+    Raises
+    ------
+    ParseError
+        If the step has no returned value.
+    """
     line, col = t.line_col(vid)
     return_vid = t.field(vid, "return")
     if return_vid is None:
         raise ParseError(f"return_step missing return at {vid}")
-    vars_t, labels = _walk_return_pattern(t, return_vid)
-    return ReturnStep(vars=vars_t, labels=labels, line=line, col=col)
+    if t.kind(return_vid) == "return_labeled_tuple":
+        labels: list[str] = []
+        names: list[str] = []
+        for entry in t.positional(return_vid):
+            if t.kind(entry) != "return_label_entry":
+                continue
+            labels.append(t.text(_required_field(t, entry, "label")))
+            names.append(t.text(_required_field(t, entry, "var")))
+        return ReturnStep(vars=tuple(names), labels=tuple(labels), line=line, col=col)
+    value = _walk_value(t, return_vid)
+    if isinstance(value, LetExprVar):
+        return ReturnStep(vars=(value.name,), line=line, col=col)
+    if isinstance(value, LetExprTuple) and all(
+        isinstance(item, LetExprVar) for item in value.items
+    ):
+        return ReturnStep(
+            vars=tuple(cast(LetExprVar, item).name for item in value.items),
+            line=line,
+            col=col,
+        )
+    return ReturnStep(value=value, line=line, col=col)
 
 
 # ---------------------------------------------------------------------------
@@ -396,30 +431,6 @@ def _walk_var_pattern(t: _Tree, vid: str) -> tuple[str, ...]:
     if k == "var_tuple":
         return tuple(t.text(c) for c in t.positional(vid) if t.kind(c) == "identifier")
     raise ParseError(f"unexpected var pattern kind: {k}")
-
-
-def _walk_return_pattern(
-    t: _Tree, vid: str
-) -> tuple[tuple[str, ...], tuple[str, ...] | None]:
-    k = t.kind(vid)
-    if k == "identifier":
-        return ((t.text(vid),), None)
-    if k == "return_tuple":
-        names = tuple(t.text(c) for c in t.positional(vid) if t.kind(c) == "identifier")
-        return (names, None)
-    if k == "return_labeled_tuple":
-        entries = [e for e in t.positional(vid) if t.kind(e) == "return_label_entry"]
-        entry_names: list[str] = []
-        labels: list[str] = []
-        for entry in entries:
-            label_vid = t.field(entry, "label")
-            var_vid = t.field(entry, "var")
-            if label_vid is None or var_vid is None:
-                raise ParseError(f"return_label_entry missing field at {entry}")
-            labels.append(t.text(label_vid))
-            entry_names.append(t.text(var_vid))
-        return (tuple(entry_names), tuple(labels))
-    raise ParseError(f"unexpected return pattern kind: {k}")
 
 
 # ---------------------------------------------------------------------------

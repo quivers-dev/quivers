@@ -424,4 +424,5 @@ program fit : A -> B [learnable]
       (option_entry
         (identifier)))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))

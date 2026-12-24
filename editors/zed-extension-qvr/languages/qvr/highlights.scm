@@ -250,6 +250,7 @@
 [
   "Ball"
   "CholeskyFactor"
+  "Complex"
   "Correlation"
   "Covariance"
   "Diagonal"
@@ -561,6 +562,7 @@
     "re"
     "real"
     "reciprocal"
+    "reindex_axis"
     "relu"
     "relu6"
     "resample_poly"

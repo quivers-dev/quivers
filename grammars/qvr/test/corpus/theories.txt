@@ -5,7 +5,7 @@ theory with sorts, operations, and equations
 theory Monoid
   sorts M
   operations
-    unit : -> M
+    unit : M
     mul : M, M -> M
   equations
     left_unit : mul(unit, x) = x
@@ -62,7 +62,7 @@ theory Carrier
 
 theory Pointed[C : Carrier]
   operations
-    point : -> S
+    point : S
 
 theory Doubled = Pointed[C := Bools via bools] + Monoid renaming (mul => plus, unit => zero) over Carrier
 
@@ -229,7 +229,8 @@ export theory
         (signed_number
           (float))))
     (return_step
-      (identifier)))
+      (let_var
+        (identifier))))
   (export_decl
     (expr_ident
       (identifier)))

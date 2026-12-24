@@ -328,7 +328,7 @@ Deduction patterns with scopes, scoped binders and offsets
 ================================================================================
 
 deduction G : Domain -> Domain
-    constructor need : Int * Logic.Formula -> Item
+    constructor need : Int, Logic.Formula -> Item
     rule all_right : need(N, All(x. M[x])) |- need(N + 1, M[Logic.Term.var(N)])
     rule all_left[T : Logic.Term[N]] : need(N, All(x. M[x])) |- need(N, M[T])
 
