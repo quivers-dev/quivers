@@ -1452,8 +1452,10 @@ def names_static_parameter(expression: ObjectExpr, program: ProgramDecl) -> bool
         True for ``Weights[R, 3]`` in a program with the parameter ``R``.
     """
     names = {
-        parameter.name for parameter in (*program.binders, *(program.type_params or ()))
-    }
+        binder.name
+        for binder in program.binders
+        if isinstance(binder, QiecTypeBinder | QiecIndexBinder | QiecEffectBinder)
+    } | {parameter.name for parameter in program.type_params or ()}
     marker = {name: QiecTypeName(name="") for name in names}
     return instantiate_header(expression, marker) != expression
 
