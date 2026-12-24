@@ -480,18 +480,26 @@ class _MetaPhase:
                     if not isinstance(item.statement, TestDecl):
                         spliced.setdefault(item.name, item.statement)
             families = self._requested_families(tuple(spliced.values()))
-            persistence = _LIBRARY_STORE.get() if not self.splices else None
+            persistence = _LIBRARY_STORE.get()
             for request, wrapper in zip(self.requests, deriving_wrappers, strict=True):
                 produced = self._derive(checked, universe, request, wrapper, families)
                 placed.setdefault(request.anchor, []).extend(produced)
-                if persistence is not None:
+                if self.splices:
+                    continue
+                payload = _encode_derivation(
+                    request, produced, self._queried.get(id(request))
+                )
+                if persistence is None:
+                    _remember_derivation(
+                        self._derivation_key(request, families, phase_one, _IN_PROCESS),
+                        payload,
+                    )
+                else:
                     store, engine = persistence
                     store.put(
                         DERIVATION_NAMESPACE,
                         self._derivation_key(request, families, phase_one, engine),
-                        _encode_derivation(
-                            request, produced, self._queried.get(id(request))
-                        ),
+                        payload,
                         label=f"deriving {request.item.name} at line {request.line}",
                     )
         return self._splice_generated(placed, outcomes)
@@ -1934,8 +1942,10 @@ class _MetaPhase:
     ) -> dict[int, list[GeneratedDeclaration]] | None:
         """Every derivation of the module, when the store has them all.
 
-        Only a module whose meta phase is deriving alone is served from
-        the store: an assertion or a splice is evaluated each time.
+        The store is the persisting block's (`persisting_meta_library`),
+        and outside one the derivations this process made. Only a module
+        whose meta phase is deriving alone is served from the store: an
+        assertion or a splice is evaluated each time.
 
         Parameters
         ----------
@@ -1946,17 +1956,30 @@ class _MetaPhase:
         -------
         dict[int, list[GeneratedDeclaration]] or None
             The declarations generated for each anchor, their positions
-            moved to this module's request sites, or ``None`` when there is
-            no store, the module evaluates anything other than derivations,
-            or any derivation is missing or does not read.
+            moved to this module's request sites, or ``None`` when the
+            module evaluates anything other than derivations, or any
+            derivation is missing or does not read.
         """
-        persistence = _LIBRARY_STORE.get()
-        if persistence is None or not self.requests or self.assertions or self.splices:
+        if not self.requests or self.assertions or self.splices:
             return None
-        store, engine = persistence
+        persistence = _LIBRARY_STORE.get()
         families = self._requested_families(())
         placed: dict[int, list[GeneratedDeclaration]] = {}
         for request in self.requests:
+            if persistence is None:
+                key = self._derivation_key(request, families, phase_one, _IN_PROCESS)
+                payload = _DERIVED.get(key)
+                kept = (
+                    None
+                    if payload is None
+                    else _decode_derivation(payload, request, self._instances(families))
+                )
+                if kept is None:
+                    return None
+                _DERIVED.move_to_end(key)
+                placed.setdefault(request.anchor, []).extend(kept)
+                continue
+            store, engine = persistence
             key = self._derivation_key(request, families, phase_one, engine)
             try:
                 payload = store.get(DERIVATION_NAMESPACE, key)
@@ -2431,6 +2454,32 @@ LIBRARY_NAMESPACE = "meta-library"
 
 DERIVATION_NAMESPACE = "meta-derivation"
 """The store namespace of derived declarations, one entry per request."""
+
+_IN_PROCESS = "in-process"
+"""The engine part of the key of a derivation this process keeps in memory."""
+
+_DERIVED: OrderedDict[str, bytes] = OrderedDict()
+"""The derivations this process made outside a persisting block, by key."""
+
+_DERIVED_LIMIT = 4096
+"""The most derivations kept in memory; the least recently used goes first."""
+
+
+def _remember_derivation(key: str, payload: bytes) -> None:
+    """Keep a derivation this process made, for a later meta phase of it.
+
+    Parameters
+    ----------
+    key : str
+        The derivation's key (`_MetaPhase._derivation_key`) under
+        `_IN_PROCESS`.
+    payload : bytes
+        Its stored form (`_encode_derivation`).
+    """
+    _DERIVED[key] = payload
+    _DERIVED.move_to_end(key)
+    while len(_DERIVED) > _DERIVED_LIMIT:
+        _DERIVED.popitem(last=False)
 
 
 def _shift_lines(value: object, delta: int) -> object:
