@@ -103,7 +103,9 @@ from quivers.qiec.terms import (
     VariantCase,
     VariantSplit,
     Bind,
+    BijectorValue,
     Call,
+    DistributionValue,
     CallAddress,
     Case,
     CaseMotive,
@@ -650,6 +652,44 @@ def _structural_children(term: Computation) -> tuple[Computation, ...]:
     return (*nested, *_value_functions(term))
 
 
+_NAMED_LAWS = "_quivers_named_laws"
+"""Where a body keeps the family and bijector names `_named_laws` found in it."""
+
+
+def _named_laws(body: Computation) -> frozenset[str]:
+    """The distribution families and bijectors a body constructs.
+
+    A body is immutable, so it is walked once and keeps what was found.
+
+    Parameters
+    ----------
+    body : Computation
+        The body to walk.
+
+    Returns
+    -------
+    frozenset[str]
+        The name of every family and bijector constructed, at any depth.
+    """
+    kept = body.__dict__.get(_NAMED_LAWS)
+    if kept is not None:
+        return kept
+    names: set[str] = set()
+    pending: list[object] = [body]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, _STATIC_TERMS):
+            continue
+        if isinstance(item, DistributionValue):
+            names.add(item.name)
+        elif isinstance(item, BijectorValue):
+            names.add(item.bijector)
+        pending.extend(_children(item))
+    found = frozenset(names)
+    body.__dict__[_NAMED_LAWS] = found
+    return found
+
+
 _REFERENCES = "_quivers_references"
 """Where a body keeps the calls and handlers `_references` found in it."""
 
@@ -762,7 +802,9 @@ def reached_handlers(module: QiecModule, root: ComputationId) -> frozenset[Handl
 
     Every computation the root reaches through calls is walked, and so is
     every clause of an authored handler one of them installs, since a
-    clause body may call and install further.
+    clause body may call and install further. A law of a declared family,
+    or a declared bijector, runs its members, which are walked where it is
+    constructed.
 
     Parameters
     ----------
@@ -811,8 +853,13 @@ def _execution_reachability(
     -------
     tuple
         The reached computations and installed handlers, respectively.
-        Reachability is conservative across branches and handler clauses.
+        Reachability is conservative across branches, handler clauses, and
+        the members of a declared law constructed.
     """
+    members = {
+        declaration.name: tuple(member.computation for member in declaration.members)
+        for declaration in (*module.declared_families, *module.declared_bijectors)
+    }
     computations = {computation.id: computation for computation in module.computations}
     handlers = {handler.id: handler for handler in module.handlers}
     seen_computations: set[ComputationId] = set()
@@ -830,6 +877,9 @@ def _execution_reachability(
             break
         body = bodies.pop()
         pending.extend(called_computations(body))
+        if members:
+            for name in _named_laws(body):
+                pending.extend(members.get(name, ()))
         for handler in installed_handlers(body):
             if handler in found:
                 continue

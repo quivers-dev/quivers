@@ -265,3 +265,49 @@ def test_the_check_refuses_an_undeclared_bijector() -> None:
     """Checking a name the module does not declare raises a KeyError."""
     with pytest.raises(KeyError, match="Exp"):
         check_declared_bijector(_module(BIJECTORS), "Exp", {})
+
+
+HANDLED = """import std.weights as Weights
+
+object Trial : FinSet 1
+object Side : FinSet 2
+
+program coin(bias : Real, y : Int) : Trial -> Trial
+    let prior = [0.5, 0.5]
+    marginalize z : Side <- Categorical(probs=prior)
+        let law = [1.0 - bias, bias]
+        observe y <- Categorical(probs=law)
+    return y
+
+define weighed(bias : Real) : Int * LogWeight !{} =
+    handle score with Weights.weigh[Int] in
+        coin(bias, 1)
+
+define mass(bias : Real) : Real !{} =
+    let run <- weighed(bias)
+    return exp(weight_value(run[1]))
+
+bijector Moved(bias : Real) [bias=unit_interval] : Real -> Real
+    define forward(x : Real) : Real !{} =
+        let m <- mass(bias)
+        return x + m
+    define inverse(y : Real) : Real !{} =
+        let m <- mass(bias)
+        return y - m
+    define log_abs_det_jacobian(x : Real) : Real !{} =
+        return 0.0
+
+program fit(y : Real) : Trial -> Trial
+    observe y <- Transformed(base=Normal(loc=0.0, scale=1.0), transforms=[Moved(bias=0.25)])
+    return y
+"""
+
+
+def test_a_member_may_run_a_handled_program_that_marginalizes() -> None:
+    """The handlers a member's own run installs are served on both runtimes."""
+    run = run_program(_module(HANDLED), "fit", data={"y": 1.0}, sites={})
+    expected = -0.5 * 0.75**2 - 0.5 * math.log(2.0 * math.pi)
+    assert float(run.log_joint) == pytest.approx(expected, rel=1e-12)
+    trace = Model(HANDLED, entry="fit").bind({"y": 1.0}).trace({})
+    assert trace.log_joint is not None
+    assert float(trace.log_joint.sum()) == pytest.approx(expected, rel=1e-6)

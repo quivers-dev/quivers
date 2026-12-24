@@ -16,6 +16,7 @@ import torch
 
 from quivers._aten_graph import AtenGraph
 from quivers._traced import TracedGraph
+from quivers.continuous.declared_checks import check_declared_family
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads as load_qvr
 from quivers.dsl import lower_flat_to_qiec
@@ -25,8 +26,12 @@ from quivers.effects.joint_plan import _JOINT_GRAPHS, JointPlan, compiled_joint
 from quivers.inference.prior import PriorDraws
 from quivers.modeling import Model
 from quivers.qiec import KernelError, QiecModule
-from quivers.qiec.execution import ExecutionFailure
-from quivers.qiec.program_runtime import run_program, sample_program
+from quivers.qiec.execution import ExecutionFailure, run_named
+from quivers.qiec.program_runtime import (
+    computation_runtime,
+    run_program,
+    sample_program,
+)
 from quivers.qiec.serialization import dumps, loads
 
 HALF_LOG_TWO_PI = 0.5 * math.log(2.0 * math.pi)
@@ -327,6 +332,99 @@ def test_only_a_sampler_row_is_a_bound(source: str, message: str) -> None:
     """A sampler may perform less than its row, and nothing may perform more."""
     with pytest.raises(QiecDiagnosticError, match=message):
         _lower(source)
+
+
+MARGINALIZED = """import std.weights as Weights
+
+instance random : Random
+
+object Trial : FinSet 1
+object Trials : FinSet 4
+object Side : FinSet 2
+
+program coin(bias : Real, y : Int) : Trial -> Trial
+    let prior = [0.5, 0.5]
+    marginalize z : Side <- Categorical(probs=prior)
+        let first = select(z == 0, 1.0 - bias, 0.5)
+        let second = select(z == 0, bias, 0.5)
+        let law = [first, second]
+        observe y <- Categorical(probs=law)
+    return y
+
+define weighed(bias : Real, y : Int) : Int * LogWeight !{} =
+    handle score with Weights.weigh[Int] in
+        coin(bias, y)
+
+define mass(bias : Real, y : Int) : Real !{} =
+    let run <- weighed(bias, y)
+    return exp(weight_value(run[1]))
+
+distribution Flip(bias : Real) [bias=unit_interval, support=boolean] : Int
+    define log_density(y : Int) : Real !{} =
+        let m <- mass(bias, y)
+        return log(m)
+
+program flipped(y : Int) : Trial -> Trial
+    observe y <- Flip(bias=0.25)
+    return y
+
+program many(y : Int[Fin Trials], bias : Real[Fin Trials]) : Trials -> Trials
+    observe y : Trials <- Flip(bias=bias)
+    return y
+
+define observed(y : Int) : Int * LogWeight !{} =
+    handle score with Weights.weigh[Int] in
+        flipped(y)
+
+define read(y : Int) : Real !{} =
+    let run <- observed(y)
+    return exp(weight_value(run[1]))
+
+export flipped
+export many
+export read
+"""
+
+
+def test_a_density_may_marginalize_a_latent() -> None:
+    """The handlers a density's own run installs are served wherever it runs."""
+    module = _lower(MARGINALIZED)
+    # Half the mass is the biased coin's and half the fair one's.
+    expected = {0: 0.5 * 0.75 + 0.25, 1: 0.5 * 0.25 + 0.25}
+    for y, mass in expected.items():
+        for name, arguments in (("mass", (0.25, y)), ("read", (y,))):
+            result = run_named(
+                module, name, arguments, runtime=computation_runtime(module, name)
+            )
+            value = float(torch.as_tensor(result.value))
+            assert value == pytest.approx(mass, abs=1e-15)
+        run = run_program(module, "flipped", data={"y": y}, sites={})
+        assert float(run.log_joint) == pytest.approx(math.log(mass), rel=1e-12)
+        trace = Model(MARGINALIZED, entry="flipped").bind({"y": y}).trace({})
+        assert trace.log_joint is not None
+        assert float(trace.log_joint.sum()) == pytest.approx(math.log(mass), rel=1e-6)
+
+
+def test_a_marginalizing_density_scores_a_plate() -> None:
+    """Each position is marginalized at its own parameter, on both runtimes."""
+    y, bias = [0, 1, 1, 0], [0.1, 0.2, 0.9, 0.6]
+    expected = sum(
+        math.log(0.5 * (b if v else 1.0 - b) + 0.25)
+        for v, b in zip(y, bias, strict=True)
+    )
+    data = {"y": y, "bias": bias}
+    run = run_program(_lower(MARGINALIZED), "many", data=data, sites={})
+    assert float(run.log_joint) == pytest.approx(expected, rel=1e-12)
+    trace = Model(MARGINALIZED, entry="many").bind(data).trace({})
+    assert trace.log_joint is not None
+    assert float(trace.log_joint.sum()) == pytest.approx(expected, rel=1e-6)
+
+
+def test_a_marginalizing_density_is_checked() -> None:
+    """The consistency checks run the density's handlers as a program does."""
+    check_declared_family(
+        _lower(MARGINALIZED), "Flip", {"bias": 0.25}
+    ).raise_for_failures()
 
 
 def test_a_declared_family_is_a_law_value_in_a_signature() -> None:

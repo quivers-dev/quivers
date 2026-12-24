@@ -37,6 +37,7 @@ from quivers.qiec.execution import run_named
 from quivers.qiec.evaluator import Evaluator, RuntimeAttachments
 from quivers.qiec.module import QiecModule
 from quivers.qiec.identifiers import ComputationId
+from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.terms import (
@@ -401,6 +402,7 @@ class DeclaredTorchDistribution(Distribution):
             name,
             arguments,
             static_arguments=statics,
+            runtime=computation_runtime(self.module, name),
             record_trace=False,
             numbers=self._numbers,
             distributions=TensorBackend(),
