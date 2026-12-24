@@ -1393,7 +1393,9 @@ class _Walk:
         if not is_guard and (
             self.closed_depth
             or (
-                (kind, field) in LABEL_POSITIONS and option not in {"reindex", "mapped"}
+                (kind, field) in LABEL_POSITIONS
+                and option not in {"reindex", "mapped"}
+                and not self.is_constant_argument(vid, kind, field)
             )
         ):
             # A call in a rule's guard is a label of the deduction's language
@@ -1455,6 +1457,45 @@ class _Walk:
         self.occurrences.append(
             Occurrence(role="reference", local=head in env, position=position, **common)
         )
+
+    def is_constant_argument(self, vid: str, kind: str, field: str) -> bool:
+        """Whether a constructor argument of a syntax names a type, not a sort.
+
+        A constructor argument names a sort of its syntax's ``sorts`` block,
+        a member of the syntax read bare; any other name is a type of the
+        module's scope, such as another syntax's sort, which the argument
+        holds as a constant of the signature.
+
+        Parameters
+        ----------
+        vid : str
+            The token.
+        kind, field : str
+            Its grammar position.
+
+        Returns
+        -------
+        bool
+            True for an argument naming no sort of its syntax.
+        """
+        if (kind, field) != ("constructor_argument", "sort"):
+            return False
+        current = vid
+        while current in self.parents and self.tree.kind(current) != "syntax_decl":
+            current = self.parents[current][0]
+        if self.tree.kind(current) != "syntax_decl":
+            return False
+        sorts: set[str] = set()
+        stack = [current]
+        while stack:
+            node = stack.pop()
+            if self.tree.kind(node) == "sort_decl":
+                name = self.tree.field(node, "name")
+                if name is not None:
+                    sorts.add(self.tree.text(name))
+                continue
+            stack.extend(child for _, child in self.children(node))
+        return self.tree.text(vid) not in sorts
 
     def interpretation_option(self, vid: str) -> str | None:
         """Return the key of an option in an interpretation header."""

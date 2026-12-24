@@ -107,6 +107,7 @@ from quivers.dsl.meta.reflect import (
 from quivers.dsl.meta.rule_sets import reflect_rules
 from quivers.dsl.meta.universe import MetaUniverse, MetaValueError
 from quivers.dsl.compiler._deduction_presentation import DeductionPresentationError
+from quivers.dsl.compiler.structural import constant_type_expressions
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 import quivers.dsl.lexical.expand as lexical_expansion
 from quivers.dsl.lexical.errors import LexicalError
@@ -848,8 +849,9 @@ class _MetaPhase:
     def _phase_one_data(self) -> tuple[Statement, ...]:
         """The module's index sorts, signatures, and families of the meta phase.
 
-        Every index sort and every signature (``syntax``) is in the meta
-        phase, so meta code builds and compares terms of a signature's sorts
+        Every index sort is in the meta phase, and so is every signature
+        (``syntax``) whose constants hold values of the meta phase's types,
+        so meta code builds and compares terms of a signature's sorts
         as run-time code does, and each meta-phase family's ``show``
         instance comes along (`_show_instances`). A family belongs to the meta phase when every
         type its constructors mention is a primitive, a builtin type
@@ -872,21 +874,33 @@ class _MetaPhase:
             | frozenset(BUILTIN_TYPE_CONSTRUCTORS)
             | frozenset(declaration.name for declaration in indices)
             | frozenset(
-                member_name(declaration.name, sort.name)
-                for declaration in syntaxes
-                if isinstance(declaration, SyntaxDecl)
-                for sort in declaration.sorts
-            )
-            | frozenset(
                 statement.name
                 for statement in (*self.meta_declarations, *self.library.statements)
                 if isinstance(statement, QiecFamilyDecl | QiecIndexDecl)
             )
         )
+        constants = {
+            declaration.name: frozenset().union(
+                *map(_type_names, constant_type_expressions(declaration).values())
+            )
+            for declaration in syntaxes
+        }
         admitted: set[str] = set()
+        sorts: frozenset[str] = frozenset()
+        signatures: set[str] = set()
         changed = True
         while changed:
             changed = False
+            for declaration in syntaxes:
+                if declaration.name in signatures:
+                    continue
+                if constants[declaration.name] <= (known | admitted | sorts):
+                    signatures.add(declaration.name)
+                    sorts |= {
+                        member_name(declaration.name, sort.name)
+                        for sort in declaration.sorts
+                    }
+                    changed = True
             for name, family in families.items():
                 if name in admitted:
                     continue
@@ -894,18 +908,12 @@ class _MetaPhase:
                 needed = _type_names(family) - binders - {name}
                 for constructor in family.constructors:
                     needed -= _binder_names(constructor.binders)
-                if needed <= (known | admitted):
+                if needed <= (known | admitted | sorts):
                     admitted.add(name)
                     changed = True
-        sorts = frozenset(
-            member_name(declaration.name, sort.name)
-            for declaration in syntaxes
-            if isinstance(declaration, SyntaxDecl)
-            for sort in declaration.sorts
-        )
         return (
             *indices,
-            *syntaxes,
+            *(s for s in syntaxes if s.name in signatures),
             *(
                 family.with_(deriving=())
                 for family in families.values()
@@ -993,6 +1001,11 @@ class _MetaPhase:
             ),
             module_name=self.module_name,
             file_path=self.file_path,
+            derived_instances=frozenset(
+                member_name(request.family, _method(request.item.name))
+                for request in self.requests
+                if request.family is not None
+            ),
         )
         by_family: dict[FamilyId, list[ConstructorDecl]] = {}
         for constructor in declared.constructors:
@@ -3393,6 +3406,7 @@ def _check_meta_module(module: Module, *, file_path: str) -> QiecModule:
                 module_name=META_MODULE,
                 file_path=file_path,
                 prechecked=library,
+                phase_one=True,
             )
         )
         .module
@@ -3461,13 +3475,13 @@ def _node_col(node: HeldValue, fallback: int) -> int:
     return col if isinstance(col, int) and getattr(node, "line", 0) else fallback
 
 
-def _type_names(family: QiecFamilyDecl) -> frozenset[str]:
-    """The type and index sort names a family's declaration mentions.
+def _type_names(family: QiecFamilyDecl | QiecTypeExpr) -> frozenset[str]:
+    """The type and index sort names a declaration or a type mentions.
 
     Parameters
     ----------
-    family : QiecFamilyDecl
-        The family.
+    family : QiecFamilyDecl or QiecTypeExpr
+        The family's declaration, or a written type.
 
     Returns
     -------

@@ -120,6 +120,14 @@ class Sort(dx.Model):
     which closes the values its arguments take, and a ``stated_type``,
     the type of those values. Object and index sorts carry neither.
 
+    A data sort whose values are of a declared type, a family or an
+    applied type with decidable equality, or a sort of another syntax, is
+    a constant of the signature: ``constant`` is the type as the source
+    writes it, which the module the signature is declared in resolves.
+    The signature's operations treat a value of a constant as an opaque
+    leaf that its type's equality compares, and its own binders never
+    reach the variables a value of another syntax's sort may contain.
+
     Parameters
     ----------
     name : str
@@ -132,6 +140,8 @@ class Sort(dx.Model):
         The closed vocabulary of a data sort.
     stated_type : DataValueType or None
         The value type a data sort states, if it states one.
+    constant : str or None
+        The written declared type of a constant data sort, if it is one.
     """
 
     name: str
@@ -139,6 +149,7 @@ class Sort(dx.Model):
     dim: int | None = None
     vocab: tuple[SortVocabEntry, ...] = ()
     stated_type: DataValueType | None = None
+    constant: str | None = None
 
     @dx.model_validator()
     def _validate_values(self) -> None:
@@ -148,13 +159,21 @@ class Sort(dx.Model):
         ------
         ValueError
             If an object or index sort states a value type or declares a
-            vocabulary, or a vocabulary entry is no value of the stated
-            type.
+            vocabulary, a vocabulary entry is no value of the stated type,
+            or a constant states a scalar type or a vocabulary as well.
         """
-        if self.kind != "data" and (self.vocab or self.stated_type is not None):
+        if self.kind != "data" and (
+            self.vocab or self.stated_type is not None or self.constant is not None
+        ):
             raise ValueError(
                 f"sort {self.name!r} of kind {self.kind!r} has no value type "
                 "or vocabulary; only a data sort does"
+            )
+        if self.constant is not None and (self.stated_type is not None or self.vocab):
+            raise ValueError(
+                f"sort {self.name!r} holds values of {self.constant}; a "
+                "vocabulary lists literal values of Int, String or Real, and a "
+                "sort states one value type"
             )
         if self.stated_type is not None:
             conflict = vocabulary_conflict(self.stated_type, self.vocab)
@@ -186,11 +205,12 @@ class Sort(dx.Model):
             or else the type its vocabulary's literals determine, ``String``
             when it declares none; ``None`` for an object sort and for a
             data sort whose unstated vocabulary mixes literal types, whose
-            values have no program type to inspect them by.
+            values have no program type to inspect them by, and for a
+            constant, whose type is the declared `constant`.
         """
         if self.kind == "index":
             return "Int"
-        if self.kind == "object":
+        if self.kind == "object" or self.constant is not None:
             return None
         if self.stated_type is not None:
             return self.stated_type
@@ -721,6 +741,38 @@ class Signature(dx.Model):
         vertex = self.vertex_kinds.get(sort)
         if vertex is not None:
             return vertex.dim
+        return None
+
+    def neural_refusal(self, role: Literal["encoder", "decoder"]) -> str | None:
+        """Why a neural encoder or decoder cannot read or write this signature's terms.
+
+        A neural component embeds a data leaf by its Int, String or Real
+        value, through the sort's vocabulary; a constant holds values of a
+        declared type, which have neither, so a signature any of whose
+        constructors takes a constant has no neural component.
+
+        Parameters
+        ----------
+        role : {"encoder", "decoder"}
+            The component, as the reason names it.
+
+        Returns
+        -------
+        str or None
+            The reason, naming the first constructor that takes a constant,
+            or ``None`` when no constructor takes one.
+        """
+        article = "an" if role == "encoder" else "a"
+        for constructor in self.constructors_t:
+            for sort in constructor.domain:
+                constant = self.sorts[sort].constant
+                if constant is not None:
+                    return (
+                        f"syntax {self.name!r} has constructor {constructor.name!r} "
+                        f"holding values of {constant}; {article} {role} embeds a "
+                        "data leaf by its Int, String or Real value, and a value "
+                        f"of {constant} has none"
+                    )
         return None
 
 

@@ -278,6 +278,12 @@ class Encoder(nn.Module):
         Per-vertex-kind ``(self_e, aggregated_msg) -> next_e``.
     readout : Callable[[list[torch.Tensor]], torch.Tensor] or None
         ``(list[Vec_D]) -> Vec_D`` reducer.
+
+    Raises
+    ------
+    ValueError
+        If a constructor of the signature takes a constant, whose values
+        have no embedding (`Signature.neural_refusal`).
     """
 
     def __init__(
@@ -298,6 +304,9 @@ class Encoder(nn.Module):
         update_fns: dict[str, Callable[..., torch.Tensor]] | None = None,
         readout: Callable[[list[torch.Tensor]], torch.Tensor] | None = None,
     ) -> None:
+        refusal = signature.neural_refusal("encoder")
+        if refusal is not None:
+            raise ValueError(f"encoder {name!r}: {refusal}")
         super().__init__()
         self.name = name
         self.signature = signature

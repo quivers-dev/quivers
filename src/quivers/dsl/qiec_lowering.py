@@ -516,6 +516,16 @@ class QvrQiecSource(ValueModel):
         The class instances at builtin types the meta-phase library
         generated into ``syntax``, which no module declares
         (`quivers.dsl.meta.phase.MetaExpansion.builtin_instances`).
+    derived_instances
+        The instance computations a deriving clause of the module requests,
+        by name, when ``syntax`` holds the declarations before they are
+        generated. A syntax with a constant counts them as instances of the
+        constant's type.
+    phase_one
+        Whether ``syntax`` is the meta phase's module, checked before any
+        instance is derived. A syntax there has the operations its
+        constants' types already support, and the run-time module decides
+        whether a constant's equality is decidable.
     """
 
     syntax: surface.Module
@@ -537,6 +547,10 @@ class QvrQiecSource(ValueModel):
     builtin_instances: frozenset[str] = dx.field(
         default=frozenset(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    derived_instances: frozenset[str] = dx.field(
+        default=frozenset(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    phase_one: bool = False
 
 
 class CheckedQvrQiec(QiecModel):
@@ -1837,6 +1851,7 @@ def declared_families(
     *,
     module_name: str | None = None,
     file_path: str = "<source>",
+    derived_instances: frozenset[str] = frozenset(),
 ) -> DeclaredFamilies:
     """Declare a module's families without checking any computation body.
 
@@ -1848,6 +1863,9 @@ def declared_families(
         The name identities derive from; None takes it from `file_path`.
     file_path : str
         The path recorded on diagnostics.
+    derived_instances : frozenset[str]
+        The instance computations the module's deriving clauses request,
+        which `module` does not hold yet.
 
     Returns
     -------
@@ -1866,6 +1884,7 @@ def declared_families(
         module_name=module_name if module_name is not None else _module_name(file_path),
         file_path=file_path,
         elaborate_programs=False,
+        derived_instances=derived_instances,
     )
     elaborator = _Elaborator(source)
     elaborator.declare_data_layer()

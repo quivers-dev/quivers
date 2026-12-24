@@ -462,11 +462,18 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
         signature = _signature_from_declaration(syntax)
     except CompileError as error:
         raise DataTypeError(error.message, error.line, error.col) from error
-    kinds = {sort.name: sort.kind for sort in syntax.sorts}
+    # the signature's sorts, which hold a constant's implicit sort beside
+    # the declared ones
+    kinds = {name: sort.kind for name, sort in signature.sorts.items()}
 
     def field(sort: str) -> QiecTypeExpr:
-        if kinds[sort] == "object":
+        declared = signature.sorts[sort]
+        if declared.kind == "object":
             return QiecTypeName(name=member_name(syntax.name, sort))
+        if declared.constant is not None:
+            # a constant holds values of its written type, which a slot
+            # reads as it reads a declared family's field type
+            return QiecTypeName(name=declared.constant)
         value = data_value_type(signature, sort)
         if value == STRING:
             return QiecTypeName(name=TEXT_FIELD)

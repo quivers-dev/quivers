@@ -100,7 +100,9 @@ class Decoder(nn.Module):
     Raises
     ------
     ValueError
-        If ``depth`` is not positive.
+        If ``depth`` is not positive, or if a constructor of the signature
+        takes a constant, whose values have no embedding
+        (`Signature.neural_refusal`).
     """
 
     def __init__(
@@ -118,6 +120,9 @@ class Decoder(nn.Module):
         data_vocab: dict[str, list[DataLeaf]],
         modules_owned: list[nn.Module] | None = None,
     ) -> None:
+        refusal = signature.neural_refusal("decoder")
+        if refusal is not None:
+            raise ValueError(f"decoder {name!r}: {refusal}")
         super().__init__()
         self.name = name
         self.signature = signature
