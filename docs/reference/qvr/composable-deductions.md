@@ -513,7 +513,7 @@ logic variables.
 | --- | --- |
 | a bound the rule does not use | `` rule 'r' declares `T : Logic.Term[K]`, and 'K' is no variable of its premises or its conclusion `` |
 | a scoped variable the rule does not use | `` rule 'r' declares `T : Logic.Term[N]`, and 'T' is no variable of its premises or its conclusion `` |
-| a bound that is not a number | `` rule 'r' declares `T : Logic.Term[A]`, and its patterns write 'A' where a value of Logic.Formula is expected; the bound is a number `` |
+| a bound that is not a number | `` rule 'r' declares `T : Logic.Term[A]`, and its patterns write 'A' where a value of Logic.Formula is expected; the bound is a natural number, which an item constructor's slot written `Nat` holds `` |
 | a sort without variables | `` rule 'r' declares `T : Logic.Formula[N]`, and 'Logic.Formula' is no sort of a syntax whose terms have variables; ... `` |
 | a bound no premise binds | `'r' scopes 'T' below 'K', which no premise binds; the bound is the number of parameters an item has introduced, ...` |
 | a bound a schematic rule may leave open | `the scope of 'T' in 'r' is bounded by 'K', which a premise may bind to a term a schematic rule left open; ...` |
