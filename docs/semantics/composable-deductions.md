@@ -213,14 +213,16 @@ because equality on it is not reflexive, so it cannot decide which items are one
 whose equality identifies distinct trees (a syntax with equations) is excluded because the
 chart keys items by their trees.
 
-The key of an item is its rendering: the item constructor's name, then its arguments in
-parentheses separated by commas, each data constructor named `KEY::NAME` by its type's key and
-each string written between quotation marks with every quotation mark and backslash in it
-escaped. The rendering is injective. A name contains no parenthesis or quotation mark, a key is
-a type expression whose brackets balance, and a quoted string is a prefix-free code, since its
-first unescaped quotation mark after the opening one ends it. Reading a rendering from the left
+The generated chart decides this equality by recursion on the two trees: they must have one
+constructor at the root, equal integers and strings, and equal subtrees, each compared at its
+own type. The agenda engine instead keys an item by its rendering: the item constructor's name,
+then its arguments in parentheses separated by commas, each data constructor named `KEY::NAME`
+by its type's key and each string written between quotation marks with every quotation mark and
+backslash in it escaped. The rendering is injective. A name contains no parenthesis or quotation
+mark, a key is a type expression whose brackets balance, and a quoted string is a prefix-free
+code, since its first unescaped quotation mark after the opening one ends it. Reading a rendering from the left
 and splitting at the commas outside brackets, parentheses, and strings thus recovers each
-argument, and with it the tree.
+argument, and with it the tree, so the two engines identify the same items.
 
 ## 6. Folds and naturality
 

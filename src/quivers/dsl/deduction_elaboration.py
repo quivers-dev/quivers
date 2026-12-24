@@ -1034,6 +1034,26 @@ class _System(QiecModel):
             return self.constructors
         return dict(data.constructors)
 
+    def field_layouts(self, type_: TypeExpr) -> tuple[tuple[TypeExpr, ...], ...]:
+        """The distinct field type lists of a term type's constructors.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The item type or a data type.
+
+        Returns
+        -------
+        tuple of tuple of TypeExpr
+            Each list once, in the order the constructors first use it.
+        """
+        layouts: list[tuple[TypeExpr, ...]] = []
+        for symbol in self.term_constructors(type_):
+            layout = tuple(self.field_types(symbol))
+            if layout not in layouts:
+                layouts.append(layout)
+        return tuple(layouts)
+
     def constructor_type(self, symbol: str) -> TypeApplication:
         """The type of the values a symbol builds.
 
@@ -4467,7 +4487,31 @@ class _DeductionElaboration:
             return signature
 
         eq = declare(system.name("eq"), (), (item, item), BOOL, pure)
+        layout_eqs = tuple(
+            (
+                type_,
+                layout,
+                declare(
+                    system.term_names(type_, f"eq{position}"),
+                    (),
+                    (INT, *layout, type_),
+                    BOOL,
+                    pure,
+                ),
+            )
+            for type_ in (item, *(data.type for data in system.data.values()))
+            for position, layout in enumerate(system.field_layouts(type_))
+        )
         show = declare(system.name("show"), (), (item,), STRING, pure)
+        data_eqs = tuple(
+            (
+                data,
+                declare(
+                    system.data_name(data, "eq"), (), (data.type, data.type), BOOL, pure
+                ),
+            )
+            for data in system.data.values()
+        )
         data_shows = tuple(
             (
                 data,
@@ -4803,6 +4847,13 @@ class _DeductionElaboration:
                     context.goal(goal),
                     context.failure(failing),
                 )
+            )
+            computations.extend(
+                context.equality(signature, data.type) for data, signature in data_eqs
+            )
+            computations.extend(
+                context.layout_equality(signature, type_, layout)
+                for type_, layout, signature in layout_eqs
             )
             computations.extend(
                 context.rendering(signature, data.type)
@@ -5635,45 +5686,187 @@ class _Context:
 
     # -- equality, rendering, goal --------------------------------------
 
-    def equality(self, signature: ComputationSignature) -> NamedComputation:
-        """Structural equality of two items.
+    def equality(
+        self, signature: ComputationSignature, of: TypeExpr | None = None
+    ) -> NamedComputation:
+        """Structural equality of two items, or of two data values.
 
-        Two items are equal exactly when their renderings are: the
-        rendering writes each constructor's name and its fields in
-        order, integers in decimal, so it is injective on items, and
-        comparing the two strings costs one case analysis per item
-        rather than one per pair of constructors.
+        Two values are equal exactly when they are built by the same
+        constructor from equal fields. A bound variable is held
+        canonically numbered, so equal terms with binders are built
+        alike. The left value is analyzed here, and its constructor's
+        position and fields are passed with the right value to the
+        comparison of their field types, which every constructor with
+        those field types shares; the generated code thus grows with the
+        constructors times their distinct field type lists, and a
+        comparison analyzes each value once per level.
 
         Parameters
         ----------
         signature : ComputationSignature
             The computation's registered signature.
+        of : TypeExpr or None
+            The data type compared, or the item type when omitted.
 
         Returns
         -------
         NamedComputation
             The computation.
         """
-        item = self.system.item
-        left = Local(name="left", type=item)
-        right = Local(name="right", type=item)
-        show = self.system.name("show")
-        body = self.bind(
-            "left_text",
-            STRING,
-            self.call(show, (Var(local=left),)),
-            lambda left_text: self.bind(
-                "right_text",
-                STRING,
-                self.call(show, (Var(local=right),)),
-                lambda right_text: Return(
-                    value=self.primitive(
-                        "eq_string", Var(local=left_text), Var(local=right_text)
-                    )
+        system = self.system
+        compared = of or system.item
+        left = Local(name="left", type=compared)
+        right = Local(name="right", type=compared)
+        layouts = system.field_layouts(compared)
+
+        def compare(
+            position: int, symbol: str
+        ) -> Callable[[tuple[Local, ...]], Computation]:
+            """The branch of one constructor of the left value.
+
+            Parameters
+            ----------
+            position : int
+                The constructor's position in the family.
+            symbol : str
+                The constructor's symbol or label.
+
+            Returns
+            -------
+            Callable[[tuple[Local, ...]], Computation]
+                The branch body builder.
+            """
+            layout = layouts.index(tuple(system.field_types(symbol)))
+            return lambda fields: self.call(
+                system.term_names(compared, f"eq{layout}"),
+                (
+                    _int(position),
+                    *(Var(local=field) for field in fields),
+                    Var(local=right),
                 ),
-            ),
+            )
+
+        body = self.case(
+            Var(local=left),
+            BOOL,
+            {
+                symbol: compare(position, symbol)
+                for position, symbol in enumerate(system.term_constructors(compared))
+            },
+            lambda: Return(value=LiteralValue(value=False, type=BOOL)),
+            *self.term_path("eq", compared),
+            of=compared,
         )
         return self.computation(signature, (left, right), body)
+
+    def layout_equality(
+        self,
+        signature: ComputationSignature,
+        compared: TypeExpr,
+        layout: tuple[TypeExpr, ...],
+    ) -> NamedComputation:
+        """Whether a value is built by a given constructor from given fields.
+
+        Parameters
+        ----------
+        signature : ComputationSignature
+            The computation's registered signature.
+        compared : TypeExpr
+            The item type or a data type.
+        layout : tuple of TypeExpr
+            The field types of the given constructor.
+
+        Returns
+        -------
+        NamedComputation
+            The computation over the constructor's position in its family,
+            its fields, and the value: ``false`` for a value whose
+            constructor has other field types, and otherwise whether the
+            positions agree and every field does, integers and strings by
+            value and every other field by its own type's equality,
+            stopping at the first that differs.
+        """
+        system = self.system
+        wanted = Local(name="position", type=INT)
+        ours = tuple(
+            Local(name=f"field{index}", type=type_)
+            for index, type_ in enumerate(layout)
+        )
+        value = Local(name="value", type=compared)
+
+        def false() -> Computation:
+            """Answer that the two values differ.
+
+            Returns
+            -------
+            Computation
+                ``false``.
+            """
+            return Return(value=LiteralValue(value=False, type=BOOL))
+
+        def fields_equal(theirs: tuple[Local, ...], index: int) -> Computation:
+            """Compare the fields from an index on.
+
+            Parameters
+            ----------
+            theirs : tuple[Local, ...]
+                The value's fields.
+            index : int
+                The next field.
+
+            Returns
+            -------
+            Computation
+                ``true`` when every remaining field is equal.
+            """
+            if index == len(ours):
+                return Return(value=LiteralValue(value=True, type=BOOL))
+            return self.bind(
+                "same",
+                BOOL,
+                self.same_term(
+                    Var(local=ours[index]), Var(local=theirs[index]), layout[index]
+                ),
+                lambda same: If(
+                    condition=Var(local=same),
+                    then=fields_equal(theirs, index + 1),
+                    otherwise=false(),
+                ),
+            )
+
+        def against(position: int) -> Callable[[tuple[Local, ...]], Computation]:
+            """The branch of one constructor with the given field types.
+
+            Parameters
+            ----------
+            position : int
+                The constructor's position in the family.
+
+            Returns
+            -------
+            Callable[[tuple[Local, ...]], Computation]
+                The branch body builder.
+            """
+            return lambda theirs: If(
+                condition=self.primitive("eq_int", Var(local=wanted), _int(position)),
+                then=fields_equal(theirs, 0),
+                otherwise=false(),
+            )
+
+        body = self.case(
+            Var(local=value),
+            BOOL,
+            {
+                symbol: against(position)
+                for position, symbol in enumerate(system.term_constructors(compared))
+                if tuple(system.field_types(symbol)) == layout
+            },
+            false,
+            *self.term_path("eq", compared),
+            system.field_layouts(compared).index(layout),
+            of=compared,
+        )
+        return self.computation(signature, (wanted, *ours, value), body)
 
     def rendering(
         self, signature: ComputationSignature, of: TypeExpr | None = None
@@ -7009,44 +7202,28 @@ class _Context:
         return (purpose,) if data is None else (purpose, "data", data.index)
 
     def same_term(self, left: Value, right: Value, type_: TypeExpr) -> Computation:
-        """Whether two items, two strings, or two data values of one type, are equal.
+        """Whether two items, integers, strings, or data values of one type are equal.
 
-        Items compare by the deduction's equality, strings by their text,
-        and data values by their renderings, which are injective on their
-        type.
+        Items compare by the deduction's equality, integers and strings by
+        value, and data values by their type's structural equality.
 
         Parameters
         ----------
         left, right : Value
             The values.
         type_ : TypeExpr
-            Their type: the item type or a data type.
+            Their type: the item type, ``Int``, ``String``, or a data type.
 
         Returns
         -------
         Computation
             The comparison.
         """
-        if type_ == self.system.item:
-            return self.call(self.system.name("eq"), (left, right))
+        if type_ == INT:
+            return Return(value=self.primitive("eq_int", left, right))
         if type_ == STRING:
             return Return(value=self.primitive("eq_string", left, right))
-        show = self.system.term_names(type_, "show")
-        return self.bind(
-            "left_text",
-            STRING,
-            self.call(show, (left,)),
-            lambda left_text: self.bind(
-                "right_text",
-                STRING,
-                self.call(show, (right,)),
-                lambda right_text: Return(
-                    value=self.primitive(
-                        "eq_string", Var(local=left_text), Var(local=right_text)
-                    )
-                ),
-            ),
-        )
+        return self.call(self.system.term_names(type_, "eq"), (left, right))
 
     # -- derivation -----------------------------------------------------
 
