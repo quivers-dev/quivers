@@ -382,6 +382,11 @@ FEATURE = Feature(
     name="written_axis_order",
     unit_collectors=(released_layouts,),
     site_bound=site_bound,
+    semantic=(
+        "the written axis order is the layout at the target, and the rewrite "
+        "writes each site in the order v0.97.0 laid it out, so a source valid "
+        "at both revisions changes its target core where the orders differ"
+    ),
     rewrites=(
         RewriteExample(
             name="index-sorts",
