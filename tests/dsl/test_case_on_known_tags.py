@@ -104,6 +104,38 @@ export out
     )
 
 
+def _returned_by_callee(value: str, callee: str) -> str:
+    """A program that takes apart a value another call returns.
+
+    Parameters
+    ----------
+    value : str
+        The value the first callee returns.
+    callee : str
+        The computation the value is passed to.
+
+    Returns
+    -------
+    str
+        The module.
+    """
+    type_ = "Choice" if callee == "choose" else "Real + Int"
+    return (
+        HEAD
+        + f"""define made(a : Real) : {type_} !{{}} =
+    return {value}
+
+program out(a : Real) : Row -> Out
+    let s <- made(a)
+    let r <- {callee}(s)
+    let t = r + a
+    return t
+
+export out
+"""
+    )
+
+
 #: Each value, the callee taking it apart, and ``out(0.5)``.
 VALUES = {
     "sum at 0": ("(inj[0](2.0 + a) : Real + Int)", "pick", 3.0),
@@ -112,7 +144,11 @@ VALUES = {
     "constructor Right": ("Choice.Right(3)", "choose", 3.5),
 }
 
-SOURCES = {"let passed": _let_passed, "built in the callee": _built_in_callee}
+SOURCES = {
+    "let passed": _let_passed,
+    "built in the callee": _built_in_callee,
+    "returned by a callee": _returned_by_callee,
+}
 
 
 def _host_value(morphism: MonadicProgram, a: float) -> float:

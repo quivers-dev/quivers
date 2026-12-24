@@ -296,7 +296,7 @@ class _Lowering:
                 f"form for ({', '.join(error.kinds)})"
             ) from error
 
-    def let(self, name: str, value: Value, type_: TypeExpr) -> None:
+    def let(self, name: str, value: Value, type_: TypeExpr) -> Value:
         """Bind a value's hoisted bindings and the value itself as let steps.
 
         Parameters
@@ -308,6 +308,11 @@ class _Lowering:
         type_ : TypeExpr
             The value's type. A product is bound as the tuple of its
             components.
+
+        Returns
+        -------
+        Value
+            The value bound, reading program names only.
         """
         hoisted, floated = self.floater.value(value, {})
         result = expanded(floated, type_)
@@ -316,6 +321,7 @@ class _Lowering:
             self.steps.append(self._let_step(binding.binder.name, binding.value))
         self._record_extents(name, type_)
         self.steps.append(self._let_step(name, result))
+        return result
 
     def _record_extents(self, name: str, type_: TypeExpr) -> None:
         """Record the extents of a tensor a let binds.
@@ -1329,8 +1335,24 @@ def _builds_data_value(binding: tuple[Local, Computation] | None) -> bool:
     return (
         binding is not None
         and isinstance(binding[1], Return)
-        and any(isinstance(node, BuiltData) for node in nodes(binding[1].value))
+        and _holds_data(binding[1].value)
     )
+
+
+def _holds_data(value: Value) -> bool:
+    """Whether a value has a data value in it.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    bool
+        Whether a node of it is a `BuiltData` node.
+    """
+    return any(isinstance(node, BuiltData) for node in nodes(value))
 
 
 def builds_data_values(module: QiecModule, program: str) -> bool:
@@ -1835,8 +1857,9 @@ class CallLowering:
             if isinstance(type_, RecordType)
         )
         self.sampleables: dict[Local, Value] = {}
-        # a let that builds a data value is held as its construction, so a
-        # call passed it analyzes a case on it as on a value built in place
+        # a data value a let builds or a call returns is held as its
+        # construction, so a call passed it analyzes a case on it as on a
+        # value built in place
         self.data_values: dict[Local, Value] = {}
         self.laws: dict[str, Value] = {}
         # a traverse of a computation returning a law binds one law per
@@ -2564,7 +2587,14 @@ class CallLowering:
             self.sampleables[local] = result
             self.laws[step.name] = result
             return tuple(lowering.steps)
-        lowering.let(step.name, result, result_type)
+        bound = lowering.let(step.name, result, result_type)
+        if _holds_data(bound):
+            local = (
+                binding[0]
+                if binding is not None
+                else Local(name=step.name, type=result_type)
+            )
+            self.data_values[local] = bound
         return tuple(lowering.steps)
 
     def traverse(self, step: CallStep) -> tuple[ProgramStep, ...]:

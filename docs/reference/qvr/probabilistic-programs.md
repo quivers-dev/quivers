@@ -872,7 +872,7 @@ machine's:
 | a pure callee: no effect, no static arguments, pure bindings ending in a return | `let` steps, the callee's bindings under fresh names |
 | a pure callee that calls other pure computations | the same, with each nested call inlined in turn |
 | a pure callee whose body branches with `if c then e1 else e2` between pure branches | `select(c, e1, e2)`, which evaluates both branches, so a branch undefined where it is not selected (a `log` of a negative number) gives a NaN gradient |
-| a callee that takes apart with `case` a constructor or an element of a positional sum whose tag is known at the call: one a `let` of the program binds, the call's argument builds, or the callee builds | the branch at that tag, its fields read as the value's |
+| a callee that takes apart with `case` a constructor or an element of a positional sum whose tag is known at the call: one a `let` of the program binds, an earlier call returns, the call's argument builds, or the callee builds | the branch at that tag, its fields read as the value's |
 | a callee that installs authored handlers, with or without [parameters](effects-and-handlers.md#handler-parameters), that can be [discharged](effects-and-handlers.md#discharged-handlers) | the callee's steps with each request replaced by its clause's answer |
 | the same with a grade `0` clause reached under an `if` between pure branches | `select` between the clause's answer and the rest of the computation |
 | the same with a grade `omega` clause that resumes once per entry of a tensor of statically known extent | the tensor of the answers, whose `logsumexp` is the marginal over the entries |
