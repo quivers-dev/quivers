@@ -109,9 +109,9 @@ grammar shares.
 Constructors:
 
 - `Atom`: `constructor Atom : String -> Category`
-- `Over`: `constructor Over : Category * Category -> Category`
-- `Times`: `constructor Times : Category * Category -> Category`
-- `Under`: `constructor Under : Category * Category -> Category`
+- `Over`: `constructor Over : Category, Category -> Category`
+- `Times`: `constructor Times : Category, Category -> Category`
+- `Under`: `constructor Under : Category, Category -> Category`
 
 A category written out: an atom by its name, X/Y as `Over(X, Y)`, X\Y
 as `Under(X, Y)`, and the product of X and Y as `Times(X, Y)`.

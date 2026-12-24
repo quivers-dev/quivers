@@ -108,13 +108,13 @@ The sentence category, slashes, chart items, and application of meanings.
 
 Constructors:
 
-- `Abstract`: `constructor Abstract : Sign * Sign -> Sign`
-- `Apply`: `constructor Apply : Sign * Sign -> Sign`
+- `Abstract`: `constructor Abstract : Sign, Sign -> Sign`
+- `Apply`: `constructor Apply : Sign, Sign -> Sign`
 - `Atom`: `constructor Atom : String -> Sign`
 - `Bound`: `constructor Bound : Int -> Sign`
-- `Over`: `constructor Over : Sign * Sign -> Sign`
-- `Spanned`: `constructor Spanned : Sign * Sign -> Sign`
-- `Under`: `constructor Under : Sign * Sign -> Sign`
+- `Over`: `constructor Over : Sign, Sign -> Sign`
+- `Spanned`: `constructor Spanned : Sign, Sign -> Sign`
+- `Under`: `constructor Under : Sign, Sign -> Sign`
 - `Variable`: `constructor Variable : Sign -> Sign`
 
 A chart item written out: a category or a meaning by its parts, and an

@@ -878,9 +878,342 @@ def rewrite_syntax(
     """
     schema = parse_validated_source(source_revision, source)
     view = SchemaView(schema, source)
-    edits = collect_edits(features, view)
-    check_overlaps(source, edits)
+    edits = syntactic_edits(features, view, source_revision=source_revision)
     return apply_edits(source, (tagged.edit for tagged in edits))
+
+
+def syntactic_edits(
+    features: tuple[Feature, ...], view: SchemaView, *, source_revision: str
+) -> tuple[TaggedEdit, ...]:
+    """Every syntactic edit of one parse, the code its quotations quote included.
+
+    A code quotation (``[| ... |]`` annotated with a quoted-syntax family)
+    is one token of the grammar, but its contents are QVR, read as a
+    declaration, a computation, a value, a type or a pattern when the
+    quotation is checked. The collectors therefore also run on each
+    quotation's contents, read in the source revision inside a carrier of
+    their category, and each edit they make is moved back into the
+    quotation (`_quotation_edits`).
+
+    Parameters
+    ----------
+    features : tuple[Feature, ...]
+        The features, in composition order.
+    view : SchemaView
+        The source-revision parse.
+    source_revision : str
+        The grammar revision the source is written in.
+
+    Returns
+    -------
+    tuple[TaggedEdit, ...]
+        Every edit, checked pairwise for overlap.
+
+    Raises
+    ------
+    MigrationError
+        If a collector refuses a construct, two edits overlap, or a code
+        quotation's contents cannot be read or rewritten in place.
+    """
+    edits = list(collect_edits(features, view))
+    for vid in _code_quotations(view):
+        edits.extend(
+            _quotation_edits(features, view, vid, source_revision=source_revision)
+        )
+    found = tuple(edits)
+    check_overlaps(view.source, found)
+    return found
+
+
+_CODE_CARRIERS: dict[str, tuple[bytes, bytes, bool, bytes]] = {
+    "SynDecl": (b"", b"", False, b"\n"),
+    "SynComp": (b"define __quoted_carrier() : Int !{} =\n", b"    ", False, b"\n"),
+    "SynValue": (
+        b"define __quoted_carrier() : Int !{} =\n    let __quoted_value = ",
+        b"        ",
+        True,
+        b"\n    return 0\n",
+    ),
+    "SynType": (
+        b"define __quoted_carrier(__quoted_value : ",
+        b"        ",
+        True,
+        b") : Int !{} =\n    return 0\n",
+    ),
+    "SynPattern": (
+        b"define __quoted_carrier(__quoted_value : Int) : Int !{} =\n"
+        b"    case __quoted_value\n        ",
+        b"            ",
+        True,
+        b" =>\n            return 0\n",
+    ),
+}
+"""For each quoted-syntax family, the module its contents are read in:
+the text before them, the indentation of each content line, whether the
+first line follows that text on its own line, and the text after them."""
+
+_ANTIQUOTE_STEM = "__antiquote_"
+"""The stem of the names an antiquotation stands as while contents parse."""
+
+_PARSE_POSITION = re.compile(r"at line (\d+), column (\d+)")
+"""Where a parse refusal places its first error, 1-based."""
+
+
+def _code_quotations(view: SchemaView) -> list[str]:
+    """The code quotations of a parse not quoted inside another one.
+
+    A quotation inside another's contents is migrated with them; one inside
+    an antiquotation of another is part of this parse's own code.
+
+    Parameters
+    ----------
+    view : SchemaView
+        A parse.
+
+    Returns
+    -------
+    list[str]
+        The quotation vertices, in document order.
+    """
+    found: list[tuple[str, int, int]] = []
+    antiquotes: list[tuple[int, int]] = []
+    for vid in _document_order(view):
+        kind = view.kind(vid)
+        if kind == "antiquotation":
+            antiquotes.append(view.span(vid))
+        if kind != "qiec_annotated_value":
+            continue
+        value = view.field(vid, "value")
+        family = view.field(vid, "type")
+        if (
+            value is None
+            or family is None
+            or view.kind(value) != "quotation"
+            or view.text(family) not in _CODE_CARRIERS
+        ):
+            continue
+        start, end = view.span(value)
+        found.append((value, start, end))
+
+    def quoted(start: int, end: int) -> bool:
+        for _other, outer_start, outer_end in found:
+            if (
+                outer_start < start
+                and end <= outer_end
+                and not any(
+                    outer_start <= a_start <= start and end <= a_end
+                    for a_start, a_end in antiquotes
+                )
+            ):
+                return True
+        return False
+
+    return [vid for vid, start, end in found if not quoted(start, end)]
+
+
+def _quotation_family(view: SchemaView, quotation: str) -> str:
+    """The quoted-syntax family a code quotation is annotated with."""
+    for vertex in view.schema.vertices:
+        if (
+            view.kind(vertex.id) == "qiec_annotated_value"
+            and view.field(vertex.id, "value") == quotation
+        ):
+            family = view.field(vertex.id, "type")
+            if family is not None:
+                return view.text(family)
+    raise MigrationError(f"quotation {quotation} has no quoted-syntax annotation")
+
+
+def _quotation_edits(
+    features: tuple[Feature, ...],
+    view: SchemaView,
+    quotation: str,
+    *,
+    source_revision: str,
+) -> list[TaggedEdit]:
+    """The edits the collectors make to one code quotation's contents.
+
+    The contents are read as the compiler reads them: a multi-line
+    quotation's first line, after ``[|``, is empty, and its lines are
+    dedented by their common indentation; each antiquotation stands as a
+    placeholder name. They are placed in their family's carrier, parsed in
+    the source revision, and rewritten by the same collectors (and their
+    own quotations, recursively). Each edit is moved back to the bytes of
+    the quotation it was made on, its new lines indented as the
+    quotation's lines are and its placeholders written as the
+    antiquotations they stand for.
+
+    Parameters
+    ----------
+    features : tuple[Feature, ...]
+        The features, in composition order.
+    view : SchemaView
+        The parse holding the quotation.
+    quotation : str
+        The quotation vertex.
+    source_revision : str
+        The grammar revision the source is written in.
+
+    Returns
+    -------
+    list[TaggedEdit]
+        The edits, in the parse's offsets.
+
+    Raises
+    ------
+    MigrationError
+        If a multi-line quotation has content on the line of ``[|``, if its
+        contents do not parse in their carrier, or if an edit reaches the
+        carrier or part of an antiquotation.
+    """
+    source = view.source
+    q_start, q_end = view.span(quotation)
+    line, column = line_column(source, q_start)
+    where = f"line {line}, column {column}"
+    family = _quotation_family(view, quotation)
+    prefix, indent, inline, suffix = _CODE_CARRIERS[family]
+    inner_start, inner_end = q_start + 2, q_end - 2
+    antiquotes = sorted(
+        view.span(vertex.id)
+        for vertex in view.schema.vertices
+        if view.kind(vertex.id) == "antiquotation"
+        and inner_start <= view.span(vertex.id)[0]
+        and view.span(vertex.id)[1] <= inner_end
+    )
+    inner = source[inner_start:inner_end]
+    lines: list[tuple[int, int]] = []
+    if b"\n" not in inner:
+        stripped = inner.strip()
+        if not stripped:
+            return []
+        first = inner_start + inner.index(stripped[:1])
+        lines.append((first, first + len(stripped)))
+        common = b""
+    else:
+        head = inner.index(b"\n")
+        if inner[:head].strip():
+            raise MigrationError(
+                f"{where}: a multi-line quotation starts on the line after `[|`"
+            )
+        cursor = inner_start + head + 1
+        while cursor <= inner_end:
+            stop = source.find(b"\n", cursor, inner_end)
+            stop = inner_end if stop < 0 else stop
+            lines.append((cursor, stop))
+            cursor = stop + 1
+        while lines and not source[lines[-1][0] : lines[-1][1]].strip():
+            lines.pop()
+        if not lines:
+            return []
+        indents = [
+            source[a:b][: len(source[a:b]) - len(source[a:b].lstrip(b" \t"))]
+            for a, b in lines
+            if source[a:b].strip()
+        ]
+        common = indents[0]
+        for item in indents[1:]:
+            while not item.startswith(common):
+                common = common[:-1]
+    carrier = bytearray(prefix)
+    start_of: list[int | None] = [None] * len(prefix)
+    end_of: list[int | None] = [None] * len(prefix)
+    spliced: dict[str, str] = {}
+    previous: int | None = None
+    for position, (a, b) in enumerate(lines):
+        if previous is not None:
+            carrier += b"\n"
+            start_of.append(previous)
+            end_of.append(previous + 1)
+        previous = b
+        if not source[a:b].strip():
+            continue
+        if position > 0 or not inline:
+            carrier += indent
+            start_of.extend([None] * len(indent))
+            end_of.extend([None] * len(indent))
+        cursor = a + len(common)
+        while cursor < b:
+            hit = next(((s, e) for s, e in antiquotes if s == cursor), None)
+            if hit is not None:
+                name = f"{_ANTIQUOTE_STEM}{len(spliced)}"
+                spliced[name] = source[hit[0] : hit[1]].decode("utf-8")
+                encoded = name.encode()
+                carrier += encoded
+                start_of.extend([hit[0]] + [None] * (len(encoded) - 1))
+                end_of.extend([None] * (len(encoded) - 1) + [hit[1]])
+                cursor = hit[1]
+                continue
+            carrier.append(source[cursor])
+            start_of.append(cursor)
+            end_of.append(cursor + 1)
+            cursor += 1
+    carrier += suffix
+    start_of.extend([None] * len(suffix))
+    end_of.extend([None] * len(suffix))
+    text = bytes(carrier)
+    try:
+        inner_view = SchemaView(parse_validated_source(source_revision, text), text)
+    except MigrationError as error:
+        found = _PARSE_POSITION.search(str(error))
+        place = ""
+        if found is not None:
+            row, col = int(found.group(1)), int(found.group(2))
+            offset = sum(len(item) + 1 for item in text.split(b"\n")[: row - 1])
+            offset += col - 1
+            mapped = next(
+                (item for item in start_of[offset:] if item is not None), None
+            )
+            if mapped is not None:
+                at_line, at_column = line_column(source, mapped)
+                place = f" at line {at_line}, column {at_column}"
+        raise MigrationError(
+            f"{where}: the hop reads this {family} quotation's contents as "
+            f"{source_revision} source, and they do not parse{place}"
+        ) from error
+    moved: list[TaggedEdit] = []
+    for tagged in syntactic_edits(
+        features, inner_view, source_revision=source_revision
+    ):
+        edit = tagged.edit
+        if edit.start < edit.end:
+            begin = start_of[edit.start]
+            finish = end_of[edit.end - 1]
+        else:
+            begin = start_of[edit.start] if edit.start < len(start_of) else None
+            if begin is None and edit.start > 0:
+                begin = end_of[edit.start - 1]
+            finish = begin
+        if begin is None or finish is None:
+            raise MigrationError(
+                f"{where}: feature {tagged.feature!r} rewrites the {family} "
+                "quotation's contents at the edge of an antiquotation or past "
+                "them, so the edit has no place in the quotation"
+            )
+        replacement = edit.replacement
+        for name, original in spliced.items():
+            replacement = re.sub(
+                rf"\b{name}\b", lambda _match, text=original: text, replacement
+            )
+        if "\n" in replacement:
+            parts = replacement.split("\n")
+            margin = common.decode("utf-8")
+            pad = indent.decode("utf-8")
+            replacement = "\n".join(
+                [parts[0]]
+                + [
+                    part
+                    if not part
+                    else margin + (part[len(pad) :] if part.startswith(pad) else part)
+                    for part in parts[1:]
+                ]
+            )
+        moved.append(
+            TaggedEdit(
+                feature=tagged.feature,
+                edit=Edit(start=begin, end=finish, replacement=replacement),
+            )
+        )
+    return moved
 
 
 def _target_view(source: bytes, target_revision: str) -> SchemaView:
