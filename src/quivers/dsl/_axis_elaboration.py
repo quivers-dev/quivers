@@ -112,6 +112,7 @@ from quivers.qiec.phrases import (
     joined,
     mention_axis,
     mention_dimension,
+    mention_size,
     mention_static,
     mention_type,
     phrase,
@@ -560,6 +561,53 @@ def _mention_dimensions(dimensions: tuple[IndexTerm, ...]) -> list[str | Mention
             (", ", mention_dimension(item)) if pieces else (mention_dimension(item),)
         )
     return pieces
+
+
+def _named_axis_remedy(
+    dimensions: tuple[IndexTerm, ...], free: Sequence[int]
+) -> tuple[str | Mention, ...]:
+    """How the next free named axis is read where an ``Int`` was written.
+
+    The axis is read at an element of its type, which ``from_int`` gives
+    for a position, or is made the positional axis of its size by
+    ``reindex_axis``, whose ``Int`` positions are the element's positions.
+
+    Parameters
+    ----------
+    dimensions : tuple[IndexTerm, ...]
+        The tensor's axes, in the order of its type.
+    free : Sequence[int]
+        The places of the unselected axes, in order; every one named.
+
+    Returns
+    -------
+    tuple[str | Mention, ...]
+        The remedy, as phrase pieces; none when no axis is left.
+    """
+    if not free:
+        return ()
+    place = free[0]
+    dimension = cast(AxisExtent | AbstractAxisExtent, dimensions[place])
+    pieces: list[str | Mention] = [
+        ": the next, ",
+        mention_dimension(dimension),
+        ", is read at an element of its type, such as `from_int[",
+        mention_axis(dimension.axis),
+        "](k)` at the position k",
+    ]
+    if (
+        not isinstance(dimension.axis, UserIndexSort)
+        and product_components(dimension.axis) is not None
+    ):
+        pieces.append(" or a tuple of elements of its factors")
+    pieces.extend(
+        (
+            ", or at the Int position k once it is made positional by `reindex_axis[Fin ",
+            mention_size(dimension_size(dimension)),
+            f"](..., axis={place})`",
+        )
+    )
+    return tuple(pieces)
 
 
 type _SelectionFrame = tuple[
@@ -1813,7 +1861,9 @@ class _AxisElaboration:
             if structured is not None:
                 return structured
             return self._ordinal(value, type_, type_, context, argument)
-        return self._position_of(dimension, value, argument, path, context)
+        return self._position_of(
+            cast(TypeExpr, dimension.axis), value, argument, path, context
+        )
 
     def _ordinal(
         self: _Elaborator,
@@ -2692,8 +2742,8 @@ class _AxisElaboration:
 
     def _type_dimension(
         self: _Elaborator, type_: TypeExpr, authored: object
-    ) -> AxisExtent | AbstractAxisExtent:
-        """The axis a finite type indexes.
+    ) -> IndexTerm:
+        """The axis a finite type indexes (`axis_dimension`).
 
         Parameters
         ----------
@@ -2704,8 +2754,9 @@ class _AxisElaboration:
 
         Returns
         -------
-        AxisExtent or AbstractAxisExtent
-            Its extent.
+        IndexTerm
+            Its dimension: the extent of the positional axis of ``Fin e``,
+            the named extent of any other finite type.
 
         Raises
         ------
@@ -2713,7 +2764,7 @@ class _AxisElaboration:
             If the type is not finite.
         """
         try:
-            return axis_extent(type_, self._declaration_tables())
+            return axis_dimension(type_, self._declaration_tables())
         except FiniteAxisError as error:
             self._fail(
                 authored,
@@ -2956,7 +3007,9 @@ class _AxisElaboration:
                 ),
                 code="qiec-axis",
             )
-        return self._position_of(dimension, value, authored, path, context)
+        return self._position_of(
+            cast(TypeExpr, dimension.axis), value, authored, path, context
+        )
 
     def _lower_axis_selection(
         self: _Elaborator,
@@ -3493,8 +3546,12 @@ class _AxisElaboration:
                 if len(symbols) > 1:
                     self._refuse_selection(
                         index,
-                        f"{index.name!r} is a symbol of more than one of this "
-                        f"tensor's axes [{rendered_pieces}]; qualify it with its object",
+                        phrase(
+                            f"{index.name!r} is a symbol of more than one of this "
+                            "tensor's axes [",
+                            *rendered_pieces,
+                            "]; qualify it with its object",
+                        ),
                     )
                 if symbols:
                     dimension = cast(AxisExtent, dimensions[symbols[0]])
@@ -3508,7 +3565,9 @@ class _AxisElaboration:
                     )
                     return (
                         symbols[0],
-                        self._position_of(dimension, value, index, path, context),
+                        self._position_of(
+                            cast(TypeExpr, dimension.axis), value, index, path, context
+                        ),
                         True,
                     )
         if isinstance(index, LetExprInjection) or any(
@@ -3530,14 +3589,11 @@ class _AxisElaboration:
                 )
                 is not None
             ]
-            if len(matches) > 1:
-                self._refuse_selection(
-                    index,
-                    f"the index is an element of more than one of this tensor's "
-                    f"axes [{rendered_pieces}]",
-                )
-            if matches:
-                return (*matches[0], True)
+            chosen = self._axis_of_index(
+                index, [position for position, _ in matches], dimensions
+            )
+            if chosen is not None:
+                return chosen, dict(matches)[chosen], True
         value = self._lower_value(index, scope, context, static_bindings, path)
         value_type = self._value_type(value, context, index)
         position = self._position_by_type(index, value_type, dimensions, free)
@@ -3547,7 +3603,9 @@ class _AxisElaboration:
         if isinstance(dimension, AxisExtent):
             return (
                 position,
-                self._position_of(dimension, value, index, path, context),
+                self._position_of(
+                    cast(TypeExpr, dimension.axis), value, index, path, context
+                ),
                 True,
             )
         return (
@@ -3555,6 +3613,53 @@ class _AxisElaboration:
             self._ordinal(value, value_type, value_type, context, index),
             True,
         )
+
+    def _axis_of_index(
+        self: _Elaborator,
+        index: object,
+        candidates: Sequence[int],
+        dimensions: tuple[IndexTerm, ...],
+    ) -> int | None:
+        """The axis an index selects among the free axes it is an element of.
+
+        One rule serves every index that is not an ``Int``, closed or built
+        around binders: the axes of one type are read in the order of the
+        tensor's type, so the index selects the first free axis of its
+        type. An index that is an element of axes of distinct types, as a
+        structured index may be, names no axis and is refused.
+
+        Parameters
+        ----------
+        index : object
+            The index, the refusal's location.
+        candidates : Sequence[int]
+            The places of the free axes the index is an element of, in
+            order.
+        dimensions : tuple[IndexTerm, ...]
+            The tensor's axes, in the order of its type.
+
+        Returns
+        -------
+        int or None
+            The place of the axis selected; ``None`` when there is no
+            candidate.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the candidates are axes of more than one type.
+        """
+        if len({dimensions[place] for place in candidates}) > 1:
+            self._refuse_selection(
+                index,
+                phrase(
+                    "the index is an element of more than one of this tensor's axes [",
+                    *_mention_dimensions(tuple(dimensions[p] for p in candidates)),
+                    "], of distinct types; annotate it with the type of the axis it "
+                    "selects, as `(i : T)`",
+                ),
+            )
+        return candidates[0] if candidates else None
 
     def _position_by_type(
         self: _Elaborator,
@@ -3603,15 +3708,20 @@ class _AxisElaboration:
                     "an Int selects a positional axis, and this tensor's axes [",
                     *_mention_dimensions(dimensions),
                     "] have none left; a named axis is selected by a value of its type",
+                    *_named_axis_remedy(dimensions, free),
                 ),
             )
+        candidates: list[int] = []
         for position in free:
             dimension = dimensions[position]
             if extent is not None:
                 if not isinstance(dimension, named) and dimension == extent:
-                    return position
+                    candidates.append(position)
             elif isinstance(dimension, named) and dimension.axis == value_type:
-                return position
+                candidates.append(position)
+        chosen = self._axis_of_index(index, candidates, dimensions)
+        if chosen is not None:
+            return chosen
         split = tensor_shape(value_type)
         hint: tuple[str | Mention, ...] = ()
         if extent is not None:
@@ -3684,15 +3794,14 @@ class _AxisElaboration:
                 isinstance(axis, VariantType) and authored.label in axis.row.labels
             ):
                 return None
-            dimension = self._type_dimension(axis, authored)
-            if not isinstance(dimension, AxisExtent):
+            if not isinstance(self._type_dimension(axis, authored), AxisExtent):
                 return None
             value = self._lower_value(
                 authored, scope, context, static_bindings, path, expected=axis
             )
             if self._value_type(value, context, authored) != axis:
                 return None
-            return self._position_of(dimension, value, authored, path, context)
+            return self._position_of(axis, value, authored, path, context)
         parts: tuple[surface.LetExprNode, ...]
         types: tuple[TypeExpr, ...]
         start: Value = self._int(0)
@@ -3804,7 +3913,7 @@ class _AxisElaboration:
 
     def _position_of(
         self: _Elaborator,
-        dimension: AxisExtent,
+        axis: TypeExpr,
         value: Value,
         authored: surface.LetExprNode,
         path: tuple[str | int, ...],
@@ -3814,10 +3923,10 @@ class _AxisElaboration:
 
         Parameters
         ----------
-        dimension : AxisExtent
-            The axis.
+        axis : TypeExpr
+            The finite type of the axis, of a known size.
         value : Value
-            A value of the axis's type.
+            A value of the type.
         authored : surface.LetExprNode
             The index as written.
         path : tuple[str | int, ...]
@@ -3840,7 +3949,7 @@ class _AxisElaboration:
         if tree is not None:
             try:
                 return LiteralValue(
-                    value=element_ordinal(dimension.axis, tree, self.registry),
+                    value=element_ordinal(cast(AxisType, axis), tree, self.registry),
                     type=INT,
                 )
             except FiniteAxisError as error:
@@ -3849,9 +3958,7 @@ class _AxisElaboration:
                     error.message if error.phrase is None else error.phrase,
                     code=error.code,
                 )
-        return self._encode_element(
-            cast(TypeExpr, dimension.axis), value, authored, path, context
-        )
+        return self._encode_element(axis, value, authored, path, context)
 
     def _element_tree(self: _Elaborator, value: Value) -> ElementTree | None:
         """The element a closed value denotes.

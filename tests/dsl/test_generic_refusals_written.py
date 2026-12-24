@@ -444,3 +444,101 @@ def test_a_refusal_writes_no_type_as_its_repr(module: str) -> None:
         "a refusal names a type through a phrase (mention_static, mention_type); "
         f"these write a type's repr into a message: {unlisted}"
     )
+
+
+MENTION_BUILDERS = frozenset(
+    {
+        "phrase",
+        "joined",
+        "mention_name",
+        "mention_type",
+        "mention_axis",
+        "mention_size",
+        "mention_dimension",
+        "mention_static",
+        "_mention_dimensions",
+    }
+)
+"""The functions that build a phrase or its mentions, which a message holds
+as pieces: formatted into an f-string, a mention writes its model's repr."""
+
+
+def _called(node: ast.AST) -> str | None:
+    """The name a call calls, by its last part.
+
+    Parameters
+    ----------
+    node : ast.AST
+        A syntax node.
+
+    Returns
+    -------
+    str or None
+        The called name when the node is a call to a name or an attribute.
+    """
+    if not isinstance(node, ast.Call):
+        return None
+    if isinstance(node.func, ast.Name):
+        return node.func.id
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    return None
+
+
+def _formatted_mentions(module: str) -> set[tuple[str, str, str]]:
+    """The f-string fields of a module that format a mention or a phrase.
+
+    A field formats one when its expression calls a mention builder, or
+    is a name the enclosing function binds to such a call.
+
+    Parameters
+    ----------
+    module : str
+        The module's dotted name, read from the file it is imported from.
+
+    Returns
+    -------
+    set[tuple[str, str, str]]
+        ``(module, function, expression)`` for each such field.
+    """
+    spec = importlib.util.find_spec(module)
+    assert spec is not None and spec.origin is not None, module
+    source = Path(spec.origin).read_text()
+    found: set[tuple[str, str, str]] = set()
+
+    def visit(node: ast.AST, scope: tuple[str, ...], held: frozenset[str]) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            scope = (*scope, node.name)
+            held = held | {
+                target.id
+                for statement in ast.walk(node)
+                if isinstance(statement, ast.Assign)
+                and _called(statement.value) in MENTION_BUILDERS
+                for target in statement.targets
+                if isinstance(target, ast.Name)
+            }
+        if isinstance(node, ast.FormattedValue) and (
+            _called(node.value) in MENTION_BUILDERS
+            or (isinstance(node.value, ast.Name) and node.value.id in held)
+        ):
+            found.add(
+                (
+                    module,
+                    ".".join(scope) or "<module>",
+                    ast.get_source_segment(source, node.value) or "",
+                )
+            )
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope, held)
+
+    visit(ast.parse(source), (), frozenset())
+    return found
+
+
+@pytest.mark.parametrize("module", REPR_MODULES)
+def test_a_refusal_formats_no_mention_into_its_text(module: str) -> None:
+    formatted = _formatted_mentions(module)
+    assert not formatted, (
+        "a message holds its mentions as phrase pieces, phrase(text, *mentions, "
+        f"text); these format a mention into an f-string: {formatted}"
+    )

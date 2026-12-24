@@ -126,7 +126,11 @@ value is a tensor adds its own axes, and the result is put in canonical order. T
 ## Selection by value
 
 `t[w]` reads the entry of `t` at `w`. Each index is matched to the axis of its type, so the order
-indices are written in does not matter, and an `Int` reads the next positional axis. An index may
+indices are written in does not matter, and an `Int` reads the next positional axis. Axes of one
+type are read in the order of the tensor's type: an index of that type, closed or built around
+binders, reads the first such axis left. An index that is an element of axes of distinct types, as
+`<a = c>` is of two variants that both have an `a` alternative, is refused; written `(<a = c> : V)`,
+it reads the axis over `V`. An index may
 be a binder of an enclosing tabulation or reduction, an index sort's constructor, a constructed
 value, or a run-time value whose type is built from `Bool`, `Unit`, products, and records. Indices
 that leave some axes unselected read a tensor over the rest:
@@ -205,6 +209,12 @@ factor not written is the exact quotient of the axis by the one written. A split
 not multiply to the axis is refused with `kernel:unflatten:extent`, writing `inner` or `outer` for a
 named axis with `kernel:unflatten:option`, and merging an axis named by a type with a positional
 one with `kernel:flatten:axis-product`. The axes `unflatten` produces are put in canonical order.
+
+An axis over a product is named by its type, so an `Int` does not read it. It is read at a pair,
+`y[(a, b)]` with `a` and `b` elements of its factors, or at `from_int[A * B](k)` for the position
+`k`; or `reindex_axis[Fin 6](y)` makes it the positional axis of the same size, whose `Int`
+positions are the pairs' positions, `A` varying slowest. An `Int` written where only named axes are
+left is refused with these two forms for the next of them.
 
 `matmul` contracts a product axis like any other, so `Real[Fin 2, Fin nat_mul(n, m)]` multiplies
 `Real[Fin nat_mul(m, n), Fin 2]`, and `kron` of matrices over `A, B` and `C, D` is a matrix over
