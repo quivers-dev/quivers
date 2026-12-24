@@ -2256,11 +2256,20 @@ class _RuleJoins:
         self._any: list[tuple[int, int]] = []
         for rule_index, rule in enumerate(rules):
             for position, pattern in enumerate(rule.premises):
-                form = _form(pattern)
-                target = (
-                    self._any if form is None else self._by_form.setdefault(form, [])
+                # An item without units is an instance of the pattern under
+                # some choice of the variables that take a unit.
+                spelled = (
+                    (pattern,)
+                    if quotient is None
+                    else quotient.unit_patterns(self._holes[rule_index, position])
                 )
-                target.append((rule_index, position))
+                for form in dict.fromkeys(_form(item) for item in spelled):
+                    target = (
+                        self._any
+                        if form is None
+                        else self._by_form.setdefault(form, [])
+                    )
+                    target.append((rule_index, position))
         self._relations: dict[tuple[int, int], list[tuple[Item, Bindings]]] = {}
         self._tries: dict[
             tuple[int, int, int], tuple[tuple[str, ...], Trie[HeldValue, Item]]

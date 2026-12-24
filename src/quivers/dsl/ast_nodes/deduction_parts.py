@@ -18,7 +18,7 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import OptionEntry
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
-from quivers.dsl.ast_nodes.objects import ObjectEffectApply, ObjectExpr
+from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecTypeExpr
 from quivers.qiec.names import split_module
 
@@ -476,7 +476,8 @@ class StructuralOperationDecl(dx.Model):
         The theory that declares it.
     template
         Its image: an application of an atom of the view's codomain, with
-        one variable per input of the operation.
+        one variable per input of the operation; for a constant, an atom or
+        an application without variables.
     holes
         The template's variables, in the order of the operation's inputs.
     line
@@ -487,7 +488,7 @@ class StructuralOperationDecl(dx.Model):
 
     name: str
     origin: str
-    template: ObjectEffectApply
+    template: ObjectExpr
     holes: tuple[str, ...] = ()
     line: int = 0
     col: int = 0

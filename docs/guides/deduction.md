@@ -189,8 +189,9 @@ deduction Proofs[W = std.semiring.LogProb] : Word -> Word [start=goal]
 The search, the weights and the finite certificates then read the same declaration. The chart
 keeps one entry per class of structures, a swap and its inverse add nothing, and two occurrences
 of one category in a structure still count as two. A certificate lists each law a rule
-application uses, and the checker replays it. Laws must be permutative, which admits exchange and
-associativity and refuses unit laws, and an interpretation of the proofs must respect every law
+application uses, and the checker replays it. Laws may be exchange, associativity and
+any other equation that keeps the operations and variables of its sides, and the equations that make
+a constant a unit of a binary operation; an interpretation of the proofs must respect every law
 or is refused with the law it does not respect
 ([Structural laws](../reference/qvr/composable-deductions.md#structural-laws)).
 

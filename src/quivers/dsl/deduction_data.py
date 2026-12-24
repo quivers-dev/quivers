@@ -2806,9 +2806,7 @@ def _typed(
         item.with_(
             operations=tuple(
                 operation.with_(
-                    template=_template(
-                        labeler.rewrite(operation.template, _PLAIN, operation)
-                    )
+                    template=labeler.rewrite(operation.template, _PLAIN, operation)
                 )
                 for operation in item.operations
             ),
@@ -3055,23 +3053,6 @@ def _holes(node: StructuralOperationDecl | StructuralLawDecl) -> tuple[str, ...]
     if isinstance(node, StructuralOperationDecl):
         return node.holes
     return node.variables
-
-
-def _template(expr: ObjectExpr) -> ObjectEffectApply:
-    """A rewritten template, which stays an application of an atom.
-
-    Parameters
-    ----------
-    expr : ObjectExpr
-        The template after labelling.
-
-    Returns
-    -------
-    ObjectEffectApply
-        The same template.
-    """
-    assert isinstance(expr, ObjectEffectApply)
-    return expr
 
 
 __all__ = [

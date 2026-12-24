@@ -1971,7 +1971,7 @@ class RulePresentation(QiecModel):
         The equations between open derivations it intends an
         interpretation to preserve.
     laws : StructuralLaws
-        The permutative laws its items are taken modulo. The default has
+        The structural laws its items are taken modulo. The default has
         none: two items are equal only when they are the same term.
     abstract : tuple of NamedComputation
         The abstract computations its conditions call, in a checking
@@ -2992,7 +2992,7 @@ def _check_groundness(presentation: RulePresentation, schematic: bool) -> None:
 
 
 def _check_laws(presentation: RulePresentation) -> None:
-    """Require a presentation's structural laws to be linear and permutative.
+    """Require a presentation's structural laws to be admissible.
 
     Parameters
     ----------
@@ -3002,10 +3002,10 @@ def _check_laws(presentation: RulePresentation) -> None:
     Raises
     ------
     RuleError
-        If an operation's template is not an application in which each of
-        its variables occurs once, two operations or laws share a name, a
-        law's sides apply different operations or use different variables,
-        or the class limit is not positive.
+        If the template of an operation is not an application in which each
+        of its variables occurs once, two operations or laws share a name, a
+        law is neither permutative nor a unit law, the unit laws do not
+        respect the others, or the class limit is not positive.
     """
     laws = presentation.laws
     if laws.class_limit < 1:
@@ -3018,7 +3018,11 @@ def _check_laws(presentation: RulePresentation) -> None:
     templates: dict[str, IndexConstructor] = {}
     for operation in laws.operations:
         template = operation.template
-        if not isinstance(template, IndexConstructor) or not template.arguments:
+        if (
+            not isinstance(template, IndexConstructor) or not template.arguments
+            if operation.holes
+            else not isinstance(template, IndexConstructor | IndexLiteral)
+        ):
             raise RuleError(
                 f"structural operation {operation.name!r} has no application as "
                 "its template"
@@ -3047,7 +3051,9 @@ def _check_laws(presentation: RulePresentation) -> None:
         sides = (law.lhs, law.rhs)
         variables = [Counter(item.name for item in _variables(side)) for side in sides]
         heads = [Counter(item.name for item in _constructors(side)) for side in sides]
-        if variables[0] != variables[1] or heads[0] != heads[1]:
+        if not any(isinstance(side, IndexVariable) for side in sides) and (
+            variables[0] != variables[1] or heads[0] != heads[1]
+        ):
             raise RuleError(
                 f"structural law {law.name!r} of {law.origin!r} is not permutative"
             )
@@ -3056,6 +3062,18 @@ def _check_laws(presentation: RulePresentation) -> None:
                 f"structural law {law.name!r} declares variables "
                 f"{list(law.variables)} and uses {sorted(variables[0])}"
             )
+    try:
+        quotient = quotient_of(laws)
+    except ValueError as error:
+        raise RuleError(str(error)) from error
+    incoherent = None if quotient is None else quotient.incoherence()
+    if incoherent is not None:
+        (law,) = (law for law in laws.laws if law.name == incoherent.law)
+        raise RuleError(
+            f"the unit laws do not respect the structural law {law.local!r} of "
+            f"{law.origin!r}: {incoherent.reason}, so a class of items would have "
+            "no one member without units"
+        )
 
 
 def named_conditions(presentation: RulePresentation) -> tuple[SideCondition, ...]:

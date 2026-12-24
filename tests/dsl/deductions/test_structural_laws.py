@@ -315,24 +315,23 @@ def _refusal(text: str) -> str:
     return str(caught.value)
 
 
-def test_a_unit_law_is_refused_by_name_and_origin() -> None:
-    extra = """theory Unital
+def test_absorption_is_refused_by_name_and_origin() -> None:
+    """A constant that absorbs its sister relates items of every size, and
+    has a constant and a variable on its sides as a unit law does."""
+    extra = """theory Absorbing
     include NL
     operations
-        e : Structure
+        zero : Structure
     equations
-        left_unit : fork(e, x) = x
+        absorb : fork(zero, x) = zero
 
-view unital : Unital -> Base
+view absorbing : Absorbing -> Base
     Structure => Item
     fork(x, y) => fork(plain, x, y)
-    e => np
+    zero => np
 """
-    message = _refusal(source(extra=extra, extends="Base, unital"))
-    assert (
-        "equation 'left_unit' of 'Unital' has a variable as a side, so its "
-        "classes need not be finite"
-    ) in message
+    message = _refusal(source(extra=extra, extends="Base, absorbing"))
+    assert "equation 'absorb' of 'Absorbing' is not permutative" in message
     assert "state such a law as rules of the deduction" in message
 
 
@@ -347,7 +346,9 @@ view idempotent : Idempotent -> Base
     fork(x, y) => fork(plain, x, y)
 """
     message = _refusal(source(extra=extra, extends="Base, idempotent"))
-    assert "equation 'idem' of 'Idempotent' has a variable as a side" in message
+    assert (
+        "equation 'idem' of 'Idempotent' has a variable as a side and is no unit law"
+    ) in message
     assert "state such a law as rules of the deduction" in message
 
 

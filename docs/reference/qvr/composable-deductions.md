@@ -1686,10 +1686,53 @@ give two matches, and two rules with the same premises and conclusion still give
 derivations. A rule that rewrites a structure with its own weight, such as
 `rule swap : s(fork(plain, X, Y)) |- s(fork(plain, Y, X))`, is a derivation step and is not a law.
 
-Each law must be **permutative**: its two sides apply the same operations and the same
-variables, each as often. Exchange and associativity are permutative, so every class is finite.
-A unit law, idempotence or absorption is refused, with the law's name, its theory and the
-property it lacks. A class with more than 100,000 top decompositions (ways of writing a member
+Each law must be a **permutative** law or a **unit law**. The two sides of a permutative law apply
+the same operations and the same variables, each as often, as in exchange and associativity. A unit
+law states that a binary operation applied to a constant and a variable, in either order, is the
+variable. Idempotence and absorption are neither and are refused, with the law's name, its theory
+and the property it lacks.
+
+A view sends a constant to an atom of its codomain, or to an application without variables:
+
+<!-- compile: qiec -->
+```qvr
+import std.semiring
+
+theory Unital
+    sorts Structure
+    operations
+        fork : Structure, Structure -> Structure
+        nothing : Structure
+    equations
+        left_unit : fork(nothing, x) = x
+        right_unit : fork(x, nothing) = x
+
+deduction signature Antecedents
+    atoms plain, fork, empty, s, pair, a, b
+
+view unital : Unital -> Antecedents
+    Structure => Item
+    fork(x, y) => fork(plain, x, y)
+    nothing => empty
+
+object Word : FinSet 1
+deduction Splits[W = std.semiring.Counting] : Word -> Word
+    extends Antecedents, unital
+    rule split : s(fork(plain, X, Y)) |- pair(X, Y)
+```
+
+The chart stores an item without units, so `s(fork(plain, empty, a))` and `s(a)` are the entry
+`s(a)`. A variable of a premise may stand for the unit, and each choice is a match of its own: from
+`s(a)`, `split` concludes `pair(empty, a)` and `pair(a, empty)`, and from `s(fork(plain, a, b))` it
+concludes `pair(a, b)` and the two pairs with `empty`. From `s(empty)` it concludes
+`pair(empty, empty)` once.
+
+The unit laws must respect the other laws: when some variables of a law are the unit and the units
+are removed, the other laws must equate what is left of its sides. The check tries every choice, so
+it also refuses a left unit and a right unit of one operation that are different constants. The
+refusal names the law, the choice and the two terms.
+
+A class with more than 100,000 top decompositions (ways of writing a member
 as a template applied to argument classes) stops the run with a diagnostic naming the class and
 the limit, rather than enumerating it.
 
@@ -1703,7 +1746,8 @@ match of its own. A premise whose two arguments may both be several elements, su
 `with(R1, R2)`, still enumerates every split of the multiset, up to the class limit.
 
 The laws add no derivation step, but a rule can still close a cycle through them: under exchange,
-`rule swap : s(fork(plain, a, b)) |- s(fork(plain, b, a))` derives its own premise's class. The
+`rule swap : s(fork(plain, a, b)) |- s(fork(plain, b, a))` derives its own premise's class, and with
+a right unit so does `rule drop : s(fork(plain, X, Y)) |- s(X)`, when `Y` is the unit. The
 cycle check compares conclusions with premises up to the laws, so such a deduction runs in
 `Boolean` or another semiring with a guaranteed fixed point and is refused in `Counting`,
 `LogProb` or `Viterbi` unless it declares `tolerance`.
@@ -1713,9 +1757,9 @@ cycle check compares conclusions with premises up to the laws, so such a deducti
 | the codomain is a deduction signature the deduction, or the signature naming the view, also extends | `extends plain_nlp` without `Sequents` |
 | the theory is closed, with no parameters | a view from `Monoid[C]` |
 | every template is linear and applies an item constructor | `fork(x, y) => fork(x, x)` |
-| every operation takes an input, so that its image is an application | a constant `e : -> Structure` sent to `np` |
 | no two templates unify | two operations sent to overlapping applications |
-| every law is permutative | `left_unit : fork(e, x) = x` |
+| every law is permutative or a unit law | `idempotent : fork(x, x) = x` |
+| the unit laws respect the other laws | `left_unit : fork(e, x) = x` with `right_unit : fork(x, d) = x` |
 | no `assume` line, since the quotient establishes the view's equations | `assume exchange` |
 | a guard reads only numbers and strings | `when X != Y` with `X` an item |
 | a rule that derives an item equal to its premise up to the laws runs in a semiring with a fixed point | `swap` above, under exchange, in `Counting` |

@@ -279,7 +279,8 @@ extension that is not established conservative.
 
 A view $v : T \to S$ into a deduction signature sends each sort of $T$ to the item sort and each
 operation $f$ of $T$ to a linear template $\tau_f$, an application of an item constructor in which
-each argument variable of $f$ occurs once. Each equation $l = r$ of $T$ and of the theories $T$
+each argument variable of $f$ occurs once; the template of a constant is a ground item term. Each
+equation $l = r$ of $T$ and of the theories $T$
 includes gives the law $\tau(l) = \tau(r)$ between item terms, which keeps the equation's name and
 the theory declaring it, so two views reaching one theory along different paths contribute its
 laws once (section 2). Write $E$ for the laws of a deduction and $\approx_E$ for the congruence
@@ -294,11 +295,26 @@ $S_1, \dots, S_k$ has $E_D = E_{\mathrm{own}} \cup \bigcup_i E_{S_i}$, a union, 
 along several paths contributes once. A bound naming a signature $S$ admits only deductions
 including $S$, whose laws therefore contain $E_S$.
 
-Every law must be *permutative*: its sides contain the same multiset of operations and the same
-multiset of variables. Then members of one class have one size and one multiset of leaves, so
-every class is finite. A law without this property, such as a unit law, idempotence, or
-absorption, can make a class infinite or relate items of different sizes, and the checker refuses
-it with the property it lacks.
+Every law must be permutative or a unit law. The sides of a *permutative* law contain the same
+multiset of operations and the same multiset of variables. A *unit law* is $\tau_f(e, x) = x$ or
+$\tau_f(x, e) = x$, for a binary operation $f$ and the image $e$ of a constant, the *unit*. Any other
+law, such as idempotence or absorption, is refused with the property it lacks. Write $P$ for the
+permutative laws and $U$ for the unit laws, so that $E = P \cup U$. The members of one class of
+$\approx_P$ have one size and one multiset of leaves, so the class is finite; a class of
+$\approx_E$ is infinite when $U$ is not empty.
+
+*Units.* Orient each unit law toward its variable. Each rewriting step removes an application of an
+operation, so rewriting terminates. The checker requires that it also *respects* $P$: for every
+law $l = r$ of $P$ and every assignment $\sigma$ of units to some of its variables, the reduced forms
+of $l\sigma$ and $r\sigma$ are $\approx_P$-equal, the other variables read as distinct leaves; and that a
+left unit and a right unit of one operation are the same term, since $\tau_f(e, e')$ reduces to both.
+It also requires that no proper subterm of a template, and none of a unit, be reducible or an image
+that $P$ rewrites, so a reduction inside an operation's image leaves an image. The first condition
+then suffices for terms in general, since reduction reads an argument only to compare it with a
+unit. Rewriting is thus confluent up to $\approx_P$, every term $t$ has a reduced form
+$t{\downarrow}$ unique up to $\approx_P$, and $s \approx_E t$ exactly when
+$s{\downarrow} \approx_P t{\downarrow}$. The conditions are a finite test, and a failure is refused
+with the law and the reason.
 
 *Derivations.* Give each leaf occurrence of an item a distinct label, so that a labelled member
 of a class fixes which occurrence went where. A *match* of a premise $p$ against the class of an
@@ -319,8 +335,9 @@ keeps its rule, so two rules of weights 2 and 3 with one premise and one conclus
 derivations of total weight 5, as does an input fact of weight 2 beside one of weight 3 whose item
 is $\approx_E$-equal to it.
 
-*Chart.* The chart keeps one entry per class under a canonical member. When the laws that
-mention a binary operation are exactly its associativity, its commutativity, or both, and mention
+*Chart.* The chart keeps one entry per class under a canonical member, the canonical member modulo
+$P$ of its reduced form. When the laws that
+mention a binary operation, other than its unit laws, are exactly its associativity, its commutativity, or both, and mention
 no other operation, the canonical member is the standard normal form modulo those laws
 ([Baader and Nipkow 1998](https://doi.org/10.1017/CBO9781139172752)): the nested
 applications of the operation are flattened, their arguments sorted under the order comparing the
@@ -334,7 +351,13 @@ applied at the root in both directions. A premise is matched at each template no
 top decompositions it admits. For a recognized operation these are generated directly as the
 splits of the flattened arguments into two parts, and a pattern argument that cannot be an image
 of the operation admits only a single argument, so picking one hypothesis out of a context of $n$
-takes $n$ splits rather than $2^n - 2$. Matches are compared as labelled classes, so equal results
+takes $n$ splits rather than $2^n - 2$. Under unit laws a premise is matched once per *unit
+instance*: at each place where a unit law applies to $p$ under some assignment of units to its
+variables, either those variables take the units and $p$ is reduced, or the assignment is excluded.
+The instances partition the assignments of reduced terms to the variables of $p$, and the reduced
+form of $p$ under an assignment is the reduced instance under it. A premise with $k$ variables that
+may take a unit thus has at most $2^k$ instances for each unit, each matched modulo $P$ alone, and
+the infinite class is never enumerated. Matches are compared as labelled classes, so equal results
 are counted once. The number of decompositions enumerated per class is bounded by a fixed limit,
 and reaching it stops the run with the class and the limit. Every class member reached, law step
 tried and match attempted spends the fuel of the run that asks for it.
@@ -346,7 +369,9 @@ cyclic deduction in a semiring without a guaranteed fixed point thus compares a 
 premise up to the laws, reading each subterm headed by an operation the laws relate as a fresh
 variable. This is sound, since a law rewrites only inside such subterms, and it keeps the size
 measure that rules out shrinking cycles, since a permutative law preserves every operation and
-variable occurrence that the measure counts. In an idempotent semiring, or one declared closed
+variable occurrence that the measure counts. Under unit laws the size of a class is that of its
+reduced form, and each rule is replaced by its unit instances before the comparison:
+`s(fork(plain, X, Y)) |- s(X)` shrinks unless $Y$ is the unit, where it derives its own premise. In an idempotent semiring, or one declared closed
 or $\omega$-continuous, the cycle runs to its fixed point as in any chart.
 
 *Certificates.* A finite witness records, for each premise of a rule node, the conversion from
