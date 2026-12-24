@@ -4199,7 +4199,7 @@ class ModuleSystem:
             raise module_error(
                 "signature-mismatch",
                 f"{prefix}: deduction {deduction.name} does not extend deduction "
-                f"signature {core.name}",
+                f"signature {core.name}" + self._missing_laws(core, deduction),
                 location,
             )
         kernel = self.deduction_kernel(deduction)
@@ -4259,6 +4259,42 @@ class ModuleSystem:
         elif obligation not in self._obligations:
             self._obligations.append(obligation)
         return realization
+
+    def _missing_laws(self, core: NestedModule, deduction: NestedModule) -> str:
+        """Name the structural laws of a signature a deduction is not taken modulo.
+
+        Parameters
+        ----------
+        core : NestedModule
+            The deduction signature a bound names.
+        deduction : NestedModule
+            A deduction that does not extend it.
+
+        Returns
+        -------
+        str
+            A clause naming each law of the signature, or of a signature it
+            includes, that the deduction does not take, each with the view
+            stating it; empty when there is none.
+        """
+        taken = {
+            law.name
+            for structure in self._composed(deduction).structure
+            for law in structure.laws
+        }
+        missing = [
+            f"{law.local} of view {structure.view}"
+            for structure in self._composed(core).structure
+            for law in structure.laws
+            if law.name not in taken
+        ]
+        if not missing:
+            return ""
+        return (
+            ", and is not taken modulo the structural laws "
+            + ", ".join(missing)
+            + f" that deductions extending {core.name} carry"
+        )
 
     def deduction_requirements(
         self, parameter: ParameterModule

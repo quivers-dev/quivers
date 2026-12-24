@@ -210,7 +210,9 @@ class _Composition:
         self.views = views
         self.families = families
         self.domains = domains
-        self.structural: list[tuple[ViewDecl, DeductionExtension]] = []
+        # each view taken, the entry naming it, and the signature whose
+        # ``extends`` line names it (None for the deduction composed)
+        self.structural: list[tuple[ViewDecl, DeductionExtension, str | None]] = []
         # the bare labels an open reads as constructors, of every signature
         # and view taken, each read in the module of its origin
         self.opened: list[OpenedName] = []
@@ -552,16 +554,7 @@ class _Composition:
         name = extension.name
         view = self.views.get(name)
         if view is not None:
-            if path:
-                raise CompositionError(
-                    f"deduction signature {path[-1]}: `extends {name}` names a "
-                    "view, and a deduction signature extends deduction signatures "
-                    "only; name the view on the `extends` line of the deduction "
-                    "that takes its laws",
-                    extension.line,
-                    extension.col,
-                )
-            self.extend_view(view, extension)
+            self.extend_view(view, extension, path[-1] if path else None)
             return
         if name in path:
             cycle = " -> ".join((*path[path.index(name) :], name))
@@ -620,13 +613,24 @@ class _Composition:
         self.opened.extend(signature.opened)
         self.instantiations.extend((item, name) for item in signature.instantiations)
         self.closures[name] = frozenset({name}).union(
-            *(self.closures[inner.name] for inner in signature.extends)
+            *(
+                self.closures[inner.name]
+                for inner in signature.extends
+                if inner.name not in self.views
+            )
         )
         self.included.append(name)
         self._check_heads(signature, name)
 
-    def extend_view(self, view: ViewDecl, extension: DeductionExtension) -> None:
+    def extend_view(
+        self, view: ViewDecl, extension: DeductionExtension, owner: str | None
+    ) -> None:
         """Take the equations of a view's domain as structural laws.
+
+        A view is one part of the deduction or signature whose ``extends``
+        line names it: every deduction including that signature is taken
+        modulo its laws. A view reached along several paths is taken once,
+        since its laws are identified by the view that states them.
 
         Parameters
         ----------
@@ -634,6 +638,9 @@ class _Composition:
             A view whose codomain is a deduction signature.
         extension : DeductionExtension
             The ``extends`` entry naming it.
+        owner : str or None
+            The signature whose ``extends`` line names it, or None for the
+            deduction being composed.
 
         Raises
         ------
@@ -648,8 +655,8 @@ class _Composition:
                 extension.line,
                 extension.col,
             )
-        if all(item.name != view.name for item, _ in self.structural):
-            self.structural.append((view, extension))
+        if all(item.name != view.name for item, _, _ in self.structural):
+            self.structural.append((view, extension, owner))
             self.opened.extend(view.opened)
 
     def structure(self) -> tuple[DeductionStructure, ...]:
@@ -669,10 +676,17 @@ class _Composition:
         """
         structures: list[DeductionStructure] = []
         symbols = (*self.atoms, *self.binders, *self.item_constructors)
-        for view, extension in self.structural:
+        for view, extension, owner in self.structural:
+            # A signature is composed on its own first (`_check_signature`),
+            # so its views' codomains are checked against its own closure.
             if view.codomain not in self.closures:
+                taker = (
+                    f"deduction signature {owner}"
+                    if owner is not None
+                    else self.description
+                )
                 raise CompositionError(
-                    f"{self.description}: `extends {view.name}` takes laws on the "
+                    f"{taker}: `extends {view.name}` takes laws on the "
                     f"items of {view.codomain!r}, which it does not extend; add "
                     f"`extends {view.codomain}`",
                     extension.line,
@@ -693,7 +707,9 @@ class _Composition:
             merge_structures(structures)
         except StructureError as error:
             raise CompositionError(error.message, error.line, error.col) from error
-        for structure, (_, extension) in zip(structures, self.structural, strict=True):
+        for structure, (_, extension, _) in zip(
+            structures, self.structural, strict=True
+        ):
             for law in structure.laws:
                 if law.local in self.rules:
                     rule = self.rules[law.local][1]

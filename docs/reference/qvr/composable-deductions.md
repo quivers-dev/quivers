@@ -1347,6 +1347,41 @@ between the templates' images, here `fork(plain, x, y) = fork(plain, y, x)`. A l
 name and the theory that declares it, so a deduction extending two views that reach `NL` along
 different paths states each law once.
 
+A deduction signature may name a view on its `extends` line too. The laws are then part of the
+signature: every deduction that extends it, directly or through other signatures, is taken
+modulo them, together with any laws it takes itself, and a view reached along several paths is
+taken once. A bound `Deduction[W = I] extends Swapped` admits only deductions that extend
+`Swapped`, and so carry its laws; a deduction extending `Sequents` alone is refused, and the
+refusal names each law it lacks.
+
+<!-- compile: qiec -->
+```qvr
+import std.semiring
+
+theory NLP
+    sorts Structure
+    operations
+        fork : Structure, Structure -> Structure
+    equations
+        exchange : fork(x, y) = fork(y, x)
+
+deduction signature Sequents
+    atoms plain, fork, s, goal, a, b
+    rule seed : |- s(fork(plain, a, b))
+    rule finish : s(fork(plain, b, a)) |- goal
+
+view plain_nlp : NLP -> Sequents
+    Structure => Item
+    fork(x, y) => fork(plain, x, y)
+
+deduction signature Swapped
+    extends Sequents, plain_nlp
+
+object Word : FinSet 1
+deduction Exchanging[W = std.semiring.Boolean] : Word -> Word
+    extends Swapped
+```
+
 Under the laws, an item stands for its class, the items the laws relate to it. The chart keeps
 one entry per class, and a premise matches an item once for every distinct way of matching
 the item's class. In `Exchange`, `s(fork(plain, a, b))` and `s(fork(plain, b, a))` are one
@@ -1381,8 +1416,7 @@ cycle check compares conclusions with premises up to the laws, so such a deducti
 
 | Requirement | Refused otherwise |
 | --- | --- |
-| the codomain is a deduction signature the deduction also extends | `extends plain_nlp` without `Sequents` |
-| the `extends` line naming the view is a deduction's, since a deduction signature extends deduction signatures only | `deduction signature Swapped` with `extends Sequents, plain_nlp` |
+| the codomain is a deduction signature the deduction, or the signature naming the view, also extends | `extends plain_nlp` without `Sequents` |
 | the theory is closed, with no parameters | a view from `Monoid[C]` |
 | every template is linear and applies an item constructor | `fork(x, y) => fork(x, x)` |
 | every operation takes an input, so that its image is an application | a constant `e : -> Structure` sent to `np` |

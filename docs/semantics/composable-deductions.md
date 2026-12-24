@@ -288,6 +288,12 @@ both directions [@baader1998term]. The calculi NL, NLP, L, and LP of the Lambek 
 [@lambek1958mathematics; @moortgat1997categorial] are the item sort with a binary structure
 operation and no law, exchange, associativity, or both.
 
+The laws of a deduction are those of every view on its own `extends` line and on the `extends`
+line of each signature it includes, keyed by the view: a deduction $D$ including signatures
+$S_1, \dots, S_k$ has $E_D = E_{\mathrm{own}} \cup \bigcup_i E_{S_i}$, a union, so a view reached
+along several paths contributes once. A bound naming a signature $S$ admits only deductions
+including $S$, whose laws therefore contain $E_S$.
+
 Every law must be *permutative*: its sides contain the same multiset of operations and the same
 multiset of variables. Then members of one class have one size and one multiset of leaves, so
 every class is finite. A law without this property, such as a unit law, idempotence, or
