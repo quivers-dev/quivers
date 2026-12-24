@@ -1508,6 +1508,7 @@ def _attach_deduction_guards(elaborator: _Elaborator, system: _System) -> None:
                 families=tuple(elaborator.registry.families.values()),
                 constructors=tuple(elaborator.registry.constructors.values()),
             ),
+            elaborator._abstract_guard_callees,
         )
     except DeductionPresentationError as refusal:
         elaborator._fail(refusal, str(refusal), code="qiec-program")
@@ -2895,7 +2896,10 @@ class _DeductionElaboration:
             )
         try:
             presented = deduction_presentation(
-                declaration, self._deduction_guard_bodies, defer_guards=defer_guards
+                declaration,
+                self._deduction_guard_bodies,
+                abstract=self._abstract_guard_callees,
+                defer_guards=defer_guards,
             )
         except DeductionPresentationError as refusal:
             self._fail(refusal, str(refusal), code="qiec-program")

@@ -14,7 +14,8 @@ from quivers.qiec._text_relation_contract import validate_text_relation
 import didactic.api as dx
 
 from collections.abc import Mapping
-from functools import lru_cache
+from functools import cached_property, lru_cache
+from types import MappingProxyType
 from typing import TYPE_CHECKING, get_args
 import weakref
 
@@ -343,6 +344,18 @@ class QiecModule(QiecModel):
         programs and deductions, relations, losses, encoders, decoders,
         and every other declaration the compiled runtime reads beside the
         computations, in source order.
+    checking
+        Whether the module is a checking program: it checks generic code
+        at its module parameters' signatures and is never run.
+    abstract
+        The computations a checking program states and does not define:
+        the members of its module parameters and sealed modules, each with
+        its specified type and a body that is never run. A property that
+        code needs of such a member, such as the totality a guard needs of
+        what it calls, cannot be proved from a signature, so the code is
+        checked relative to the member, and each instance's check
+        discharges the property on the member it supplies. Only a
+        checking program has abstract computations.
     gap
         The diagnostic of a program the module lowered without, because
         it uses a construct whose elaboration is not yet defined; empty
@@ -390,8 +403,27 @@ class QiecModule(QiecModel):
     declared_bijectors: tuple[DeclaredBijector, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    checking: bool = False
+    abstract: tuple[ComputationId, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     gap: str = ""
     abi: str = QIEC_ABI
+
+    @cached_property
+    def abstract_computations(self) -> Mapping[ComputationId, NamedComputation]:
+        """The computations the module states and does not define, by identity.
+
+        Returns
+        -------
+        Mapping[ComputationId, NamedComputation]
+            Each abstract computation's declaration, at its specified
+            type; empty unless the module is a checking program.
+        """
+        abstract = frozenset(self.abstract)
+        return MappingProxyType(
+            {item.id: item for item in self.computations if item.id in abstract}
+        )
 
     @dx.model_validator()
     def _validate_record(self) -> None:
@@ -405,8 +437,9 @@ class QiecModule(QiecModel):
             well as at the wire envelope so a module built in process
             cannot claim a version it was not built for. Also if a
             structure declaration's identity is not derived from the
-            module or repeats, or a structure term refers to a
-            declaration the module does not have.
+            module or repeats, a structure term refers to a declaration
+            the module does not have, or a module that is not a checking
+            program has an abstract computation.
         """
         if not isinstance(self.module, str) or not self.module:
             raise ValueError("a QIEC module name cannot be empty")
@@ -446,6 +479,14 @@ class QiecModule(QiecModel):
             (computation.name for computation in self.computations),
             subject="computation name",
         )
+        if self.abstract and not self.checking:
+            raise ValueError(
+                "a QIEC module that is run defines every computation; only a "
+                "checking program has abstract computations"
+            )
+        _require_unique(self.abstract, subject="abstract computation")
+        if not set(self.abstract) <= {item.id for item in self.computations}:
+            raise ValueError("an abstract computation is not one of the module's")
 
         declared_constructors = {
             constructor.id: constructor for constructor in self.constructors
@@ -1304,10 +1345,24 @@ def _check_deduction_guard_scope(
     Raises
     ------
     KernelError
-        If a guard or its captured declarations disagree with the containing module.
+        If a guard or its captured declarations disagree with the containing
+        module, or the guards call abstractly a computation that is not one
+        of the module's abstract computations.
     """
     if guard_bodies is None:
         guard_bodies = {body.id: body for body in module.computations}
+    abstract = module.abstract_computations
+    for callee in presentation.abstract:
+        outer = abstract.get(callee.id)
+        if (
+            outer is None
+            or _deduction_guards._guard_in_scope(outer, presentation.name) != callee
+        ):
+            raise KernelError(
+                f"deduction rule guards call {callee.name!r} abstractly, which "
+                "is not an abstract computation of the containing module; only "
+                "a checking program states abstract computations"
+            )
     for guard in presentation.conditions:
         outer = guard_bodies.get(guard.id)
         scoped = None
@@ -1340,6 +1395,7 @@ def _check_deduction_guard_scope(
                         families=tuple(registry.families.values()),
                         constructors=tuple(registry.constructors.values()),
                     ),
+                    module.abstract_computations,
                 )
             else:
                 scoped = _deduction_guards._guard_in_scope(outer, presentation.name)

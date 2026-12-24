@@ -1896,6 +1896,11 @@ class RulePresentation(QiecModel):
     laws : StructuralLaws
         The permutative laws its items are taken modulo. The default has
         none: two items are equal only when they are the same term.
+    abstract : tuple of NamedComputation
+        The abstract computations its conditions call, in a checking
+        program: members of module parameters, stated and not defined
+        (`QiecModule.abstract`). The presentation of a deduction that is
+        run has none, since its conditions are closed.
 
     Raises
     ------
@@ -1931,6 +1936,9 @@ class RulePresentation(QiecModel):
     )
     laws: StructuralLaws = dx.field(
         default=StructuralLaws(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    abstract: tuple[NamedComputation, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
     @cached_property
@@ -2043,7 +2051,9 @@ class RulePresentation(QiecModel):
         Returns
         -------
         QiecModule
-            Its index sorts, families, constructors and conditions.
+            Its index sorts, families, constructors and conditions, with
+            the abstract computations the conditions call, which make it a
+            checking program.
 
         Raises
         ------
@@ -2093,7 +2103,9 @@ class RulePresentation(QiecModel):
             index_sorts=self.index_sorts,
             families=families,
             constructors=constructors,
-            computations=self.conditions,
+            computations=(*self.conditions, *self.abstract),
+            checking=bool(self.abstract),
+            abstract=tuple(item.id for item in self.abstract),
         )
 
     @cached_property

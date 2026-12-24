@@ -35,6 +35,7 @@ from quivers.qiec._ground_values import MalformedTerm
 from quivers.qiec.axes import constructor_field_types
 from quivers.qiec.checking import KernelError
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
+from quivers.qiec.elimination import substitute_locals
 from quivers.qiec.effects import EMPTY_ROW, ComputationType
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import ComputationId, ConstructorId, SourceOrigin
@@ -43,6 +44,11 @@ from quivers.qiec.module import NamedComputation
 from quivers.qiec.names import is_member_of, member_name, member_path
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.primitives import PRIMITIVES
+from quivers.qiec.substitution import (
+    instantiate_telescope,
+    substitute_computation,
+    substitute_local,
+)
 from quivers.qiec.rules import (
     PRESENTATION_PROTOCOL,
     Ground,
@@ -81,8 +87,8 @@ _SCALARS = (INT, BOOL, STRING, UNIT)
 _ALLOWED = (
     "a rule guard is a pure, total Bool computation of the values its rule "
     "matched: it may compare and compute Int, Bool and String values and the "
-    "deduction's terms with total primitives, literals, constructors, `if` and "
-    "`case`"
+    "deduction's terms with total primitives, literals, constructors, `if`, "
+    "`case`, and calls of pure computations that do not reach themselves"
 )
 """What every refusal of a guard says is allowed."""
 
@@ -240,19 +246,30 @@ def _value_type(value: Value) -> TypeExpr | None:
 
 
 def _check_guard_body(
-    computation: NamedComputation, carriers: GuardCarriers | None = None
+    computation: NamedComputation,
+    carriers: GuardCarriers | None = None,
+    abstract: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
 ) -> None:
     """Check that a guard is a decidable, pure and total Bool computation.
 
     This is the one statement of what a guard may be. The computation is
-    closed (no static parameters and no calls), pure (its effect row is
-    empty), returns ``Bool``, and its parameters, locals and intermediate
-    values are carriers. Its terms are returns, binds, ``if`` and ``case``
-    on a carrier, carrier literals and constructor applications, and
+    closed (no static parameters, and its calls inlined by
+    `inline_guard_calls`), pure (its effect row is empty), returns
+    ``Bool``, and its parameters, locals and intermediate values are
+    carriers. Its terms are returns, binds, ``if`` and ``case`` on a
+    carrier, carrier literals and constructor applications, and
     applications of primitives that are total (every well-typed argument
-    is in their domain) on carriers. Without calls a guard has no
+    is in their domain) on carriers. With its calls inlined a guard has no
     recursion, so it terminates; with only total primitives and covering
     cases, it does not fail.
+
+    In a checking program a guard may also call an abstract computation
+    (`QiecModule.abstract`), a member of a module parameter that the
+    program states and does not define, at its specified type: a pure
+    computation from carriers to a carrier. The guard is then a guard
+    relative to the member, total when the member is, and each instance
+    of the module discharges that on the member it supplies, whose body
+    its own check inlines.
 
     Parameters
     ----------
@@ -261,6 +278,9 @@ def _check_guard_body(
     carriers : GuardCarriers or None
         The families it may read and build; ``None`` for a guard that
         reads matched coordinates only, whose carriers are the scalars.
+    abstract : Mapping[ComputationId, NamedComputation]
+        The abstract computations of the checking program the guard is
+        checked in, by identity; empty for every program that is run.
 
     Raises
     ------
@@ -351,14 +371,196 @@ def _check_guard_body(
                 carrier(local.type, f"the variable {local.name!r}")
             case LiteralValue(type=type_):
                 carrier(type_, "a literal")
+            case Call(callee=callee, arguments=arguments) if callee in abstract:
+                stated = abstract[callee]
+                if stated.telescope or term.static_arguments:
+                    raise _refuse(
+                        computation,
+                        f"calls {stated.name!r}, a member of a module parameter with "
+                        "static parameters, whose instances a guard cannot type",
+                    )
+                if stated.type.effects != EMPTY_ROW:
+                    raise _refuse(
+                        computation,
+                        f"calls {stated.name!r}, a member of a module parameter "
+                        "that performs effects",
+                    )
+                carrier(stated.type.result, f"the result of {stated.name!r}")
+                for parameter in stated.parameters:
+                    carrier(parameter.type, f"an argument of {stated.name!r}")
+                pending.extend(arguments)
             case Call(name=name):
-                raise _refuse(computation, f"calls {name!r}")
+                raise _refuse(computation, f"calls {name!r}, which is not inlined")
             case _:
                 raise _refuse(
                     computation,
                     f"uses a {type(term).__name__} term, which handles, performs or "
                     "allocates",
                 )
+
+
+def inline_guard_calls(
+    computation: NamedComputation,
+    computations: Mapping[ComputationId, NamedComputation],
+    abstract: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
+) -> NamedComputation:
+    """Replace each call in a guard by the callee's body, transitively.
+
+    A guard is closed: the presentation carries it alone, and the chart,
+    the certificate check and every target decide it without the module's
+    other computations. A call in a guard is therefore inlined. The
+    callee's static arguments are substituted into its telescope, its
+    parameters are renamed to fresh locals bound to the call's arguments,
+    so neither the arguments nor the surrounding body are captured, and
+    its own calls are inlined in turn. The result is checked as one body by
+    `_check_guard_body`.
+
+    A call of an abstract computation of a checking program has no body to
+    inline: it stays, and `_check_guard_body` checks it at the member's
+    specified type.
+
+    Quivers proves no recursive computation terminates, and a guard must
+    terminate, so a callee that reaches itself is refused. A callee's
+    effects need no check here: a guard's row is empty, so a callee that
+    performs effects is refused by the kernel's row check unless the guard
+    handles them, and a handler is refused by `_check_guard_body`.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The guard.
+    computations : Mapping[ComputationId, NamedComputation]
+        The checked computations the guard may reach, by identity.
+    abstract : Mapping[ComputationId, NamedComputation]
+        The abstract computations of the checking program the guard is
+        lowered in, by identity; empty for every program that is run.
+
+    Returns
+    -------
+    NamedComputation
+        The guard with no call left but calls of abstract computations, or
+        the guard itself when it calls nothing.
+
+    Raises
+    ------
+    RuleError
+        If a callee is not a checked computation, takes static arguments
+        that do not instantiate its telescope, or reaches itself.
+    """
+    counter = [0]
+
+    def expand(call: Call, stack: tuple[NamedComputation, ...]) -> Computation:
+        """The body a call stands for, its own calls inlined.
+
+        Parameters
+        ----------
+        call : Call
+            The call.
+        stack : tuple of NamedComputation
+            The computations whose bodies enclose it, outermost first.
+
+        Returns
+        -------
+        Computation
+            The callee's body under fresh bindings of its parameters.
+
+        Raises
+        ------
+        RuleError
+            If the callee cannot be inlined.
+        """
+        callee = computations.get(call.callee)
+        if callee is None:
+            raise _refuse(
+                computation, f"calls {call.name!r}, which is not a checked computation"
+            )
+        if any(item.id == callee.id for item in stack):
+            path = " -> ".join(item.name for item in (*stack, callee))
+            raise _refuse(
+                computation,
+                f"calls {callee.name!r}, which reaches itself ({path}); Quivers "
+                "proves no recursive computation terminates, and a guard must "
+                "terminate",
+            )
+        parameters = callee.parameters
+        body = callee.body
+        if callee.telescope or call.static_arguments:
+            try:
+                substitution = instantiate_telescope(
+                    callee.telescope, call.static_arguments
+                )
+            except (KernelError, TypeError, ValueError) as error:
+                raise _refuse(
+                    computation,
+                    f"calls {callee.name!r} with static arguments that do not "
+                    f"instantiate its telescope: {error}",
+                ) from error
+            parameters = tuple(
+                substitute_local(parameter, substitution) for parameter in parameters
+            )
+            body = substitute_computation(body, substitution)
+        counter[0] += 1
+        fresh = tuple(
+            Local(name=f"__guard{counter[0]}_{parameter.name}", type=parameter.type)
+            for parameter in parameters
+        )
+        inlined = inline(
+            substitute_locals(
+                body,
+                {
+                    parameter: Var(local=local)
+                    for parameter, local in zip(parameters, fresh, strict=True)
+                },
+            ),
+            (*stack, callee),
+        )
+        for local, argument in reversed(tuple(zip(fresh, call.arguments, strict=True))):
+            inlined = Bind(binder=local, first=Return(value=argument), then=inlined)
+        return inlined
+
+    def inline(term: Computation, stack: tuple[NamedComputation, ...]) -> Computation:
+        """Inline the calls in the computation positions of one body.
+
+        A chain of binds is walked in a loop, so its length costs no host
+        stack; other terms are left for `_check_guard_body` to judge.
+
+        Parameters
+        ----------
+        term : Computation
+            The body.
+        stack : tuple of NamedComputation
+            The computations whose bodies enclose it, outermost first.
+
+        Returns
+        -------
+        Computation
+            The body without calls in its computation positions.
+        """
+        chain: list[Bind] = []
+        while isinstance(term, Bind):
+            chain.append(term.with_(first=inline(term.first, stack)))
+            term = term.then
+        if isinstance(term, Call) and term.callee not in abstract:
+            term = expand(term, stack)
+        elif isinstance(term, If):
+            term = term.with_(
+                then=inline(term.then, stack), otherwise=inline(term.otherwise, stack)
+            )
+        elif isinstance(term, Case):
+            term = term.with_(
+                branches=tuple(
+                    branch.with_(body=inline(branch.body, stack))
+                    for branch in term.branches
+                )
+            )
+        for bind in reversed(chain):
+            term = bind.with_(then=term)
+        return term
+
+    body = inline(computation.body, (computation,))
+    if body == computation.body:
+        return computation
+    return computation.with_(body=body)
 
 
 def reached_declarations(
@@ -436,7 +638,8 @@ class _TermGuard(NamedComputation):
     label, and every further family the guard or the deduction's terms
     reach. The guard's origin module is the rule presentation, named by
     its deduction, so the captured item family is that deduction's
-    generated ``Item`` member.
+    generated ``Item`` member. In a checking program it also captures the
+    abstract computations it calls (`QiecModule.abstract`).
     """
 
     id: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -460,6 +663,9 @@ class _TermGuard(NamedComputation):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     constructors: tuple[ConstructorDecl, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    abstract: tuple[NamedComputation, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
@@ -562,7 +768,11 @@ class _TermGuard(NamedComputation):
             self.terms.validate(self.origin.module, family)
         except KernelError as error:
             raise RuleError(str(error)) from error
-        _check_guard_body(self, GuardCarriers.of(families, constructors))
+        _check_guard_body(
+            self,
+            GuardCarriers.of(families, constructors),
+            MappingProxyType({item.id: item for item in self.abstract}),
+        )
 
     def read(self, value: Ground, type_: TypeExpr) -> Ground | RuntimeConstructor | str:
         """Read a matched ground value as the guard's argument of a type.
@@ -827,7 +1037,10 @@ class GuardScope(dx.Model):
 
 
 def _term_guard_in_scope(
-    computation: NamedComputation, presentation: str, scope: GuardScope
+    computation: NamedComputation,
+    presentation: str,
+    scope: GuardScope,
+    abstract: Mapping[ComputationId, NamedComputation],
 ) -> _TermGuard:
     """Capture the declarations a term guard reads alongside its body.
 
@@ -839,12 +1052,14 @@ def _term_guard_in_scope(
         The name of the private rule module checking the guard.
     scope : GuardScope
         The deduction's terms and the module's declarations.
+    abstract : Mapping[ComputationId, NamedComputation]
+        The abstract computations of the checking program, by identity.
 
     Returns
     -------
     _TermGuard
         The same computation, scoped to the rule module and carrying its
-        exact type dependencies.
+        exact type dependencies and the abstract computations it calls.
     """
     families = scope.families_by_type
     constructors = scope.constructors_by_id
@@ -883,11 +1098,15 @@ def _term_guard_in_scope(
             for constructor in reached_constructors
             if constructor.family != scope.item_family.id
         ),
+        abstract=abstract_callees(computation, abstract, presentation),
     )
 
 
 def scoped_guard(
-    computation: NamedComputation, presentation: str, scope: GuardScope | None
+    computation: NamedComputation,
+    presentation: str,
+    scope: GuardScope | None,
+    abstract: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
 ) -> NamedComputation:
     """Check a guard and place it in its rule presentation's module.
 
@@ -904,6 +1123,9 @@ def scoped_guard(
     scope : GuardScope or None
         The deduction's terms and the module's declarations; ``None``
         when the module declares no item family for the deduction.
+    abstract : Mapping[ComputationId, NamedComputation]
+        The abstract computations of the checking program the guard is
+        checked in, by identity; empty for every program that is run.
 
     Returns
     -------
@@ -924,12 +1146,50 @@ def scoped_guard(
                 "reads a term, and the module declares no item family for its "
                 "deduction",
             )
-        _check_guard_body(computation)
+        _check_guard_body(computation, abstract=abstract)
         return _guard_in_scope(computation, presentation)
     if not needs_capture(computation, scope.families_by_type, scope.constructors_by_id):
-        _check_guard_body(computation)
+        _check_guard_body(computation, abstract=abstract)
         return _guard_in_scope(computation, presentation)
-    return _term_guard_in_scope(computation, presentation, scope)
+    return _term_guard_in_scope(computation, presentation, scope, abstract)
+
+
+def abstract_callees(
+    computation: NamedComputation,
+    abstract: Mapping[ComputationId, NamedComputation],
+    presentation: str,
+) -> tuple[NamedComputation, ...]:
+    """The abstract computations a guard calls, in its presentation's module.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The guard, its other calls inlined.
+    abstract : Mapping[ComputationId, NamedComputation]
+        The abstract computations of the checking program, by identity.
+    presentation : str
+        The name of the private rule module checking the guard.
+
+    Returns
+    -------
+    tuple of NamedComputation
+        Each abstract computation the body calls, once, in identity order,
+        declared in the rule module as the guard is (`_guard_in_scope`).
+    """
+    called: set[ComputationId] = set()
+    pending: list[HeldValue] = [computation.body]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, Call) and node.callee in abstract:
+            called.add(node.callee)
+        if isinstance(node, tuple):
+            pending.extend(node)
+        elif isinstance(node, dx.Model):
+            pending.extend(getattr(node, name) for name in type(node).__field_specs__)
+    return tuple(
+        _guard_in_scope(abstract[identity], presentation)
+        for identity in sorted(called, key=str)
+    )
 
 
 def needs_capture(

@@ -555,6 +555,8 @@ class _MetaPhase:
                 statements=tuple(statements),
                 tests=tuple(tests),
                 imported=self.source.imported,
+                checking=self.source.checking,
+                abstract=self.source.abstract,
             ),
             generated=tuple(generated),
             assertions=outcomes,
@@ -882,7 +884,11 @@ class _MetaPhase:
             for statement in (*self.runtime, *spliced)
         )
         declared = lowering.declared_families(
-            Module(statements=statements),
+            Module(
+                statements=statements,
+                checking=self.source.checking,
+                abstract=self.source.abstract,
+            ),
             module_name=self.module_name,
             file_path=self.file_path,
         )

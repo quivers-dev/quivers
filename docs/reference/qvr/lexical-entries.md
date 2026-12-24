@@ -256,7 +256,9 @@ forgetful images of its bindings, so training the refinement trains the base, an
 accept gets the same rule weights from either; under `normalize=lhs` its free log-weight is the base
 rule's. Its guard is the base guard transported to refined items: each branch on a base
 constructor becomes a branch on every refined constructor that forgets to it, generated as
-`__lexical_<R>_guard_<g>` (a guard may call no computation, so it cannot forget its items itself).
+`__lexical_<R>_guard_<g>` (a guard calls only computations that do not reach themselves, and
+the derived `R.Item.forget` recurses through the items it maps, so a guard cannot forget its items
+itself).
 Its computed weight is the base weight read on the forgotten items, generated as
 `__lexical_<R>_weight_<w>`, which applies `R.Item.forget` to each item and calls `w`. A restated
 rule keeps parameters of its own: restating is how a refinement opts out of sharing.

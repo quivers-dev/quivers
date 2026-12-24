@@ -360,8 +360,9 @@ def _imported_code(graph: ModuleGraph, spans: list[SourceSpan]) -> ImportedCode 
         The lines from the first after the root's to the last of the last
         imported module, with the head of every reference an imported
         module writes that names nothing the module declares, binds, or
-        resolves to a module-level name: the builtins its code names.
-        ``None`` when the root imports nothing.
+        resolves to a module-level name: the builtins its code names; and
+        the flat-name prefixes of the graph's source modules, the root's
+        first. ``None`` when the root imports nothing.
     """
     if len(spans) < 2:
         return None
@@ -397,6 +398,13 @@ def _imported_code(graph: ModuleGraph, spans: list[SourceSpan]) -> ImportedCode 
             first=spans[1].first_line, last=last.first_line + last.line_count - 1
         ),
         builtins=tuple(sorted(builtins)),
+        sources=tuple(
+            module_display(identity)
+            for identity in (
+                graph.root,
+                *(item for item in graph.order if item != graph.root),
+            )
+        ),
     )
 
 
@@ -893,7 +901,10 @@ def _interpret_module_language(
         source_map=SourceMap(spans=tuple(spans)),
         interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
         checking=Module(
-            statements=tuple(checking), imported=_imported_code(graph, spans)
+            statements=tuple(checking),
+            imported=_imported_code(graph, spans),
+            checking=True,
+            abstract=tuple(system.abstract),
         ),
         checks=tuple(checks),
         laws=tuple(system.laws),

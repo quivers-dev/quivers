@@ -3201,13 +3201,35 @@ def lower_qiec_ir(module: QiecModule) -> IRQiecCheckedModule:
 
 
 def _lower_target_ir(module: QiecModule) -> IRQiecModule:
-    """Encode the selected renderer graph in the target node forms."""
+    """Encode the selected renderer graph in the target node forms.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module a target renders.
+
+    Returns
+    -------
+    IRQiecModule
+        Its declarations and computations in the target node forms.
+
+    Raises
+    ------
+    ValueError
+        If the module is a checking program, which is checked and never
+        run, so no target renders it.
+    """
+    if module.checking:
+        raise ValueError(
+            f"{module.module!r} is a checking program, which states abstract "
+            "computations and is never run, so no target renders it"
+        )
     if any(isinstance(item, m._WeakenedComputation) for item in module.computations):
         m.validate_module(module)
     values = {
         name: _convert(getattr(module, name))
         for name in type(module).__field_specs__
-        if name not in ("tag", "structures")
+        if name not in ("tag", "structures", "checking", "abstract")
     }
     values["programs"] = tuple(
         _id(identity)

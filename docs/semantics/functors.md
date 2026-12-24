@@ -94,6 +94,16 @@ Static interpretation produces two programs from one module graph.
 Compiling the checking program checks generic code against its parameters' signatures alone,
 client code against sealed signatures alone, and every match.
 
+The checking program records its postulates as its *abstract computations*
+([`QiecModule.abstract`](../api/qiec/module.md)), and it is marked as a checking program, the only
+kind of module that may have them. A signature states a computation's type, not every property code may
+need of it. Where code needs such a property of a computation it calls, as a
+[rule guard](../reference/qvr/composable-deductions.md) needs the computations it calls to
+terminate, the checking program checks the code relative to the postulate, taking the property
+as given. The run-time program replaces each postulate by the argument's computation, so each
+instance checks the property on the computation it supplies, and an argument without it is
+refused at the application that supplies it.
+
 ## Functors and the purity rule
 
 A functor $F(x_1 : S_1, \ldots, x_n : S_n) = B$ denotes a function from the parameters'

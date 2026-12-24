@@ -773,9 +773,47 @@ Every value a deduction holds has decidable equality, since an item's slot holds
 declared), so a guard may read any of them. Its body may use `==` and `!=` on any of these
 types, the total `Int`, `Bool` and `String` primitives, literals, constructors of the
 deduction and of the families it reads, `if`, and `case` with or without a motive. It may
-not call a computation, perform an effect, or apply a primitive outside whose domain
-some arguments fall, such as integer division. A guard that does is refused with the
-construct it uses and this list.
+not perform an effect or apply a primitive outside whose domain some arguments fall, such
+as integer division. A guard that does is refused with the construct it uses and this list.
+
+A guard may call a computation of its module, including a member of a module parameter
+(`P.permitted(...)`), when the computation is pure and does not reach itself through its
+calls. The call is inlined: the guard a deduction carries is closed, so the chart, the
+certificate check and every target decide it from its own body, and the inlined body is
+checked as one guard. Quivers proves no recursive computation terminates, and a guard must
+terminate, so a callee that reaches itself is refused, naming the cycle; a structurally
+recursive computation such as one that walks to the result of a category is refused even
+though it terminates.
+
+A signature states a member's type and not that it terminates, so a functor's body cannot
+prove its guard total on its own. The [checking program](../../semantics/functors.md), which
+checks the body once at its parameters' signatures, holds each member of a module parameter
+as an *abstract computation*: declared at its specified type, with no body to run. There a
+guard's call of `P.permitted` stays a call, and the guard is checked relative to it, as a
+pure computation from carriers to a carrier. Each application then fixes the module
+parameter, so each instance's guard is the argument's member inlined and checked as above.
+An instance whose member reaches itself or applies a primitive that is not total is refused
+at that instance, naming the member:
+
+```qvr
+import std.semiring
+
+signature Permits
+    define permitted(rule : String) : Bool !{}
+
+module Allow
+    export define permitted(rule : String) : Bool !{} =
+        return rule != "backward"
+
+object Token : FinSet 2
+
+module Licensing(P : Permits)
+    export deduction Licensed[W = std.semiring.Boolean] : Token -> Token [start=S]
+        atoms S, NP, Bwd, span
+        rule backward : span(I, K, Y), span(K, J, Bwd(X, Y)) |- span(I, J, X) when P.permitted("backward")
+
+module Forward = Licensing(Allow)
+```
 
 ```qvr
 import std.semiring

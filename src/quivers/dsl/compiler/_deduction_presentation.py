@@ -45,6 +45,7 @@ arguments.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Literal
 
 import itertools
@@ -104,6 +105,7 @@ from quivers.dsl.deduction_schemata import (
 from quivers.qiec._deduction_guards import (
     GuardScope,
     _matched_arguments,
+    abstract_callees,
     matched_type,
     scoped_guard,
 )
@@ -111,7 +113,7 @@ from quivers._values import HeldValue
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import ParameterId, PresentationId
 from quivers.qiec.declarations import FieldDef
-from quivers.qiec.identifiers import ConstructorId, FamilyId
+from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId
 from quivers.qiec.kinds import NAT, TEXT, IndexBinder, IndexSort, UserIndexSort
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.structural_laws import (
@@ -1573,6 +1575,7 @@ def deduction_presentation(
     guards: Mapping[str, NamedComputation] | None = None,
     *,
     guard_scope: GuardScope | None = None,
+    abstract: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
     defer_guards: bool = False,
 ) -> DeductionPresentation:
     """Read a deduction into its rule presentation.
@@ -1586,6 +1589,9 @@ def deduction_presentation(
     guard_scope
         What the deduction's guards may read, when its item family is
         visible.
+    abstract
+        The abstract computations of the checking program the deduction is
+        read in, by identity; empty for every program that is run.
     defer_guards
         Read the matched patterns while their item declarations are being prepared.
 
@@ -1967,7 +1973,7 @@ def deduction_presentation(
     return (
         prepared
         if defer_guards
-        else bind_deduction_guards(prepared, guards or {}, guard_scope)
+        else bind_deduction_guards(prepared, guards or {}, guard_scope, abstract)
     )
 
 
@@ -1975,6 +1981,7 @@ def bind_deduction_guards(
     prepared: DeductionPresentation,
     guards: Mapping[str, NamedComputation],
     scope: GuardScope | None,
+    abstract: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
 ) -> DeductionPresentation:
     """Attach checked guards to the rule telescopes that already bind their fields.
 
@@ -1988,11 +1995,15 @@ def bind_deduction_guards(
         What the deduction's guards may read: its terms and the module's
         declarations, or ``None`` when the module declares no item family
         for the deduction.
+    abstract
+        The abstract computations of the checking program the deduction is
+        checked in, by identity; empty for every program that is run.
 
     Returns
     -------
     DeductionPresentation
-        The same rule patterns and identities carrying their checked guards.
+        The same rule patterns and identities carrying their checked guards,
+        with the abstract computations the guards call.
 
     Raises
     ------
@@ -2026,7 +2037,7 @@ def bind_deduction_guards(
         checked = used.get(body.name)
         if checked is None:
             try:
-                checked = scoped_guard(body, owner, scope)
+                checked = scoped_guard(body, owner, scope, abstract)
             except (RuleError, dx.ValidationError) as error:
                 raise DeductionPresentationError(
                     str(error), source.line, source.col
@@ -2091,8 +2102,15 @@ def bind_deduction_guards(
     if not used:
         return prepared
     try:
+        called = {
+            callee.id: callee
+            for guard in used.values()
+            for callee in abstract_callees(guard, abstract, owner)
+        }
         presentation = prepared.presentation.with_(
-            rules=tuple(item.rule for item in rules), conditions=tuple(used.values())
+            rules=tuple(item.rule for item in rules),
+            conditions=tuple(used.values()),
+            abstract=tuple(called[identity] for identity in sorted(called, key=str)),
         )
     except dx.ValidationError as error:
         # A guard the rule set cannot decide, such as one reading a term a

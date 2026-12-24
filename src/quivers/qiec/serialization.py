@@ -962,8 +962,11 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
         }
     ),
     RationalRelationSpec: frozenset({"constants"}),
-    QiecModule: frozenset({"declared_families", "declared_bijectors"}),
-    RulePresentation: frozenset({"laws"}),
+    QiecModule: frozenset(
+        {"declared_families", "declared_bijectors", "checking", "abstract"}
+    ),
+    RulePresentation: frozenset({"laws", "abstract"}),
+    _TermGuard: frozenset({"abstract"}),
     Rule: frozenset({"scopes"}),
     IndexVariable: frozenset({"size_of"}),
 }

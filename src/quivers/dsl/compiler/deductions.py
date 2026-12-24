@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Hashable, Mapping
+from types import MappingProxyType
 from functools import partial
 from typing import cast
 
@@ -1606,6 +1607,11 @@ class _DeductionsMixin:
                 decl,
                 guards,
                 guard_scope=_guard_scope(module, decl) if module is not None else None,
+                abstract=(
+                    module.abstract_computations
+                    if module is not None
+                    else MappingProxyType({})
+                ),
             )
         except DeductionPresentationError as refusal:
             raise CompileError(str(refusal), refusal.line, refusal.col) from refusal

@@ -49,10 +49,16 @@ class ImportedCode(dx.Model):
         The names their code writes that no module declares and no import
         brings in, sorted: the builtins it names, such as ``exp`` or
         ``Normal``.
+    sources
+        The flat-name prefixes of the source modules of the program, the
+        root's first: the boundaries of lexical scope, so that a
+        declaration of an enclosing source module is never read for a
+        module it merely shares a path prefix with.
     """
 
     lines: LineSpan
     builtins: tuple[str, ...] = ()
+    sources: tuple[str, ...] = ()
 
 
 class Module(dx.Model):
@@ -76,12 +82,42 @@ class Module(dx.Model):
         A builtin it names is read as the builtin, never as a declaration
         of the root module of the same name. ``None`` for a module that
         imports nothing.
+    checking
+        Whether the module is a flat program's checking program, which
+        checks generic code at its parameters' signatures and is never
+        run.
+    abstract
+        The computations a checking program states and does not define,
+        by name: the members of functor parameters and sealed modules,
+        each declared at its specified type with a body that is never run.
+        Code that needs a property of one, such as a guard that must
+        terminate, is checked relative to it, and each instance discharges
+        the property on the member it supplies.
     """
 
     statements: tuple[Statement, ...] = dx.field(default_factory=tuple)
     tests: tuple[TestDecl, ...] = dx.field(default_factory=tuple)
     experiments: tuple[ExperimentDecl, ...] = dx.field(default_factory=tuple)
     imported: ImportedCode | None = None
+    checking: bool = False
+    abstract: tuple[str, ...] = dx.field(default_factory=tuple)
+
+    @dx.model_validator()
+    def _validate_abstract(self) -> None:
+        """Refuse abstract computations in a module that is run.
+
+        Raises
+        ------
+        ValueError
+            If a module that is not a checking program states an abstract
+            computation: a module that runs defines every computation it
+            calls.
+        """
+        if self.abstract and not self.checking:
+            raise ValueError(
+                "only a checking program states abstract computations, and "
+                f"this module is run: it must define {self.abstract[0]!r}"
+            )
 
 
 __all__ = ["ImportedCode", "LineSpan", "Module"]

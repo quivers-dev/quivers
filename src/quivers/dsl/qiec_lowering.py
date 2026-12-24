@@ -64,7 +64,11 @@ from quivers.dsl._symbol_families import (
 )
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.compiler._deduction_presentation import deduction_guard_names
-from quivers.qiec._deduction_guards import GuardCarriers, _check_guard_body
+from quivers.qiec._deduction_guards import (
+    GuardCarriers,
+    _check_guard_body,
+    inline_guard_calls,
+)
 from quivers.qiec.rules import RuleError
 from quivers.qiec.canonical import (
     BUILTIN_TYPE_CONSTRUCTORS,
@@ -568,9 +572,10 @@ def qiec_projection(module: surface.Module) -> surface.Module:
     Returns
     -------
     surface.Module
-        A module of the QIEC statements alone, in source order. The
-        complement is `non_qiec_projection`, and the two partition the
-        input, so nothing is dropped between the two routes.
+        A module of the QIEC statements alone, in source order, a checking
+        program when the input is, with the abstract computations it
+        states. The complement is `non_qiec_projection`, and the two
+        partition the input, so nothing is dropped between the two routes.
     """
 
     return surface.Module(
@@ -578,7 +583,9 @@ def qiec_projection(module: surface.Module) -> surface.Module:
             statement
             for statement in module.statements
             if isinstance(statement, (*QIEC_STATEMENT_TYPES, *PROGRAM_CONTEXT_TYPES))
-        )
+        ),
+        checking=module.checking,
+        abstract=module.abstract,
     )
 
 
@@ -594,7 +601,8 @@ def non_qiec_projection(module: surface.Module) -> surface.Module:
     -------
     surface.Module
         A module of everything outside the QIEC surface, in source
-        order.
+        order, a checking program when the input is. Abstract
+        computations are QIEC declarations, so it states none.
     """
 
     return surface.Module(
@@ -602,7 +610,8 @@ def non_qiec_projection(module: surface.Module) -> surface.Module:
             statement
             for statement in module.statements
             if not isinstance(statement, QIEC_STATEMENT_TYPES)
-        )
+        ),
+        checking=module.checking,
     )
 
 
@@ -652,6 +661,58 @@ def written_names(module: surface.Module) -> frozenset[str]:
             pending.extend(value.keys())
             pending.extend(value.values())
     return frozenset(found)
+
+
+def written_callees(body: surface.QiecComputation) -> frozenset[str]:
+    """The computations a body calls, as it writes their names.
+
+    Parameters
+    ----------
+    body : surface.QiecComputation
+        A computation's body.
+
+    Returns
+    -------
+    frozenset of str
+        The callee of every call step of the body.
+    """
+    found: set[str] = set()
+    # each visited node is kept alive, so a later node cannot reuse its id
+    seen: dict[int, dx.Model] = {}
+    pending: list[_SyntaxField] = [body]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, tuple | list | frozenset):
+            pending.extend(value)
+            continue
+        if isinstance(value, dict):
+            pending.extend(value.values())
+            continue
+        if not isinstance(value, dx.Model) or id(value) in seen:
+            continue
+        seen[id(value)] = value
+        if isinstance(value, surface.QiecCallComputation):
+            found.add(value.callee)
+        pending.extend(getattr(value, name) for name in type(value).__field_specs__)
+    return frozenset(found)
+
+
+class _GuardClosure(dx.Model):
+    """The guards of a module's deductions and the computations they reach.
+
+    Parameters
+    ----------
+    guards : frozenset of str
+        The names the deductions' rules give as guards.
+    reached : frozenset of str
+        The declared guards and every computation they reach by calls.
+    declarations : dict of str to QiecComputationDecl
+        The declaration of each reached computation.
+    """
+
+    guards: frozenset[str]
+    reached: frozenset[str]
+    declarations: dict[str, surface.QiecComputationDecl] = dx.field(opaque=True)
 
 
 def written_type_names(module: surface.Module) -> frozenset[str]:
@@ -2836,6 +2897,12 @@ class _Elaborator(
             self.import_scope
         )
         self._deduction_guard_bodies: dict[str, NamedComputation] = {}
+        # The computations a guard calls, lowered with the guards before the
+        # module's other computations and kept as they were lowered.
+        self._guard_callee_bodies: dict[str, NamedComputation] = {}
+        # The abstract computations of a checking program that guards call,
+        # by identity: members of module parameters, stated and not defined.
+        self._abstract_guard_callees: dict[ComputationId, NamedComputation] = {}
         self._prechecked: dict[str, NamedComputation] = (
             {
                 computation.name: computation
@@ -3021,6 +3088,12 @@ class _Elaborator(
                 structures=self.source.structures,
                 declared_families=tuple(self.declared_families),
                 declared_bijectors=tuple(self.declared_bijectors),
+                checking=self.source.syntax.checking,
+                abstract=tuple(
+                    body.id
+                    for body in bodies
+                    if body.name in frozenset(self.source.syntax.abstract)
+                ),
             )
         )
 
@@ -4079,71 +4152,105 @@ class _Elaborator(
             self.scoped_operations[name] = (operation, elaboration)
 
     def _uses_deduction_term_guards(self) -> bool:
-        """Whether some guard reads a term and needs its deduction's declarations.
+        """Whether some guard needs its deduction's declarations to be checked.
 
-        A guard all of whose parameters are ``Int`` reads matched
-        coordinates and is checked before the deductions are declared; a
-        guard that takes a string, an item or a data value is checked once
-        its deduction's item family and data types are declared.
+        A guard all of whose parameters are ``Int`` and that calls no
+        computation reads matched coordinates and is checked before the
+        deductions are declared. A guard that takes a string, an item or a
+        data value, or that calls a computation, whose signature may name
+        a deduction's types, is checked once the deductions' item families
+        and data types are declared.
 
         Returns
         -------
         bool
-            True when some guard takes a parameter that is not ``Int``.
+            True when some guard takes a parameter that is not ``Int`` or
+            reaches another computation.
         """
-        names = frozenset(
+        guards = self._deduction_guard_closure()
+        return any(
+            name not in guards.guards
+            or not (
+                isinstance(parameter.type_expr, surface.QiecTypeName)
+                and parameter.type_expr.name == "Int"
+            )
+            for name in guards.reached
+            for parameter in guards.declarations[name].parameters
+        )
+
+    def _deduction_guard_closure(self) -> _GuardClosure:
+        """The guards of the module's deductions and the computations they reach.
+
+        Returns
+        -------
+        _GuardClosure
+            The guard names, every computation a guard reaches through its
+            calls (the guards included), and the declarations by name.
+        """
+        guards = frozenset(
             name
             for deduction in self._items(surface.DeductionDecl)
             if isinstance(deduction, surface.DeductionDecl)
             for name in deduction_guard_names(deduction)
         )
-        return any(
-            not (
-                isinstance(parameter.type_expr, surface.QiecTypeName)
-                and parameter.type_expr.name == "Int"
-            )
+        declarations = {
+            item.name: item
             for item in self._items(surface.QiecComputationDecl)
-            if isinstance(item, surface.QiecComputationDecl) and item.name in names
-            for parameter in item.parameters
+            if isinstance(item, surface.QiecComputationDecl)
+        }
+        reached = set(guards & declarations.keys())
+        pending = list(reached)
+        while pending:
+            for callee in written_callees(declarations[pending.pop()].body):
+                if callee in declarations and callee not in reached:
+                    reached.add(callee)
+                    pending.append(callee)
+        return _GuardClosure(
+            guards=guards,
+            reached=frozenset(reached),
+            declarations={name: declarations[name] for name in reached},
         )
 
     def _declare_deduction_guard_operations(self) -> None:
         """Prepare the closed guard bodies before declaring guarded rules.
 
-        Each body is checked as a guard against the families declared so
-        far, which include every deduction's item family when a guard
-        reads one.
+        Each guard's calls are inlined (`inline_guard_calls`), so the body a
+        presentation carries is closed, and the result is checked as a guard
+        against the families declared so far, which include every
+        deduction's item family when a guard reads one or calls a
+        computation. In a checking program, a call of an abstract
+        computation (a member of a module parameter) stays, and the guard
+        is checked relative to it.
         """
-        names = frozenset(
-            name
-            for declaration in self._items(surface.DeductionDecl)
-            if isinstance(declaration, surface.DeductionDecl)
-            for name in deduction_guard_names(declaration)
-        )
-        if not names:
+        closure = self._deduction_guard_closure()
+        if not closure.guards:
             return
-        self._declare_computation_signatures(only=names)
-        declarations = {
-            item.name: item
-            for item in self._items(surface.QiecComputationDecl)
-            if isinstance(item, surface.QiecComputationDecl) and item.name in names
+        self._declare_computation_signatures(only=closure.reached)
+        bodies = self._declare_computations(only=closure.reached)
+        by_id = {body.id: body for body in bodies}
+        abstract = frozenset(self.source.syntax.abstract)
+        self._abstract_guard_callees = {
+            body.id: body for body in bodies if body.name in abstract
         }
-        bodies = self._declare_computations(only=names)
         # Lowering a body may generate families (the selector of a `case`
         # without a motive), so the carriers are read after it.
         carriers = GuardCarriers.of(
             self.registry.families.values(), self.registry.constructors.values()
         )
         for body in bodies:
+            if body.name not in closure.guards:
+                self._guard_callee_bodies[body.name] = body
+                continue
             try:
-                _check_guard_body(body, carriers)
+                guard = inline_guard_calls(body, by_id, self._abstract_guard_callees)
+                _check_guard_body(guard, carriers, self._abstract_guard_callees)
             except RuleError as error:
                 self._fail(
-                    declarations[body.name],
+                    closure.declarations[body.name],
                     str(error),
                     code="qiec-deduction-rule-guard",
                 )
-            self._deduction_guard_bodies[body.name] = body
+            self._deduction_guard_bodies[body.name] = guard
 
     def _declare_computation_signatures(
         self, *, only: frozenset[str] | None = None
@@ -4171,7 +4278,10 @@ class _Elaborator(
             seen.add(declaration.name)
             if only is not None and declaration.name not in only:
                 continue
-            if declaration.name in self._deduction_guard_bodies:
+            if (
+                declaration.name in self._deduction_guard_bodies
+                or declaration.name in self._guard_callee_bodies
+            ):
                 continue
             telescope = self._computation_telescope(declaration)
             self._arrow_row_path = ("computations", declaration.name, "effects")
@@ -4273,7 +4383,9 @@ class _Elaborator(
             seen.add(declaration.name)
             if only is not None and declaration.name not in only:
                 continue
-            cached = self._deduction_guard_bodies.get(declaration.name)
+            cached = self._deduction_guard_bodies.get(
+                declaration.name
+            ) or self._guard_callee_bodies.get(declaration.name)
             if cached is not None:
                 computations.append(cached)
                 continue

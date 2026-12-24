@@ -1581,6 +1581,9 @@ class ModuleSystem:
         self._witnessed: set[ModuleIdentity] = set()
         self.created: list[ModuleIdentity] = []
         self.skolems: list[ModuleIdentity] = []
+        # The computations the checking program states and does not define,
+        # by flat name; `skolem_statements` fills it.
+        self.abstract: list[str] = []
         self.witnesses: list[Witness] = []
         self.laws: list[LawObligation] = []
         self.tests: tuple[TestDecl, ...] = ()
@@ -7441,8 +7444,11 @@ class ModuleSystem:
             computation as a postulate (a computation that calls itself, so
             it has its specified type and is never run), and every manifest
             item as stated. Families equal to a type and shared families
-            are not declared: their names stand for the type.
+            are not declared: their names stand for the type. Each
+            postulate's name is recorded in `abstract`, since the checking
+            program states those computations and does not define them.
         """
+        self.abstract = []
         out: list[Statement] = [
             _skolem(QiecFamilySpec(name=rigid.name, result_kind=QiecTypeKind()))
             for rigids in self._binder_skolems.values()
@@ -7460,7 +7466,13 @@ class ModuleSystem:
                 if signature is None:
                     continue
                 if signature.deduction is not None:
-                    out.extend(self._deduction_skolem(signature, module))
+                    generated = self._deduction_skolem(signature, module)
+                    self.abstract.extend(
+                        statement.name
+                        for statement in generated
+                        if isinstance(statement, QiecComputationDecl)
+                    )
+                    out.extend(generated)
                     continue
                 seen: set[int] = set()
                 for name, statement in self.walk_items(
@@ -7476,6 +7488,7 @@ class ModuleSystem:
                         continue
                     seen.add(id(statement))
                     out.extend(_skolems(statement))
+                    self.abstract.extend(_postulated(statement))
 
     # -- implicit modules -----------------------------------------------------
 
@@ -8122,6 +8135,27 @@ def _skolems(statement: Statement) -> tuple[Statement, ...]:
     if isinstance(statement, ProgramSpec):
         return _program_skolem(statement)
     return (_skolem(statement),)
+
+
+def _postulated(statement: Statement) -> tuple[str, ...]:
+    """The computations the checking declarations of one item postulate.
+
+    Parameters
+    ----------
+    statement : Statement
+        The item's walked declaration.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The postulate of a specified computation or program, by name; none
+        for an item declared as stated or for an abstract family.
+    """
+    if isinstance(statement, ProgramSpec):
+        return (statement.name + PROGRAM_VALUE,)
+    if isinstance(statement, QiecComputationSpec):
+        return (statement.name,)
+    return ()
 
 
 def _program_skolem(spec: ProgramSpec) -> tuple[Statement, ...]:

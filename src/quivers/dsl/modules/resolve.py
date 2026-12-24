@@ -331,7 +331,10 @@ class ModuleScope:
         ordered = sorted(declared, key=lambda item: item.start)
         for later_index, later in enumerate(ordered):
             for earlier in ordered[:later_index]:
-                if earlier.region != later.region or earlier.statement == later.statement:
+                if (
+                    earlier.region != later.region
+                    or earlier.statement == later.statement
+                ):
                     continue
                 kinds = {earlier.kind, later.kind}
                 if not kinds & _MODULE_NAME_KINDS:
@@ -975,6 +978,51 @@ deduction.
 """
 
 
+GUARD_CALL: tuple[str, str] = ("let_call", "func")
+"""The position of the head of a call, which in a rule's guard may name a
+computation of the module."""
+
+
+def _guard_call(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
+    """Read the head of a call in a rule's guard.
+
+    A guard is written in the deduction's language, so the head of a call
+    in it is a constructor or atom of the deduction unless it names a
+    computation of the module: one the module declares, one an import
+    brings into scope, or a member of an imported module or a module
+    parameter (``P.permitted``). Such a head resolves as a reference does
+    anywhere, so the computation it names is the one the module sees.
+
+    Parameters
+    ----------
+    scope : _Scope
+        The scope the guard is read in.
+    occurrence : Occurrence
+        The head of a call in a guard.
+
+    Returns
+    -------
+    Resolution | None
+        The computation the head names, or ``None`` for a head of the
+        deduction's language, which the compiler reads in its module.
+    """
+    segments = occurrence.segments
+    head, rest = segments[0], segments[1:]
+    current: ModuleScope | None = scope
+    while current is not None:
+        if current.has_own(head):
+            if "define" not in current.own_symbol(head).kinds:
+                return None
+            return _resolve_reference(scope, occurrence)
+        if rest and current.module_prefix(segments) is not None:
+            return _resolve_reference(scope, occurrence)
+        current = current.parent
+    symbol = scope.unqualified_symbol(head, occurrence.line, occurrence.column)
+    if symbol is None or rest or "define" not in symbol.kinds:
+        return None
+    return _resolve_reference(scope, occurrence)
+
+
 def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     """Read a label of a deduction's or a view's own language.
 
@@ -1016,10 +1064,13 @@ def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
         If an open brings two declarations of a bare label's name into
         scope.
     """
-    if (
-        occurrence.local
-        or (occurrence.parent_kind, occurrence.field) not in PATTERN_LABELS
+    if occurrence.local:
+        return None
+    if (occurrence.parent_kind, occurrence.field) == GUARD_CALL and (
+        occurrence.position == "value"
     ):
+        return _guard_call(scope, occurrence)
+    if (occurrence.parent_kind, occurrence.field) not in PATTERN_LABELS:
         return None
     head, *rest = occurrence.text.split(".")
     segments = (head, *rest)

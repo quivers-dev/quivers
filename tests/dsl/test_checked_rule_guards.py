@@ -362,7 +362,11 @@ def test_guard_binding_refuses_a_different_body_with_the_same_identity(
             "i : Real, k : Int, j : Int",
             "of type Real, whose equality a guard cannot decide",
         ),
-        ("return i > j", "forward(i, k, j)", "calls 'forward'"),
+        (
+            "return i > j",
+            "never(i, k, j)",
+            "calls 'never', which reaches itself \\(never -> never\\)",
+        ),
         ("return i > j", "return log(-1.0) < 0.0", "of type Real, whose equality"),
         ("return i > j", "return i % 2 == 0", "which is not total"),
     ],

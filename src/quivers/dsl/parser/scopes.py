@@ -1396,7 +1396,17 @@ class _Walk:
                 (kind, field) in LABEL_POSITIONS and option not in {"reindex", "mapped"}
             )
         ):
-            self.occurrences.append(Occurrence(role="label", **common))
+            # A call in a rule's guard is a label of the deduction's language
+            # unless it names a computation of the module, which the
+            # resolver decides (`pattern_label`); the value position marks it.
+            guard_call = (kind, field) == ("let_call", "func") and self.in_rule_guard(
+                vid
+            )
+            self.occurrences.append(
+                Occurrence(
+                    role="label", position="value" if guard_call else "other", **common
+                )
+            )
             return
         if (kind, field) in MODULE_POSITIONS:
             self.occurrences.append(Occurrence(role="module", **common))
@@ -1454,6 +1464,26 @@ class _Walk:
             return None
         key = self.tree.field(entry, "key")
         return None if key is None else self.tree.text(key)
+
+    def in_rule_guard(self, vid: str) -> bool:
+        """Whether a token lies inside the condition of a deduction rule.
+
+        Parameters
+        ----------
+        vid : str
+            The token.
+
+        Returns
+        -------
+        bool
+            True when an enclosing node fills a rule's ``guard`` field.
+        """
+        current = vid
+        while current in self.parents:
+            if self.position_of(current) == ("deduction_rule", "guard"):
+                return True
+            current = self.parents[current][0]
+        return False
 
     def is_rule_guard(self, vid: str) -> bool:
         """Whether a deduction pragma names a computation in the rule's scope."""

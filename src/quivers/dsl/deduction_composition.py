@@ -66,6 +66,7 @@ from quivers.dsl.ast_nodes import (
     LexiconCategoryRestricted,
     LexiconDecl,
     LexiconEntry,
+    LetExprCall,
     LetExprNode,
     LetExprVar,
     LexiconReference,
@@ -84,10 +85,14 @@ from quivers.dsl.ast_nodes import (
     OptionFlag,
     OptionName,
     QiecBinder,
+    QiecBindComputation,
+    QiecCallComputation,
+    QiecComputation,
     QiecComputationDecl,
     QiecEffectRow,
     QiecIndexBinder,
     QiecIndexDecl,
+    QiecLocalBinding,
     QiecReturnComputation,
     QiecTypeExpr,
     QiecTypeName,
@@ -120,6 +125,7 @@ from quivers.dsl.deduction_reification import ReificationError, reify_cores
 from quivers.dsl.let_expr_traversal import (
     free_let_callees,
     free_let_names,
+    map_let_expr,
     substitute_let_expr,
 )
 from quivers.dsl.deduction_structure import (
@@ -1163,6 +1169,11 @@ def compose_deductions(module: Module) -> Module:
             signature, signatures, lexicons, deductions, sorts, views, domains, families
         )
     removed = frozenset((*signatures, *lexicons, *views))
+    computations = frozenset(
+        statement.name
+        for statement in module.statements
+        if isinstance(statement, QiecComputationDecl)
+    )
     statements: list[Statement] = []
     for statement in module.statements:
         if isinstance(statement, DeductionSignatureDecl | LexiconDecl):
@@ -1191,7 +1202,7 @@ def compose_deductions(module: Module) -> Module:
                     statement, kinds = rule_variable_keys(module.statements, statement)
                 except DataTypeError as error:
                     raise CompositionError(str(error), error.line, error.col) from error
-                statement, guards = _lower_inline_guards(statement, kinds)
+                statement, guards = _lower_inline_guards(statement, kinds, computations)
                 statements.extend(guards)
         statements.append(statement)
     try:
@@ -1316,7 +1327,9 @@ def _resolved_condition(
 
 
 def _lower_inline_guards(
-    deduction: DeductionDecl, kinds: Mapping[str, Mapping[str, str | None]]
+    deduction: DeductionDecl,
+    kinds: Mapping[str, Mapping[str, str | None]],
+    computations: frozenset[str],
 ) -> tuple[DeductionDecl, tuple[QiecComputationDecl, ...]]:
     """Give each inline condition the same checked ABI as a named guard.
 
@@ -1324,7 +1337,8 @@ def _lower_inline_guards(
     patterns bind, each at the type of the slots it fills: ``Int`` for a
     position or an integer field, ``String`` for a string, the declared
     data type for a value of one, and the deduction's ``Item`` type for an
-    item.
+    item. Each call of a computation in the condition is bound before the
+    value that reads it (`_sequenced_condition`).
 
     Parameters
     ----------
@@ -1333,6 +1347,8 @@ def _lower_inline_guards(
     kinds : Mapping[str, Mapping[str, str | None]]
         For each rule by name, the kind of each pattern variable, as
         `rule_variable_keys` reads it.
+    computations : frozenset[str]
+        The flat names of the module's computations.
 
     Returns
     -------
@@ -1391,8 +1407,8 @@ def _lower_inline_guards(
                 parameters=parameters,
                 result_type=QiecTypeName(name="Bool"),
                 effects=QiecEffectRow(),
-                body=QiecReturnComputation(
-                    value=condition, line=rule.line, col=rule.col
+                body=_sequenced_condition(
+                    condition, computations, frozenset(variables), rule
                 ),
                 line=rule.line,
                 col=rule.col,
@@ -1404,6 +1420,91 @@ def _lower_inline_guards(
         )
         rules.append(rule.with_(guard=None, options=options))
     return deduction.with_(rules=tuple(rules)), tuple(guards)
+
+
+def _sequenced_condition(
+    condition: LetExprNode,
+    computations: frozenset[str],
+    variables: frozenset[str],
+    rule: SequentRule,
+) -> QiecComputation:
+    """A condition's body, each call of a computation bound before its use.
+
+    A value does not call a computation: a call is a step whose result a
+    later step reads. A guard is pure and total, which the guard check
+    establishes for the condition and every computation it reaches, so a
+    call may run before the value that reads it without changing what the
+    condition decides. Calls are bound innermost first, in the order the
+    condition writes them, and each is read in its place by a fresh local.
+
+    Parameters
+    ----------
+    condition : LetExprNode
+        The condition, its symbols resolved.
+    computations : frozenset[str]
+        The flat names of the module's computations.
+    variables : frozenset[str]
+        The variables the rule's patterns bind, which a fresh local avoids.
+    rule : SequentRule
+        The rule, blamed for a call that reads a name the condition binds.
+
+    Returns
+    -------
+    QiecComputation
+        The binds of the calls, ending in the return of the condition
+        with each call replaced by its result.
+
+    Raises
+    ------
+    CompositionError
+        If a call's arguments read a name the condition itself binds, so
+        the call cannot run before the value that binds it.
+    """
+    calls: list[tuple[str, LetExprCall]] = []
+    free = frozenset(free_let_names(condition))
+    taken = set(variables) | free
+
+    def sequenced(expr: LetExprNode) -> LetExprNode:
+        if not isinstance(expr, LetExprCall) or expr.func not in computations:
+            return expr
+        hoisted = {name for name, _ in calls}
+        bound = {
+            name
+            for argument in expr.args
+            for name in free_let_names(argument)
+            if name not in free and name not in hoisted
+        }
+        if bound:
+            raise CompositionError(
+                f"rule {rule.name!r}: its guard calls {expr.func!r} on "
+                f"{', '.join(sorted(bound))}, which the guard binds; a guard "
+                "calls a computation on the values its rule matched",
+                expr.line or rule.line,
+                expr.col or rule.col,
+            )
+        index = len(calls)
+        while f"__call{index}" in taken:
+            index += 1
+        name = f"__call{index}"
+        taken.add(name)
+        calls.append((name, expr))
+        return LetExprVar(name=name, line=expr.line, col=expr.col)
+
+    value = map_let_expr(condition, sequenced)
+    body: QiecComputation = QiecReturnComputation(
+        value=value, line=rule.line, col=rule.col
+    )
+    for name, call in reversed(calls):
+        body = QiecBindComputation(
+            binder=QiecLocalBinding(name=name, line=call.line, col=call.col),
+            first=QiecCallComputation(
+                callee=call.func, arguments=call.args, line=call.line, col=call.col
+            ),
+            then=body,
+            line=call.line,
+            col=call.col,
+        )
+    return body
 
 
 def _check_signature(
