@@ -52,7 +52,7 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.modules.interpret import FlatProgram
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.dsl.qiec_lowering import _Elaborator, prepared_source
+from quivers.dsl.qiec_lowering import _Elaborator, kept_or_prepared_source
 from quivers.dsl._abstract_relation_primitives import _Domain, _SchemaChecker
 from quivers.dsl._relation_expansion import RelationExpansionError
 from quivers.dsl._scoped_interpretations import declare_scoped_types
@@ -380,7 +380,7 @@ def tensor_sites(
         relation's schema variable ranges over is rejected.
     """
     module = flat.checking if checking and flat.checking is not None else flat.module
-    source, _expansion = prepared_source(
+    source = kept_or_prepared_source(
         module, module_name=module_name, file_path=file_path
     )
     elaborator = _Elaborator(source)

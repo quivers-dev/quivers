@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import NoReturn, cast
 
@@ -2057,6 +2058,117 @@ def prepared_source(
     return source, expansion
 
 
+type _PreparedKey = tuple[int, str, str, bool, tuple[str, ...]]
+
+type PreparedSources = dict[
+    _PreparedKey, tuple[surface.Module, QvrQiecSource, meta_phase.MetaExpansion]
+]
+"""Prepared sources by the module object and the arguments they were made of.
+
+Each entry holds its module, so the identity in its key stays that module's.
+"""
+
+_PREPARED: ContextVar[PreparedSources | None] = ContextVar(
+    "prepared_sources", default=None
+)
+"""Where the enclosing scope keeps the sources its lowerings prepare."""
+
+
+@contextmanager
+def keeping_prepared_sources(kept: PreparedSources) -> Iterator[None]:
+    """Keep the sources the lowerings of the scope prepare.
+
+    A lowering prepares its source itself whether or not one is kept, so
+    what observes a check sees all of it; a reader of the source alone
+    takes the kept one (`kept_or_prepared_source`).
+
+    Parameters
+    ----------
+    kept : PreparedSources
+        Where the sources are kept; the caller's, and as long-lived.
+
+    Yields
+    ------
+    None
+        Control, with the sources kept.
+    """
+    token = _PREPARED.set(kept)
+    try:
+        yield
+    finally:
+        _PREPARED.reset(token)
+
+
+def _prepared_key(
+    module: surface.Module,
+    module_name: str,
+    file_path: str,
+    elaborate_programs: bool,
+    members: Iterable[str],
+) -> _PreparedKey:
+    """The key of a prepared source with no compilation-local families.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The parsed module, keyed by its object.
+    module_name : str
+        The name identities derive from.
+    file_path : str
+        The path recorded on diagnostics.
+    elaborate_programs : bool
+        Whether ``program`` declarations become computations.
+    members : Iterable[str]
+        The generated members declared beyond those written.
+
+    Returns
+    -------
+    _PreparedKey
+        The key.
+    """
+    return (
+        id(module),
+        module_name,
+        file_path,
+        elaborate_programs,
+        tuple(sorted(set(members))),
+    )
+
+
+def kept_or_prepared_source(
+    module: surface.Module, *, module_name: str, file_path: str
+) -> QvrQiecSource:
+    """The source a module's lowering reads, as its lowering prepared it.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The parsed module.
+    module_name : str
+        The name identities derive from.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Returns
+    -------
+    QvrQiecSource
+        The source a lowering of this module object prepared in the
+        enclosing `keeping_prepared_sources` scope, under the same names;
+        prepared here when there is none.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If an expansion rejects the source.
+    """
+    kept = _PREPARED.get()
+    if kept is not None:
+        found = kept.get(_prepared_key(module, module_name, file_path, True, ()))
+        if found is not None:
+            return found[1]
+    return prepared_source(module, module_name=module_name, file_path=file_path)[0]
+
+
 def _lower_qvr_with_companions(
     module: surface.Module,
     *,
@@ -2102,6 +2214,7 @@ def _lower_qvr_with_companions(
     """
     if module_name is None:
         module_name = _module_name(file_path)
+    members = tuple(members)
     source, expansion = prepared_source(
         module,
         module_name=module_name,
@@ -2110,6 +2223,10 @@ def _lower_qvr_with_companions(
         families=families,
         members=members,
     )
+    kept = _PREPARED.get()
+    if kept is not None and families is None:
+        key = _prepared_key(module, module_name, file_path, elaborate_programs, members)
+        kept[key] = (module, source, expansion)
     lowerer = _QvrQiecCompanionLowerer()
     try:
         lower_checked(

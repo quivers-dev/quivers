@@ -66,6 +66,7 @@ from quivers.dsl.modules.interpret import FlatProgram, interpret
 from quivers.dsl.modules.resolve import Resolution
 from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import PreparedSources, keeping_prepared_sources
 from quivers.dsl.source_files import sources_loaded
 from quivers.dsl.step_resolution import StepResolutionError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
@@ -434,6 +435,12 @@ class MigrationUnit(ValueModel):
         path; filled on demand.
     reads : dict[str, CheckedFile]
         How the compiler reads each file's axes, by path; filled on demand.
+    flats : dict[str, FlatProgram]
+        The flat program rooted at each file already asked for, by path;
+        filled on demand, so every reading of a file is of one program.
+    prepared : PreparedSources
+        The sources the unit's checks prepared, which the reading of a
+        file's tensor sites takes; filled by each check.
     roots : tuple[str, ...]
         Further import roots of the unit's loose files, searched after a
         file's own directory, as ``qvr check --root`` searches them.
@@ -460,6 +467,12 @@ class MigrationUnit(ValueModel):
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     reads: dict[str, CheckedFile] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    flats: dict[str, FlatProgram] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    prepared: PreparedSources = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -517,6 +530,8 @@ class MigrationUnit(ValueModel):
             builds={},
             graphs={},
             reads={},
+            flats={},
+            prepared={},
         )
 
     def with_sources(self, files: Iterable[tuple[str, bytes]]) -> MigrationUnit:
@@ -592,16 +607,17 @@ class MigrationUnit(ValueModel):
             try:
                 flat = self._flat_program(path)
                 programs = (True, False) if flat.checking is not None else (False,)
-                found = tuple(
-                    site
-                    for checking in programs
-                    for site in tensor_sites(
-                        flat,
-                        module_name=module_stem(path),
-                        file_path=path,
-                        checking=checking,
+                with keeping_prepared_sources(self.prepared):
+                    found = tuple(
+                        site
+                        for checking in programs
+                        for site in tensor_sites(
+                            flat,
+                            module_name=module_stem(path),
+                            file_path=path,
+                            checking=checking,
+                        )
                     )
-                )
             except _COMPILER_REFUSALS as error:
                 raise MigrationError(
                     f"{path}: the hop reads what the source's types denote, and the "
@@ -773,8 +789,12 @@ class MigrationUnit(ValueModel):
         )
 
     def _flat_program(self, path: str) -> FlatProgram:
-        """Interpret the module graph rooted at one file of the unit."""
-        return interpret(self.graph(path))
+        """Interpret the module graph rooted at one file of the unit, once."""
+        found = self.flats.get(path)
+        if found is None:
+            found = interpret(self.graph(path))
+            self.flats[path] = found
+        return found
 
     def checked(self, path: str) -> CheckedFile:
         """Check one file of the unit with the target compiler.
@@ -836,7 +856,10 @@ class MigrationUnit(ValueModel):
             )
         )
         try:
-            with using_checked_verdicts(DirectVerdicts()):
+            with (
+                using_checked_verdicts(DirectVerdicts()),
+                keeping_prepared_sources(self.prepared),
+            ):
                 check_flat_program(flat, module_name=module_stem(path), file_path=path)
         except _COMPILER_REFUSALS as error:
             failure = str(error)

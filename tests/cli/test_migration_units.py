@@ -21,6 +21,7 @@ from quivers.cli.migrations._features import (
     migrate_with,
     replace_span,
 )
+from quivers.dsl import qiec_lowering
 from quivers.dsl.literate.tangle import read_module_text
 from quivers.dsl.loading import CheckedFlatProgram
 from quivers.dsl.modules.interpret import FlatProgram
@@ -731,6 +732,64 @@ def test_no_file_is_checked_over_an_unmigrated_import(
     widths.write_text(_WIDTHS)
     assert migrate_cli.main(_args(widths, durations)) == 0
     assert checked == ["use.qvr.md"]
+
+
+_SITES = """\
+family Mark : Type deriving (Eq)
+    constructor Dot : Mark
+    constructor Box : Int -> Mark
+
+export define outer[m : Nat, n : Nat](x : Real[Fin m], y : Real[Fin n]) : Real[Fin m, Fin n] !{} =
+    return for i : Fin m, j : Fin n. x[i] * y[j]
+"""
+
+
+def test_a_checked_file_is_interpreted_and_prepared_once_for_its_sites(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The sites read of a checked file are those read of an unchecked one."""
+    fresh = MigrationUnit.of((("m.qvr", _SITES.encode()),))
+    expected = fresh.tensor_sites("m.qvr")
+    assert expected
+    alone = MigrationUnit.of((("m.qvr", _SITES.encode()),)).checked("m.qvr")
+    assert alone.failure is None
+    assert alone.tabulations
+
+    unit = MigrationUnit.of((("m.qvr", _SITES.encode()),))
+    assert unit.checked("m.qvr") == alone
+
+    def refused(*_args: object, **_kwargs: object) -> object:
+        """Fail: the program was interpreted or prepared again.
+
+        Parameters
+        ----------
+        *_args : object
+            Ignored.
+        **_kwargs : object
+            Ignored.
+
+        Returns
+        -------
+        object
+            Never returns.
+
+        Raises
+        ------
+        AssertionError
+            Always.
+        """
+        raise AssertionError("the program was interpreted or prepared again")
+
+    monkeypatch.setattr(unit_module, "interpret", refused)
+    monkeypatch.setattr(qiec_lowering, "prepared_source", refused)
+    assert unit.tensor_sites("m.qvr") == expected
+
+
+def test_a_file_whose_sites_are_read_first_is_checked_with_every_observation() -> None:
+    alone = MigrationUnit.of((("m.qvr", _SITES.encode()),)).checked("m.qvr")
+    unit = MigrationUnit.of((("m.qvr", _SITES.encode()),))
+    unit.tensor_sites("m.qvr")
+    assert unit.checked("m.qvr") == alone
 
 
 def test_a_literate_module_resolves_its_imports_in_its_package(tmp_path: Path) -> None:
