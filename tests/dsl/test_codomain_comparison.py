@@ -116,6 +116,41 @@ def test_class_codes_are_not_real_coordinates() -> None:
     )
 
 
+_FLAG = "    let b <- sample Bernoulli(probs=0.3)\n    return b\n"
+_PLATED_FLAGS = "    let b : Row <- sample Bernoulli(probs=0.3)\n    return b\n"
+_REAL = "    let x <- sample Normal(loc=0.0, scale=1.0)\n    return x\n"
+_PLATED_REALS = "    let x : Row <- sample Normal(loc=0.0, scale=1.0)\n    return x\n"
+
+
+@pytest.mark.parametrize(
+    ("body", "type_"),
+    [(_FLAG, "Bool"), (_PLATED_FLAGS, "Bool[Fin 4]")],
+    ids=["one-flag", "a-flag-per-row"],
+)
+def test_the_value_type_refuses_flags_at_real_coordinates(
+    body: str, type_: str
+) -> None:
+    """Truth values are not real numbers, with a plate or without one."""
+    message = _refusal(_program("object Val : Real 1\n", "Val", body))
+    assert message.startswith(
+        f"program 'p' returns 'b' of type {type_} at its codomain `Val` "
+        "(`Real[Fin 1]`), whose values are single numbers"
+    )
+
+
+@pytest.mark.parametrize(
+    ("declared", "one", "per_row"),
+    [("Real 1", _REAL, _PLATED_REALS), ("Bool", _FLAG, _PLATED_FLAGS)],
+    ids=["reals", "flags"],
+)
+def test_a_plate_of_values_fits_where_one_value_does(
+    declared: str, one: str, per_row: str
+) -> None:
+    """A draw per row is a table of the codomain's values, so it fits."""
+    for body in (one, per_row):
+        loads(_program(f"object Val : {declared}\n", "Val", body))
+
+
 def test_a_vector_of_another_width_is_refused() -> None:
     """Three coordinates do not fit `Real 2`; the control is `Real 3`."""
     message = _refusal(_program("object V : Real 2\n", "V", _VECTOR))
