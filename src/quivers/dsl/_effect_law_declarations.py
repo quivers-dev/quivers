@@ -29,9 +29,14 @@ from quivers.qiec.effect_theories import (
     installed_handlers_of,
 )
 from quivers.qiec.handler_instances import handles_instance
-from quivers.qiec.handler_interchange import FiniteHandlerInterchange
+from quivers.qiec.handler_interchange import (
+    FiniteHandlerInterchange,
+    check_finite_handler_interchange,
+)
 from quivers.qiec.identifiers import ComputationId, EffectId, SiteId
+from quivers.qiec.laws import FiniteLawLimit, FiniteLawUnsupported
 from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.names import split_module
 from quivers.qiec.polynomial_laws import PolynomialLawUnsupported, _scalar
 from quivers.qiec.types import render_static
 
@@ -40,8 +45,8 @@ class AssumedEffectLaw(dx.Model):
     """An effect law its author takes on trust for one installed handler.
 
     A law marked ``assumed`` whose method cannot decide it for a handler
-    is recorded, never checked. `qvr check` and `qvr test` report each
-    record as a line with its location.
+    is recorded, never checked, with its location. `qvr check` reports each
+    record as an ``assumed-effect-law`` note and `qvr test` as a line.
 
     Parameters
     ----------
@@ -71,6 +76,79 @@ class AssumedEffectLaw(dx.Model):
     file: str
     line: int
     column: int
+
+    def statement(self) -> str:
+        """The record as one line, as `qvr check` and `qvr test` report it.
+
+        Returns
+        -------
+        str
+            The law, its instance and handler, named as the module that
+            declares the law writes them, and why its method cannot decide
+            it.
+        """
+        law, instance, handler = (
+            split_module(name)[1] for name in (self.law, self.instance, self.handler)
+        )
+        return (
+            f"effect law {law!r} of instance {instance!r} is assumed "
+            f"for handler {handler!r}: the {self.method} method cannot "
+            f"decide it: {self.reason}"
+        )
+
+
+class AssumedEffectInterchange(dx.Model):
+    """A handler interchange its author takes on trust.
+
+    An interchange marked ``assumed`` that the finite method cannot decide
+    is recorded, never checked, with its location. `qvr check` reports each
+    record as an ``assumed-effect-interchange`` note and `qvr test` as a
+    line.
+
+    Parameters
+    ----------
+    name : str
+        The interchange's name.
+    left : str
+        The wrapper computation that installs the handlers in one order.
+    right : str
+        The wrapper computation that installs them in the other order.
+    reason : str
+        Why the finite method cannot decide it.
+    file : str
+        The source file of the declaration.
+    line : int
+        The declaration's 1-based line.
+    column : int
+        The declaration's 0-based column.
+    """
+
+    name: str
+    left: str
+    right: str
+    reason: str
+    file: str
+    line: int
+    column: int
+
+    def statement(self) -> str:
+        """The record as one line, as `qvr check` and `qvr test` report it.
+
+        Returns
+        -------
+        str
+            The interchange and its two wrappers, named as the module that
+            declares it writes them, and why the finite method cannot
+            decide it.
+        """
+        name, left, right = (
+            split_module(item)[1] for item in (self.name, self.left, self.right)
+        )
+        return (
+            f"effect law interchange {name!r} of {left!r} and "
+            f"{right!r} is assumed: the finite method cannot decide it: "
+            f"{self.reason}"
+        )
 
 
 def assumed_effect_laws(
@@ -333,6 +411,99 @@ def _authored_effect_interchanges(
             (declaration.name, FiniteHandlerInterchange(left=left, right=right))
         )
     return tuple(statements)
+
+
+def _check_effect_interchanges(
+    source: Module, module: QiecModule, file_path: str
+) -> tuple[AssumedEffectInterchange, ...]:
+    """Decide every authored handler interchange.
+
+    An interchange is a stated law like any other: the finite method
+    decides it with its default bounds, a refuted one is refused, and one
+    the method cannot decide is refused unless its author marks it
+    ``assumed``. A marked interchange the method decides is decided.
+
+    Parameters
+    ----------
+    source : Module
+        The parsed source.
+    module : QiecModule
+        The checked module.
+    file_path : str
+        The source file, for diagnostics and records.
+
+    Returns
+    -------
+    tuple[AssumedEffectInterchange, ...]
+        One record per marked interchange the method cannot decide, in
+        declaration order.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-effect-interchange`` at the declaration, when the
+        finite method refutes an interchange, marked or not, or cannot
+        decide one that is not marked ``assumed``; and as
+        `_authored_effect_interchanges` raises for a malformed claim.
+    """
+    declarations = {
+        item.name: item
+        for item in source.statements
+        if isinstance(item, QiecHandlerInterchangeDecl)
+    }
+
+    def refuse(declaration: QiecHandlerInterchangeDecl, message: str) -> NoReturn:
+        """Refuse an interchange at its declaration.
+
+        Parameters
+        ----------
+        declaration : QiecHandlerInterchangeDecl
+            The declaration refused.
+        message : str
+            What the finite method found.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            Always.
+        """
+        raise QiecDiagnosticError(
+            f"effect law interchange `{declaration.name}` of "
+            f"`{declaration.left}` and `{declaration.right}` {message}",
+            code="qiec-effect-interchange",
+            file=file_path,
+            line=declaration.line,
+            column=declaration.col,
+        )
+
+    records: list[AssumedEffectInterchange] = []
+    for name, statement in _authored_effect_interchanges(source, module, file_path):
+        declaration = declarations[name]
+        try:
+            decision = check_finite_handler_interchange(module, statement)
+        except (FiniteLawUnsupported, FiniteLawLimit) as error:
+            if not declaration.assumed:
+                refuse(
+                    declaration,
+                    f"cannot be decided by the finite method: {error}; an "
+                    "interchange the compiler cannot decide may be stated as "
+                    "an axiom by adding `assumed` to its options",
+                )
+            records.append(
+                AssumedEffectInterchange(
+                    name=declaration.name,
+                    left=declaration.left,
+                    right=declaration.right,
+                    reason=str(error),
+                    file=file_path,
+                    line=declaration.line,
+                    column=declaration.col,
+                )
+            )
+            continue
+        if decision.counterexample is not None:
+            refuse(declaration, f"is refuted: {decision.counterexample}")
+    return tuple(records)
 
 
 def _authored_bernoulli_completions(

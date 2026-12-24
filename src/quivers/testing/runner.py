@@ -48,6 +48,10 @@ from quivers.dsl import (
     check_flat_program,
 )
 from quivers.dsl.loading import located_error, refuse_unfilled
+from quivers.dsl._effect_law_declarations import (
+    AssumedEffectInterchange,
+    AssumedEffectLaw,
+)
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes._shared import OptionName, OptionNumber, OptionString
 from quivers.dsl.ast_nodes.let_expressions import (
@@ -409,6 +413,11 @@ class ModuleReport(dx.Model):
     laws
         The laws of the signatures the module's modules match, each
         checked or tested before the tests ran.
+    assumed_effect_laws
+        The effect laws the module takes as assumed, never checked.
+    assumed_effect_interchanges
+        The handler interchanges the module takes as assumed, never
+        checked.
     """
 
     path: str
@@ -416,6 +425,8 @@ class ModuleReport(dx.Model):
     results: tuple[TestResult, ...] = ()
     error: str = ""
     laws: tuple[LawReport, ...] = ()
+    assumed_effect_laws: tuple[AssumedEffectLaw, ...] = ()
+    assumed_effect_interchanges: tuple[AssumedEffectInterchange, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -434,7 +445,8 @@ class ModuleReport(dx.Model):
         Returns
         -------
         dict
-            Its path, digest, verdict, error, results, and laws.
+            Its path, digest, verdict, error, results, laws, and
+            assumptions.
         """
         data: dict[str, str | bool | list] = {
             "path": self.path,
@@ -444,6 +456,14 @@ class ModuleReport(dx.Model):
         }
         if self.laws:
             data["laws"] = [item.model_dump() for item in self.laws]
+        if self.assumed_effect_laws:
+            data["assumed_effect_laws"] = [
+                item.model_dump() for item in self.assumed_effect_laws
+            ]
+        if self.assumed_effect_interchanges:
+            data["assumed_effect_interchanges"] = [
+                item.model_dump() for item in self.assumed_effect_interchanges
+            ]
         if self.error:
             data["error"] = self.error
         return data
@@ -1650,7 +1670,12 @@ def run_module(
         return ModuleReport(path=str(path), error=_reported(error))
     tests = tuple(test for test in parsed.tests if select is None or select(test))
     if not tests:
-        return ModuleReport(path=str(path), laws=judged.laws)
+        return ModuleReport(
+            path=str(path),
+            laws=judged.laws,
+            assumed_effect_laws=judged.assumed_effect_laws,
+            assumed_effect_interchanges=judged.assumed_effect_interchanges,
+        )
     try:
         checked = _tested(flat, parsed, judged, str(path))
     except (ModuleError, ValueError) as error:
@@ -1660,6 +1685,8 @@ def run_module(
         digest=checked.digest,
         results=tuple(run_test(checked, test, cache) for test in tests),
         laws=checked.laws,
+        assumed_effect_laws=judged.assumed_effect_laws,
+        assumed_effect_interchanges=judged.assumed_effect_interchanges,
     )
 
 

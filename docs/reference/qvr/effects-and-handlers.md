@@ -591,7 +591,11 @@ effect_law stable_facts [instance=world, operations=[holds], left=read_twice, ri
 
 A law marked `assumed` is an axiom the author takes on trust: where the method cannot decide it, for
 instance because a carrier it quantifies over is `Int`, it is recorded as assumed for that handler,
-never as checked, and `qvr check` and `qvr test` report it with its location and the reason. The
+never as checked, and `qvr check` and `qvr test` report it with its location and the reason:
+`qvr check` as a `note[assumed-effect-law]` at the law, and `qvr test` as a line beginning
+`assumed`. A handler interchange, `effect_law swap [interchange=[left, right]]`, is decided at
+compile time by the same rule with the finite method, and an `assumed` interchange is reported as a
+`note[assumed-effect-interchange]`. The
 marker never weakens a check: a law the method decides is decided whether or not it is marked, and
 refused when an installed handler refutes it. The refusal of an unmarked law names the remedy.
 

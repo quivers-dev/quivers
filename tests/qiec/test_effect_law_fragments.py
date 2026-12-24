@@ -16,7 +16,7 @@ from quivers.dsl._effect_law_declarations import (
     _check_effect_laws,
     assumed_effect_laws,
 )
-from quivers.dsl.ast_nodes.qiec import QiecEffectLawDecl
+from quivers.dsl.ast_nodes.qiec import QiecEffectLawDecl, QiecHandlerInterchangeDecl
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.parser._registry import ParseError
@@ -260,15 +260,16 @@ def test_a_named_generic_handler_is_checked_by_the_plan() -> None:
 
 def test_a_handler_of_another_application_is_refused_naming_both() -> None:
     """A ``Reader[Unit]`` handler has no instantiation at ``Reader[Bool]``."""
-    source = _READER.replace(
-        "right=agreed]", "right=agreed, handlers=[united]]"
-    ) + """
+    source = (
+        _READER.replace("right=agreed]", "right=agreed, handlers=[united]]")
+        + """
 handler united for Reader[Unit] : Bool -> Bool [coverage=total, forwards=none, implementation=authored]
     return result =>
         return result
     ask resumes 1 =>
         resume(unit)
 """
+    )
     message = str(_refusal(source))
     assert "Reader[Unit]" in message and "Reader[Bool]" in message
 
@@ -338,6 +339,27 @@ def test_a_law_in_an_importing_module_checks_the_imported_generic_handler() -> N
     assert decision.status == "checked"
 
 
+def test_an_assumed_interchange_round_trips_through_the_emitter() -> None:
+    """``assumed`` on an interchange is parsed as a flag and printed back."""
+    line = "effect_law swap [interchange=[flag_twice, agreed], assumed]"
+    (claim,) = (
+        item
+        for item in parse(_READER + line + "\n").statements
+        if isinstance(item, QiecHandlerInterchangeDecl)
+    )
+    assert claim.assumed
+    emitted = module_to_source(parse(_READER + line + "\n"))
+    assert line in emitted
+    plain = line.replace(", assumed", "")
+    (unmarked,) = (
+        item
+        for item in parse(_READER + plain + "\n").statements
+        if isinstance(item, QiecHandlerInterchangeDecl)
+    )
+    assert not unmarked.assumed
+    assert ", assumed" not in module_to_source(parse(_READER + plain + "\n"))
+
+
 def test_an_assumed_law_round_trips_through_the_emitter() -> None:
     """``assumed`` is parsed as a flag and printed back."""
     source = _READER.replace("right=agreed]", "right=agreed, assumed]")
@@ -349,7 +371,9 @@ def test_an_assumed_law_round_trips_through_the_emitter() -> None:
     assert "right=agreed, assumed]" in emitted
     assert module_to_source(parse(emitted)) == emitted
     (plain,) = (
-        item for item in parse(_READER).statements if isinstance(item, QiecEffectLawDecl)
+        item
+        for item in parse(_READER).statements
+        if isinstance(item, QiecEffectLawDecl)
     )
     assert not plain.assumed
     assert ", assumed" not in module_to_source(parse(_READER))
@@ -360,11 +384,16 @@ def test_an_assumed_law_round_trips_through_the_emitter() -> None:
     [
         "effect_law same_flag [instance=flag, operations=[ask], left=flag_twice, "
         "right=agreed, assumed=true]",
-        "effect_law swap [interchange=[flag_twice, agreed], assumed]",
+        "effect_law swap [interchange=[flag_twice, agreed], assumed=true]",
+        "effect_law gradient [primal=flag_twice, jvp=agreed, vjp=[agreed, agreed], "
+        "assumed]",
+        'effect_law split [completion=flag_twice, sites=["a", "b"], '
+        "probabilities=[0.5, 0.5], assumed]",
     ],
 )
 def test_assumed_takes_no_value_and_marks_only_an_equation(law: str) -> None:
-    """A valued ``assumed`` and an assumed interchange are refused."""
+    """A valued ``assumed`` is refused, and so is ``assumed`` on a claim
+    that is neither an equation nor an interchange."""
     source = _READER.replace(
         "effect_law same_flag [instance=flag, operations=[ask], left=flag_twice, "
         "right=agreed]",
@@ -457,7 +486,5 @@ define run(a : Real) : Real !{} =
     compiler = Compiler(parse(checked), module_name="laws", file_path="laws.qvr")
     compiler.compile()
     assert compiler.qiec_module is not None
-    decisions = _check_effect_laws(
-        parse(checked), compiler.qiec_module, "laws.qvr"
-    )
+    decisions = _check_effect_laws(parse(checked), compiler.qiec_module, "laws.qvr")
     assert assumed_effect_laws(parse(checked), decisions, "laws.qvr") == ()

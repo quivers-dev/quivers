@@ -666,10 +666,13 @@ def _walk_effect_law(
                 f"effect law option 'assumed' takes no value at line "
                 f"{assumed.line}, col {assumed.col}"
             )
-        if not set(options) <= {*keys, "handlers", "method"}:
+        if not (
+            set(options) <= {*keys, "handlers", "method"}
+            or set(options) == {"interchange"}
+        ):
             raise ParseError(
-                "only an equation between two computations may be assumed, "
-                f"at line {assumed.line}, col {assumed.col}"
+                "only an equation between two computations or an interchange "
+                f"may be assumed, at line {assumed.line}, col {assumed.col}"
             )
 
     def name(key: str) -> str:
@@ -810,6 +813,7 @@ def _walk_effect_law(
             docs=docs,
             line=line,
             col=col,
+            assumed=assumed is not None,
         )
 
     missing = tuple(key for key in keys if key not in options)

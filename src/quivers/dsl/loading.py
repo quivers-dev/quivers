@@ -18,6 +18,10 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.compiler import Compiler, CompileError
+from quivers.dsl._effect_law_declarations import (
+    AssumedEffectInterchange,
+    AssumedEffectLaw,
+)
 from quivers.dsl.compiler._checked_lowerings import lowering_key
 from quivers.dsl.compiler._checked_verdicts import VERDICT_TAG, checked_verdicts
 from quivers.dsl.literate.tangle import module_stem
@@ -746,6 +750,12 @@ class CheckedFlatProgram(ValueModel):
         Every law the check decided or tested: each equation of the theory
         of each model it checked, then each law of each signature a module
         matches.
+    assumed_effect_laws
+        The effect laws the program takes as assumed, located in the file
+        that declares each.
+    assumed_effect_interchanges
+        The handler interchanges the program takes as assumed, located as
+        the laws are.
     """
 
     core: QiecModule | None = dx.field(
@@ -758,6 +768,8 @@ class CheckedFlatProgram(ValueModel):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     laws: tuple[LawReport, ...] = ()
+    assumed_effect_laws: tuple[AssumedEffectLaw, ...] = ()
+    assumed_effect_interchanges: tuple[AssumedEffectInterchange, ...] = ()
 
     def compiled(self) -> Program:
         """The compiled program.
@@ -782,15 +794,21 @@ class CheckedFlatProgram(ValueModel):
 
 
 class _Verdict(dx.Model):
-    """What a passed check records: the laws it decided or tested.
+    """What a passed check records: the laws it decided, tested or assumed.
 
     Parameters
     ----------
     laws
         The law reports, in the order the check made them.
+    assumed_effect_laws
+        The effect laws the program takes as assumed.
+    assumed_effect_interchanges
+        The handler interchanges the program takes as assumed.
     """
 
     laws: tuple[LawReport, ...] = ()
+    assumed_effect_laws: tuple[AssumedEffectLaw, ...] = ()
+    assumed_effect_interchanges: tuple[AssumedEffectInterchange, ...] = ()
 
 
 def verdict_key(
@@ -1032,7 +1050,11 @@ def check_flat_program(
             compiled=False,
         )
         fresh.append(checked)
-        return _Verdict(laws=checked.laws).model_dump_json()
+        return _Verdict(
+            laws=checked.laws,
+            assumed_effect_laws=checked.assumed_effect_laws,
+            assumed_effect_interchanges=checked.assumed_effect_interchanges,
+        ).model_dump_json()
 
     key = verdict_key(
         flat,
@@ -1058,7 +1080,13 @@ def check_flat_program(
     runtime = Compiler(
         flat.module, module_name=module_name, file_path=file_path, members=chosen
     ).qiec_module
-    return CheckedFlatProgram(core=runtime, runtime=runtime, laws=verdict.laws)
+    return CheckedFlatProgram(
+        core=runtime,
+        runtime=runtime,
+        laws=verdict.laws,
+        assumed_effect_laws=verdict.assumed_effect_laws,
+        assumed_effect_interchanges=verdict.assumed_effect_interchanges,
+    )
 
 
 def _checked(
@@ -1135,7 +1163,43 @@ def _checked(
     laws = model_law_reports(compiler.theory_layer)
     if flat.laws and runtime is not None:
         laws += check_signature_laws(flat, runtime)
-    return CheckedFlatProgram(core=runtime, runtime=runtime, program=program, laws=laws)
+    return CheckedFlatProgram(
+        core=runtime,
+        runtime=runtime,
+        program=program,
+        laws=laws,
+        assumed_effect_laws=tuple(
+            _located_record(record, flat) for record in compiler.assumed_effect_laws
+        ),
+        assumed_effect_interchanges=tuple(
+            _located_record(record, flat)
+            for record in compiler.assumed_effect_interchanges
+        ),
+    )
+
+
+def _located_record[Assumed: (AssumedEffectLaw, AssumedEffectInterchange)](
+    record: Assumed, flat: FlatProgram
+) -> Assumed:
+    """Locate an assumption record in the file that declares it.
+
+    Parameters
+    ----------
+    record : AssumedEffectLaw or AssumedEffectInterchange
+        The record, located in the flat program.
+    flat : FlatProgram
+        The interpreted module graph.
+
+    Returns
+    -------
+    AssumedEffectLaw or AssumedEffectInterchange
+        The record at its module's file and line; a root-module record is
+        returned as it is.
+    """
+    located = flat.source_map.locate(record.line, record.column)
+    if located is None or flat.source_map.module_at(record.line) == flat.root:
+        return record
+    return record.with_(file=located.file, line=located.line, column=located.column)
 
 
 def loads(

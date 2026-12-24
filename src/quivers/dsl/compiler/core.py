@@ -88,6 +88,8 @@ from quivers.dsl.compiler.resolution import _ResolutionMixin
 from quivers.dsl.compiler.expressions import _ExpressionsMixin
 from quivers.dsl.program_elaboration import GAP_CODE
 from quivers.dsl._effect_law_declarations import (
+    AssumedEffectInterchange,
+    AssumedEffectLaw,
     _authored_bernoulli_completions,
     _authored_checkpoint_derivatives,
     _authored_derivative_rules,
@@ -253,6 +255,10 @@ class Compiler(
         ] = ()
         self._qiec_generated_declarations: tuple[GeneratedDeclaration, ...] = ()
         self._qiec_local_arrow_programs: tuple[str, ...] | None = None
+        self._assumed_effect_claims: (
+            tuple[tuple[AssumedEffectLaw, ...], tuple[AssumedEffectInterchange, ...]]
+            | None
+        ) = None
         self._deferred_statements: tuple[Statement, ...] = ()
         # The QIEC projection is lowered on first use, after the
         # statements' own checks when `compile` drives it, so a source
@@ -485,7 +491,77 @@ class Compiler(
             self._packed_interpretations = checked.packed_interpretations
             self._qiec_generated_declarations = checked.generated_declarations
             self._qiec_local_arrow_programs = checked.local_arrow_programs
+            self._assumed_effect_claims = (
+                checked.assumed_effect_laws,
+                checked.assumed_effect_interchanges,
+            )
         return self._qiec_module
+
+    @property
+    def assumed_effect_laws(self) -> tuple[AssumedEffectLaw, ...]:
+        """The effect laws the source takes as assumed.
+
+        Returns
+        -------
+        tuple[AssumedEffectLaw, ...]
+            One record per law marked ``assumed`` and handler its method
+            cannot decide it for, located at the law; empty for a source
+            with no QIEC surface.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the source's QIEC surface fails to lower.
+        """
+        return self._assumed_effect_records()[0]
+
+    @property
+    def assumed_effect_interchanges(self) -> tuple[AssumedEffectInterchange, ...]:
+        """The handler interchanges the source takes as assumed.
+
+        Returns
+        -------
+        tuple[AssumedEffectInterchange, ...]
+            One record per interchange marked ``assumed`` that the finite
+            method cannot decide, located at its declaration; empty for a
+            source with no QIEC surface.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the source's QIEC surface fails to lower.
+        """
+        return self._assumed_effect_records()[1]
+
+    def _assumed_effect_records(
+        self,
+    ) -> tuple[tuple[AssumedEffectLaw, ...], tuple[AssumedEffectInterchange, ...]]:
+        """The records of the source's assumed laws and interchanges.
+
+        Returns
+        -------
+        tuple
+            The assumed laws and the assumed interchanges.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the source's QIEC surface fails to lower.
+        """
+        if self._assumed_effect_claims is None and self._qiec_source is not None:
+            if self._qiec_module is None:
+                self.qiec_module
+            else:
+                # A caller reused the checked core without its source
+                # companions; the records are its open source's.
+                checked = self._lower_qiec_with_companions(
+                    getattr(self, "_qiec_open_source", None) or self._qiec_source
+                )
+                self._assumed_effect_claims = (
+                    checked.assumed_effect_laws,
+                    checked.assumed_effect_interchanges,
+                )
+        return self._assumed_effect_claims or ((), ())
 
     @property
     def theory_layer(self) -> TheoryLayer:
@@ -992,9 +1068,8 @@ class Compiler(
             max_work=max_work,
             fuel=fuel,
             authored=frozenset(declared),
+            interchange_names=tuple(name for name, _ in authored),
         )
-        if authored:
-            plan = plan._with_interchange_names(tuple(name for name, _ in authored))
         if entry.kind == "program" and self._qiec_source is not None:
             return plan._with_program_source(self._qiec_source)
         return plan
@@ -1427,6 +1502,7 @@ class Compiler(
         self._packed_interpretations = ()
         self._qiec_generated_declarations = ()
         self._qiec_local_arrow_programs = None
+        self._assumed_effect_claims = None
         if self._qiec_source is not None:
             self._qiec_source = resolved
             self._module = non_qiec_projection(self._read_structures(resolved))
@@ -1509,6 +1585,7 @@ class Compiler(
         self._packed_interpretations = packed_interpretations
         self._qiec_generated_declarations = ()
         self._qiec_local_arrow_programs = None
+        self._assumed_effect_claims = None
         return True
 
     def _attach_host_data_types(self, module: QiecModule) -> None:

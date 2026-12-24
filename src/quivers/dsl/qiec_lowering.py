@@ -45,13 +45,14 @@ from quivers.dsl._bijections import (
     lower_bijection_chain,
 )
 from quivers.dsl._effect_law_declarations import (
+    AssumedEffectInterchange,
     AssumedEffectLaw,
     assumed_effect_laws,
     _authored_bernoulli_completions,
     _authored_checkpoint_derivatives,
     _authored_derivative_rules,
-    _authored_effect_interchanges,
     _authored_effect_law_obligations,
+    _check_effect_interchanges,
     _check_effect_laws,
     _authored_implicit_derivatives,
 )
@@ -485,6 +486,9 @@ class CheckedQvrQiec(QiecModel):
         The effect laws their author marks ``assumed`` that the method
         cannot decide, one per law and installed handler, each recorded
         and never checked.
+    assumed_effect_interchanges : tuple of AssumedEffectInterchange
+        The handler interchanges their author marks ``assumed`` that the
+        finite method cannot decide, each recorded and never checked.
     """
 
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -499,6 +503,9 @@ class CheckedQvrQiec(QiecModel):
     )
     local_arrow_programs: tuple[str, ...] = ()
     assumed_effect_laws: tuple[AssumedEffectLaw, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    assumed_effect_interchanges: tuple[AssumedEffectInterchange, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
@@ -1038,7 +1045,9 @@ class QvrQiecLowerer:
         check_prefold_interpretations(elaborator, module, registry)
         _authored_effect_law_obligations(source.syntax, module, source.file_path)
         theories = _check_effect_laws(source.syntax, module, source.file_path)
-        _authored_effect_interchanges(source.syntax, module, source.file_path)
+        interchanges = _check_effect_interchanges(
+            source.syntax, module, source.file_path
+        )
         _authored_derivative_rules(source.syntax, module, source.file_path)
         _authored_bernoulli_completions(source.syntax, module, source.file_path)
         _authored_checkpoint_derivatives(source.syntax, module, source.file_path)
@@ -1055,6 +1064,7 @@ class QvrQiecLowerer:
             assumed_effect_laws=assumed_effect_laws(
                 source.syntax, theories, source.file_path
             ),
+            assumed_effect_interchanges=interchanges,
         )
 
     def lower(self, checked: CheckedQvrQiec, /) -> QiecModule:

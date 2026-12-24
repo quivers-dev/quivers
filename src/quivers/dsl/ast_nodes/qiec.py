@@ -1896,6 +1896,10 @@ class QiecHandlerInterchangeDecl(Statement):
         The 1-based source line and 0-based column.
     kind
         The discriminator, always `"handler_interchange_decl"`.
+    assumed
+        Whether the author takes the interchange as an axiom: one the
+        finite method cannot decide is then recorded as assumed rather
+        than refused. One the method decides is decided either way.
     """
 
     name: str
@@ -1906,6 +1910,7 @@ class QiecHandlerInterchangeDecl(Statement):
     line: int = 0
     col: int = 0
     kind: Literal["handler_interchange_decl"] = "handler_interchange_decl"
+    assumed: bool = False
 
 
 type QiecHandlerImplementation = Literal["authored", "foreign"]

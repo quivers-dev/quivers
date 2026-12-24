@@ -1765,7 +1765,8 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         lines = _doc_lines(stmt.docs, indent)
         lines.append(
             f"{_pad(indent)}effect_law {stmt.name} "
-            f"[interchange=[{stmt.left}, {stmt.right}]]"
+            f"[interchange=[{stmt.left}, {stmt.right}]"
+            f"{', assumed' if stmt.assumed else ''}]"
         )
         return "\n".join(lines)
     if isinstance(stmt, QiecScopedOperationDecl):

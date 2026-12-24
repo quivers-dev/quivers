@@ -2352,13 +2352,20 @@ the first resumption updates the outer cell before the second reads it.
 inner cell starts from the captured initial state. The certificate
 concerns the returned value for this body. Trace observations and
 other computations require their own evidence. Add
-`effect_law independent_cells [interchange=[cells_lr, cells_rl]]` and
-`effect_law state_choice [interchange=[state_first, choice_first]]` to
-declare these checks in source. Each declaration names two distinct
-computation wrappers in the same module. `Compiler.effect_plan` reports
-the claim name and a checked, refuted, or unresolved outcome.
-`interchanges=...` can still request additional finite comparisons from
-Python. Ordinary discharge uses its own rules.
+`effect_law independent_cells [interchange=[cells_lr, cells_rl]]` to
+declare the first check in source. Each declaration names two distinct
+computation wrappers in the same module. A declared interchange is a
+stated law like any other, decided at compile time: one the finite method
+refutes is refused with `qiec-effect-interchange` and the separating
+assignment, so `effect_law state_choice [interchange=[state_first,
+choice_first]]` does not compile. One the method cannot decide, such as a
+pair whose sides change a handler installation, is refused unless its
+options end in `assumed`, which records it as an axiom; the marker never
+weakens a decided check. `Compiler.effect_plan` reports, under the claim's
+name, the judgement compilation made of it: checked, or unresolved with
+the reason for an assumed one. `interchanges=...` requests further finite
+comparisons from Python, which report checked, refuted, or unresolved
+within the plan's bounds. Ordinary discharge uses its own rules.
 
 <!-- compile: qiec -->
 ```qvr

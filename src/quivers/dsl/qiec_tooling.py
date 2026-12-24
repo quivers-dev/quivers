@@ -69,6 +69,10 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecIndexMapDecl,
 )
 from quivers.dsl.compiler import Compiler, CompileError
+from quivers.dsl._effect_law_declarations import (
+    AssumedEffectInterchange,
+    AssumedEffectLaw,
+)
 from quivers.dsl.compiler._prelude import ProgramGapError
 from quivers.dsl.program_elaboration import GAP_CODE
 from quivers.dsl._data_inference import has_inferred_objects
@@ -266,7 +270,12 @@ class QiecBinding(QiecModel):
 
 
 class ToolingAnalysis(QiecModel):
-    """The two elaboration products needed by user-facing tools."""
+    """The two elaboration products needed by user-facing tools.
+
+    ``assumed_effect_laws`` and ``assumed_effect_interchanges`` are the
+    records of the laws and interchanges the source takes as assumed, empty
+    when its QIEC surface did not lower.
+    """
 
     compiler: Compiler = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     env: dict[str, HeldValue] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
@@ -277,6 +286,12 @@ class ToolingAnalysis(QiecModel):
     )
     compile_error: CompileError | None = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    assumed_effect_laws: tuple[AssumedEffectLaw, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    assumed_effect_interchanges: tuple[AssumedEffectInterchange, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
 
@@ -343,6 +358,8 @@ def analyze_module(
 
     qiec_module: QiecModule | None = None
     qiec_diags: list[QiecToolingDiagnostic] = []
+    assumed_laws: tuple[AssumedEffectLaw, ...] = ()
+    assumed_interchanges: tuple[AssumedEffectInterchange, ...] = ()
     non_qiec_module = non_qiec_projection(module)
     try:
         compiler = Compiler(
@@ -352,6 +369,8 @@ def analyze_module(
             members=members,
         )
         qiec_module = compiler.qiec_module
+        assumed_laws = compiler.assumed_effect_laws
+        assumed_interchanges = compiler.assumed_effect_interchanges
     except Exception as error:
         if not has_qiec_surface(module):
             raise
@@ -403,6 +422,8 @@ def analyze_module(
         qiec_module=qiec_module,
         qiec_diagnostics=tuple(qiec_diags),
         compile_error=compile_error,
+        assumed_effect_laws=assumed_laws,
+        assumed_effect_interchanges=assumed_interchanges,
     )
 
 

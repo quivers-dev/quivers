@@ -749,30 +749,6 @@ class EffectPlan:
     _program_source: object | None = field(default=None, compare=False, repr=False)
     _claim_request: object | None = field(default=None, compare=False, repr=False)
 
-    def _with_interchange_names(self, names: tuple[str, ...]) -> EffectPlan:
-        """Bind source names to the leading authored interchange checks.
-
-        Parameters
-        ----------
-        names : tuple[str, ...]
-            The names in the compiler's authored request order.
-
-        Returns
-        -------
-        EffectPlan
-            The plan with matching names in its request and live reports.
-        """
-        request = self._checked_claim_request()
-        authored = tuple(
-            replace(report, name=name)
-            for name, report in zip(names, self.interchanges[: len(names)], strict=True)
-        )
-        return replace(
-            self,
-            interchanges=(*authored, *self.interchanges[len(names) :]),
-            _claim_request=replace(request, interchange_names=names),
-        )
-
     def _with_program_source(self, source: Module) -> EffectPlan:
         """Retain the compiler's source bound to this exact checked graph.
 
@@ -4151,6 +4127,7 @@ def checked_effect_plan(
     max_work: int = 65_536,
     fuel: int = 65_536,
     authored: frozenset[EffectLawObligation] = frozenset(),
+    interchange_names: tuple[str, ...] = (),
 ) -> EffectPlan:
     """Report actual carrier shapes, exact law evidence, and ordinary discharge.
 
@@ -4181,6 +4158,12 @@ def checked_effect_plan(
         each by `decide_local_theory`, refusing a refuted law and an
         undecidable one not marked ``assumed``; the plan reports the same
         judgement rather than deciding it again under its own limits.
+    interchange_names : tuple[str, ...]
+        The source names of the leading interchanges, those written in the
+        source. Compilation decides each with the finite method's default
+        bounds, refusing a refuted one and an undecidable one not marked
+        ``assumed``; the plan reports the same judgement, and the bounds
+        given here apply to the interchanges after them.
 
     Returns
     -------
@@ -4212,6 +4195,7 @@ def checked_effect_plan(
         max_work,
         fuel,
         authored=authored,
+        interchange_names=interchange_names,
     )
     laws, comparisons = _checked_claims(request)
     discharge = discharge_module(module)
@@ -4287,17 +4271,27 @@ def _checked_claims(
             if index < len(request.interchange_names)
             else None
         )
+        # An interchange the source declares reports the judgement
+        # compilation made of it, at the method's default bounds; the
+        # request's bounds apply to the interchanges it asks for besides.
         try:
-            decision = check_finite_handler_interchange(
-                module,
-                statement,
-                max_assignments=request.max_assignments,
-                fuel=request.fuel,
+            decision = (
+                check_finite_handler_interchange(module, statement)
+                if name is not None
+                else check_finite_handler_interchange(
+                    module,
+                    statement,
+                    max_assignments=request.max_assignments,
+                    fuel=request.fuel,
+                )
             )
         except (FiniteLawLimit, FiniteLawUnsupported) as error:
-            comparisons.append(
-                EffectInterchangeReport(statement, None, str(error), name)
+            reason = (
+                f"assumed by its declaration: {error}"
+                if name is not None
+                else str(error)
             )
+            comparisons.append(EffectInterchangeReport(statement, None, reason, name))
         else:
             comparisons.append(EffectInterchangeReport(statement, decision, None, name))
     return laws, tuple(comparisons)
