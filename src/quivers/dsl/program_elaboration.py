@@ -600,6 +600,11 @@ class ObjectInfo(QiecModel):
         (``object Proofs : Meaning.Proofs``), or for a type named where an
         object stands, the type as written; the elaborator resolves it to
         the object's value type.
+    elements
+        For a finite set of named symbols, or a finite type passed for a
+        program's object parameter, the type of its elements as written.
+        ``None`` for a finite set given by its size, whose elements are
+        the positions ``Fin extent``.
     """
 
     extent: int | IndexTerm | None = dx.field(
@@ -616,6 +621,9 @@ class ObjectInfo(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     declared_type: QiecTypeExpr | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    elements: QiecTypeExpr | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
 
@@ -10798,7 +10806,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     def _object_value(
         self: _Elaborator,
         info: ObjectInfo,
-        node: ObjectExpr | ProgramDecl | SampleStep | CallStep,
+        node: ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl,
     ) -> TypeExpr | None:
         """The value type of an object, where the object states one.
 
@@ -10809,7 +10817,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         ----------
         info : ObjectInfo
             The factor's shape.
-        node : ObjectExpr | ProgramDecl | SampleStep | CallStep
+        node : ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl
             The source node a diagnostic is located at.
 
         Returns
@@ -10828,6 +10836,46 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return tensor_type(info.coordinates, (_extent(info.width),))
         if info.declared_type is not None:
             return self._declared_object_type(info.declared_type, node)
+        return None
+
+    def _object_element(
+        self: _Elaborator,
+        info: ObjectInfo,
+        node: ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl,
+    ) -> TypeExpr | None:
+        """The type of one element of an object.
+
+        The element type is read from the object's shape, so a program's
+        object parameter has the element type of the object passed for it.
+
+        Parameters
+        ----------
+        info : ObjectInfo
+            The object's shape.
+        node : ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl
+            The source node a diagnostic is located at.
+
+        Returns
+        -------
+        TypeExpr | None
+            The object's value type where it states one (`_object_value`),
+            the type of its symbols for an enumerated object or an
+            alphabet, ``Fin n`` for any other finite set of ``n``
+            elements, and ``None`` for an object with no element type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an object of a declared type names no type, or an
+            enumerated object repeats a symbol.
+        """
+        value = self._object_value(info, node)
+        if value is not None:
+            return value
+        if info.elements is not None:
+            return self._declared_object_type(info.elements, node)
+        if info.finite and info.extent is not None:
+            return fin_type(_extent(info.extent))
         return None
 
     def _refuse_other_cardinality(
@@ -10867,6 +10915,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if not isinstance(extent, IndexLiteral) or extent.value == info.extent:
             return
         size = extent.value
+        held = self._object_element(info, declaration)
+        assert held is not None
         self._fail(
             declaration,
             phrase(
@@ -10875,7 +10925,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 f", whose elements are the {size} values of ",
                 mention_static(element),
                 ", at its codomain ",
-                *_codomain_text(paired.factor, fin_type(_extent(info.extent))),
+                *_codomain_text(paired.factor, held),
                 f", a finite set of {info.extent} elements",
             ),
             code="qiec-program",
@@ -18553,11 +18603,19 @@ def _object_table(statements: Sequence[object]) -> dict[str, ObjectInfo]:
             continue
         info: ObjectInfo | None = None
         if isinstance(statement.init, TypeEnumSet):
-            info = ObjectInfo(extent=len(statement.init.elements), finite=True)
+            for name in statement.names:
+                table[name] = ObjectInfo(
+                    extent=len(statement.init.elements),
+                    finite=True,
+                    elements=QiecTypeName(name=name),
+                )
+            continue
         elif isinstance(statement.init, TypeAbstractAlphabet):
             for name in statement.names:
                 table[name] = ObjectInfo(
-                    extent=IndexVariable(name=name, sort=NAT), finite=True
+                    extent=IndexVariable(name=name, sort=NAT),
+                    finite=True,
+                    elements=QiecTypeName(name=name),
                 )
             continue
         elif isinstance(statement.init, TypeOfValues):

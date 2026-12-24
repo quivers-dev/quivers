@@ -62,17 +62,17 @@ export p
 
 
 @pytest.mark.parametrize(
-    "family,arguments,kind",
+    "family,arguments,kind,codomain",
     [
-        ("Gamma", "concentration=2.0,rate=1.0", "positive"),
-        ("Beta", "concentration1=2.0,concentration0=3.0", "interval"),
-        ("Poisson", "rate=3.0", "integer"),
+        ("Gamma", "concentration=2.0,rate=1.0", "positive", "R"),
+        ("Beta", "concentration1=2.0,concentration0=3.0", "interval", "R"),
+        ("Poisson", "rate=3.0", "integer", "Int"),
     ],
 )
 def test_independent_draws_use_declared_support_without_a_continuous_bijector(
-    family, arguments, kind
+    family, arguments, kind, codomain
 ):
-    source = f"object R:Real 1\nprogram p:R->R\n    let z <- sample {family}({arguments})\n    return z\nexport p\n"
+    source = f"object R:Real 1\nprogram p:R->{codomain}\n    let z <- sample {family}({arguments})\n    return z\nexport p\n"
     values = prior_draws(
         loads(source).morphism, torch.zeros(1, 1), num_samples=20, seed=11
     ).samples["z"]
