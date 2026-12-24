@@ -2040,10 +2040,10 @@ def deduction_presentation(
                 conclusion=judgment(*items[-1]),
                 weight=weight,
                 scopes=tuple(
-                    RuleScope(variable=binder.name, bound=binder.sort.scope)
+                    RuleScope(variable=binder.name, bound=bound)
                     for binder in scoped_binders(rule)
                     if isinstance(binder.sort, QiecUserIndexSort)
-                    and binder.sort.scope is not None
+                    for bound in binder.sort.scopes
                 ),
             )
             rules.append(

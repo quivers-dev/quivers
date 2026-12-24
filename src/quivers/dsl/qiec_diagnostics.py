@@ -9,6 +9,36 @@ from quivers.qiec.phrases import Phrase
 from quivers.qiec.types import TypeExpr, as_stored
 
 
+UNFINISHED_FORM = "qvr-unfinished-form"
+"""The code of a form the grammar reads and no construct gives a meaning."""
+
+
+def unfinished_form(form: str, line: int, column: int) -> QiecDiagnosticError:
+    """The refusal of a form the grammar reads and no construct gives a meaning.
+
+    Parameters
+    ----------
+    form : str
+        The form as written.
+    line : int
+        Its one-based line.
+    column : int
+        Its zero-based column.
+
+    Returns
+    -------
+    QiecDiagnosticError
+        The refusal, located at the form.
+    """
+    return QiecDiagnosticError(
+        f"`{form}` is read by the grammar and has no meaning yet",
+        code=UNFINISHED_FORM,
+        file="<source>",
+        line=line,
+        column=column,
+    )
+
+
 class QiecDiagnosticError(ValueError):
     """A source-located, stable-code diagnostic from QIEC elaboration.
 

@@ -77,7 +77,10 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.compiler._prelude import CompileError
-from quivers.dsl.compiler.structural import _signature_from_declaration
+from quivers.dsl.compiler.structural import (
+    _signature_from_declaration,
+    constant_type_expressions,
+)
 from quivers.dsl.compiler._deduction_positions import (
     is_pattern_variable,
     pattern_arguments,
@@ -465,6 +468,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
     # the signature's sorts, which hold a constant's implicit sort beside
     # the declared ones
     kinds = {name: sort.kind for name, sort in signature.sorts.items()}
+    written = constant_type_expressions(syntax)
 
     def field(sort: str) -> QiecTypeExpr:
         declared = signature.sorts[sort]
@@ -473,7 +477,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
         if declared.constant is not None:
             # a constant holds values of its written type, which a slot
             # reads as it reads a declared family's field type
-            return QiecTypeName(name=declared.constant)
+            return written[sort]
         value = data_value_type(signature, sort)
         if value == STRING:
             return QiecTypeName(name=TEXT_FIELD)
@@ -3005,9 +3009,10 @@ def _check_scoped(
     """
     for binder in scoped_binders(rule):
         sort = binder.sort
-        assert isinstance(sort, QiecUserIndexSort) and sort.scope is not None
-        declared = f"{binder.name} : {sort.name}[{sort.scope}]"
-        for name in (binder.name, sort.scope):
+        assert isinstance(sort, QiecUserIndexSort)
+        (scope,) = sort.scopes
+        declared = f"{binder.name} : {sort.name}[{scope}]"
+        for name in (binder.name, scope):
             if name not in kinds:
                 typing.fail(
                     f"rule {rule.name!r} declares `{declared}`, and {name!r} is no "
@@ -3032,11 +3037,11 @@ def _check_scoped(
                 "expected",
                 rule,
             )
-        if kinds[sort.scope] != _PLAIN:
-            bound = kinds[sort.scope]
+        if kinds[scope] != _PLAIN:
+            bound = kinds[scope]
             typing.fail(
                 f"rule {rule.name!r} declares `{declared}`, and its patterns "
-                f"write {sort.scope!r} where "
+                f"write {scope!r} where "
                 f"{'nothing fixes a kind' if bound is None else _spell(bound)} is "
                 "expected; the bound is a natural number, which an item "
                 "constructor's slot written `Nat` holds",

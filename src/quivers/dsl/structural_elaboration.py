@@ -573,11 +573,7 @@ class _StructuralElaboration:
             signature itself.
         """
         written = constant_type_expressions(declaration)
-        own = {
-            member_name(declaration.name, sort.name)
-            for sort in runtime.sorts_t
-            if sort.kind == "object"
-        }
+        own = {member_name(declaration.name, sort.name) for sort in declaration.sorts}
         resolved: list[tuple[str, TypeExpr]] = []
         for sort in runtime.sorts_t:
             if sort.constant is None:

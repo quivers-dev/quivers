@@ -17,7 +17,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers.dsl.ast_nodes._shared import OptionEntry, Statement
+from quivers.dsl.ast_nodes._shared import OptionEntry, OptionValue, Statement
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
 
@@ -251,10 +251,11 @@ class QiecUserIndexSort(QiecIndexSort):
     ----------
     name
         The sort's name.
-    scope
-        For a sort of a syntax written ``S[n]``, the variable ``n``: the
+    scopes
+        For a sort of a syntax written ``S[n, ...]``, the variables between
+        the brackets, one for each sort of variables its terms can hold: the
         binder ranges over the terms whose free variables all lie below
-        ``n``. ``None`` when unscoped.
+        them. Empty when unscoped.
     line
         The 1-based source line, or 0 when unknown.
     col
@@ -264,7 +265,7 @@ class QiecUserIndexSort(QiecIndexSort):
     """
 
     name: str
-    scope: str | None = None
+    scopes: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["qiec_user_index_sort"] = "qiec_user_index_sort"
@@ -411,6 +412,21 @@ class QiecTypeApplication(QiecTypeExpr):
     line: int = 0
     col: int = 0
     kind: Literal["qiec_type_application"] = "qiec_type_application"
+
+
+class OptionType(OptionValue):
+    """An option key bound to an applied type, such as ``type=D.Option[Int]``.
+
+    Parameters
+    ----------
+    type
+        The written type.
+    kind
+        The discriminator; always ``"option_type"``.
+    """
+
+    type: QiecTypeApplication
+    kind: Literal["option_type"] = "option_type"
 
 
 class QiecProductType(QiecTypeExpr):

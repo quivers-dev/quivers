@@ -847,6 +847,7 @@
 ; Object atoms in expression position.
 (object_atom (identifier) @type)
 (object_effect_apply effect: (identifier) @type)
+(option_type constructor: (identifier) @type)
 
 ; Latent / kernel morphism families (initializer).
 (morphism_init_family family: (identifier) @type)
@@ -861,6 +862,7 @@
 ; Structural-compression declarations.
 (syntax_decl      name: (identifier) @type)
 (syntax_decl      params: (identifier) @type.parameter)
+(syntax_decl      extends: (identifier) @type)
 (sort_decl        name: (identifier) @type)
 (constructor_decl name: (identifier) @constructor)
 (constructor_decl codomain: (identifier) @type)

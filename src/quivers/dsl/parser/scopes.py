@@ -408,6 +408,7 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("experiment_handle", "instance"),
         ("share_decl", "site"),
         ("share_decl", "target"),
+        ("syntax_decl", "extends"),
         ("bracket_index_arg", "name"),
         ("signature_expr", "base"),
         ("signature_expr", "core"),
@@ -474,6 +475,7 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("option_entry", "value"),
         ("option_list", "item"),
         ("option_tuple", "item"),
+        ("option_type", "constructor"),
         ("parser_arg", "value"),
         ("qiec_call_computation", "callee"),
         ("qiec_constructor_pattern", "constructor"),
@@ -1461,8 +1463,9 @@ class _Walk:
     def is_constant_argument(self, vid: str, kind: str, field: str) -> bool:
         """Whether a constructor argument of a syntax names a type, not a sort.
 
-        A constructor argument names a sort of its syntax's ``sorts`` block,
-        a member of the syntax read bare; any other name is a type of the
+        A constructor argument names a sort of its syntax's ``sorts`` block
+        or of a syntax of this file it extends, a member of the syntax read
+        bare; any other name is a type of the
         module's scope, such as another syntax's sort, which the argument
         holds as a constant of the signature.
 
@@ -1485,17 +1488,79 @@ class _Walk:
             current = self.parents[current][0]
         if self.tree.kind(current) != "syntax_decl":
             return False
+        return self.tree.text(vid) not in self.syntax_sorts(current)
+
+    def syntax_sorts(self, declaration: str) -> set[str]:
+        """The sorts of a syntax and of the syntaxes of its scope it extends.
+
+        Parameters
+        ----------
+        declaration : str
+            A ``syntax_decl`` vertex.
+
+        Returns
+        -------
+        set of str
+            The names its ``sorts`` blocks declare.
+        """
         sorts: set[str] = set()
-        stack = [current]
-        while stack:
-            node = stack.pop()
-            if self.tree.kind(node) == "sort_decl":
-                name = self.tree.field(node, "name")
-                if name is not None:
-                    sorts.add(self.tree.text(name))
+        reached: set[str] = set()
+        pending = [declaration]
+        while pending:
+            syntax = pending.pop()
+            if syntax in reached:
                 continue
-            stack.extend(child for _, child in self.children(node))
-        return self.tree.text(vid) not in sorts
+            reached.add(syntax)
+            extended = {
+                self.tree.text(base) for base in self.tree.fields(syntax, "extends")
+            }
+            if extended:
+                pending.extend(
+                    found
+                    for found in self.sibling_syntaxes(syntax)
+                    if (name := self.tree.field(found, "name")) is not None
+                    and self.tree.text(name) in extended
+                )
+            stack = [syntax]
+            while stack:
+                node = stack.pop()
+                if self.tree.kind(node) == "sort_decl":
+                    name = self.tree.field(node, "name")
+                    if name is not None:
+                        sorts.add(self.tree.text(name))
+                    continue
+                stack.extend(child for _, child in self.children(node))
+        return sorts
+
+    def sibling_syntaxes(self, declaration: str) -> list[str]:
+        """The syntaxes a syntax's scope declares, the enclosing scopes included.
+
+        Parameters
+        ----------
+        declaration : str
+            A ``syntax_decl`` vertex.
+
+        Returns
+        -------
+        list of str
+            The ``syntax_decl`` vertices, innermost scope first, whether or
+            not a wrapper such as ``export`` precedes them.
+        """
+        found: list[str] = []
+        current = declaration
+        while current in self.parents:
+            current = self.parents[current][0]
+            for _, child in self.children(current):
+                node: str | None = child
+                while node is not None and self.tree.kind(node) != "syntax_decl":
+                    node = (
+                        next((inner for _, inner in self.children(node)), None)
+                        if self.tree.kind(node) in WRAPPER_KINDS
+                        else None
+                    )
+                if node is not None and node not in found:
+                    found.append(node)
+        return found
 
     def interpretation_option(self, vid: str) -> str | None:
         """Return the key of an option in an interpretation header."""

@@ -286,9 +286,10 @@ def _counted_slots(decl: DeductionDecl) -> Iterator[tuple[str, int]]:
             or get_option_value(rule.options, "parent") is not None
         )
         bounds = {
-            binder.sort.scope
+            bound
             for binder in scoped_binders(rule)
             if isinstance(binder.sort, QiecUserIndexSort)
+            for bound in binder.sort.scopes
         }
         if not weighed and not bounds:
             continue

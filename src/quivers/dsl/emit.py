@@ -276,6 +276,7 @@ from quivers.dsl.ast_nodes.program_steps import (
     VectorisedObserveStep,
 )
 from quivers.dsl.ast_nodes.qiec import (
+    OptionType,
     QiecBindComputation,
     QiecBinder,
     QiecBijectorDecl,
@@ -680,6 +681,8 @@ def _emit_option_value(value: OptionValue) -> str:
     if isinstance(value, OptionCall):
         args = ", ".join(_emit_option_value(v) for v in value.args)
         return f"{value.func}({args})"
+    if isinstance(value, OptionType):
+        return _emit_qiec_type(value.type)
     if isinstance(value, OptionFlag):
         raise EmitError("emit: OptionFlag is only valid as a bare option key")
     raise EmitError(f"emit: unknown OptionValue kind {type(value).__name__!r}")
@@ -2017,7 +2020,7 @@ def _emit_qiec_index_sort(sort: QiecIndexSort) -> str:
     if isinstance(sort, QiecContextSort):
         return f"Context[{sort.signature}]"
     if isinstance(sort, QiecUserIndexSort):
-        return sort.name if sort.scope is None else f"{sort.name}[{sort.scope}]"
+        return f"{sort.name}[{', '.join(sort.scopes)}]" if sort.scopes else sort.name
     raise EmitError(f"emit: unknown QIEC index sort {type(sort).__name__!r}")
 
 
@@ -3635,6 +3638,8 @@ def _emit_syntax(decl: SyntaxDecl, indent: int) -> str:
     head = f"syntax {decl.name}"
     if decl.params:
         head = f"{head}(" + ", ".join(decl.params) + ")"
+    if decl.extends:
+        head = f"{head} extends " + ", ".join(decl.extends)
     lines.append(f"{_pad(indent)}{head}")
     body_start = len(lines)
     pad1 = _pad(indent + 1)

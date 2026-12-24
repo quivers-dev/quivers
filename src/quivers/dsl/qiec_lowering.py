@@ -5343,10 +5343,10 @@ class _Elaborator(
         if isinstance(sort, surface.QiecContextSort):
             return ContextSort(signature=sort.signature)
         if isinstance(sort, surface.QiecUserIndexSort):
-            if sort.scope is not None:
+            if sort.scopes:
                 self._fail(
                     sort,
-                    f"the sort {sort.name}[{sort.scope}] bounds the free variables "
+                    f"the sort {sort.name}[{', '.join(sort.scopes)}] bounds the free variables "
                     "of a term, which only a binder of a deduction rule does",
                     code="qiec-index",
                 )

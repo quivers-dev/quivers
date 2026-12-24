@@ -59,17 +59,18 @@ renames, such as a position in a list, is an argument of a `data [type=Int]` sor
 written.
 
 A `data` sort may also hold the values of any closed type in scope whose equality is decidable,
-`Tag : data [type=Mark]`, and a constructor argument may name such a type directly, another
+named, as in `Tag : data [type=Mark]`, or applied to its arguments, as in `Gloss : data
+[type=std.data.Option[Int]]`, and a constructor argument may name such a type directly, another
 syntax's sort among them, as `Given : Types.Type -> Annotation` does. Either is a constant of the
 signature: an opaque leaf that a derived `Fold` or `Quote` passes to its clause whole, and that
 equality compares as `==` compares values of its type, structurally for a closed family of exact
 values and otherwise by the type's `eq` instance, declared or derived. A type with neither is
-refused at the option or argument that names it. A binder binds only the sorts of its own syntax,
-so shifting, substitution and instantiation leave a constant as written, together with every
-variable of its own syntax inside it, and binding a variable of another syntax's sort is refused.
-A deduction's slot may hold a term with a constant inside. A constant states no vocabulary, and
-an `encoder` or `decoder` over a syntax with a constant is refused at its declaration, since the
-values of a constant have no embedding.
+refused at the option or argument that names it. A binder binds only the sorts of its own syntax, so
+shifting, substitution and instantiation leave a constant as written, together with every variable
+of its own syntax inside it, and binding a variable of another syntax's sort is refused. A
+deduction's slot may hold a term with a constant inside. A constant states no vocabulary, and an
+`encoder` or `decoder` over a syntax with a constant is refused at its declaration, since the values
+of a constant have no embedding.
 
 Terms of a syntax may also be written in user notation, `[| λx. x |]`, with binders by name; see
 [Notation and quotation](notation.md).

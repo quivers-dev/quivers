@@ -1217,13 +1217,13 @@ def _renamed_binder(binder: QiecBinder, renaming: Mapping[str, str]) -> QiecBind
     if not (
         isinstance(binder, QiecIndexBinder)
         and isinstance(binder.sort, QiecUserIndexSort)
-        and binder.sort.scope is not None
+        and binder.sort.scopes
     ):
         return binder
     return binder.with_(
         name=renaming.get(binder.name, binder.name),
         sort=binder.sort.with_(
-            scope=renaming.get(binder.sort.scope, binder.sort.scope)
+            scopes=tuple(renaming.get(bound, bound) for bound in binder.sort.scopes)
         ),
     )
 

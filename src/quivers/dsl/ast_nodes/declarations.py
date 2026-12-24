@@ -784,14 +784,16 @@ class DeductionDecl(Statement):
 
 
 class SyntaxDecl(Statement):
-    """``syntax NAME[(params)]``: a second-order binding signature.
+    """``syntax NAME[(params)] [extends A, B]``: a second-order binding signature.
 
     Its body declares sorts, constructors with per-argument binding
-    arities, equations, and vertex and edge kinds.
+    arities, equations, and vertex and edge kinds. ``extends`` holds the
+    syntaxes it extends, as written.
     """
 
     name: str
     params: tuple[str, ...] = ()
+    extends: tuple[str, ...] = ()
     sorts: tuple[SortDecl, ...] = ()
     constructors: tuple[ConstructorDecl, ...] = ()
     vertex_kinds: tuple[VertexKindDecl, ...] = ()

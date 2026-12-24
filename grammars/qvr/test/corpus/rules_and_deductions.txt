@@ -402,3 +402,105 @@ deduction G : Domain -> Domain
           (identifier)
           (object_atom
             (identifier)))))))
+
+================================================================================
+A rule bounds the variables of two sorts
+================================================================================
+
+deduction Checker : Pattern -> Category [semiring=Boolean]
+    atoms ok
+    rule one[P : FO.Formula[N]] : has(N, P) |- has(N, P)
+    rule two[P : FO.Derivation[N, H]] : has(N, H, P) |- has(N, H, P)
+    rule three[P : FO.Derivation[N, H,]] : has(P) |- has(P)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier)))
+    (deduction_atoms
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_user_index_sort
+              (identifier)
+              (identifier)))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))
+    (deduction_rule
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_user_index_sort
+              (identifier)
+              (identifier)
+              (identifier)))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))
+    (deduction_rule
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_user_index_sort
+              (identifier)
+              (identifier)
+              (identifier)))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))))))
+
+================================================================================
+A bound list is not empty
+:error
+================================================================================
+
+deduction Checker : Pattern -> Category [semiring=Boolean]
+    atoms ok
+    rule two[P : FO.Derivation[]] : has(P) |- has(P)
+
+--------------------------------------------------------------------------------

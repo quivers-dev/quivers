@@ -24,11 +24,14 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     OptionNumber,
     OptionString,
+    OptionType,
     QiecTypeExpr,
     QiecTypeName,
     SyntaxDecl,
     SortVocabLiteral,
 )
+from quivers.dsl.emit import _emit_qiec_type
+from quivers.dsl.qiec_diagnostics import unfinished_form
 from quivers.dsl.compiler._options import (
     check_option_keys,
     find_option,
@@ -157,7 +160,7 @@ def _decode_type_option(
     """Read the ``type=T`` option of a sort declaration.
 
     ``Int``, ``String`` and ``Real`` are the scalar value types; any other
-    type makes the sort a constant of the signature, whose values the
+    type, a name or a type applied to its arguments, makes the sort a constant of the signature, whose values the
     declaring module's type of that name gives (`Sort.constant`).
 
     Parameters
@@ -185,7 +188,11 @@ def _decode_type_option(
         If the option is not a type, or is written on an object or index
         sort.
     """
-    stated = get_option_name(options, "type", line=line, col=col)
+    entry = find_option(options, "type")
+    if entry is not None and isinstance(entry.value, OptionType):
+        stated = _emit_qiec_type(entry.value.type)
+    else:
+        stated = get_option_name(options, "type", line=line, col=col)
     if stated is None:
         return None
     at = _option_at(options, "type", line, col)
@@ -225,7 +232,12 @@ def constant_type_expressions(decl: SyntaxDecl) -> dict[str, QiecTypeExpr]:
     found: dict[str, QiecTypeExpr] = {}
     for sort in decl.sorts:
         entry = find_option(sort.options, "type")
-        if entry is None or not isinstance(entry.value, OptionName):
+        if entry is None:
+            continue
+        if isinstance(entry.value, OptionType):
+            found[sort.name] = entry.value.type
+            continue
+        if not isinstance(entry.value, OptionName):
             continue
         if entry.value.value in DATA_VALUE_TYPES:
             continue
@@ -521,7 +533,15 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
     ------
     CompileError
         If a declaration duplicates a name or references an unknown sort.
+    QiecDiagnosticError
+        If the declaration extends another syntax.
     """
+    if decl.extends:
+        raise unfinished_form(
+            f"syntax {decl.name} extends {', '.join(decl.extends)}",
+            decl.line,
+            decl.col,
+        )
     # Sort table.
     sorts: dict[str, Sort] = {}
     for s in decl.sorts:

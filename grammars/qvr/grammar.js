@@ -1158,10 +1158,11 @@ module.exports = grammar({
     ),
 
     /* ``S[n]`` restricts a sort of a syntax to the terms whose free
-     * variables all lie below ``n``. */
+     * variables all lie below ``n``; ``S[n, h]`` gives one bound for each
+     * sort of variables such a term can hold. */
     qiec_user_index_sort: $ => seq(
       field('name', $.identifier),
-      optional(seq('[', field('scope', $.identifier), ']')),
+      optional(seq('[', commaSep1(field('scope', $.identifier)), optional(','), ']')),
     ),
 
     _qiec_type_expr: $ => choice(
@@ -3433,7 +3434,9 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'syntax',
       field('name', $.identifier),
-      optional($._syntax_params),      $._newline,
+      optional($._syntax_params),
+      optional(seq('extends', commaSep1(field('extends', $.identifier)))),
+      $._newline,
       $._indent,
       repeat1(choice($._syntax_body_entry, $._newline)),
       $._dedent,
@@ -4277,9 +4280,29 @@ module.exports = grammar({
       $.option_list,
       $.option_tuple,
       $.option_call,
+      $.option_type,
       $.identifier,
       $.signed_number,
       $.string,
+    ),
+
+    /* An option value that is an applied type, such as a data sort's
+     * ``type=D.Option[Int]`` or ``type=D.Vector[Int](3)``: a head applied to
+     * bracketed static arguments and, after them, to its indices, as a type
+     * expression writes it. A bare type name is an identifier value, and a
+     * head applied to indices alone is an option call. */
+    option_type: $ => seq(
+      field('constructor', $.identifier),
+      '[',
+      commaSep1(field('arguments', $.qiec_static_argument)),
+      optional(','),
+      ']',
+      optional(seq(
+        '(',
+        commaSep1(field('indices', $._qiec_index_term)),
+        optional(','),
+        ')',
+      )),
     ),
 
     option_call: $ => prec(2, seq(
@@ -4677,8 +4700,10 @@ module.exports = grammar({
      * magnitude takes every spelling a float or an integer takes. */
     let_imaginary: _ => token(/([0-9]+\.[0-9]*([eE][+-]?[0-9]+)?|\.[0-9]+([eE][+-]?[0-9]+)?|[0-9]+([eE][+-]?[0-9]+)?)i/),
 
+    /* ``unit`` alone is the value of type ``Unit``; ``unit()`` calls a
+     * computation of that name. */
     let_call: $ => prec(1, seq(
-      field('func', $.identifier),
+      field('func', choice($.identifier, alias($.let_unit, $.identifier))),
       $._let_call_args,
     )),
 

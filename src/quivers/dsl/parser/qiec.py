@@ -8,6 +8,7 @@ from typing import Literal, cast
 
 from quivers.dsl.ast_nodes.qiec import (
     DerivingClass,
+    OptionType,
     QiecBindComputation,
     QiecBinder,
     QiecCaseBranch,
@@ -159,7 +160,7 @@ from quivers.dsl.parser.expressions import (
     _walk_let_arith,
     _symbol_reference,
 )
-from quivers.dsl.parser.options import _walk_option_block
+from quivers.dsl.parser.options import OPTION_VALUE_WALKERS, _walk_option_block
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_request_target
 from quivers.dsl.parser.notation import walk_quotation_pattern
@@ -1187,10 +1188,9 @@ def _walk_index_sort(t: _Tree, vid: str) -> QiecIndexSort:
 
 def _walk_user_index_sort(t: _Tree, vid: str) -> QiecUserIndexSort:
     line, col = t.line_col(vid)
-    scope = t.field(vid, "scope")
     return QiecUserIndexSort(
         name=_field_text(t, vid, "name"),
-        scope=None if scope is None else t.text(scope),
+        scopes=tuple(t.text(bound) for bound in t.fields(vid, "scope")),
         line=line,
         col=col,
     )
@@ -1467,6 +1467,36 @@ def _walk_hole_value(t: _Tree, vid: str) -> LetExprHole:
 _QIEC_TYPE_WALKERS: dict[str, Callable[[_Tree, str], QiecTypeExpr]] = {}
 """Walkers for type forms whose parser modules register them on import,
 such as the tensor axis forms of `quivers.dsl.parser.axes`."""
+
+
+def _walk_option_type(t: _Tree, vid: str) -> OptionType:
+    """Walk an option value that is an applied type.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        An ``option_type`` vertex.
+
+    Returns
+    -------
+    OptionType
+        The type application, located at its head.
+    """
+    line, col = t.line_col(vid)
+    return OptionType(
+        type=QiecTypeApplication(
+            constructor=_field_text(t, vid, "constructor"),
+            static_arguments=_walk_static_arguments(t, vid, "arguments"),
+            indices=tuple(_walk_index(t, child) for child in t.fields(vid, "indices")),
+            line=line,
+            col=col,
+        )
+    )
+
+
+OPTION_VALUE_WALKERS["option_type"] = _walk_option_type
 
 
 def _walk_static_operand(t: _Tree, vid: str, static: bool) -> QiecStaticArgument:

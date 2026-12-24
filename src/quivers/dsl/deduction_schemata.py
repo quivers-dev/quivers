@@ -70,6 +70,7 @@ from quivers.dsl.ast_nodes import (
     SequentRule,
     TypeName,
 )
+from quivers.dsl.qiec_diagnostics import unfinished_form
 
 type SchemaValue = int | bool | str
 """A value of a schema parameter: a numeral, a Boolean, or an index value."""
@@ -136,14 +137,25 @@ def scoped_binders(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
     -------
     tuple[QiecIndexBinder, ...]
         The binders whose sort carries a scope, in telescope order.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a sort carries more than one bound.
     """
-    return tuple(
-        binder
-        for binder in rule.parameters
-        if isinstance(binder, QiecIndexBinder)
-        and isinstance(binder.sort, QiecUserIndexSort)
-        and binder.sort.scope is not None
-    )
+    found: list[QiecIndexBinder] = []
+    for binder in rule.parameters:
+        if not isinstance(binder, QiecIndexBinder):
+            continue
+        sort = binder.sort
+        if not isinstance(sort, QiecUserIndexSort) or not sort.scopes:
+            continue
+        if len(sort.scopes) > 1:
+            raise unfinished_form(
+                f"{sort.name}[{', '.join(sort.scopes)}]", sort.line, sort.col
+            )
+        found.append(binder)
+    return tuple(found)
 
 
 def is_schema(rule: SequentRule) -> bool:

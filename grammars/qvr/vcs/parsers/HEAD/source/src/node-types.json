@@ -6161,6 +6161,10 @@
             "named": true
           },
           {
+            "type": "option_type",
+            "named": true
+          },
+          {
             "type": "signed_number",
             "named": true
           },
@@ -14946,6 +14950,10 @@
             "named": true
           },
           {
+            "type": "option_type",
+            "named": true
+          },
+          {
             "type": "signed_number",
             "named": true
           },
@@ -14999,6 +15007,62 @@
           },
           {
             "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "option_type",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_static_argument",
+            "named": true
+          }
+        ]
+      },
+      "constructor": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "indices": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_index_application",
+            "named": true
+          },
+          {
+            "type": "qiec_index_binary",
+            "named": true
+          },
+          {
+            "type": "qiec_index_literal",
+            "named": true
+          },
+          {
+            "type": "qiec_index_name",
+            "named": true
+          },
+          {
+            "type": "qiec_index_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_shape_index",
             "named": true
           }
         ]
@@ -15315,6 +15379,10 @@
           },
           {
             "type": "option_tuple",
+            "named": true
+          },
+          {
+            "type": "option_type",
             "named": true
           },
           {
@@ -21105,7 +21173,7 @@
         ]
       },
       "scope": {
-        "multiple": false,
+        "multiple": true,
         "required": false,
         "types": [
           {
@@ -26321,6 +26389,16 @@
         "types": [
           {
             "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "extends": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]

@@ -727,6 +727,7 @@ def _walk_syntax_decl(t: _Tree, vid: str, line: int, col: int) -> SyntaxDecl:
         raise ParseError(f"syntax_decl missing name at {vid}")
     name = t.text(name_vid)
     params = tuple(t.text(c) for c in t.fields(vid, "params"))
+    extends = tuple(t.text(c) for c in t.fields(vid, "extends"))
     sorts: list[SortDecl] = []
     constructors: list[ConstructorDecl] = []
     equations: list[EquationDecl] = []
@@ -760,6 +761,7 @@ def _walk_syntax_decl(t: _Tree, vid: str, line: int, col: int) -> SyntaxDecl:
     return SyntaxDecl(
         name=name,
         params=params,
+        extends=extends,
         sorts=tuple(sorts),
         constructors=tuple(constructors),
         equations=tuple(equations),

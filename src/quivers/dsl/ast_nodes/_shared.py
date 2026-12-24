@@ -78,6 +78,7 @@ class OptionValue(dx.TaggedUnion, discriminator="kind"):
     * ``path="lex.tsv"`` -> `OptionString`
     * ``over=[a, b]`` -> `OptionList`
     * ``via=product(a, b)`` -> `OptionCall`
+    * ``type=D.Option[Int]`` -> `quivers.dsl.ast_nodes.qiec.OptionType`
     """
 
 
