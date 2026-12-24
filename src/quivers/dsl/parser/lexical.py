@@ -26,8 +26,8 @@ from quivers.dsl.ast_nodes.lexical import (
 )
 from quivers.dsl.parser._helpers import _required_text
 from quivers.dsl.parser._registry import ParseError, _Tree
-from quivers.dsl.parser.deduction_modules import walk_rule_pattern
 from quivers.dsl.parser.expressions import _walk_let_arith, _walk_type
+from quivers.dsl.parser.rule_patterns import walk_rule_pattern
 
 type PragmaWalker = Callable[[_Tree, str | None], tuple[OptionEntry, ...]]
 """Walks a ``lexicon_pragma`` field into its option entries."""

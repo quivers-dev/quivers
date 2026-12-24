@@ -4,7 +4,9 @@ A [deduction](../../guides/deduction.md#qvr-syntax)'s lexicon can describe an en
 family of categories. A category set names that family, and a polymorphic entry can derive
 its meaning from each category's semantic type. Templates describe families of entries,
 lexical rules derive entries from other entries, and refinements add features to another
-deduction's atoms.
+deduction's atoms. A [deduction signature](composable-deductions.md#deduction-signatures-and-lexicon-modules)
+can declare category sets, semantics, templates, lexical rules, and featured atoms, and every
+deduction extending it takes them; entries and `refines` belong to a deduction.
 
 [`quivers.dsl.lexical.expand_lexical`][quivers.dsl.lexical.expand_lexical] turns these
 declarations into atoms, rules, and entries before the reference machine, compiled runtime,

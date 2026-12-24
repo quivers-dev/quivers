@@ -107,6 +107,15 @@ from quivers.dsl.ast_nodes import (
     TypeName,
     ViewDecl,
 )
+from quivers.dsl.ast_nodes.deduction_parts import WeightMode
+from quivers.dsl.ast_nodes.lexical import (
+    AtomFeatures,
+    CategorySetDecl,
+    LexicalRuleDecl,
+    LexicalTemplate,
+    SemanticClause,
+    SemanticsDecl,
+)
 from quivers.dsl.compiler._deduction_positions import (
     is_pattern_variable,
     pattern_arguments,
@@ -222,6 +231,11 @@ class _Composition:
         self.closures: dict[str, frozenset[str]] = {}
         self.restrictions: dict[str, list[SchemaConstraint]] = {}
         self.weights: dict[str, list[DeductionExtension]] = {}
+        self.lexical_rules: dict[str, tuple[LexicalRuleDecl, _Declared]] = {}
+        self.category_sets: dict[str, tuple[CategorySetDecl, _Declared]] = {}
+        self.templates: dict[str, tuple[LexicalTemplate, _Declared]] = {}
+        self.semantics: tuple[SemanticsDecl, _Declared] | None = None
+        self.features: dict[str, AtomFeatures] = {}
 
     # -- atoms and rules --------------------------------------------------
 
@@ -324,6 +338,199 @@ class _Composition:
             )
         self.rules[rule.name] = (rule, declared)
 
+    def add_part[P: (LexicalRuleDecl, CategorySetDecl, LexicalTemplate)](
+        self,
+        table: dict[str, tuple[P, _Declared]],
+        what: str,
+        name: str,
+        part: P,
+        declared: _Declared,
+    ) -> None:
+        """Add a lexical rule, category set or template, refusing a second of its name.
+
+        A signature reached along two paths is included once (`extend`), so
+        a second part of one name is a second declaration, of the same
+        origin or another.
+
+        Parameters
+        ----------
+        table : dict
+            The parts of its kind gathered so far, by name.
+        what : str
+            The kind, for the refusal.
+        name : str
+            The part's name.
+        part : LexicalRuleDecl or CategorySetDecl or LexicalTemplate
+            The part.
+        declared : _Declared
+            Where it is declared.
+
+        Raises
+        ------
+        CompositionError
+            If a part of its kind and name is already declared.
+        """
+        existing = table.get(name)
+        if existing is not None:
+            raise CompositionError(
+                f"{self.description}: {what} {name!r} is declared by "
+                f"{existing[1].description} (line {existing[1].line}) and by "
+                f"{declared.description} (line {declared.line}); rename one of them",
+                declared.line,
+                declared.col,
+            )
+        table[name] = (part, declared)
+
+    def add_semantics(self, semantics: SemanticsDecl, declared: _Declared) -> None:
+        """Add a ``semantics`` block, refusing a second of another origin.
+
+        Parameters
+        ----------
+        semantics : SemanticsDecl
+            The block.
+        declared : _Declared
+            Where it is declared.
+
+        Raises
+        ------
+        CompositionError
+            If another declaration already gives the semantic types, since
+            a deduction's categories have one semantic type each.
+        """
+        if self.semantics is not None:
+            raise CompositionError(
+                f"{self.description}: the semantic types of its categories are "
+                f"declared by {self.semantics[1].description} (line "
+                f"{self.semantics[1].line}) and by {declared.description} (line "
+                f"{declared.line}); a deduction has one semantics block",
+                declared.line,
+                declared.col,
+            )
+        self.semantics = (semantics, declared)
+
+    def add_lexical_parts(
+        self,
+        part: DeductionDecl | DeductionSignatureDecl,
+        origin: str,
+        description: str,
+    ) -> None:
+        """Add the lexical declarations of a signature or of the deduction composed.
+
+        Parameters
+        ----------
+        part : DeductionDecl or DeductionSignatureDecl
+            The declaration.
+        origin : str
+            Its name.
+        description : str
+            Its description, for refusals.
+
+        Raises
+        ------
+        CompositionError
+            If a lexical rule, category set or template is named like one
+            of another origin, or two origins give semantics.
+        """
+        for lexical_rule in part.lexical_rules:
+            self.add_part(
+                self.lexical_rules,
+                "lexical rule",
+                lexical_rule.name,
+                lexical_rule,
+                _Declared(origin, description, lexical_rule.line, lexical_rule.col),
+            )
+        for category_set in part.category_sets:
+            self.add_part(
+                self.category_sets,
+                "category set",
+                category_set.name,
+                category_set,
+                _Declared(origin, description, category_set.line, category_set.col),
+            )
+        for template in part.templates:
+            self.add_part(
+                self.templates,
+                "template",
+                template.name,
+                template,
+                _Declared(origin, description, template.line, template.col),
+            )
+        if part.semantics is not None:
+            self.add_semantics(
+                part.semantics,
+                _Declared(origin, description, part.semantics.line, part.semantics.col),
+            )
+        for featured in part.features:
+            self.features.setdefault(featured.atom, featured)
+
+    def composed_lexical_rules(self) -> tuple[LexicalRuleDecl, ...]:
+        """The lexical rules of the composition, hygienic and weighed.
+
+        Returns
+        -------
+        tuple of LexicalRuleDecl
+            Each lexical rule, its variables renamed apart from the
+            composed deduction's symbols (`_hygienic_lexical_rule`), and
+            ``learnable`` when an ``extends`` entry weighs its signature.
+
+        Raises
+        ------
+        CompositionError
+            If two ``extends`` entries weigh a lexical rule differently,
+            or its signature already weighs it.
+        """
+        composed = self.symbols()
+        found: list[LexicalRuleDecl] = []
+        for rule, declared in self.lexical_rules.values():
+            rule = _hygienic_lexical_rule(rule, self.visible(declared.origin), composed)
+            if self.weight_mode(
+                "lexical rule", rule.name, declared.origin, rule.options
+            ):
+                rule = rule.with_(
+                    options=(
+                        *rule.options,
+                        OptionEntry(key="learnable", value=OptionFlag()),
+                    )
+                )
+            found.append(rule)
+        return tuple(found)
+
+    def composed_semantics(self) -> SemanticsDecl | None:
+        """The semantics block of the composition, its clauses hygienic.
+
+        Returns
+        -------
+        SemanticsDecl or None
+            The block, each clause's pattern variables renamed apart from
+            the composed deduction's symbols, or None when no part gives
+            one.
+        """
+        if self.semantics is None:
+            return None
+        semantics, declared = self.semantics
+        visible = self.visible(declared.origin)
+        composed = self.symbols()
+        return semantics.with_(
+            clauses=tuple(
+                _hygienic_clause(clause, visible, composed)
+                for clause in semantics.clauses
+            )
+        )
+
+    def symbols(self) -> frozenset[str]:
+        """The atoms, binders and item constructors of the composition.
+
+        Returns
+        -------
+        frozenset of str
+            Every symbol.
+        """
+        return (
+            frozenset(self.atoms)
+            | frozenset(self.binders)
+            | frozenset(self.item_constructors)
+        )
+
     # -- signatures -------------------------------------------------------
 
     def extend(self, extension: DeductionExtension, path: tuple[str, ...]) -> None:
@@ -409,6 +616,7 @@ class _Composition:
             )
         for rule in signature.rules:
             self.add_rule(rule, _Declared(name, description, rule.line, rule.col))
+        self.add_lexical_parts(signature, name, description)
         self.opened.extend(signature.opened)
         self.instantiations.extend((item, name) for item in signature.instantiations)
         self.closures[name] = frozenset({name}).union(
@@ -743,11 +951,7 @@ class _Composition:
                 instance = self._weighed(instance, rule, declared.origin)
                 self._check_shared(instance)
                 rules.append((instance, declared.origin))
-        composed = (
-            frozenset(self.atoms)
-            | frozenset(self.binders)
-            | frozenset(self.item_constructors)
-        )
+        composed = self.symbols()
         return [
             (_hygienic(rule, self.visible(origin), composed), origin)
             for rule, origin in rules
@@ -784,32 +988,9 @@ class _Composition:
             If two ``extends`` entries reaching the rule weigh it
             differently, or the signature already gives it a weight.
         """
-        modes = {
-            extension.weights: extension
-            for signature, extensions in self.weights.items()
-            if origin in self.closures.get(signature, frozenset())
-            for extension in extensions
-        }
-        if not modes:
+        mode = self.weight_mode("rule", rule.name, origin, rule.options)
+        if mode is None:
             return instance
-        if len(modes) > 1:
-            shared, apart = modes["shared"], modes["per instance"]
-            raise CompositionError(
-                f"{self.description}: rule {rule.name!r} of {origin} is weighed "
-                f"shared by `extends {shared.name} shared` and per instance by "
-                f"`extends {apart.name} per instance`; give it one weight mode",
-                apart.line,
-                apart.col,
-            )
-        ((mode, extension),) = modes.items()
-        if any(entry.key in _WEIGHT_OPTIONS for entry in rule.options):
-            raise CompositionError(
-                f"{self.description}: `extends {extension.name} {mode}` weighs rule "
-                f"{rule.name!r}, which {origin} already weighs; a library's rules "
-                "are unweighted and the deduction extending it chooses",
-                extension.line,
-                extension.col,
-            )
         options = [OptionEntry(key="learnable", value=OptionFlag())]
         if mode == "shared":
             options.append(
@@ -818,6 +999,66 @@ class _Composition:
                 )
             )
         return instance.with_(options=(*instance.options, *options))
+
+    def weight_mode(
+        self,
+        what: str,
+        name: str,
+        origin: str,
+        options: tuple[OptionEntry, ...],
+    ) -> WeightMode | None:
+        """The weight mode the deduction's ``extends`` entries give a part.
+
+        Parameters
+        ----------
+        what : str
+            The part's kind, for the refusals.
+        name : str
+            The part's name.
+        origin : str
+            The declaring signature or deduction.
+        options : tuple of OptionEntry
+            The options its declaration writes.
+
+        Returns
+        -------
+        WeightMode or None
+            ``shared`` or ``per instance``, or None when no entry
+            reaching its origin weighs it.
+
+        Raises
+        ------
+        CompositionError
+            If two ``extends`` entries reaching the part weigh it
+            differently, or its declaration already gives it a weight.
+        """
+        modes: dict[WeightMode, DeductionExtension] = {
+            extension.weights: extension
+            for signature, extensions in self.weights.items()
+            if origin in self.closures.get(signature, frozenset())
+            for extension in extensions
+        }
+        if not modes:
+            return None
+        if len(modes) > 1:
+            shared, apart = modes["shared"], modes["per instance"]
+            raise CompositionError(
+                f"{self.description}: {what} {name!r} of {origin} is weighed "
+                f"shared by `extends {shared.name} shared` and per instance by "
+                f"`extends {apart.name} per instance`; give it one weight mode",
+                apart.line,
+                apart.col,
+            )
+        ((mode, extension),) = modes.items()
+        if any(entry.key in _WEIGHT_OPTIONS for entry in options):
+            raise CompositionError(
+                f"{self.description}: `extends {extension.name} {mode}` weighs {what} "
+                f"{name!r}, which {origin} already weighs; a library's rules "
+                "are unweighted and the deduction extending it chooses",
+                extension.line,
+                extension.col,
+            )
+        return mode
 
     def _check_shared(self, rule: SequentRule) -> None:
         """Refuse a malformed ``shared`` pragma, or one with a parent."""
@@ -910,17 +1151,9 @@ def _hygienic(
         for name in _identifiers(pattern)
         if name not in visible and not name.isdigit()
     }
-    captured = sorted(variables & composed)
-    if not captured:
+    renaming = _renaming_apart(variables, composed)
+    if not renaming:
         return rule
-    taken = set(composed | variables)
-    renaming: dict[str, str] = {}
-    for name in captured:
-        suffix = 1
-        while f"{name}{suffix}" in taken:
-            suffix += 1
-        renaming[name] = f"{name}{suffix}"
-        taken.add(renaming[name])
     return rule.with_(
         premises=tuple(_renamed(premise, renaming) for premise in rule.premises),
         conclusion=_renamed(rule.conclusion, renaming),
@@ -996,6 +1229,114 @@ def _parts(pattern: ObjectExpr) -> tuple[ObjectExpr, ...]:
     if isinstance(pattern, ObjectInstantiation):
         return pattern.values
     return ()
+
+
+def _renaming_apart(
+    variables: Iterable[str], composed: frozenset[str]
+) -> dict[str, str]:
+    """Fresh names for the variables a composed deduction's symbols capture.
+
+    Parameters
+    ----------
+    variables : Iterable[str]
+        The variables of one declaration, as written where it is declared.
+    composed : frozenset[str]
+        The symbols of the composed deduction.
+
+    Returns
+    -------
+    dict of str to str
+        A fresh name for each variable spelled like a symbol, suffixed so
+        it is neither a symbol nor another variable.
+    """
+    variables = set(variables)
+    taken = set(composed | variables)
+    renaming: dict[str, str] = {}
+    for name in sorted(variables & composed):
+        suffix = 1
+        while f"{name}{suffix}" in taken:
+            suffix += 1
+        renaming[name] = f"{name}{suffix}"
+        taken.add(renaming[name])
+    return renaming
+
+
+def _hygienic_lexical_rule(
+    rule: LexicalRuleDecl, visible: frozenset[str], composed: frozenset[str]
+) -> LexicalRuleDecl:
+    """A lexical rule whose variables no atom of the composed deduction captures.
+
+    As `_hygienic` does for a rule: an identifier of the premise or the
+    conclusion naming no symbol visible where the lexical rule is written
+    is a variable, and one spelled like a symbol of the composed deduction
+    is renamed apart, so the lexical rule is the same rule.
+
+    Parameters
+    ----------
+    rule : LexicalRuleDecl
+        The lexical rule.
+    visible : frozenset[str]
+        The symbols in scope where it is written.
+    composed : frozenset[str]
+        The symbols of the composed deduction.
+
+    Returns
+    -------
+    LexicalRuleDecl
+        The lexical rule, its captured variables renamed apart.
+    """
+    renaming = _renaming_apart(
+        (
+            name
+            for pattern in (rule.premise, rule.conclusion)
+            for name in _identifiers(pattern)
+            if name not in visible and not name.isdigit()
+        ),
+        composed,
+    )
+    if not renaming:
+        return rule
+    return rule.with_(
+        premise=_renamed(rule.premise, renaming),
+        conclusion=_renamed(rule.conclusion, renaming),
+    )
+
+
+def _hygienic_clause(
+    clause: SemanticClause, visible: frozenset[str], composed: frozenset[str]
+) -> SemanticClause:
+    """A semantics clause whose pattern variables no atom of the deduction captures.
+
+    An identifier of the clause's category naming no symbol visible where
+    the clause is written is a pattern variable, standing in the type for
+    the semantic type of the category it matches; one spelled like a
+    symbol of the composed deduction is renamed apart in the category and
+    in the type alike.
+
+    Parameters
+    ----------
+    clause : SemanticClause
+        The clause.
+    visible : frozenset[str]
+        The symbols in scope where it is written.
+    composed : frozenset[str]
+        The symbols of the composed deduction.
+
+    Returns
+    -------
+    SemanticClause
+        The clause, its captured variables renamed apart.
+    """
+    renaming = _renaming_apart(
+        (name for name in _identifiers(clause.category) if name not in visible),
+        composed,
+    )
+    if not renaming:
+        return clause
+    return clause.with_(
+        category=_renamed(clause.category, renaming),
+        type_expr=_renamed(clause.type_expr, renaming),
+    )
 
 
 def _identifiers(pattern: ObjectExpr) -> Iterable[str]:
@@ -1627,6 +1968,7 @@ def _compose(
         composition.add_rule(
             rule, _Declared(deduction.name, own.description, rule.line, rule.col)
         )
+    composition.add_lexical_parts(deduction, deduction.name, own.description)
     rules = composition.instantiated(
         (item, deduction.name) for item in deduction.instantiations
     )
@@ -1672,6 +2014,11 @@ def _compose(
         ),
         binders=tuple(composition.binders),
         rules=tuple(rule for rule, _ in rules),
+        lexical_rules=composition.composed_lexical_rules(),
+        category_sets=tuple(part for part, _ in composition.category_sets.values()),
+        templates=tuple(part for part, _ in composition.templates.values()),
+        semantics=composition.composed_semantics(),
+        features=tuple(composition.features.values()),
         lexicon=(*composition.entries, *deduction.lexicon),
         extends=(),
         lexicons=(),

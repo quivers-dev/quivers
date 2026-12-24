@@ -1902,8 +1902,11 @@ class _Typing:
         for rule in self.deduction.rules:
             found.extend((rule, premise) for premise in rule.premises)
             found.append((rule, rule.conclusion))
+        templates = frozenset(item.name for item in self.deduction.templates)
         for entry in self.deduction.lexicon:
-            if isinstance(entry.category, LexiconCategoryFixed):
+            if isinstance(entry.category, LexiconCategoryFixed) and _writes_category(
+                entry.category, templates
+            ):
                 found.append((self.deduction, entry.category.category))
         for structure in self.deduction.structure:
             found.extend(
@@ -2282,6 +2285,7 @@ def _typed(
         )
         for rule in deduction.rules
     )
+    templates = frozenset(item.name for item in deduction.templates)
     lexicon = tuple(
         entry.with_(
             category=entry.category.with_(
@@ -2289,6 +2293,7 @@ def _typed(
             )
         )
         if isinstance(entry.category, LexiconCategoryFixed)
+        and _writes_category(entry.category, templates)
         else entry
         for entry in deduction.lexicon
     )
@@ -2471,3 +2476,26 @@ __all__ = [
     "type_key",
     "type_patterns",
 ]
+
+
+def _writes_category(category: LexiconCategoryFixed, templates: frozenset[str]) -> bool:
+    """Whether an entry's category position holds a category, not a template.
+
+    An entry ``"dog" : noun = dog`` names the template ``noun`` where a
+    category is written; lexicon expansion gives it the template's
+    category, so the name is no part of a category.
+
+    Parameters
+    ----------
+    category : LexiconCategoryFixed
+        The entry's category position.
+    templates : frozenset of str
+        The names of the deduction's templates.
+
+    Returns
+    -------
+    bool
+        Whether the position holds a category.
+    """
+    written = category.category
+    return not (isinstance(written, TypeName) and written.name in templates)

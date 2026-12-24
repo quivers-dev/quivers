@@ -3159,42 +3159,13 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
     if decl.refines:
         lines.append(f"{pad1}refines {decl.refines}")
     if decl.atoms:
-        featured = {item.atom: item for item in decl.features}
-        lines.append(
-            f"{pad1}atoms "
-            + ", ".join(
-                _emit_atom_features(featured[atom]) if atom in featured else atom
-                for atom in decl.atoms
-            )
-        )
+        lines.append(_emit_atoms(decl, indent + 1))
     for constructor in decl.item_constructors:
         fields = " * ".join(map(_emit_item_slot, constructor.slots))
         lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
-    for category_set in decl.category_sets:
-        members = ", ".join(_emit_object_expr(m) for m in category_set.members)
-        lines.append(f"{pad1}categories {category_set.name} = {members}")
-    if decl.semantics is not None:
-        lines.append(f"{pad1}semantics {decl.semantics.judgment}")
-        for clause in decl.semantics.clauses:
-            lines.append(
-                f"{_pad(indent + 2)}{_emit_object_expr(clause.category)} => "
-                f"{_emit_object_expr(clause.type_expr)}"
-            )
-    for template in decl.templates:
-        category = _emit_category_schema(template.binders, template.category)
-        lines.append(
-            f"{pad1}template {template.name}({template.parameter}) : {category} = "
-            f"{_emit_let_expr(template.lf)}{_emit_pragma(template.options)}"
-        )
-    for lexical_rule in decl.lexical_rules:
-        lines.append(
-            f"{pad1}lexical rule {lexical_rule.name} : "
-            f"{_emit_object_expr(lexical_rule.premise)} |- "
-            f"{_emit_object_expr(lexical_rule.conclusion)}"
-            f"{_emit_pragma(lexical_rule.options)}"
-        )
+    lines.extend(_emit_lexical_declarations(decl, indent + 1))
     if decl.extends:
         lines.append(_emit_extends(decl.extends, indent + 1))
     if decl.lexicons:
@@ -3293,12 +3264,13 @@ def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
     body_start = len(lines)
     pad1 = _pad(indent + 1)
     if decl.atoms:
-        lines.append(f"{pad1}atoms " + ", ".join(decl.atoms))
+        lines.append(_emit_atoms(decl, indent + 1))
     for constructor in decl.item_constructors:
         fields = " * ".join(map(_emit_item_slot, constructor.slots))
         lines.append(f"{pad1}constructor {constructor.name} : {fields} -> Item")
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
+    lines.extend(_emit_lexical_declarations(decl, indent + 1))
     if decl.extends:
         lines.append(_emit_extends(decl.extends, indent + 1))
     for rule in decl.rules:
@@ -3308,6 +3280,74 @@ def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
     if len(lines) == body_start:
         raise EmitError(f"emit: deduction signature {decl.name!r} has an empty body")
     return "\n".join(lines)
+
+
+def _emit_atoms(decl: DeductionDecl | DeductionSignatureDecl, indent: int) -> str:
+    """The ``atoms`` line of a deduction or a signature, featured atoms with features.
+
+    Parameters
+    ----------
+    decl : DeductionDecl or DeductionSignatureDecl
+        The declaration.
+    indent : int
+        The line's indentation level.
+
+    Returns
+    -------
+    str
+        The line.
+    """
+    featured = {item.atom: item for item in decl.features}
+    return f"{_pad(indent)}atoms " + ", ".join(
+        _emit_atom_features(featured[atom]) if atom in featured else atom
+        for atom in decl.atoms
+    )
+
+
+def _emit_lexical_declarations(
+    decl: DeductionDecl | DeductionSignatureDecl, indent: int
+) -> list[str]:
+    """The category sets, semantics, templates and lexical rules of a body.
+
+    Parameters
+    ----------
+    decl : DeductionDecl or DeductionSignatureDecl
+        The declaration.
+    indent : int
+        The lines' indentation level.
+
+    Returns
+    -------
+    list of str
+        One line per category set, template and lexical rule, and the
+        ``semantics`` block's lines.
+    """
+    pad = _pad(indent)
+    lines: list[str] = []
+    for category_set in decl.category_sets:
+        members = ", ".join(_emit_object_expr(m) for m in category_set.members)
+        lines.append(f"{pad}categories {category_set.name} = {members}")
+    if decl.semantics is not None:
+        lines.append(f"{pad}semantics {decl.semantics.judgment}")
+        for clause in decl.semantics.clauses:
+            lines.append(
+                f"{_pad(indent + 1)}{_emit_object_expr(clause.category)} => "
+                f"{_emit_object_expr(clause.type_expr)}"
+            )
+    for template in decl.templates:
+        category = _emit_category_schema(template.binders, template.category)
+        lines.append(
+            f"{pad}template {template.name}({template.parameter}) : {category} = "
+            f"{_emit_let_expr(template.lf)}{_emit_pragma(template.options)}"
+        )
+    for lexical_rule in decl.lexical_rules:
+        lines.append(
+            f"{pad}lexical rule {lexical_rule.name} : "
+            f"{_emit_object_expr(lexical_rule.premise)} |- "
+            f"{_emit_object_expr(lexical_rule.conclusion)}"
+            f"{_emit_pragma(lexical_rule.options)}"
+        )
+    return lines
 
 
 def _emit_lexicon_module(decl: LexiconDecl, indent: int) -> str:

@@ -4,9 +4,9 @@ A deduction and a deduction signature share one body language (atoms,
 binders, rules and rule schemata, ``rules`` instantiations, ``extends``
 lines, lexicon blocks and lexicon references), so one walker reads it
 into a `DeductionBody`; each declaration then keeps the parts it admits.
-Rule patterns are walked by `walk_rule_pattern`, which is the only place
-a slash spine (``Y |e Z ... n``) is read: a spine anywhere else is not a
-pattern of a rule schema and `quivers.dsl.parser.expressions` refuses it.
+Rule patterns are walked by `quivers.dsl.parser.rule_patterns`. A
+signature's lexical declarations are read by the walker of a deduction's
+(`quivers.dsl.parser.lexical`).
 """
 
 from __future__ import annotations
@@ -21,10 +21,6 @@ from quivers.dsl.ast_nodes import (
     LexiconDecl,
     LexiconEntry,
     LexiconReference,
-    ObjectEffectApply,
-    ObjectExpr,
-    ObjectSequence,
-    ObjectSpine,
     OptionEntry,
     QiecBinder,
     RuleInstantiation,
@@ -42,10 +38,12 @@ from quivers.dsl.ast_nodes.deduction_parts import (
 )
 from quivers.dsl.parser._helpers import _required_text, opened_names
 from quivers.dsl.parser._registry import ParseError, _Tree
-from quivers.dsl.parser.expressions import _walk_let_arith, _walk_type
+from quivers.dsl.parser.expressions import _walk_let_arith
+from quivers.dsl.parser.lexical import walk_lexical_body
 from quivers.dsl.parser.options import _walk_option_block
 from quivers.dsl.parser.qiec import _walk_telescope_field, walk_deriving_field
 from quivers.dsl.parser.qiec import _walk_type as _walk_qiec_type
+from quivers.dsl.parser.rule_patterns import walk_rule_pattern
 
 type EntryWalker = Callable[[_Tree, str], LexiconEntry]
 """Walks one ``lexicon_entry`` vertex."""
@@ -95,61 +93,6 @@ class DeductionBody(dx.Model):
     instantiations: tuple[RuleInstantiation, ...] = ()
     lexicon_line: int = 0
     lexicon_col: int = 0
-
-
-def walk_rule_pattern(t: _Tree, vid: str) -> ObjectExpr:
-    """Walk a premise or conclusion of a rule, reading slash spines.
-
-    Parameters
-    ----------
-    t : _Tree
-        The parse tree.
-    vid : str
-        An object-expression vertex.
-
-    Returns
-    -------
-    ObjectExpr
-        The pattern; a spine becomes an `ObjectSpine`, and a name sequence
-        an `ObjectSequence`.
-
-    Raises
-    ------
-    ParseError
-        If a spine is malformed.
-    """
-    kind = t.kind(vid)
-    line, col = t.line_col(vid)
-    if kind == "object_paren":
-        return walk_rule_pattern(t, t.positional(vid)[0])
-    if kind == "object_spine":
-        head = t.field(vid, "head")
-        if head is None:
-            raise ParseError(f"object_spine missing head at {vid}")
-        return ObjectSpine(
-            head=walk_rule_pattern(t, head),
-            slash=_required_text(t, t.field(vid, "slash"), vid, "slash"),
-            argument=_required_text(t, t.field(vid, "argument"), vid, "argument"),
-            length=_required_text(t, t.field(vid, "length"), vid, "length"),
-            line=line,
-            col=col,
-        )
-    if kind == "object_sequence":
-        return ObjectSequence(
-            argument=_required_text(t, t.field(vid, "argument"), vid, "argument"),
-            length=_required_text(t, t.field(vid, "length"), vid, "length"),
-            line=line,
-            col=col,
-        )
-    if kind == "object_effect_apply":
-        effect = _required_text(t, t.field(vid, "effect"), vid, "effect")
-        return ObjectEffectApply(
-            effect=effect,
-            args=tuple(walk_rule_pattern(t, arg) for arg in t.fields(vid, "args")),
-            line=line,
-            col=col,
-        )
-    return _walk_type(t, vid)
 
 
 def _weight_mode(t: _Tree, vid: str) -> WeightMode:
@@ -419,13 +362,27 @@ def walk_deduction_signature_decl(
     Raises
     ------
     ParseError
-        If the body holds a lexicon block or a ``lexicon`` line: a
-        signature has no lexicon, and lexical entries typed against it
-        are a ``lexicon NAME for S`` module.
+        If the body holds a lexicon block, a ``lexicon`` line or a lexicon
+        read from a file (a signature has no lexicon, and lexical entries
+        typed against it are a ``lexicon NAME for S`` module), or a
+        ``refines`` line (a refinement takes its base's lexicon).
     """
     line, col = t.line_col(vid)
     name = _required_text(t, t.field(vid, "name"), vid, "name")
     body = walk_deduction_body(t, vid, entry=entry, pragma=pragma)
+    lexical = walk_lexical_body(t, vid, pragma=pragma)
+    refines = next(
+        (child for child in t.positional(vid) if t.kind(child) == "deduction_refines"),
+        None,
+    )
+    if refines is not None:
+        where = t.line_col(refines)
+        raise ParseError(
+            f"line {where[0]}, col {where[1]}: deduction signature {name!r} refines "
+            f"{lexical.refines!r}, and a refinement takes every entry of its base; "
+            "a signature declares no lexicon, so write `refines` in the deduction "
+            "that extends the signature"
+        )
     if body.lexicon_line or body.lexicons:
         where = (
             (body.lexicon_line, body.lexicon_col)
@@ -441,7 +398,7 @@ def walk_deduction_signature_decl(
     return DeductionSignatureDecl(
         name=name,
         extends=body.extends,
-        atoms=body.atoms,
+        atoms=lexical.atoms,
         item_constructors=body.item_constructors,
         binders=body.binders,
         rules=body.rules,
@@ -451,6 +408,11 @@ def walk_deduction_signature_decl(
         col=col,
         deriving=walk_deriving_field(t, vid),
         opened=opened_names(t, vid, name),
+        category_sets=lexical.category_sets,
+        semantics=lexical.semantics,
+        templates=lexical.templates,
+        lexical_rules=lexical.lexical_rules,
+        features=lexical.features,
     )
 
 

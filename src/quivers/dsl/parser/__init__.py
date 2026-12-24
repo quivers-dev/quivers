@@ -13,6 +13,7 @@ This package's submodules group the walker logic by topic:
 * `.options` for the ``[k=v, ...]`` option-block walkers.
 * `.expressions` for type / space / morphism-expression / let-arith walkers.
 * `.program_steps` for program-block step walkers.
+* `.rule_patterns` for the premises and conclusions of rules.
 * `.statements` for the top-level ``_walk_statement`` dispatcher and
   every per-declaration walker (object, morphism, deduction,
   contraction, signature, encoder, decoder, loss, ...).
@@ -112,8 +113,8 @@ if TYPE_CHECKING:
         walk_deduction_body,
         walk_deduction_signature_decl,
         walk_lexicon_decl,
-        walk_rule_pattern,
     )
+    from quivers.dsl.parser.rule_patterns import walk_rule_pattern
     from quivers.dsl.parser.notation import (
         NOTATION_STATEMENT_KINDS,
         walk_notation_items,

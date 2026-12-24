@@ -12,7 +12,7 @@ checking. [The semantics](../../semantics/composable-deductions.md) defines the 
 
 | Form | Where | Meaning |
 | --- | --- | --- |
-| `deduction signature S` | statement | atoms, binders, rules, and schemata; no lexicon and no header |
+| `deduction signature S` | statement | atoms, binders, rules, schemata, and lexical declarations; no lexicon, no `refines`, and no header |
 | `constructor word : Int -> Item` | body line of a deduction or a signature | declare a constructor of the generated item family |
 | `extends S, T[n <= 1]` | body line of a deduction or a signature | include the signatures, restricting `T`'s schema instances |
 | `lexicon L for S` | statement | lexical entries whose categories are atoms of `S` |
@@ -65,8 +65,12 @@ deduction CCG : Term -> Term [start=S, depth=6]
 its own; whose rules are those of its signatures, then its own; and whose lexicon is the entries
 of its lexicon modules in the order they are named, then its own inline entries. It keeps its own
 header: its options, its [semiring](semirings.md), and its `deriving` clause. A signature's body takes `atoms`,
-`constructor`, `binders`, `rule`, `rules`, and `extends` lines. Put lexical entries in a lexicon module or a
-deduction. A lexicon module's `atoms` line declares the logical-form constants it introduces.
+`constructor`, `binders`, `rule`, `rules`, and `extends` lines, and the lexical declarations of
+[Lexicons](lexical-entries.md): `categories`, `semantics`, `template`, `lexical rule`, and atoms with
+features. A deduction takes each of them from the signatures it extends, as it takes their rules. Put
+lexical entries in a lexicon module or a deduction. A signature has no `refines` line, since a
+refinement takes every entry of its base. A lexicon module's `atoms` line declares the logical-form
+constants it introduces.
 
 Parts are identified by where they are declared, never by spelling:
 
@@ -74,11 +78,13 @@ Parts are identified by where they are declared, never by spelling:
   `Composition`) contributes its atoms and rules once;
 - two declarations introducing one atom name (two lexicon modules, a lexicon module and a
   signature, or a deduction and a signature it extends) are refused, naming both;
-- two rules of one name from different declarations are refused;
+- two rules of one name from different declarations are refused, and so are two lexical rules,
+  two category sets, or two templates of one name, or two `semantics` blocks;
 - a rule can apply the atoms and item constructors declared in its own signature or in a signature it extends;
 - a rule's identifiers are resolved where the rule is written, so an atom a deduction or a
   signature declares downstream never captures a variable of a rule it inherits: a grammar may
-  name a category `A` or `X` while extending rules whose variables are spelled `A` and `X`;
+  name a category `A` or `X` while extending rules whose variables are spelled `A` and `X`; the same
+  holds for the variables of an inherited lexical rule and of an inherited `semantics` clause;
 - every atom of an entry's category in `lexicon L for S` is an atom of `S` or of a signature `S`
   extends, and a deduction taking `L` extends `S`.
 
@@ -964,6 +970,11 @@ parameters, so two deductions extending one signature with one mode learn apart.
 signature's own `extends` line is refused, since weights belong to the deduction that extends
 it, as are a rule or entry that its library already weighs (`learnable`, `shared`, `parent`,
 `per_instance`) and a rule two `extends` entries weigh differently (`qiec-deduction`).
+
+A signature's [lexical rule](lexical-entries.md#lexical-rules) has no instances, so either mode
+makes it `learnable`: one weight, the family `__lexical_rule_<r>`, which each entry it derives
+multiplies into its source entry's weight. A signature's template keeps its own options, since a
+template's weight is a weight of the entries that name it.
 
 ## Generic code over extensions
 
