@@ -82,6 +82,23 @@ def test_moved_lines_find_the_stored_derivations_at_their_new_site(
     assert {item.provenance.site_line for item in warm.generated} == {4}
 
 
+@pytest.mark.parametrize("persisted", [True, False], ids=["store", "process"])
+def test_a_clause_at_another_column_is_derived_there(tmp_path, monkeypatch, persisted):
+    monkeypatch.setattr(phase, "_DERIVED", type(phase._DERIVED)())
+    store = ArtifactStore(tmp_path / "cache") if persisted else None
+    spaced = SOURCE.replace("Type deriving", "Type   deriving", 1)
+    first = _expand(SOURCE, store)
+    second = _expand(spaced, store)
+    assert {item.provenance.site_col for item in first.generated} != {
+        item.provenance.site_col for item in second.generated
+    }
+    # each module's entries stay, so either is read again
+    assert _expand(SOURCE, store).generated == first.generated
+    assert _expand(spaced, store).generated == second.generated
+    if store is not None:
+        assert _entries(store) == 4
+
+
 def test_a_changed_family_or_engine_misses(tmp_path):
     store = ArtifactStore(tmp_path / "cache")
     _expand(SOURCE, store)

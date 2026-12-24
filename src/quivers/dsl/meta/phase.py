@@ -1880,8 +1880,10 @@ class _MetaPhase:
         field types written), its static arguments, and the instance
         names; its code is the meta-phase library (by digest), the
         module's meta declarations, and its phase-one data. Source
-        positions are left out, so a module whose lines move (an imported
-        module, numbered after its importer) finds its derivations again.
+        lines are left out, so a module whose lines move (an imported
+        module, numbered after its importer) finds its derivations again;
+        the request's column is kept, since the generated declarations
+        carry it and nothing moves it.
         A handler that reads the instance names by membership alone (as
         every library handler does) is keyed without them: the stored
         entry lists the names it asked about with their answers, and is
@@ -1944,6 +1946,7 @@ class _MetaPhase:
             "handler_position": position,
             "target": target,
             "shown": request.shown,
+            "column": request.col,
             "declaration": list[CoreJson](declaring),
             "constructors": constructors,
             "records": list[CoreJson](
