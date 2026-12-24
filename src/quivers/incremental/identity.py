@@ -43,7 +43,9 @@ from quivers._grammar_manifest import SCHEMA_COMMITS
 from quivers.dsl.parser._registry import _Tree
 from quivers.dsl.parser.core import file_names, parse_tree
 from quivers.dsl.parser.scopes import FileNames, Occurrence, top_level_statements
-from quivers.dsl.modules import interpret_source
+from quivers.dsl.compiler import CompileError
+from quivers.dsl.loading import check_module_language
+from quivers.dsl.modules import FlatProgram, ModuleError, interpret_source
 from quivers.dsl.modules.graph import ModuleGraph
 from quivers.dsl.modules.identity import (
     HoleModule,
@@ -54,6 +56,7 @@ from quivers.dsl.modules.identity import (
 from quivers.dsl.modules.interpret import symbol_flat_name
 from quivers.dsl.modules.linking import linked_identity, unfilled
 from quivers.dsl.modules.resolve import Symbol
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_tooling import analyze_module
 from quivers.qiec.content_hash import (
     CoreJson,
@@ -868,6 +871,46 @@ def entry_statements_digest(
     return tagged_digest("entry-statements", [commit, modules])
 
 
+def check_generic_code(flat: FlatProgram, *, module_name: str, file_path: str) -> None:
+    """Refuse a flat program whose generic code does not check.
+
+    A functor's body, a computation with module parameters, a sealed
+    module and a signature match are checked in the checking program, at
+    their signatures; the run-time program does not check them again at
+    their instances. A module is thus checked, and has an identity, only
+    when both programs are.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    module_name : str
+        The name its identities derive from.
+    file_path : str
+        The root module's file.
+
+    Raises
+    ------
+    IdentityError
+        If the checking program is refused, at the refusal's position in
+        the module it comes from.
+    """
+    try:
+        check_module_language(flat, module_name=module_name, file_path=file_path)
+    except ModuleError as error:
+        at = error.diagnostic.location
+        raise IdentityError(
+            f"{at.file}:{at.line}:{at.column}: [{error.code}] "
+            f"{error.diagnostic.message}"
+        ) from error
+    except QiecDiagnosticError as error:
+        raise IdentityError(
+            f"{error.file}:{error.line}:{error.column}: [{error.code}] {error.message}"
+        ) from error
+    except CompileError as error:
+        raise IdentityError(f"{file_path}: [compile] {error}") from error
+
+
 def check_source(
     source: bytes,
     *,
@@ -901,7 +944,8 @@ def check_source(
     ------
     IdentityError
         If the source does not parse, its module graph does not load or
-        resolve, its QIEC lowering reports a diagnostic (located in the
+        resolve, its generic code does not check at its signatures
+        (`check_generic_code`), its QIEC lowering reports a diagnostic (located in the
         module it comes from), or a program was not elaborated. A module that failed to check has no
         meaning to hash, and a module missing a program would hash as if the
         program were absent.
@@ -910,6 +954,7 @@ def check_source(
         flat = interpret_source(source.decode("utf-8"), label=file_path, roots=roots)
     except Exception as error:
         raise IdentityError(f"{file_path}: {error}") from error
+    check_generic_code(flat, module_name=module_name, file_path=file_path)
     analysis = analyze_module(
         flat.module,
         module_name=module_name,
