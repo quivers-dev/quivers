@@ -121,6 +121,13 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
     {
         "qiec-route",
         "qiec-kind",
+        "qiec-type",
+        "qiec-unbound",
+        "qiec-duplicate",
+        "qiec-malformed",
+        "qiec-foreign",
+        "qiec-forward-shape",
+        "qiec-reverse-shape",
         "qiec-index",
         "qiec-row",
         "qiec-coverage",

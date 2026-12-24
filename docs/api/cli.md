@@ -46,6 +46,23 @@ Diagnostic codes:
 - `qiec-route`: the didactic lowering route from the QVR source protocol
   to the QIEC core ABI is unavailable or does not match.
 - `qiec-kind`: a static argument or binder has the wrong kind.
+- `qiec-type`: a value or computation has a type its position does not
+  accept: another type than the one required, or a type outside those the
+  position admits.
+- `qiec-unbound`: a name or reference resolves to no declaration in scope.
+- `qiec-duplicate`: a declaration, binder, label, or registration reuses a
+  name already bound in its namespace.
+- `qiec-malformed`: an input the core accepts from outside the compiler (a
+  QIEC module read as JSON, a trace address, a provenance record) is not a
+  form the core defines.
+- `qiec-foreign`: a foreign handler's semantics (a chart, witness, quotient,
+  outcome adapter, linear goal, string graph, or text relation) does not
+  match the families, constructors, or query signature of the handler it
+  interprets.
+- `qiec-forward-shape`: a computation or instance given to forward
+  differentiation lies outside the fragment the transform accepts.
+- `qiec-reverse-shape`: a computation or carrier given to single-shot reverse
+  differentiation lies outside the fragment the transform accepts.
 - `qiec-index`: an index expression has the wrong sort or constructor shape.
 - `qiec-row`: an effect row violates instance identity, unification, or a
   `lacks` constraint.
