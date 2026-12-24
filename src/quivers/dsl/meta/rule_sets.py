@@ -510,12 +510,12 @@ class _Quoter:
         """
         weight = item.rule.weight
         if isinstance(weight, ComputedRuleWeight):
-            return self.universe.make("ComputedWeight", (weight.operation,))
+            return self.universe.make("RuleComputedWeight", (weight.operation,))
         if weight is None:
-            return self.universe.make("UnitWeight")
+            return self.universe.make("RuleUnitWeight")
         name = item.shared or (item.source.name if item.learnable else item.parent)
         assert name is not None
-        return self.universe.make("LearnedWeight", (name,))
+        return self.universe.make("RuleLearnedWeight", (name,))
 
 
 __all__ = ["ITEM_KIND", "reflect_rules"]

@@ -421,20 +421,20 @@ def test_the_rule_set_quotes_what_the_deduction_presents() -> None:
     text = "BindIndex(S, SortNamed(String))"
     assert quoted == [
         f"RuleDesc(axiom, Core, [{formula('A')}], "
-        f"[RuleApply(formula, [{hyp(a)}])], {proves(hyp(a), a)}, [], UnitWeight())",
+        f"[RuleApply(formula, [{hyp(a)}])], {proves(hyp(a), a)}, [], RuleUnitWeight())",
         f"RuleDesc(over_right, Core, [{item('G')}, {formula('B')}, {formula('A')}], "
-        f"[{proves(node(g, hyp(b)), a)}], {proves(g, slash)}, [], UnitWeight())",
+        f"[{proves(node(g, hyp(b)), a)}], {proves(g, slash)}, [], RuleUnitWeight())",
         f"RuleDesc(over_left, Core, [{item('G')}, {formula('A')}, {formula('B')}, "
         f"{item('D')}], [{proves(g, slash)}, {proves(d, b)}], "
-        f"{proves(node(g, d), a)}, [], UnitWeight())",
+        f"{proves(node(g, d), a)}, [], RuleUnitWeight())",
         f"RuleDesc(step, G, [BindIndex(I, SortNat()), {integer}, {text}], "
         f"[RuleApply(at, [RuleVariable(I, []), {k}, {s}])], "
         f"RuleApply(at, [RuleOffset(I, 1), {k}, RuleText(end)]), "
-        "[RuleGuard(G.when_step, [I, K, S])], LearnedWeight(step))",
+        "[RuleGuard(G.when_step, [I, K, S])], RuleLearnedWeight(step))",
         f"RuleDesc(spend, G, [{text}], "
         f"[RuleApply(at, [RuleNumber(3), RuleNumber(4), {s}])], "
         f"{proves(nothing, f'RuleData(Formula, Atom, [{s}])')}, "
-        "[RuleSpends(limit)], UnitWeight())",
+        "[RuleSpends(limit)], RuleUnitWeight())",
     ]
     # a law's variables are renamed apart from the deduction's atoms
     x = laws[0].partition("[")[2].partition("]")[0]

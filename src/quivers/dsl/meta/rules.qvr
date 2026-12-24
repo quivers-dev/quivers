@@ -30,9 +30,9 @@ family RuleCondition : Type
 #! The weight of a rule's applications: one, the value of a computation, or
 #! a learned parameter by its name.
 family RuleWeight : Type
-    constructor UnitWeight : RuleWeight
-    constructor ComputedWeight : String -> RuleWeight
-    constructor LearnedWeight : String -> RuleWeight
+    constructor RuleUnitWeight : RuleWeight
+    constructor RuleComputedWeight : String -> RuleWeight
+    constructor RuleLearnedWeight : String -> RuleWeight
 
 #! One rule: its name, the deduction or signature that declares it, its
 #! telescope, premises, conclusion, conditions and weight.
