@@ -29,7 +29,7 @@ _HEADER = """import std.strings as S
 object Sigma : {a, b, "tʃ"}
 object Vowels : {a}
 object Item : FinSet 1
-object Out : Real 1
+object Strings : String
 """
 
 _SCHEMA = """
@@ -120,7 +120,7 @@ def _queries(carrier: str) -> str:
         f"drop : {carrier}[Sigma], insert : {carrier}[Sigma], "
         f"substitute : {carrier}[Sigma, Sigma], stop : {carrier}"
     )
-    lines = []
+    lines = ["object StringsAndStrings : Strings * Strings\n"]
     for relation, record in (("schema", schema_record), ("hand", hand_record)):
         for name, result, call in (
             ("weight", carrier, "weight"),
@@ -155,7 +155,7 @@ def _queries(carrier: str) -> str:
                 f"    let b <- {relation}.text1(p.tape1)\n"
                 "    return (a, b)\n"
                 f"\nexport program {relation}_sample_{observation}(x : String, "
-                f"y : String, {parameters}) : Item -> Out\n"
+                f"y : String, {parameters}) : Item -> StringsAndStrings\n"
                 f"    let words <- traverse([0, 1, 2, 3, 4, 5, 6, 7], i -> "
                 f"{relation}_draw_{observation}(x, y, {names}))\n"
                 "    return words\n"

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from quivers.incremental.identity import check_source
+from quivers.incremental.identity import IdentityError, check_source
 from quivers.qiec.content_hash import ModuleHashes, module_hashes
 from quivers.qiec.module import QiecModule
 from quivers.qiec.serialization import dumps
@@ -89,7 +89,6 @@ def test_a_local_rename_hashes_alike() -> None:
         ("sample Normal(loc=0.0, scale=1.0)", "sample Normal(loc=0.0, scale=2.0)"),
         ("let mu = b * x", "let mu = b + x"),
         ("observe y : Row <- Normal", "observe y : Row <- Cauchy"),
-        ("object Out : Real 1", "object Out : Real 2"),
         ("program regression(x", "program regression[n : Nat](x"),
     ],
 )
@@ -105,14 +104,31 @@ def test_a_change_of_meaning_changes_the_structure_hash(old: str, new: str) -> N
     )
 
 
-def test_the_codomain_is_hashed_with_the_structure() -> None:
+def test_a_codomain_written_as_another_object_of_its_space_hashes_alike() -> None:
+    """The codomain's space types the return; the object's name is spelling.
+
+    No other space holds the program's real return, so a codomain of another
+    meaning changes the checked program itself, which the core's hash covers.
+    """
     source = PROGRAM.replace(
-        "object Out : Real 1\n", "object Out : Real 1\nobject Wide : Real 3\n"
+        "object Out : Real 1\n", "object Out : Real 1\nobject Wide : Real 1\n"
     )
     other = source.replace(") : Row -> Out", ") : Row -> Wide")
     first, second = checked(source), checked(other)
     assert core_without_structures(first) == core_without_structures(second)
-    assert structure(module_hashes(first)) != structure(module_hashes(second))
+    assert first.structures != second.structures
+    assert structure(module_hashes(first)) == structure(module_hashes(second))
+
+
+@pytest.mark.parametrize("space", ["Complex 1", "LogWeight"])
+def test_a_codomain_of_another_space_does_not_hold_the_return(space: str) -> None:
+    source = PROGRAM.replace(
+        "object Out : Real 1\n", f"object Out : Real 1\nobject Wide : {space}\n"
+    ).replace(") : Row -> Out", ") : Row -> Wide")
+    with pytest.raises(
+        IdentityError, match=r"\[qiec-program\] program 'regression' returns 'b'"
+    ):
+        checked(source)
 
 
 EXPORTED = """\

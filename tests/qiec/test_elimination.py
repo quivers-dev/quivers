@@ -688,13 +688,13 @@ PROGRAMS_OF_REFUSED = (
     + REFUSED
     + """
 object Trial : FinSet 1
-object Result : Real 1
+object Integers : Int
 
-program counted : Trial -> Result
+program counted : Trial -> Integers
     let n <- main()
     return n
 
-program composed : Trial -> Result
+program composed : Trial -> Integers
     let m <- program counted()
     return m
 
