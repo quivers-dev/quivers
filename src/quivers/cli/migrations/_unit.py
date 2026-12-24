@@ -288,6 +288,31 @@ class LocatedCodomain(dx.Model):
     fits: bool
 
 
+class LocatedClassDraw(dx.Model):
+    """A draw the compiler reads as an element of its kernel's finite codomain.
+
+    A kernel whose family has a class count, drawn at a codomain
+    ``FinSet K``, draws an element of ``Fin K``; the step's binder is that
+    element.
+
+    Parameters
+    ----------
+    line : int
+        The 1-based line of the drawing step in the file.
+    column : int
+        The step's 0-based character column.
+    binder : str
+        The name the step binds the draw to.
+    extent : int or None
+        ``K`` when it is static, else None.
+    """
+
+    line: int
+    column: int
+    binder: str
+    extent: int | None
+
+
 class CheckedFile(dx.Model):
     """What the target compiler finds when it checks one file of a unit.
 
@@ -304,6 +329,9 @@ class CheckedFile(dx.Model):
     codomains : tuple[LocatedCodomain, ...]
         Every program codomain factor of the file the compiler compared
         with its program's return, accepted or not.
+    class_draws : tuple[LocatedClassDraw, ...]
+        Every draw of the file the compiler reads as an element of its
+        kernel's finite codomain.
     failure : str or None
         The compiler's diagnostic when the file's program does not check;
         the observations then cover what was elaborated before it.
@@ -325,6 +353,7 @@ class CheckedFile(dx.Model):
         default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     codomains: tuple[LocatedCodomain, ...] = ()
+    class_draws: tuple[LocatedClassDraw, ...] = ()
     failure: str | None = None
     failure_code: str | None = None
     failure_file: str | None = None
