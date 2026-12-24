@@ -125,7 +125,11 @@ module Sums(S : Shape)
         return for c : S.Cols. sum over r : S.Rows. m[c, r]
 """
 
-SELECTION_REFUSAL = "[qiec-axis] the index selects the axis"
+SELECTION_REFUSAL = (
+    "the index selects the axis S.Cols of this tensor's axes [S.Rows, S.Cols] "
+    "after passing S.Rows"
+)
+"""The refusal's own text; its code, ``qiec-axis``, is a field of each report."""
 
 ROWS = """signature Shape
     family Rows : Type
