@@ -246,7 +246,7 @@ module that needs them.
 | `Ord` | `F.ord(x, y) : Int` | -1, 0, or 1: constructors in declaration order, then fields from left to right; also `F.constructor_index(x)` |
 | `Hash` | `F.hash(x) : Int` | the constructor's position, then each field's hash folded in as `h * 31 + field` modulo 2147483647 |
 | `Show` | `F.show(x) : String` | the constructor's declared name, followed by its fields in parentheses, a tensor field as a literal |
-| `Fold` | `F.fold[.., R](algebra0, ..., x) : R` | the [catamorphism](https://en.wikipedia.org/wiki/Catamorphism): one function per constructor, from its fields with each recursive field replaced by `R` |
+| `Fold` | `F.fold[.., R](algebra0, ..., x) : R` | the [catamorphism](https://en.wikipedia.org/wiki/Catamorphism): one function per constructor, from its fields with every occurrence of `F` in them replaced by `R` ([Fold](#fold)) |
 | `Map` | `F.map[.., A, A_to](f, x)` | applies `f` to every field of the last type parameter's type |
 | `Traverse` | `F.traverse(f, x) !{\| rho}` | maps with an effectful `f`, running it on the fields in order |
 | `Quote[T via q]` | `F.quote(x) : T` | the fold the [signature morphism](#quote) `q` induces into `T` |
@@ -269,6 +269,86 @@ missing instance:
 test.qvr:1:33: [qiec-deriving] deriving Hash for Weighted refused: field arg1 of constructor W
 has type Real, which has no hash instance (no primitive hashes a Real value)
 ```
+
+### Fold
+
+The families whose fields mention one another form a *recursive group*. The derived fold is the
+[initial algebra](https://en.wikipedia.org/wiki/Initial_algebra)'s map out of the group: each member
+gets one carrier, each constructor of every member gets one function, and an occurrence of a member
+in a field arrives folded, wherever in the field's type it stands.
+
+<!-- compile: qiec -->
+```qvr
+import std.data as D
+
+family Tree : Type deriving (Fold)
+    constructor Leaf : Int -> Tree
+    constructor Rows : D.List[Int * Tree] -> Tree
+    constructor Branch : (Bool -> Tree) -> Tree
+
+define total(t : Tree) : Int !{} =
+    Tree.fold[Int](leaf, rows, branch, t)
+where
+    define leaf(n : Int) : Int !{} =
+        return n
+    define rows(xs : D.List[Int * Int]) : Int !{} =
+        case xs
+            D.Nil =>
+                return 0
+            D.Cons(row, rest) =>
+                let others <- rows(rest)
+                return row[1] + others
+    define branch(choose : Bool -> Int) : Int !{} =
+        let yes <- choose(true)
+        let no <- choose(false)
+        return yes + no
+```
+
+A field of type `D.List[Int * Tree]` reaches its function as `D.List[Int * R]`, and one of type
+`Bool -> Tree` as `Bool -> R`. The fold acts through products, sums, closed records and variants,
+the results of functions, the entries of tensors, and applications of other families, at any depth.
+
+A group of several members has a carrier for each, `R0`, `R1`, and so on, in the order the members
+are declared (for a [`syntax`](object-languages.md#syntax-declarations), the order of its `sorts`
+lines). The functions follow, member by member in that order and constructor by constructor within a
+member, and every member's fold takes all of them:
+
+<!-- compile: qiec -->
+```qvr
+family Term : Type deriving (Fold)
+    constructor Variable : Int -> Term
+    constructor Apply : String, Arguments -> Term
+
+family Arguments : Type
+    constructor Empty : Arguments
+    constructor More : Term, Arguments -> Arguments
+
+define size(t : Term) : Int !{} =
+    Term.fold[Int, Int](variable, apply, empty, more, t)
+where
+    define variable(index : Int) : Int !{} =
+        return 1
+    define apply(name : String, arguments : Int) : Int !{} =
+        return 1 + arguments
+    define empty(u : Unit) : Int !{} =
+        return 0
+    define more(first : Int, rest : Int) : Int !{} =
+        return first + rest
+```
+
+Deriving `Fold` for one member derives it for the group, so `Arguments.fold` exists as well, and
+asking for it again is refused with the line that derived it. A family that no field of a member
+leads back to is outside the group, and its own fold keeps the one carrier `R`.
+
+The refusals mark where no such map exists, or where it has no single type. A member in the
+parameter of a function type, or in the axes of a tensor, occurs
+[negatively](https://en.wikipedia.org/wiki/Strictly_positive_type), and the group has no initial
+algebra. A member at arguments other than the group's parameters makes the family
+[nested](https://en.wikipedia.org/wiki/Polymorphic_recursion), and a field whose type depends on the
+constructor's own static binders has a different type at each use, so neither fits a function of one
+type. A container may apply itself at other arguments as long as the types it reaches are finitely
+many: `Swap[A, B]` holding `Swap[B, A]` folds, and `Nest[A]` holding `Nest[A * A]`, directly or
+through another family, is refused. The members of a group declare the same static parameters.
 
 ### Quote
 
@@ -358,7 +438,9 @@ fields or alternatives are unknown when the method is generated.
 
 A handler is a meta computation named by its class. It takes the description and the names of the
 available instances, then a `SynType` per static argument of the class and the value of each `via`
-computation, and returns `Seq[SynDecl]`:
+computation, and returns `Seq[SynDecl]`. A handler whose first parameter is a `Seq[Desc]` derives for
+a recursive group at once: it receives the descriptions of the group's members in declaration order,
+followed by those of every other family the members' fields reach.
 
 ```text
 meta define Size(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{} = ...
@@ -379,8 +461,8 @@ ordinary QVR in the same library, so they read as examples of the protocol
 | --- | --- |
 | `SynDecl` | a computation (`DeclComputation`), a family (`DeclFamily`), an index (`DeclIndex`), a pattern synonym (`DeclPattern`), or a property (`DeclProperty`), which joins the module's tests |
 | `SynComp` | `return`, pure and monadic `let`, calls, requests, `if`, and `case` with or without a motive |
-| `SynValue` | variables, literals, operators, builtin calls, tuples, projections, constructor values, lambdas, tensor selection (`ValueIndex`), reductions (`ValueReduce`), tabulations (`ValueTabulate`) |
-| `SynPattern` | constructor, name, wildcard, and literal patterns |
+| `SynValue` | variables, literals, operators, builtin calls, tuples, projections, constructor values, lambdas, tensor selection (`ValueIndex`), reductions (`ValueReduce`), tabulations (`ValueTabulate`), records (`ValueRecord` and `ValueExtend` over `LabeledValue` fields), injections into a variant (`ValueInject`), ascriptions (`ValueAscribe`) |
+| `SynPattern` | constructor, name, wildcard, and literal patterns, and injections into a sum (`PatternInjection`) |
 | `SynType`, `SynTypeRow`, `SynLabeled`, `SynStatic`, `SynIndex`, `SynSort`, `SynBinder`, `SynRow` | types (tensors as `TypeTensor`, `Fin n` as `TypeFin`, records and variants as `TypeRecord` and `TypeVariant` over a row of `LabeledType` entries, closed or open), static arguments, index terms, sorts, binders, effect rows |
 | `Seq[A]`, `Outcome[A]` | sequences, and a value or a refusal |
 | `Morph`, `MorphClause` | signature morphisms |

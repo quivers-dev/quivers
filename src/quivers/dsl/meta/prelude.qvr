@@ -85,6 +85,14 @@ family SynValue : Type
     constructor ValueIndex : SynValue, Seq[SynValue] -> SynValue
     constructor ValueReduce : String, Seq[SynParam], SynValue -> SynValue
     constructor ValueTabulate : Seq[SynParam], SynValue -> SynValue
+    constructor ValueRecord : Seq[SynLabeledValue] -> SynValue
+    constructor ValueExtend : SynValue, Seq[SynLabeledValue] -> SynValue
+    constructor ValueInject : String, SynValue -> SynValue
+    constructor ValueAscribe : SynValue, SynType -> SynValue
+
+#! One field of a record value: its label and its value.
+family SynLabeledValue : Type
+    constructor LabeledValue : String, SynValue -> SynLabeledValue
 
 #! A pattern of a case branch.
 family SynPattern : Type
@@ -92,6 +100,7 @@ family SynPattern : Type
     constructor PatternName : String -> SynPattern
     constructor PatternWildcard : SynPattern
     constructor PatternLiteral : SynValue -> SynPattern
+    constructor PatternInjection : Int, SynPattern -> SynPattern
 
 #! A computation.
 family SynComp : Type
@@ -266,6 +275,20 @@ define value_unbound(v : SynValue, scope : Seq[String]) : Seq[String] !{} =
             let bound <- value_param_scope(params, scope)
             let found <- value_unbound(body, bound)
             return found
+        ValueRecord(fields) =>
+            let found <- labeled_values_unbound(fields, scope)
+            return found
+        ValueExtend(base, fields) =>
+            let first <- value_unbound(base, scope)
+            let second <- labeled_values_unbound(fields, scope)
+            let both <- seq_append[String](first, second)
+            return both
+        ValueInject(_, payload) =>
+            let found <- value_unbound(payload, scope)
+            return found
+        ValueAscribe(operand, _) =>
+            let found <- value_unbound(operand, scope)
+            return found
         ValueInt(_) =>
             return SeqNil
         ValueReal(_) =>
@@ -276,6 +299,17 @@ define value_unbound(v : SynValue, scope : Seq[String]) : Seq[String] !{} =
             return SeqNil
         ValueUnit =>
             return SeqNil
+
+#! The names read by the values of a record's fields, in order.
+define labeled_values_unbound(fields : Seq[SynLabeledValue], scope : Seq[String]) : Seq[String] !{} =
+    case fields
+        SeqNil =>
+            return SeqNil
+        SeqCons(LabeledValue(_, value), tail) =>
+            let here <- value_unbound(value, scope)
+            let rest <- labeled_values_unbound(tail, scope)
+            let both <- seq_append[String](here, rest)
+            return both
 
 #! The local names each quoted value reads outside `scope`, in order.
 define values_unbound(vs : Seq[SynValue], scope : Seq[String]) : Seq[String] !{} =

@@ -91,9 +91,16 @@ from descriptions to declarations, and each built-in class is a generic interpre
 * `Ord` is the lexicographic order on (constructor position, fields), with the field types' orders;
 * `Hash` is a fold with the algebra $h \mapsto 31h + h_i \bmod (2^{31} - 1)$ seeded by the
   constructor's position, so $x = y$ implies equal hashes;
-* `Fold` is the [catamorphism](https://en.wikipedia.org/wiki/Catamorphism) $(\!|\alpha|\!)$: for an algebra $\alpha = [\alpha_c]_c$ on a carrier
-  $R$, the unique map with $(\!|\alpha|\!)(c(\vec{x})) = \alpha_c(\vec{x}')$, where $x'_i$ is
-  $(\!|\alpha|\!)(x_i)$ for a recursive field and $x_i$ otherwise [@meijer1991functional];
+* `Fold` is the [catamorphism](https://en.wikipedia.org/wiki/Catamorphism) of the family's recursive group. The families $F_1, \dots, F_k$ whose
+  fields mention one another are the initial algebra of one functor on $k$-tuples of types, and for
+  an algebra $\alpha = [\alpha_c]_c$ on carriers $R_1, \dots, R_k$ the maps
+  $(\!|\alpha|\!)_j : F_j \to R_j$ are the unique ones with
+  $(\!|\alpha|\!)_j(c(\vec{x})) = \alpha_c(\vec{x}')$, where $x'_i = A_{c,i}[(\!|\alpha|\!)](x_i)$ is
+  the action of the field's type on them [@meijer1991functional]. The action is $(\!|\alpha|\!)_j$ at $F_j$, the
+  identity at a type without a member, componentwise at products, sums, records, variants and the
+  entries of a tensor, composition at the result of a function type, and, at another family applied
+  to types that hold a member, the map that rebuilds each of its constructors from its fields acted
+  on. It exists exactly at the types where every member occurs strictly positively;
 * `Map` and `Traverse` are the functorial and traversable actions on the last type parameter,
   `Traverse` sequencing the effects of its function in field order;
 * `Quote[T via q]` is the catamorphism whose algebra is the interpretation of a [signature morphism](../reference/qvr/meta-and-deriving.md#quote)

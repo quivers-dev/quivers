@@ -139,7 +139,15 @@ from quivers.qiec.terms import (
     Return,
 )
 from quivers.qiec.identifiers import FamilyId
-from quivers.qiec.types import render_static
+from quivers.qiec.types import (
+    EqualityType,
+    FunctionType,
+    RecordType,
+    StaticArgument,
+    TypeApplication,
+    VariantType,
+    render_static,
+)
 
 
 META_FUEL = 20_000_000
@@ -1441,7 +1449,8 @@ class _MetaPhase:
         -------
         QiecComputationDecl
             ``define __meta_derive_n(desc : Desc, instances : Seq[String],
-            t0 : SynType, ...) : Outcome[Seq[SynDecl]] !{}``.
+            t0 : SynType, ...) : Outcome[Seq[SynDecl]] !{}``, with
+            ``desc : Seq[Desc]`` for a handler over a group.
         """
         line, col = request.line, request.col
         handler = self._generator(request.item.name, line, col)
@@ -1497,10 +1506,18 @@ class _MetaPhase:
                 line=line,
                 col=col,
             )
+        described: QiecTypeExpr = QiecTypeName(name="Desc", line=line, col=col)
+        if self._is_group_handler(request.item.name):
+            described = QiecTypeApplication(
+                constructor=_SEQUENCE,
+                static_arguments=(described,),
+                line=line,
+                col=col,
+            )
         parameters = (
             QiecValueParameter(
                 name=description,
-                type_expr=QiecTypeName(name="Desc", line=line, col=col),
+                type_expr=described,
                 line=line,
                 col=col,
             ),
@@ -1957,31 +1974,60 @@ class _MetaPhase:
         target = self._target_family(request, families)
         shown = request.shown or source_spelling(target)
         shown_class = source_spelling(request.item.name)
-        family, constructors = families.families[target]
-        instance = member_name(target, _method(request.item.name))
-        if instance in families.computations or any(
-            isinstance(statement, QiecComputationDecl) and statement.name == instance
-            for statement in self.runtime
-        ):
-            raise self._fail(
-                f"deriving {shown_class} for {shown} refused: {shown} "
-                f"already has the instance "
-                f"{member_name(shown, _method(request.item.name))}",
-                code="qiec-deriving",
-                line=line,
-                col=col,
-            )
-        try:
-            description = describe_family(
-                universe,
-                family,
-                constructors,
-                self._written_fields(target),
-                {
-                    statement.name: statement
+        described = self._described_families(request, target, families)
+        method = _method(request.item.name)
+        group = (
+            _recursive_group(target, families)
+            if self._is_group_handler(request.item.name)
+            else (target,)
+        )
+        for member in group:
+            instance = member_name(member, method)
+            earlier = self._earlier_group_request(request, member, families)
+            if (
+                instance in families.computations
+                or any(
+                    isinstance(statement, QiecComputationDecl)
+                    and statement.name == instance
                     for statement in self.runtime
-                    if isinstance(statement, QiecRecordDecl)
-                },
+                )
+                or earlier is not None
+            ):
+                derived_with = (
+                    ""
+                    if earlier is None
+                    else f", derived with the recursive group of "
+                    f"{source_spelling(self._target_family(earlier, families))} "
+                    f"at line {earlier.line}"
+                )
+                raise self._fail(
+                    f"deriving {shown_class} for {shown} refused: "
+                    f"{source_spelling(member)} already has the instance "
+                    f"{source_spelling(instance)}{derived_with}",
+                    code="qiec-deriving",
+                    line=line,
+                    col=col,
+                )
+        records = {
+            statement.name: statement
+            for statement in self.runtime
+            if isinstance(statement, QiecRecordDecl)
+        }
+        try:
+            descriptions = tuple(
+                describe_family(
+                    universe,
+                    families.families[name][0],
+                    families.families[name][1],
+                    self._written_fields(name),
+                    records,
+                )
+                for name in described
+            )
+            description = (
+                universe.seq(descriptions, universe.family_type("Desc"))
+                if self._is_group_handler(request.item.name)
+                else descriptions[0]
             )
             statics = tuple(
                 syn_type(universe, _as_type(argument, line, col, self))
@@ -2085,12 +2131,13 @@ class _MetaPhase:
             The digest, of kind ``meta-derivation``.
         """
         target = self._target_family(request, families)
+        described = set(self._described_families(request, target, families))
         declaring = [
             canonical_syntax(statement)
             for statement in self.runtime
             if isinstance(statement, QiecFamilyDecl | DeductionDecl)
             and (
-                statement.name == target
+                statement.name in described
                 or (
                     isinstance(statement, DeductionDecl)
                     and statement.name == request.deduction
@@ -2106,8 +2153,9 @@ class _MetaPhase:
         # Constructor names are unique, so ordering by name orders the pairs.
         constructors: list[CoreJson] = [
             [name, [canonical_syntax(item) for item in arguments]]
+            for family in sorted(described)
             for name, arguments in sorted(
-                self._written_fields(target).items(), key=lambda pair: pair[0]
+                self._written_fields(family).items(), key=lambda pair: pair[0]
             )
         ]
         form: dict[str, CoreJson] = {
@@ -2203,6 +2251,103 @@ class _MetaPhase:
             placed.setdefault(request.anchor, []).extend(produced)
         return placed
 
+    def _is_group_handler(self, name: str) -> bool:
+        """Whether a deriving handler takes the descriptions of a group.
+
+        A handler whose first parameter is a ``Seq[Desc]`` derives for the
+        requested family's recursive group at once; any other handler
+        receives the requested family's description alone.
+
+        Parameters
+        ----------
+        name : str
+            The handler, a meta computation.
+
+        Returns
+        -------
+        bool
+            Whether its first parameter has type ``Seq[Desc]``.
+        """
+        handler = self.meta_computations.get(name)
+        if handler is None or not handler.parameters:
+            return False
+        written = handler.parameters[0].type_expr
+        return (
+            isinstance(written, QiecTypeApplication)
+            and written.constructor == _SEQUENCE
+            and len(written.static_arguments) == 1
+            and isinstance(written.static_arguments[0], QiecTypeName)
+            and written.static_arguments[0].name == "Desc"
+        )
+
+    def _described_families(
+        self, request: _DerivingRequest, target: str, families: _Families
+    ) -> tuple[str, ...]:
+        """The families whose descriptions a handler receives, in order.
+
+        Parameters
+        ----------
+        request : _DerivingRequest
+            The request.
+        target : str
+            The requested family.
+        families : _Families
+            Every family of the run-time declarations.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The requested family alone for a handler over one description;
+            for a group handler, the family's recursive group in declaration
+            order followed by every other family the group's fields reach,
+            in declaration order.
+        """
+        if not self._is_group_handler(request.item.name):
+            return (target,)
+        group = _recursive_group(target, families)
+        reached = _reached_families(target, families)
+        return (
+            *group,
+            *(
+                name
+                for name in families.families
+                if name in reached and name not in group
+            ),
+        )
+
+    def _earlier_group_request(
+        self, request: _DerivingRequest, member: str, families: _Families
+    ) -> _DerivingRequest | None:
+        """An earlier request of the same group class that covers a member.
+
+        Parameters
+        ----------
+        request : _DerivingRequest
+            The request.
+        member : str
+            A member of its family's recursive group.
+        families : _Families
+            Every family of the run-time declarations.
+
+        Returns
+        -------
+        _DerivingRequest or None
+            The first earlier request of the same class whose family's group
+            holds the member, or None.
+        """
+        if not self._is_group_handler(request.item.name):
+            return None
+        for earlier in self.requests:
+            if earlier is request:
+                return None
+            if earlier.item.name != request.item.name:
+                continue
+            if member in _recursive_group(
+                self._target_family(earlier, families), families
+            ):
+                return earlier
+        return None
+
     def _target_family(self, request: _DerivingRequest, families: _Families) -> str:
         """The name of the family a request derives for.
 
@@ -2263,10 +2408,13 @@ class _MetaPhase:
             The instance names.
         """
         derived = {
-            member_name(
-                self._target_family(request, families), _method(request.item.name)
-            )
+            member_name(member, _method(request.item.name))
             for request in self.requests
+            for member in (
+                _recursive_group(self._target_family(request, families), families)
+                if self._is_group_handler(request.item.name)
+                else (self._target_family(request, families),)
+            )
         }
         defined = {
             statement.name
@@ -2570,6 +2718,137 @@ RULES_NAME = "rules"
 """The name a static assertion in a deduction body reads the rules under."""
 
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+
+
+def _mentioned_families(
+    argument: StaticArgument, by_constructor: Mapping[str, str]
+) -> set[str]:
+    """The families a checked type mentions anywhere inside it.
+
+    Parameters
+    ----------
+    argument : StaticArgument
+        A checked type or static argument.
+    by_constructor : Mapping[str, str]
+        Each family's name by the identity of its type constructor.
+
+    Returns
+    -------
+    set[str]
+        The names of the families applied in it.
+    """
+    found: set[str] = set()
+    pending: list[StaticArgument] = [argument]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, TypeApplication):
+            name = by_constructor.get(str(current.constructor.id))
+            if name is not None:
+                found.add(name)
+            pending.extend(current.arguments)
+        elif isinstance(current, FunctionType):
+            pending.extend((current.parameter, current.result))
+        elif isinstance(current, RecordType | VariantType):
+            pending.extend(field.type for field in current.row.fields)
+        elif isinstance(current, EqualityType):
+            pending.extend((current.left, current.right))
+    return found
+
+
+def _family_references(families: _Families) -> dict[str, set[str]]:
+    """The families each family's constructor fields mention.
+
+    Parameters
+    ----------
+    families : _Families
+        Every family of the run-time declarations.
+
+    Returns
+    -------
+    dict[str, set[str]]
+        For each family, the families its fields mention.
+    """
+    by_constructor = {
+        str(family.type_constructor.id): name
+        for name, (family, _) in families.families.items()
+    }
+    return {
+        name: {
+            mentioned
+            for constructor in constructors
+            for field in constructor.fields
+            for mentioned in _mentioned_families(field.type, by_constructor)
+        }
+        for name, (_, constructors) in families.families.items()
+    }
+
+
+def _reached_families(target: str, families: _Families) -> set[str]:
+    """The families reached from one through constructor fields.
+
+    Parameters
+    ----------
+    target : str
+        The family.
+    families : _Families
+        Every family of the run-time declarations.
+
+    Returns
+    -------
+    set[str]
+        The family and every family its fields reach, transitively.
+    """
+    return _reached_in(target, _family_references(families))
+
+
+def _reached_in(target: str, references: Mapping[str, set[str]]) -> set[str]:
+    """The families reached from one in a reference graph.
+
+    Parameters
+    ----------
+    target : str
+        The family.
+    references : Mapping[str, set[str]]
+        The families each family's fields mention.
+
+    Returns
+    -------
+    set[str]
+        The family and every family reached from it, transitively.
+    """
+    reached = {target}
+    pending = [target]
+    while pending:
+        for mentioned in references.get(pending.pop(), set()):
+            if mentioned not in reached:
+                reached.add(mentioned)
+                pending.append(mentioned)
+    return reached
+
+
+def _recursive_group(target: str, families: _Families) -> tuple[str, ...]:
+    """A family's recursive group: its strongly connected component.
+
+    Parameters
+    ----------
+    target : str
+        The family.
+    families : _Families
+        Every family of the run-time declarations.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The families that the family reaches and that reach it, itself
+        included, in declaration order.
+    """
+    references = _family_references(families)
+    reached = _reached_in(target, references)
+    return tuple(
+        name
+        for name in families.families
+        if name in reached and target in _reached_in(name, references)
+    )
 
 
 def _method(class_name: str) -> str:
