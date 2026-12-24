@@ -5,7 +5,7 @@
 #! A finite sequence of meta-phase data.
 family Seq[A : Type] : Type
     constructor SeqNil : Seq[A]
-    constructor SeqCons : A * Seq[A] -> Seq[A]
+    constructor SeqCons : A, Seq[A] -> Seq[A]
 
 #! The result of a meta computation that may refuse with a message.
 family Outcome[A : Type] : Type
@@ -24,29 +24,29 @@ family SynSort : Type
 family SynBinder : Type
     constructor BindType : String -> SynBinder
     constructor BindEffect : String -> SynBinder
-    constructor BindIndex : String * SynSort -> SynBinder
+    constructor BindIndex : String, SynSort -> SynBinder
 
 #! An index term.
 family SynIndex : Type
     constructor IndexName : String -> SynIndex
     constructor IndexLiteral : Int -> SynIndex
-    constructor IndexApply : String * Seq[SynIndex] -> SynIndex
+    constructor IndexApply : String, Seq[SynIndex] -> SynIndex
     constructor IndexShape : Seq[SynIndex] -> SynIndex
 
 #! An effect row: its instances, and the row variable of an open row.
 family SynRow : Type
     constructor RowClosed : Seq[String] -> SynRow
-    constructor RowOpen : Seq[String] * String -> SynRow
+    constructor RowOpen : Seq[String], String -> SynRow
 
 #! A value type.
 family SynType : Type
     constructor TypeName : String -> SynType
-    constructor TypeApply : String * Seq[SynStatic] * Seq[SynIndex] -> SynType
+    constructor TypeApply : String, Seq[SynStatic], Seq[SynIndex] -> SynType
     constructor TypeProduct : Seq[SynType] -> SynType
-    constructor TypeFunction : SynType * SynType -> SynType
-    constructor TypeEffectful : SynType * SynType * SynRow -> SynType
+    constructor TypeFunction : SynType, SynType -> SynType
+    constructor TypeEffectful : SynType, SynType, SynRow -> SynType
     constructor TypeFin : SynIndex -> SynType
-    constructor TypeTensor : SynType * Seq[SynType] -> SynType
+    constructor TypeTensor : SynType, Seq[SynType] -> SynType
     constructor TypeRecord : SynTypeRow -> SynType
     constructor TypeVariant : SynTypeRow -> SynType
 
@@ -54,11 +54,11 @@ family SynType : Type
 #! alternatives of a variant type: closed, or open in a row variable.
 family SynTypeRow : Type
     constructor TypeRowClosed : Seq[SynLabeled] -> SynTypeRow
-    constructor TypeRowOpen : Seq[SynLabeled] * String -> SynTypeRow
+    constructor TypeRowOpen : Seq[SynLabeled], String -> SynTypeRow
 
 #! One entry of a row of types: its label and its type.
 family SynLabeled : Type
-    constructor LabeledType : String * SynType -> SynLabeled
+    constructor LabeledType : String, SynType -> SynLabeled
 
 #! A static argument: a type, or an index term.
 family SynStatic : Type
@@ -73,21 +73,21 @@ family SynValue : Type
     constructor ValueBool : Bool -> SynValue
     constructor ValueString : String -> SynValue
     constructor ValueUnit : SynValue
-    constructor ValueBinary : String * SynValue * SynValue -> SynValue
-    constructor ValueUnary : String * SynValue -> SynValue
-    constructor ValueCall : String * Seq[SynValue] -> SynValue
+    constructor ValueBinary : String, SynValue, SynValue -> SynValue
+    constructor ValueUnary : String, SynValue -> SynValue
+    constructor ValueCall : String, Seq[SynValue] -> SynValue
     constructor ValueTuple : Seq[SynValue] -> SynValue
-    constructor ValueProject : SynValue * Int -> SynValue
-    constructor ValueField : SynValue * String -> SynValue
-    constructor ValueConstruct : String * Seq[SynStatic] * Seq[SynValue] * SynType -> SynValue
-    constructor ValueLambda : String * SynValue -> SynValue
-    constructor ValueIndex : SynValue * Seq[SynValue] -> SynValue
-    constructor ValueReduce : String * Seq[SynParam] * SynValue -> SynValue
-    constructor ValueTabulate : Seq[SynParam] * SynValue -> SynValue
+    constructor ValueProject : SynValue, Int -> SynValue
+    constructor ValueField : SynValue, String -> SynValue
+    constructor ValueConstruct : String, Seq[SynStatic], Seq[SynValue], SynType -> SynValue
+    constructor ValueLambda : String, SynValue -> SynValue
+    constructor ValueIndex : SynValue, Seq[SynValue] -> SynValue
+    constructor ValueReduce : String, Seq[SynParam], SynValue -> SynValue
+    constructor ValueTabulate : Seq[SynParam], SynValue -> SynValue
 
 #! A pattern of a case branch.
 family SynPattern : Type
-    constructor PatternConstructor : String * Seq[String] * Seq[SynPattern] -> SynPattern
+    constructor PatternConstructor : String, Seq[String], Seq[SynPattern] -> SynPattern
     constructor PatternName : String -> SynPattern
     constructor PatternWildcard : SynPattern
     constructor PatternLiteral : SynValue -> SynPattern
@@ -95,41 +95,41 @@ family SynPattern : Type
 #! A computation.
 family SynComp : Type
     constructor CompReturn : SynValue -> SynComp
-    constructor CompLet : String * SynValue * SynComp -> SynComp
-    constructor CompBind : String * SynComp * SynComp -> SynComp
-    constructor CompCall : String * Seq[SynStatic] * Seq[SynValue] -> SynComp
-    constructor CompPerform : String * String * Seq[SynStatic] * Seq[SynValue] -> SynComp
-    constructor CompIf : SynValue * SynComp * SynComp -> SynComp
-    constructor CompCase : SynValue * SynMotive * Seq[SynBranch] -> SynComp
-    constructor CompMatch : SynValue * Seq[SynBranch] -> SynComp
+    constructor CompLet : String, SynValue, SynComp -> SynComp
+    constructor CompBind : String, SynComp, SynComp -> SynComp
+    constructor CompCall : String, Seq[SynStatic], Seq[SynValue] -> SynComp
+    constructor CompPerform : String, String, Seq[SynStatic], Seq[SynValue] -> SynComp
+    constructor CompIf : SynValue, SynComp, SynComp -> SynComp
+    constructor CompCase : SynValue, SynMotive, Seq[SynBranch] -> SynComp
+    constructor CompMatch : SynValue, Seq[SynBranch] -> SynComp
 
 #! The motive of a case: the scrutinee's index binders and the result type.
 family SynMotive : Type
-    constructor Motive : Seq[SynBinder] * SynType -> SynMotive
+    constructor Motive : Seq[SynBinder], SynType -> SynMotive
 
 #! One branch of a case.
 family SynBranch : Type
-    constructor Branch : SynPattern * SynComp -> SynBranch
+    constructor Branch : SynPattern, SynComp -> SynBranch
 
 #! One value parameter of a computation.
 family SynParam : Type
-    constructor Param : String * SynType -> SynParam
+    constructor Param : String, SynType -> SynParam
 
 #! One constructor of a family: its telescope, field types, and result.
 family SynConstructor : Type
-    constructor ConstructorSig : String * Seq[SynBinder] * Seq[SynType] * SynType -> SynConstructor
+    constructor ConstructorSig : String, Seq[SynBinder], Seq[SynType], SynType -> SynConstructor
 
 #! One constructor of an index sort: its name and argument sorts.
 family SynIndexConstructor : Type
-    constructor IndexConstructorSig : String * Seq[SynSort] -> SynIndexConstructor
+    constructor IndexConstructorSig : String, Seq[SynSort] -> SynIndexConstructor
 
 #! A quoted declaration, spliced and then checked like a hand-written one.
 family SynDecl : Type
-    constructor DeclComputation : String * Seq[SynBinder] * Seq[SynParam] * SynType * SynRow * SynComp -> SynDecl
-    constructor DeclFamily : String * Seq[SynBinder] * Seq[SynBinder] * Seq[SynConstructor] -> SynDecl
-    constructor DeclProperty : String * Seq[SynParam] * SynValue -> SynDecl
-    constructor DeclIndex : String * Seq[SynIndexConstructor] -> SynDecl
-    constructor DeclPattern : String * Seq[String] * Seq[String] * SynPattern -> SynDecl
+    constructor DeclComputation : String, Seq[SynBinder], Seq[SynParam], SynType, SynRow, SynComp -> SynDecl
+    constructor DeclFamily : String, Seq[SynBinder], Seq[SynBinder], Seq[SynConstructor] -> SynDecl
+    constructor DeclProperty : String, Seq[SynParam], SynValue -> SynDecl
+    constructor DeclIndex : String, Seq[SynIndexConstructor] -> SynDecl
+    constructor DeclPattern : String, Seq[String], Seq[String], SynPattern -> SynDecl
 
 #! How a constructor field relates to its family: a recursive occurrence,
 #! an occurrence of the named type parameter, or any other type.
@@ -140,24 +140,24 @@ family FieldRole : Type
 
 #! One field of a constructor: its name, type, and role.
 family FieldDesc : Type
-    constructor FieldDesc : String * SynType * FieldRole -> FieldDesc
+    constructor FieldDesc : String, SynType, FieldRole -> FieldDesc
 
 #! One constructor: its name, local telescope, fields, result indices, and
 #! declared name. The name refers to the constructor wherever generated code
 #! is spliced; the declared name is the one its own module writes, without a
 #! module path, and is what a rendering of the constructor prints.
 family CtorDesc : Type
-    constructor CtorDesc : String * Seq[SynBinder] * Seq[FieldDesc] * Seq[SynIndex] * String -> CtorDesc
+    constructor CtorDesc : String, Seq[SynBinder], Seq[FieldDesc], Seq[SynIndex], String -> CtorDesc
 
 #! A family description, the code of a sum of products over a telescope:
 #! the family's name, parameters, indices, and constructors.
 family Desc : Type
-    constructor Desc : String * Seq[SynBinder] * Seq[SynBinder] * Seq[CtorDesc] -> Desc
+    constructor Desc : String, Seq[SynBinder], Seq[SynBinder], Seq[CtorDesc] -> Desc
 
 #! One clause of a signature morphism: a source constructor and the target
 #! term its image is, over the source constructor's field names.
 family MorphClause : Type
-    constructor MorphClause : String * SynValue -> MorphClause
+    constructor MorphClause : String, SynValue -> MorphClause
 
 #! A signature morphism, one clause per source constructor.
 family Morph : Type
