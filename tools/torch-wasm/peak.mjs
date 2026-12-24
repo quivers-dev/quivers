@@ -99,7 +99,11 @@ export async function peakRSS(chromium, root, origin, source) {
     await context.route("**/*", route => route.abort());
     await sample("before fit");
     const {capacity, imports} = await page.evaluate(source => new Promise((ok, fail) => {
-      window.worker.onmessage = ({data}) => data.code === 0 ? ok(data) : fail(Error(data.error || "Fit failed"));
+      window.worker.onmessage = ({data}) => {
+        if (data.stage) return void window.sampleMemory(data.stage).catch(fail);
+        if (data.code === 0) ok(data);
+        else fail(Error(data.error || "Fit exited with code " + data.code));
+      };
       window.worker.postMessage(source);
     }), source);
     if (pid !== await renderer()) throw Error("Renderer changed during measurement");
