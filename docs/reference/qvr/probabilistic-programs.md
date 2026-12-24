@@ -45,7 +45,7 @@ receives by the factor's value type:
 | Codomain factor | Its values | A returned name fits when |
 | --- | --- | --- |
 | `Real N`, `Complex N` | vectors of `N` real or complex numbers, `Real[Fin N]` or `Complex[Fin N]` | its numbers are of that type and, for `N > 1`, its trailing axis has `N` entries |
-| an object of a value type, `object P : T`, declared (`Meaning.Proofs`) or builtin (`Bool`, `Int`, `LogWeight`, `String`, `Unit`) | the values of `T` | its entries are of type `T` |
+| a value type `T`, or an object of it, `object P : T`, where `T` is declared (`Meaning.Proofs`), a record, or builtin (`Bool`, `Int`, `LogWeight`, `String`, `Unit`) | the values of `T` | its entries are of type `T` |
 
 At width one the trailing axis may be written or left out: `Real` and `Real[Fin 1]` are each one
 value of `Real 1`, and `Real[Fin G]` is `G` such values over a plate. An axis of a returned vector
@@ -54,10 +54,12 @@ or square matrix that only the data would size takes the width, so a covariance 
 program, with `qiec-program`.
 
 A finite codomain holds the elements of a finite set: `object X : FinSet K` holds those of `Fin K`,
-and a finite type the module declares, written as an object, holds that type's values. A builtin
-value type names an object only through a declaration: `object Flags : Bool` is compared as a
-declared type is, and a bare `Bool` or `Unit` where an object stands is no object. A finite codomain
-also names the plate a program's draws range over, as in `program m : Row -> Row` returning one
+and a type named where an object stands is the object of its values: `program p : Row -> Bool`
+returns a boolean, as it does at an `object Flags : Bool`. A name `family T : Type = U` is read as
+`U` is, so a program returns at a `Real[Fin 2]` under that name what it returns at `Real 2`. In a
+functor body, `program step : O.State -> O.State` over an abstract `family State : Type` is checked
+once, against the values of `O.State`, and each application reads the type its argument supplies. A
+finite set written `FinSet K` also names the plate a program's draws range over, as in `program m : Row -> Row` returning one
 observation per row, so it is not compared with the returned values. One case is refused: a value whose elements are
 positions of `Fin K`, such as a class kernel's draws, returned at a finite set whose size is known
 and is not `K`. Comparing a finite codomain with the values it holds is open work. It needs a separate object for

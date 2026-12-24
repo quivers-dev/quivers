@@ -146,6 +146,7 @@ from quivers.dsl.modules.interface import (
     WithheldName,
 )
 from quivers.dsl.modules.linking import linked_identity, unfilled
+from quivers.dsl.modules.type_objects import type_initializer
 from quivers.dsl.modules.resolve import (
     CheckedModule,
     ModuleScope,
@@ -1591,6 +1592,9 @@ class ModuleSystem:
         self._types: dict[str, TypeRealization] = {}
         self._type_markers: dict[tuple[Mode, str], str] = {}
         self._type_origins: dict[str, str] = {}
+        # The aliases an object position names, by the name each has there;
+        # `_declare_type_objects` declares their objects.
+        self._object_aliases: set[str] = set()
         self._named: dict[str, Symbol] = {}
         self._templates: dict[str, ModuleIdentity] = {}
         self._generative: dict[ModuleIdentity, str | None] = {}
@@ -6275,7 +6279,22 @@ class ModuleSystem:
         """Expand one alias marker node (see `expand`)."""
         if isinstance(node, TypeName):
             origin = self._type_origins.get(node.name)
-            return None if origin is None else node.with_(name=origin)
+            if origin is None:
+                return None
+            named = self._types[node.name]
+            if named.binders:
+                location = SourceLocation(
+                    file="<program>", line=node.line, column=node.col
+                )
+                raise module_error(
+                    "module-application",
+                    f"family {written_item(origin)!r} "
+                    f"takes {len(named.binders)} static argument(s), so it names no "
+                    "object by itself",
+                    location,
+                )
+            self._object_aliases.add(origin)
+            return node.with_(name=origin)
         if isinstance(node, QiecTypeName):
             found = self._types.get(node.name)
             if found is None:
@@ -7694,8 +7713,9 @@ class ModuleSystem:
                     self.context(linked.get(identity, identity)), mode, out, emitted
                 )
             files.append((identity, out))
+        declared: set[str] = set()
         if mode == "runtime":
-            return files, []
+            return self._with_type_objects(files, mode, declared), []
         self._read_requirements(files)
         for hole, link in sorted(
             self.graph.links.items(), key=lambda item: item[0].path
@@ -7706,7 +7726,95 @@ class ModuleSystem:
                 link.location,
                 parameter=".".join(hole.path),
             )
-        return files, self.skolem_statements()
+        skolems = self._declare_type_objects(self.skolem_statements(), mode, declared)
+        return self._with_type_objects(files, mode, declared), skolems
+
+    def _with_type_objects(
+        self,
+        files: list[tuple[ModuleIdentity, list[Statement]]],
+        mode: Mode,
+        declared: set[str],
+    ) -> list[tuple[ModuleIdentity, list[Statement]]]:
+        """Declare the objects of the type aliases each file names as objects.
+
+        Parameters
+        ----------
+        files : list[tuple[ModuleIdentity, list[Statement]]]
+            Each file's statements, dependencies first.
+        mode : Mode
+            The program being built.
+        declared : set[str]
+            The aliases whose objects are declared already; gains those
+            declared here.
+
+        Returns
+        -------
+        list[tuple[ModuleIdentity, list[Statement]]]
+            The files, with the declarations (`_declare_type_objects`).
+        """
+        return [
+            (identity, self._declare_type_objects(statements, mode, declared))
+            for identity, statements in files
+        ]
+
+    def _declare_type_objects(
+        self, statements: list[Statement], mode: Mode, declared: set[str]
+    ) -> list[Statement]:
+        """Declare the object of each type alias named in an object position.
+
+        A program's domain, codomain and step indices name objects, and an
+        alias named there denotes the object whose elements are its type's
+        values. The program declares that object under the alias's name,
+        before the first statement that names it, so every later reader
+        finds a declared object.
+
+        Parameters
+        ----------
+        statements : list[Statement]
+            Some statements of the program, aliases expanded.
+        mode : Mode
+            The program being built.
+        declared : set[str]
+            The aliases whose objects are declared already; gains those
+            declared here.
+
+        Returns
+        -------
+        list[Statement]
+            The statements, each preceded by the objects it is the first
+            to name, located at the statement.
+        """
+        types = {
+            self._type_origins[marker]: self._types[marker].type_expr
+            for (built, _denoted), marker in self._type_markers.items()
+            if built == mode and self._type_origins[marker] in self._object_aliases
+        }
+        if not types:
+            return statements
+        result: list[Statement] = []
+        for statement in statements:
+            named: list[str] = []
+
+            def collect(node: dx.Model) -> dx.Model | None:
+                if isinstance(node, TypeName):
+                    named.append(node.name)
+                return None
+
+            map_statement(statement, collect)
+            for name in named:
+                if name not in types or name in declared:
+                    continue
+                declared.add(name)
+                result.append(
+                    ObjectDecl(
+                        names=(name,),
+                        init=type_initializer(types[name]),
+                        line=getattr(statement, "line", 0),
+                        col=getattr(statement, "col", 0),
+                    )
+                )
+            result.append(statement)
+        return result
 
     def skolem_statements(self) -> list[Statement]:
         """The declarations of every abstract item the checking program names.

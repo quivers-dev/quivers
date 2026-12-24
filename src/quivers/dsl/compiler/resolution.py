@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import didactic.api as dx
 
-from quivers.continuous.spaces import ContinuousSpace, ProductSpace
+from quivers.continuous.spaces import ContinuousSpace, Euclidean, ProductSpace
 from quivers.core.objects import (
     CoproductSet,
     EnumSet,
@@ -27,35 +27,29 @@ from quivers.dsl.ast_nodes import (
     ContinuousConstructor,
     DiscreteConstructor,
     ObjectCoproduct,
+    ObjectDecl,
     ObjectEffectApply,
     ObjectExpr,
     TypeName,
     ObjectProduct,
     ObjectSlash,
+    QiecRecordDecl,
+    QiecTypeExpr,
+    QiecTypeName,
+    TypeOfValues,
 )
 from quivers.dsl.compiler._prelude import CompileError
-from quivers.dsl.spaces import SPACES, SpaceSpec, space_spec
+from quivers.dsl.emit import static_argument_to_source
+from quivers.dsl.spaces import SPACES, VALUE_TYPES, SpaceSpec, space_spec
+from quivers.dsl.term_elaboration import checked_elaborator
 from quivers.qiec.axes import FiniteAxisError, axis_elements
 from quivers.qiec.axis_data import ModuleDeclarations
-from quivers.qiec.canonical import LOG_WEIGHT
 from quivers.qiec.index_sort_types import finite_index_sort, index_sort_family
-from quivers.qiec.types import BOOL, INT, STRING, UNIT, AxisType, TypeApplication
+from quivers.qiec.types import REAL, AxisType, TypeApplication, TypeExpr
 
 if TYPE_CHECKING:
-    from quivers.dsl.qiec_lowering import QvrQiecSource
+    from quivers.dsl.ast_nodes import Module
     from quivers.qiec.module import QiecModule
-
-
-_BUILTIN_VALUE_TYPES: dict[str, AxisType] = {
-    "Bool": BOOL,
-    "Unit": UNIT,
-    "Int": INT,
-    "String": STRING,
-    "LogWeight": LOG_WEIGHT,
-}
-"""The builtin value types an object may be declared by, as in
-``object Flags : Bool``. ``Real`` and ``Complex`` are the coordinate types
-of the coordinate spaces ``Real n`` and ``Complex n`` instead."""
 
 
 def _prod(xs: list[int]) -> int:
@@ -94,7 +88,8 @@ class _ResolutionMixin:
 
     _objects: dict[str, SetObject]
     _spaces: dict[str, ContinuousSpace]
-    _qiec_source: QvrQiecSource | None
+    _qiec_source: Module | None
+    _qiec_file_path: str
     qiec_module: QiecModule | None
 
     def _resolve_index_size(self, texpr: ObjectExpr) -> int:
@@ -209,72 +204,104 @@ class _ResolutionMixin:
             return self._objects[name]
         if name in self._spaces:
             return self._spaces[name]
-        finite = self._finite_type_object(name, texpr)
-        if finite is not None:
-            return finite
+        type_ = self._value_type(name)
+        if type_ is not None:
+            return self._object_of_values(name, type_, texpr)
         raise CompileError(
             f"undefined object or space {name!r}",
             texpr.line,
             texpr.col,
         )
 
-    def _declared_value_set(self, name: str, texpr: TypeName) -> ValueSet | None:
-        """The object of a declared type with unboundedly many values.
-
-        ``object Proofs : Meaning.Proofs`` declares an object whose values
-        are the values of the type it names. A finite type's object is the
-        set of its elements (`_finite_type_object`); a type with no finite
-        enumeration, such as a list or a recursive type, gives a
-        `ValueSet`, which a program may take or return but which is never
-        an axis.
+    def _object_of_values(
+        self, name: str, type_: TypeExpr, node: TypeName | ObjectDecl
+    ) -> SetObject | ContinuousSpace:
+        """The object whose elements are a type's values.
 
         Parameters
         ----------
         name : str
-            The declared object's name.
-        texpr : TypeName
-            The type as written.
+            The object's name: the type's own, where the type is named as
+            an object, or the one a declaration gives it. The set of a
+            finite type's elements is named by the type, so every
+            occurrence of one finite type names one object.
+        type_ : TypeExpr
+            The type.
+        node : TypeName | ObjectDecl
+            Where the object is named, which the object's text is read
+            from.
 
         Returns
         -------
-        ValueSet or None
-            The object, or None when the name declares no type of the
-            module's checked core, or one whose elements are finitely many.
+        SetObject or ContinuousSpace
+            The line for ``Real``, the set of its elements for a finite
+            type, and a `ValueSet` for a type with no finite enumeration,
+            such as a list, a recursive type or a family a module hides. A
+            program may take or return the values of a `ValueSet`, and no
+            axis ranges over one.
         """
-        axis = self._value_type(texpr.name)
-        if axis is None or self.qiec_module is None:
-            return None
+        if type_ == REAL:
+            return Euclidean(name=name, dim=1)
+        assert self.qiec_module is not None
+        shown = (
+            node.name
+            if isinstance(node, TypeName)
+            else static_argument_to_source(node.init.type_expr)
+            if isinstance(node.init, TypeOfValues)
+            else name
+        )
         try:
-            axis_elements(axis, ModuleDeclarations(self.qiec_module))
+            elements = axis_elements(type_, ModuleDeclarations(self.qiec_module))
         except FiniteAxisError:
-            return ValueSet(name=name, type_name=texpr.name)
-        return None
+            return ValueSet(name=name, type_name=shown)
+        return EnumSet(name=shown, elements=tuple(item.label for item in elements))
 
-    def _value_type(self, name: str) -> AxisType | None:
-        """The value type an object declaration may name.
-
-        ``object Flags : Bool`` declares an object of a builtin value type,
-        and ``object Proofs : Meaning.Proofs`` one of a type the module
-        declares. Only a declaration names a builtin value type as an
-        object; written bare where an object stands, a builtin names none
-        (`_declared_axis`).
+    def _value_type(self, name: str) -> TypeExpr | None:
+        """The type a name denotes where an object stands.
 
         Parameters
         ----------
         name : str
-            The type as the declaration writes it.
+            The name.
 
         Returns
         -------
-        AxisType or None
-            The builtin value type the name is (``Bool``, ``Unit``,
-            ``Int``, ``String``, ``LogWeight``), or the type the module
-            declares by it (`_declared_axis`); None otherwise.
+        TypeExpr or None
+            A builtin value type, the type of a finite index sort's
+            elements, or the type a family or record without binders
+            declares; None when the name declares no type.
         """
         if self.qiec_module is None or self._qiec_source is None:
             return None
-        builtin = _BUILTIN_VALUE_TYPES.get(name)
-        return builtin if builtin is not None else self._declared_axis(name)
+        if name in VALUE_TYPES:
+            return VALUE_TYPES[name]
+        declared = self._declared_axis(name)
+        if declared is not None:
+            return declared
+        if not any(
+            isinstance(item, QiecRecordDecl) and item.name == name
+            for item in self._qiec_source.statements
+        ):
+            return None
+        return self._lowered_type(QiecTypeName(name=name))
+
+    def _lowered_type(self, type_expr: QiecTypeExpr) -> TypeExpr:
+        """The checked type a type expression of the module denotes.
+
+        Parameters
+        ----------
+        type_expr : QiecTypeExpr
+            A closed type, as the flat program writes it.
+
+        Returns
+        -------
+        TypeExpr
+            Its type in the module's checked core.
+        """
+        assert self.qiec_module is not None and self._qiec_source is not None
+        return checked_elaborator(
+            self.qiec_module, self._qiec_source, self._qiec_file_path
+        )._lower_type(type_expr, ())
 
     def _declared_axis(self, name: str) -> AxisType | None:
         """The type a name declares in the module's checked core.
@@ -311,54 +338,6 @@ class _ResolutionMixin:
         if family is None:
             return None
         return TypeApplication(constructor=family.type_constructor)
-
-    def _finite_type_object(
-        self, name: str, texpr: TypeName, *, declared: bool = False
-    ) -> EnumSet | None:
-        """The finite set of a finite type's elements, named by the type.
-
-        An index sort or an unparameterized family of the module's checked
-        core names a set whose elements are the type's elements in canonical
-        order, so a step may range a plate over it as over an object. A
-        builtin finite value type (``Bool``, ``Unit``) names such a set only
-        in an object declaration, ``object Flags : Bool``.
-
-        Parameters
-        ----------
-        name : str
-            The name.
-        texpr : TypeName
-            The name as written, for diagnostics.
-        declared : bool
-            Whether an object declaration names the type, so that a builtin
-            value type is read (`_value_type`) as well as the module's
-            declared types (`_declared_axis`).
-
-        Returns
-        -------
-        EnumSet or None
-            The set, or None when the name declares no such type.
-
-        Raises
-        ------
-        CompileError
-            If the type is not finite.
-        """
-        axis = self._value_type(name) if declared else self._declared_axis(name)
-        if axis is None or self.qiec_module is None:
-            return None
-        try:
-            elements = axis_elements(axis, ModuleDeclarations(self.qiec_module))
-        except FiniteAxisError as error:
-            raise CompileError(
-                f"{name!r} is a type whose values are not finitely many "
-                f"({error.message}), so it names no object by itself; to take "
-                f"or return its values, declare an object of it, as in "
-                f"`object Values : {name}`, and name the object",
-                texpr.line,
-                texpr.col,
-            ) from error
-        return EnumSet(name=name, elements=tuple(element.label for element in elements))
 
     def _resolve_discrete_constructor(
         self,

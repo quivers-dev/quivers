@@ -91,6 +91,7 @@ from quivers.dsl.ast_nodes import (
     TypeFreeMonoid,
     TypeFreeResiduated,
     TypeFromExpr,
+    TypeOfValues,
     ObjectProduct,
 )
 from quivers.dsl.emit import _emit_object_expr as emit_object_expr
@@ -862,6 +863,12 @@ class _DeclarationsMixin:
                 ops=init.ops,
             )
             return
+        if isinstance(init, TypeOfValues):
+            self._bind_object(
+                name,
+                self._object_of_values(name, self._lowered_type(init.type_expr), decl),
+            )
+            return
         if isinstance(init, TypeFromExpr):
             expr = init.expr
             if _is_residuated_expr(expr, self._alias_names):
@@ -878,25 +885,15 @@ class _DeclarationsMixin:
                 self._alias_names.add(name)
                 self._aliases[name] = expr
                 return
-            values = (
-                self._declared_value_set(name, expr)
+            type_ = (
+                self._value_type(expr.name)
                 if isinstance(expr, TypeName)
                 and expr.name not in self._objects
                 and expr.name not in self._spaces
                 else None
             )
-            if values is not None:
-                self._objects[name] = values
-                return
-            finite = (
-                self._finite_type_object(expr.name, expr, declared=True)
-                if isinstance(expr, TypeName)
-                and expr.name not in self._objects
-                and expr.name not in self._spaces
-                else None
-            )
-            if finite is not None:
-                self._objects[name] = finite
+            if type_ is not None:
+                self._bind_object(name, self._object_of_values(name, type_, expr))
                 return
             try:
                 resolved = self._resolve_any_space(expr)
@@ -924,6 +921,21 @@ class _DeclarationsMixin:
             decl.line,
             decl.col,
         )
+
+    def _bind_object(self, name: str, value: SetObject | ContinuousSpace) -> None:
+        """Bind a declared object's name to what it denotes.
+
+        Parameters
+        ----------
+        name : str
+            The object's name.
+        value : SetObject | ContinuousSpace
+            The set or space.
+        """
+        if isinstance(value, ContinuousSpace):
+            self._spaces[name] = value
+        else:
+            self._objects[name] = value
 
     def _forward_reference_hint(self, expr: ObjectExpr) -> str:
         """Name any object the expression uses ahead of its declaration.

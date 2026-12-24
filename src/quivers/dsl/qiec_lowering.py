@@ -3233,6 +3233,7 @@ class _Elaborator(
         self._authored_names = _authored_strings(source.syntax)
         self._program_state: _ProgramState | None = None
         self._program_objects: dict[str, ObjectInfo] = {}
+        self._type_objects: dict[str, ObjectInfo] = {}
         self._declared_object_table: dict[str, ObjectInfo] | None = None
         self._program_morphisms: dict[str, surface.MorphismDecl] = {}
         self._program_lets: dict[str, surface.Expr] = {}

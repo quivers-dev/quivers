@@ -69,7 +69,12 @@ from quivers.dsl.ast_nodes.lexical import (
     SpecializedWeight,
 )
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
-from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecBinder, QiecValueParameter
+from quivers.dsl.ast_nodes.qiec import (
+    DerivingClass,
+    QiecBinder,
+    QiecTypeExpr,
+    QiecValueParameter,
+)
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.program_steps import DrawArg, ProgramStep
 from quivers.dsl.ast_nodes.structural import (
@@ -259,6 +264,19 @@ class TypeFromExpr(TypeInitializer):
 
     expr: ObjectExpr
     kind: Literal["type_from_expr"] = "type_from_expr"
+
+
+class TypeOfValues(TypeInitializer):
+    """The values of a type no object expression writes.
+
+    A flat program declares such an object for a type alias named in an
+    object position, as ``family Table : Type = Real[Fin 2, Fin 3]`` in
+    ``Table -> Table``. A source declaration names the alias instead, which
+    is a `TypeFromExpr`.
+    """
+
+    type_expr: QiecTypeExpr
+    kind: Literal["type_of_values"] = "type_of_values"
 
 
 class ObjectDecl(Statement):

@@ -21,9 +21,21 @@ and their value type is read off the space by the code that runs them.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Literal, TypeAlias, get_args
 
 import didactic.api as dx
+
+from quivers.qiec.canonical import LOG_WEIGHT
+from quivers.qiec.types import (
+    BOOL,
+    COMPLEX,
+    INT,
+    REAL,
+    STRING,
+    UNIT,
+    TypeApplication,
+)
 
 SpaceName: TypeAlias = Literal[
     "Real",
@@ -41,6 +53,22 @@ SpaceName: TypeAlias = Literal[
 ]
 
 CoordinateType: TypeAlias = Literal["Real", "Complex"]
+
+VALUE_TYPES: Mapping[str, TypeApplication] = MappingProxyType(
+    {
+        "Bool": BOOL,
+        "Unit": UNIT,
+        "Int": INT,
+        "String": STRING,
+        "LogWeight": LOG_WEIGHT,
+        "Real": REAL,
+        "Complex": COMPLEX,
+    }
+)
+"""The builtin types an object may be named or declared by: ``Bool`` in
+``program p : Row -> Bool`` and in ``object Flags : Bool`` is the object of
+the two truth values. A value of ``Real`` is one number, where a value of the
+space ``Real 1`` is a vector of one."""
 
 
 class SpaceSpec(dx.Model):
@@ -154,6 +182,7 @@ def coordinate_width(name: str, sizes: tuple[int, ...]) -> int | None:
 
 
 __all__ = [
+    "VALUE_TYPES",
     "SPACES",
     "SPACE_NAMES",
     "CoordinateType",

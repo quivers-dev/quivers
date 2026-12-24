@@ -14,7 +14,6 @@ import pytest
 
 from quivers.dsl import loads, parse
 from quivers.dsl.compiler import Compiler
-from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.program_elaboration import CODOMAIN_OBSERVER, CodomainFactor
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.types import render_static
@@ -204,16 +203,18 @@ def test_an_object_of_no_type_is_refused() -> None:
     )
 
 
-def test_a_type_is_not_a_codomain() -> None:
-    """A program's codomain names objects only; the remedy names the object."""
-    with pytest.raises(CompileError) as raised:
-        loads(
-            _HEAD
-            + _SHAPE.replace("object Shapes : Shape\n", "")
-            + "program p(s : Shape) : Row -> Shape\n    return s\n\nexport p\n"
-        )
-    assert "'Shape' is a type whose values are not finitely many" in str(raised.value)
-    assert "declare an object of it, as in `object Values : Shape`" in str(raised.value)
+def test_a_type_is_the_codomain_of_its_values() -> None:
+    """A type named in a signature is the object of its values, compared."""
+    family = _SHAPE.replace("object Shapes : Shape\n", "")
+    loads(_HEAD + family + "program p(s : Shape) : Row -> Shape\n    return s\n")
+    message = _refusal(
+        _HEAD + family + "program p(r : Real) : Row -> Shape\n    return r\n"
+    )
+    assert message == (
+        "program 'p' returns 'r' of type Real at its codomain `Shape` "
+        "(`Shape`), whose values are values of `Shape`; return such a value, or "
+        "declare the codomain as an object of the returned values"
+    )
 
 
 def test_an_object_is_not_a_type() -> None:
@@ -446,29 +447,29 @@ def test_a_scalar_is_returned_only_at_a_codomain_of_its_type(
 
 
 @pytest.mark.parametrize("builtin", ["Bool", "Unit", "Int", "String", "LogWeight"])
-@pytest.mark.parametrize("side", ["domain", "codomain"])
-def test_a_builtin_value_type_names_an_object_only_by_a_declaration(
-    builtin: str, side: str
+@pytest.mark.parametrize("declared", [False, True])
+def test_a_builtin_value_type_is_the_codomain_of_its_values(
+    builtin: str, declared: bool
 ) -> None:
-    """A builtin value type written bare where an object stands names none.
+    """`Row -> Bool` and `Row -> Flags` with `object Flags : Bool` agree.
 
-    `object Flags : Bool` declares an object of `Bool` values, which is
-    compared as a declared type is; the bare name `Bool` in a program's
-    signature is no object, so no program returns values at it uncompared.
-    The control declares the object and returns the same value there.
+    Each holds the values of the type and refuses a value of another.
     """
-    signature = f"{builtin} -> Row" if side == "domain" else f"Row -> {builtin}"
-    body = "    return w\n" if side == "codomain" else "    return r\n"
-    params = f"(w : {builtin})" if side == "codomain" else "(r : Real)"
-    with pytest.raises(CompileError) as raised:
-        loads(
-            f"object Row : Real 1\nprogram p{params} : {signature}\n{body}\nexport p\n"
-        )
-    assert f"undefined object or space {builtin!r}" in str(raised.value)
-    declared = signature.replace(builtin, "Values")
+    codomain = "Values" if declared else builtin
+    objects = "object Row : Real 1\n" + f"object Values : {builtin}\n" * declared
+    header = f") : Row -> {codomain}\n    return w\n"
+    loads(f"{objects}program p(w : {builtin}{header}")
+    message = _refusal(f"{objects}program p(w : Real{header}")
+    assert message.startswith(
+        f"program 'p' returns 'w' of type Real at its codomain `{codomain}`"
+    )
+
+
+@pytest.mark.parametrize("builtin", ["Bool", "Unit", "Int", "String", "LogWeight"])
+def test_a_builtin_value_type_is_a_domain(builtin: str) -> None:
+    """A program reads its entry at a builtin value type named bare."""
     loads(
-        f"object Row : Real 1\nobject Values : {builtin}\n"
-        f"program p{params} : {declared}\n{body}\nexport p\n"
+        f"object Row : Real 1\nprogram p(r : Real) : {builtin} -> Row\n    return r\n"
     )
 
 

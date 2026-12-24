@@ -76,6 +76,7 @@ if TYPE_CHECKING:
         TypeFreeResiduated,
         TypeFromExpr,
         TypeInitializer,
+        TypeOfValues,
     )
     from quivers.dsl.ast_nodes.expressions import (
         Expr,
@@ -832,6 +833,7 @@ __all__ = [
     "TypeFreeMonoid",
     "TypeFreeResiduated",
     "TypeFromExpr",
+    "TypeOfValues",
     "TypeInitializer",
     "TypeName",
     "ObjectProduct",

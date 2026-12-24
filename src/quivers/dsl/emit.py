@@ -153,6 +153,7 @@ from quivers.dsl.ast_nodes.declarations import (
     TypeFreeMonoid,
     TypeFreeResiduated,
     TypeFromExpr,
+    TypeOfValues,
     TypeInitializer,
 )
 from quivers.dsl.ast_nodes.expressions import (
@@ -984,6 +985,8 @@ def _emit_type_init(init: TypeInitializer) -> str:
         return f"FreeResiduated({body})"
     if isinstance(init, TypeFromExpr):
         return _emit_object_expr(init.expr)
+    if isinstance(init, TypeOfValues):
+        return _emit_qiec_type(init.type_expr)
     raise EmitError(f"emit: unknown TypeInitializer kind {type(init).__name__!r}")
 
 

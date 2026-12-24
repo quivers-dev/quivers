@@ -126,6 +126,7 @@ from quivers.dsl.ast_nodes import (
     TypeEnumSet,
     TypeFromExpr,
     TypeName,
+    TypeOfValues,
 )
 from quivers.qiec.axes import product_components
 from quivers.qiec.chain_messages import GaussianMessages
@@ -339,6 +340,8 @@ from quivers.dsl.program_templates import (
     static_program_parameters,
     template_bindings,
 )
+from quivers.dsl._symbol_families import finite_element_type
+from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl._codomain_readings import (
     ORDERED_VALUES,
     DrawReading,
@@ -372,7 +375,7 @@ from quivers.dsl.sequence_functions import (
     _SequenceFunctionElaboration,
     sequence_source_kind,
 )
-from quivers.dsl.spaces import coordinate_width, space_spec
+from quivers.dsl.spaces import VALUE_TYPES, coordinate_width, space_spec
 from quivers.dsl.step_resolution import (
     ResolvedDist,
     SourceLocated,
@@ -392,6 +395,7 @@ from quivers.qiec.phrases import (
     joined,
     mention_row,
     mention_size,
+    mention_name,
     mention_static,
     mention_type,
     phrase,
@@ -593,8 +597,9 @@ class ObjectInfo(QiecModel):
         Ordered nominal factors when this object is an explicit finite product.
     declared_type
         For an object declared by a declared type of values
-        (``object Proofs : Meaning.Proofs``), the type as written; the
-        elaborator resolves it to the object's value type.
+        (``object Proofs : Meaning.Proofs``), or for a type named where an
+        object stands, the type as written; the elaborator resolves it to
+        the object's value type.
     """
 
     extent: int | IndexTerm | None = dx.field(
@@ -610,7 +615,9 @@ class ObjectInfo(QiecModel):
     arrow_factors: tuple[PlateAxis, ...] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
-    declared_type: str | None = None
+    declared_type: QiecTypeExpr | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @property
     def real_width(self) -> int | IndexVariable | None:
@@ -1974,10 +1981,7 @@ def _elaborate_nested_program(
     # the nested program, under a name none of its binders can take,
     # so its uses fix it and the caller ties it to the enclosing extent.
     enclosing = (
-        {
-            name: elaborator._program_objects.pop(name)
-            for name in saved_state.template_objects
-        }
+        elaborator._release_program_objects(saved_state.template_objects)
         if saved_state is not None
         else {}
     )
@@ -4412,6 +4416,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if isinstance(statement, ProgramDecl) and _is_entry_point(statement)
         ]
         self._program_objects = _object_table(self.source.syntax.statements)
+        self._type_objects = self._named_type_objects()
+        self._program_objects.update(self._type_objects)
         if not declarations or not self.source.elaborate_programs:
             return ()
         try:
@@ -4464,6 +4470,108 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     error.program = declaration.name
                     raise
         return tuple(computations)
+
+    def _named_type_objects(self: _Elaborator) -> dict[str, ObjectInfo]:
+        """The objects a program or morphism names by a type.
+
+        An object position may hold the name of a type: a record, a family
+        or an index sort of the module, or a builtin value type. It names
+        the object whose elements are the type's values. A type alias
+        named there is an object the flat program declares, so it is in
+        the object table already.
+
+        Returns
+        -------
+        dict[str, ObjectInfo]
+            Each such name that no object declaration takes, by name.
+        """
+        found: dict[str, ObjectInfo] = {}
+        for statement in self.source.syntax.statements:
+            if not isinstance(statement, ProgramDecl | MorphismDecl):
+                continue
+            for factor in (*_factors(statement.domain), *_factors(statement.codomain)):
+                if (
+                    isinstance(factor, TypeName)
+                    and factor.name not in self._program_objects
+                    and self._names_value_type(factor.name)
+                ):
+                    found[factor.name] = ObjectInfo(
+                        declared_type=QiecTypeName(name=factor.name)
+                    )
+        return found
+
+    def _names_value_type(self: _Elaborator, name: str) -> bool:
+        """Whether a name is that of a type with values, taking no arguments.
+
+        Parameters
+        ----------
+        name : str
+            A name in an object position.
+
+        Returns
+        -------
+        bool
+            True for a builtin value type, a finite index sort, and a
+            family or record declared without binders.
+        """
+        return name in VALUE_TYPES or self._names_finite_type(name)
+
+    def _bind_program_object(
+        self: _Elaborator, name: str, info: ObjectInfo, state: _ProgramState
+    ) -> None:
+        """Bind an object a program's telescope binds, while it elaborates.
+
+        Parameters
+        ----------
+        name : str
+            The binder's name.
+        info : ObjectInfo
+            The object's shape.
+        state : _ProgramState
+            The program's accumulating state, which records the name.
+        """
+        self._program_objects[name] = info
+        state.template_objects.append(name)
+
+    def _release_program_objects(
+        self: _Elaborator, names: Sequence[str]
+    ) -> dict[str, ObjectInfo]:
+        """Drop the objects a program's telescope bound.
+
+        Parameters
+        ----------
+        names : Sequence[str]
+            The binders' names.
+
+        Returns
+        -------
+        dict[str, ObjectInfo]
+            What each name was bound to. A name another header uses for a
+            type names that type's object again.
+        """
+        released = {name: self._program_objects.pop(name) for name in names}
+        self._program_objects.update(
+            (name, self._type_objects[name])
+            for name in names
+            if name in self._type_objects
+        )
+        return released
+
+    def _binds_declared_object(self: _Elaborator, name: str) -> bool:
+        """Whether a binder of this name would shadow a declared object.
+
+        Parameters
+        ----------
+        name : str
+            A static binder's name.
+
+        Returns
+        -------
+        bool
+            True for a declared object or an enclosing binder; false for a
+            name some header uses for a type, which a binder may take.
+        """
+        return self._program_objects.get(name) != self._type_objects.get(name)
 
     def site_ties(self: _Elaborator) -> SiteTies:
         """The sharing the program's ``share`` statements declare.
@@ -5196,8 +5304,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         )
         self._program_state = None
-        for name in state.template_objects:
-            del self._program_objects[name]
+        self._release_program_objects(state.template_objects)
         if report_body is None or report_type is None:
             return (computation, *state.helpers)
         reports = self._report_computation(
@@ -5404,6 +5511,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     type_ = tensor_type(info.coordinates, (_extent(info.width),))
                 elif info is not None and info.finite and name in scanned:
                     type_ = INT
+                elif (
+                    info is not None
+                    and info.declared_type is not None
+                    and name in scanned
+                ):
+                    type_ = self._declared_object_type(info.declared_type, factor)
                 else:
                     continue
                 if name in scanned:
@@ -5539,17 +5652,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if isinstance(binder, IndexBinder):
                 state.extents[binder.name] = binder
                 if binder.sort == NAT:
-                    if binder.name in self._program_objects:
+                    if self._binds_declared_object(binder.name):
                         self._fail(
                             declaration,
                             f"static binder {binder.name!r} shadows an object",
                             code="qiec-program",
                         )
                     variable = IndexVariable(name=binder.name, sort=NAT)
-                    self._program_objects[binder.name] = ObjectInfo(
-                        extent=variable, finite=True
+                    self._bind_program_object(
+                        binder.name, ObjectInfo(extent=variable, finite=True), state
                     )
-                    state.template_objects.append(binder.name)
             else:
                 state.static_binders.append(binder)
         if declaration.type_params is None:
@@ -5557,7 +5669,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         for parameter in declaration.type_params:
             if not isinstance(parameter, ObjectParam):
                 continue
-            if parameter.name in self._program_objects:
+            if self._binds_declared_object(parameter.name):
                 self._fail(
                     parameter,
                     f"object parameter {parameter.name!r} of program "
@@ -5572,8 +5684,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 info = ObjectInfo(
                     extent=variable, finite=parameter.universe == "FinSet"
                 )
-            self._program_objects[parameter.name] = info
-            state.template_objects.append(parameter.name)
+            self._bind_program_object(parameter.name, info, state)
 
     def _consumed_latent_types(
         self: _Elaborator, declaration: ProgramDecl
@@ -10803,7 +10914,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             Whether the returned type fits the factor.
         """
         if info.coordinates is None or info.width is None:
-            return _element_type(returned) == value
+            return self._tabulates(returned, value, scope, state)
         shape = tensor_shape(returned)
         element, axes = shape if shape is not None else (returned, ())
         if element != info.coordinates:
@@ -10831,6 +10942,54 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._unify_extents([(trailing, width)], scope, state)
             return True
         return trailing == width
+
+    def _tabulates(
+        self: _Elaborator,
+        returned: TypeExpr,
+        value: TypeExpr,
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> bool:
+        """Whether a type is a table of a value type's values, plates leading.
+
+        Parameters
+        ----------
+        returned : TypeExpr
+            The returned name's type.
+        value : TypeExpr
+            The value type.
+        scope : _Scope
+            The body's scope.
+        state : _ProgramState
+            The program's accumulating state, whose data-sized extents an
+            axis of the value type fixes.
+
+        Returns
+        -------
+        bool
+            Whether the types agree once the returned type's leading axes
+            are read as plates.
+        """
+        shape = tensor_shape(returned)
+        element, axes = shape if shape is not None else (returned, ())
+        held = tensor_shape(value)
+        held_element, held_axes = held if held is not None else (value, ())
+        if element != held_element or len(axes) < len(held_axes):
+            return False
+        trailing = axes[len(axes) - len(held_axes) :]
+        self._unify_extents(
+            [
+                (size, wanted)
+                for item, wanted in zip(trailing, held_axes, strict=True)
+                if isinstance(size := self._resolved_extent(item, state), IndexVariable)
+                and size.name in state.open_extents
+            ],
+            scope,
+            state,
+        )
+        return tuple(self._resolved_extent(item, state) for item in trailing) == tuple(
+            self._resolved_extent(item, state) for item in held_axes
+        )
 
     def _compare_instance_codomain(
         self: _Elaborator,
@@ -10903,14 +11062,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
     def _declared_object_type(
         self: _Elaborator,
-        written: str,
+        written: QiecTypeExpr,
         node: ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl,
     ) -> TypeExpr:
         """The value type of an object declared by a declared type.
 
         Parameters
         ----------
-        written : str
+        written : QiecTypeExpr
             The type as the object declaration writes it.
         node : ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl
             The source node a diagnostic is located at.
@@ -10925,20 +11084,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         QiecDiagnosticError
             If the name is neither an object nor a type of the module.
         """
+        if isinstance(written, QiecTypeName):
+            finite = finite_element_type(self, written.name)
+            if finite is not None:
+                return finite
         try:
             return self._lower_type(
-                QiecTypeName(
-                    name=written,
-                    line=getattr(node, "line", 0),
-                    col=getattr(node, "col", 0),
+                written.with_(
+                    line=getattr(node, "line", 0), col=getattr(node, "col", 0)
                 ),
                 (),
             )
         except QiecDiagnosticError as error:
+            shown = static_argument_to_source(written)
             self._fail(
                 node,
-                f"an object declared by {written!r} denotes the values of a "
-                f"type, but {written!r} names neither an object nor a type: "
+                f"an object declared by {shown!r} denotes the values of a "
+                f"type, but {shown!r} names neither an object nor a type: "
                 f"{error.message}",
                 code="qiec-program",
             )
@@ -13143,7 +13305,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the name is no object with a static extent.
         """
         info = self._program_objects.get(name)
-        if info is None and self._names_finite_type(name):
+        if (info is None or info.extent is None) and self._names_finite_type(name):
             extent = self._axis_dimension(
                 QiecTypeName(name=name, line=getattr(node, "line", 0)), (), None
             )
@@ -17938,7 +18100,7 @@ def _codomain_text(expr: ObjectExpr, value: TypeExpr) -> tuple[str | Mention, ..
         ``T``, of ```T``` otherwise.
     """
     if isinstance(expr, TypeName):
-        return (f"`{expr.name}` (`", mention_type(value), "`)")
+        return ("`", mention_name(expr.name), "` (`", mention_type(value), "`)")
     return ("`", mention_type(value), "`")
 
 
@@ -18398,6 +18560,8 @@ def _object_table(statements: Sequence[object]) -> dict[str, ObjectInfo]:
                     extent=IndexVariable(name=name, sort=NAT), finite=True
                 )
             continue
+        elif isinstance(statement.init, TypeOfValues):
+            info = ObjectInfo(declared_type=statement.init.type_expr)
         elif isinstance(statement.init, TypeFromExpr):
             expr = statement.init.expr
             if isinstance(expr, DiscreteConstructor) and expr.args == ("_",):
@@ -18415,7 +18579,7 @@ def _object_table(statements: Sequence[object]) -> dict[str, ObjectInfo]:
             ):
                 # A name that is no object declared before is a declared
                 # type of values, which the elaborator resolves on use.
-                info = ObjectInfo(declared_type=expr.name)
+                info = ObjectInfo(declared_type=QiecTypeName(name=expr.name))
         if info is None:
             continue
         for name in statement.names:

@@ -22,7 +22,8 @@ signature Order
     family State : Type
 
 module Pass(O : Order)
-    program same(x) : O.State -> O.State
+    object Line : Real 1
+    program same(x : O.State) : Line -> Line
         return x
     export same
 """

@@ -80,7 +80,7 @@ from quivers.dsl.compiler._prelude import (
     _build_default_trans_singletons,
 )
 from quivers.dsl.compiler._checked_lowerings import checked_lowerings, lowering_key
-from quivers.dsl.compiler.declarations import _DeclarationsMixin
+from quivers.dsl.compiler.declarations import _DeclarationsMixin, _type_names
 from quivers.dsl.compiler.programs import _ProgramsMixin
 from quivers.dsl.compiler.structural import _StructuralMixin
 from quivers.dsl.compiler.deductions import _DeductionsMixin
@@ -136,6 +136,7 @@ from quivers.qiec.effect_law_schema import (
     EffectLawObligation,
 )
 from quivers.qiec.effect_plan import EffectPlan, checked_effect_plan
+from quivers.qiec.abstract_families import hides_constructors
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.continuous.declared_bijections import declared_bijector_catalog_entry
@@ -223,6 +224,34 @@ def _output_types(
     factors = product_components(result)
     assert factors is not None, result
     return tuple(zip(names, factors, strict=True))
+
+
+def _object_names(statement: Statement) -> frozenset[str]:
+    """The names a statement's object positions hold.
+
+    Parameters
+    ----------
+    statement : Statement
+        A statement.
+
+    Returns
+    -------
+    frozenset[str]
+        Every name an object expression of the statement mentions: those
+        of its domain and codomain, and of the index of each of its steps.
+    """
+    names: set[str] = set()
+    pending: list[dx.Model] = [statement]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ObjectExpr):
+            names.update(name.name for name in _type_names(node))
+            continue
+        for field in type(node).__field_specs__:
+            value = getattr(node, field)
+            items = value if isinstance(value, tuple) else (value,)
+            pending.extend(item for item in items if isinstance(item, dx.Model))
+    return frozenset(names)
 
 
 class Compiler(
@@ -1329,11 +1358,12 @@ class Compiler(
             if isinstance(statement, ObjectDecl)
             and isinstance(statement.init, TypeAbstractAlphabet)
             for name in statement.names
-        }
-        # Without data, an abstract alphabet of a signature's checking
-        # program and an object whose size data gives have no size: their
-        # open sizes stay in the checked entry telescopes, and the checked
-        # core checks the declarations over them, as `compile_env` does.
+        } | self._abstract_families()
+        # Without data, an abstract alphabet or family of a signature's
+        # checking program and an object whose size data gives have no
+        # shape: their open sizes stay in the checked entry telescopes, and
+        # the checked core checks the declarations over them, as
+        # `compile_env` does.
         bound = bool(getattr(self, "_data_bindings", {}))
         if bound:
             self._specialize_data_objects()
@@ -1345,6 +1375,7 @@ class Compiler(
         if not bound and not deferred:
             self._specialize_data_objects()
         if deferred:
+            from quivers.dsl.latent_weights import _references
             from quivers.dsl.program_elaboration import _object_table
 
             objects = _object_table(self._module.statements)
@@ -1352,6 +1383,13 @@ class Compiler(
             entries = (
                 set() if module is None else {entry.name for entry in module.entries}
             )
+            references = _references(self._module)
+            applied: set[str] = set()
+            frontier = sorted(entries.intersection(references))
+            while frontier:
+                found = references.get(frontier.pop(), frozenset()) - applied
+                applied |= found
+                frontier.extend(sorted(found))
             for index in sorted(deferred):
                 statement = self._module.statements[index]
                 if isinstance(statement, ObjectDecl) and all(
@@ -1359,6 +1397,10 @@ class Compiler(
                 ):
                     continue
                 if isinstance(statement, ProgramDecl) and statement.name in entries:
+                    continue
+                # A composite has no entry of its own: the core checks it at
+                # each application, in the body of a program it has checked.
+                if isinstance(statement, DefineDecl) and statement.name in applied:
                     continue
                 if (
                     isinstance(statement, ExportDecl)
@@ -1376,6 +1418,25 @@ class Compiler(
                 )
 
         self._build_program(defer=deferred)
+
+    def _abstract_families(self) -> frozenset[str]:
+        """The types a checking program states without their values.
+
+        Returns
+        -------
+        frozenset[str]
+            The name of each abstract family of a functor parameter or
+            sealed module. An object named by one has a shape only at an
+            application, so the checked core alone checks a program over
+            it. Empty for a program that runs.
+        """
+        if not self._module.checking or self.qiec_module is None:
+            return frozenset()
+        return frozenset(
+            family.name
+            for family in self.qiec_module.families
+            if hides_constructors(family)
+        )
 
     def _build_program(self, *, defer: frozenset[int] = frozenset()) -> Program:
         """Compile every concrete statement and assemble the Program.
@@ -1766,7 +1827,8 @@ class Compiler(
         Parameters
         ----------
         symbolic_objects : set[str] or None
-            Abstract alphabets in a signature's checking program.
+            Abstract alphabets and families in a signature's checking
+            program.
 
         Returns
         -------
@@ -1774,7 +1836,6 @@ class Compiler(
             Source statement positions awaiting runtime specialization.
         """
         from quivers.dsl._data_inference import _inferred_objects
-        from quivers.dsl.compiler.declarations import _type_names
         from quivers.dsl.latent_weights import _references
         from quivers.dsl.step_resolution import _expr_ident_names
         from quivers.dsl.program_templates import static_program_parameters
@@ -1785,6 +1846,7 @@ class Compiler(
 
         if not inferred:
             return frozenset()
+        symbolic = frozenset(symbolic_objects or ())
         graph = _references(self._module)
         checked = self.qiec_module
         entries = {} if checked is None else {e.name: e for e in checked.entries}
@@ -1819,6 +1881,9 @@ class Compiler(
                     binder.name
                     for binder in entries[statement.name].telescope
                     if binder.name not in authored
+                )
+                references.update(
+                    symbolic.intersection(_object_names(statement)) - authored
                 )
             else:
                 pending: list[object] = [statement]
