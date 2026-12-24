@@ -1286,14 +1286,14 @@ from quivers.qiec import ForwardDiffInstance, elaborate_forward_diff, run_named
 
 declarations = """
 family Number : Type
-    constructor Jet : Real * Real -> Number
+    constructor Jet : Real, Real -> Number
 
 effect Diff
-    seed : Real * Real -> Number
-    add : Number * Number -> Number
-    mul : Number * Number -> Number
-    div : Number * Number -> Number
-    less : Number * Number -> Bool
+    seed : Real, Real -> Number
+    add : Number, Number -> Number
+    mul : Number, Number -> Number
+    div : Number, Number -> Number
+    less : Number, Number -> Bool
     stop_primal : Number -> Real
     stop_tangent : Number -> Real
 
@@ -1395,13 +1395,13 @@ from quivers.qiec.numbers import host_value
 
 source = """
 family Number : Type
-    constructor Vertex : Real * Int -> Number
+    constructor Vertex : Real, Int -> Number
 
 effect Reverse
-    seed : Int * Real -> Number
-    add : Int * Number * Number -> Number
-    mul : Int * Number * Number -> Number
-    less : Number * Number -> Bool
+    seed : Int, Real -> Number
+    add : Int, Number, Number -> Number
+    mul : Int, Number, Number -> Number
+    less : Number, Number -> Bool
     stop : Number -> Number
 
 instance d : Reverse
@@ -1497,13 +1497,13 @@ from quivers.qiec.numbers import host_value
 
 source = """
 family Number : Type
-    constructor Vertex : Real * Int -> Number
+    constructor Vertex : Real, Int -> Number
 
 effect Reverse
-    seed : Int * Real -> Number
-    add : Int * Number * Number -> Number
-    mul : Int * Number * Number -> Number
-    div : Int * Number * Number -> Number
+    seed : Int, Real -> Number
+    add : Int, Number, Number -> Number
+    mul : Int, Number, Number -> Number
+    div : Int, Number, Number -> Number
     stop : Number -> Number
 
 effect Choice
@@ -1727,7 +1727,7 @@ distinguish $F(w_0v_0+w_1v_1)$ from $w_0F(v_0)+w_1F(v_1)$.
 ```python
 weighted_source = source + """
 effect Weighted
-    pick : Bool * Bool -> Bool
+    pick : Bool, Bool -> Bool
 
 instance choice : Weighted
 
@@ -1899,7 +1899,7 @@ define parity(a : Bool, b : Bool) : Bool !{} =
         return b
 
 effect WeightedThree
-    pick : Bool * Bool * Bool -> Bool
+    pick : Bool, Bool, Bool -> Bool
 
 instance branches : WeightedThree
 

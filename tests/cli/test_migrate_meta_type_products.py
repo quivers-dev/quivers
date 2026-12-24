@@ -13,6 +13,8 @@ from quivers.dsl.meta.library import LIBRARY_DIRECTORY
 from tests.cli._release_0_98_support import feature
 
 FEATURE = feature("meta_type_products")
+_RELEASED_LIBRARY = Path(__file__).resolve().parent / "fixtures/released-v0.97.0/meta"
+"""The meta library's prelude and deriving modules as v0.97.0 shipped them."""
 
 
 def _migrate(*files: Path) -> tuple[bytes, ...]:
@@ -180,5 +182,18 @@ def test_another_constructor_spelled_type_product_is_not_a_client(
 
 
 def test_the_library_unit_is_left_to_its_owner() -> None:
-    files = tuple(LIBRARY_DIRECTORY / name for name in ("prelude.qvr", "deriving.qvr"))
-    assert _migrate(*files) == tuple(path.read_bytes() for path in files)
+    """The meta library's own files declare the products, so the row skips them.
+
+    The files are read at the library's paths with the text v0.97.0 shipped,
+    since the library in the tree is already written at the target surface.
+    """
+    names = ("prelude.qvr", "deriving.qvr")
+    released = tuple((_RELEASED_LIBRARY / name).read_bytes() for name in names)
+    unit = MigrationUnit.of(
+        (str(LIBRARY_DIRECTORY / name), text)
+        for name, text in zip(names, released, strict=True)
+    )
+    result = migrate_unit_with(
+        (FEATURE,), unit, source_revision="v0.97.0", target_revision="HEAD"
+    )
+    assert tuple(item.source for item in result.files) == released

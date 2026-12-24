@@ -365,7 +365,9 @@ deduction Forks : Token -> Token [start=S{cap_option}]
         "x" : A = lex #[learnable]
         "x" : B = lex #[learnable]
 
-program listed : Token -> Result
+object Proofs : Forks.Proofs
+
+program listed : Token -> Proofs
     let proofs = parse_normalized_proofs(Forks, sentence, 2)
     return proofs
 
