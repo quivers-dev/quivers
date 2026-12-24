@@ -9,7 +9,10 @@ binder. These helpers work on the written form, before that resolution:
 * `static_as_index` reads it as an index term, a sum as ``nat_add`` and a
   product as ``nat_mul``, for a position known to be an index binder;
 * `rename_static_argument` substitutes static arguments for the names
-  inside one, as applying a template to its static arguments does.
+  inside one, as applying a template to its static arguments does;
+* `rename_template_statics` renames the statics a template's body writes
+  under the template's application, by one rule for every kind of
+  template parameter.
 """
 
 from __future__ import annotations
@@ -132,6 +135,59 @@ def rename_static_argument(
     return _rename_type(argument, names)
 
 
+def rename_template_statics(
+    arguments: tuple[QiecStaticArgument, ...],
+    objects: Mapping[str, str],
+    morphisms: Mapping[str, str],
+    statics: Mapping[str, QiecStaticArgument],
+    *,
+    line: int = 0,
+    col: int = 0,
+) -> tuple[QiecStaticArgument, ...]:
+    """Rename the statics a step of a template writes under its application.
+
+    A static the template's body writes, such as the ``q`` of a nested
+    draw ``program inner[q]()``, may name any of the template's static
+    parameters. An object parameter and a morphism parameter stand for the
+    declared name each takes, and every other static binder, a size or a
+    type, for its argument. A runtime value has no static form, so a value
+    parameter never enters a static.
+
+    Parameters
+    ----------
+    arguments : tuple[QiecStaticArgument, ...]
+        The statics the step writes.
+    objects : Mapping[str, str]
+        The declared object each object parameter takes.
+    morphisms : Mapping[str, str]
+        The declared morphism or program each morphism parameter takes.
+    statics : Mapping[str, QiecStaticArgument]
+        The argument each other static binder takes.
+    line : int
+        The line a substituted name is located at.
+    col : int
+        Its column.
+
+    Returns
+    -------
+    tuple[QiecStaticArgument, ...]
+        The statics with every parameter replaced by what it takes.
+
+    Raises
+    ------
+    StaticIndexError
+        If a parameter in an index position stands for type syntax with no
+        reading as a size.
+    """
+    names: dict[str, QiecStaticArgument] = {
+        name: QiecTypeName(name=target, line=line, col=col)
+        for name, target in {**objects, **morphisms}.items()
+    }
+    for name, argument in statics.items():
+        names.setdefault(name, argument)
+    return tuple(rename_static_argument(argument, names) for argument in arguments)
+
+
 def _rename_type(
     type_expr: QiecTypeExpr, names: Mapping[str, QiecStaticArgument]
 ) -> QiecStaticArgument:
@@ -216,5 +272,6 @@ def _rename_index(
 __all__ = [
     "StaticIndexError",
     "rename_static_argument",
+    "rename_template_statics",
     "static_as_index",
 ]

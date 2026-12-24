@@ -91,7 +91,7 @@ from quivers.dsl.ast_nodes.program_steps import ApplyBinding
 from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.static_arguments import (
     StaticIndexError,
-    rename_static_argument,
+    rename_template_statics,
     static_as_index,
 )
 from quivers.dsl.draw_value_calls import NotAValue, argument_expression
@@ -965,7 +965,9 @@ def _rename_step(
                 variables.append(rename.get(name, name))
         renamed = step.with_(
             vars=tuple(variables),
-            static_args=_rename_static_args(step.static_args, bindings),
+            static_args=rename_template_statics(
+                step.static_args, bindings.objects, bindings.morphisms, bindings.statics
+            ),
             morphism=(
                 step.morphism
                 if step.morphism_is_module_bound
@@ -992,7 +994,9 @@ def _rename_step(
         return renamed
     if isinstance(step, MarginalizeStep):
         return step.with_(
-            static_args=_rename_static_args(step.static_args, bindings),
+            static_args=rename_template_statics(
+                step.static_args, bindings.objects, bindings.morphisms, bindings.statics
+            ),
             var=rename.get(step.var, step.var),
             morphism=_rename_morphism(step.morphism, morphisms, rename),
             args=_rename_args(step.args, values, rename),
@@ -1159,34 +1163,6 @@ def _rename_value_name(
     if isinstance(actual, LetExprVar):
         return actual.name
     raise TemplateError(f"observation {option} requires a named runtime value")
-
-
-def _rename_static_args(
-    arguments: tuple[QiecStaticArgument, ...], bindings: TemplateBindings
-) -> tuple[QiecStaticArgument, ...]:
-    """Substitute a template's static arguments into the statics of a step.
-
-    Parameters
-    ----------
-    arguments : tuple[QiecStaticArgument, ...]
-        The statics a step of the template writes.
-    bindings : TemplateBindings
-        The template's application: the object and morphism each such
-        parameter takes, and the argument of each other static binder.
-
-    Returns
-    -------
-    tuple[QiecStaticArgument, ...]
-        The statics with every bound name replaced; runtime values never
-        enter a static.
-    """
-    names: dict[str, QiecStaticArgument] = {
-        name: QiecTypeName(name=target)
-        for name, target in {**bindings.objects, **bindings.morphisms}.items()
-    }
-    for name, argument in bindings.statics.items():
-        names.setdefault(name, argument)
-    return tuple(rename_static_argument(argument, names) for argument in arguments)
 
 
 def _rename_morphism(

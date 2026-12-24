@@ -125,7 +125,7 @@ from quivers.dsl.program_templates import (
     static_argument_source,
     static_program_parameters,
 )
-from quivers.dsl.static_arguments import rename_static_argument, static_as_index
+from quivers.dsl.static_arguments import rename_template_statics, static_as_index
 from quivers.dsl.ast_nodes.qiec import (
     QiecIndexApplication,
     QiecIndexExpr,
@@ -3981,6 +3981,7 @@ class _ProgramsMixin:
         self._validate_template_static_types(tmpl, checked_bindings, call_site)
         # Build the parameter-substitution environment.
         type_subst: dict[str, ObjectExpr] = {}
+        morphisms: dict[str, str] = {}
         value_subst: dict[str, str | int | float] = {
             binding.label: binding.value.name
             if isinstance(binding.value, LetExprVar)
@@ -4067,6 +4068,7 @@ class _ProgramsMixin:
                         call_site.col,
                     )
                 value_subst[param.name] = arg
+                morphisms[param.name] = arg
             else:
                 raise CompileError(
                     f"template {tmpl.name!r}: unknown parameter kind for "
@@ -4095,7 +4097,7 @@ class _ProgramsMixin:
         # Walk the expanded body, applying parameter substitution +
         # α-renaming step by step.
         return tuple(
-            self._rename_step(step, type_subst, value_subst, rename)
+            self._rename_step(step, type_subst, value_subst, rename, morphisms)
             for step in expanded_body
         )
 
@@ -4418,8 +4420,36 @@ class _ProgramsMixin:
         type_subst: dict[str, ObjectExpr],
         value_subst: dict[str, str | int | float],
         rename: dict[str, str],
+        morphisms: Mapping[str, str],
     ) -> ProgramStep:
-        """Apply parameter substitution + α-renaming to a single step."""
+        """Apply parameter substitution and alpha-renaming to a single step.
+
+        Parameters
+        ----------
+        step : ProgramStep
+            A step of the template's body.
+        type_subst : dict[str, ObjectExpr]
+            The object each object parameter takes.
+        value_subst : dict[str, str | int | float]
+            The actual each morphism and scalar parameter takes.
+        rename : dict[str, str]
+            The caller's name of each local the template binds.
+        morphisms : Mapping[str, str]
+            The declared morphism or program each morphism parameter takes,
+            which a draw's statics read (`_rename_statics`).
+
+        Returns
+        -------
+        ProgramStep
+            The step in the caller's namespace.
+
+        Raises
+        ------
+        CompileError
+            If a draw's morphism is substituted by a number, or an object
+            parameter a draw's statics name takes an object with no
+            declared name.
+        """
         if isinstance(step, DrawStep):
             new_vars = tuple(rename.get(v, v) for v in step.vars)
             new_morph = value_subst.get(step.morphism, step.morphism)
@@ -4433,7 +4463,9 @@ class _ProgramsMixin:
             return DrawStep(
                 vars=new_vars,
                 morphism=new_morph,
-                static_args=_rename_statics(step.static_args, type_subst, step),
+                static_args=_rename_statics(
+                    step.static_args, type_subst, morphisms, step
+                ),
                 args=self._rename_args(step.args, value_subst, rename),
                 is_observed=step.is_observed,
                 weights=_rename_observation_weights(step.weights, value_subst, rename),
@@ -5044,6 +5076,7 @@ class _ProgramsMixin:
             )
         type_subst: dict[str, ObjectExpr] = {}
         value_subst: dict[str, str | int | float] = {}
+        morphisms: dict[str, str] = {}
         for param, arg in zip(type_params, args):
             if isinstance(param, ObjectParam):
                 if param.universe == "FinSet" and arg not in self._objects:
@@ -5111,6 +5144,7 @@ class _ProgramsMixin:
                         expr.col,
                     )
                 value_subst[param.name] = arg
+                morphisms[param.name] = arg
             else:
                 raise CompileError(
                     f"template {expr.callee!r}: unknown parameter kind "
@@ -5126,7 +5160,7 @@ class _ProgramsMixin:
         self._refuse_computation_calls(expr.callee, expanded_body)
         empty_rename: dict[str, str] = {}
         substituted_body = tuple(
-            self._rename_step(step, type_subst, value_subst, empty_rename)
+            self._rename_step(step, type_subst, value_subst, empty_rename, morphisms)
             for step in expanded_body
         )
         returned_parameters = tuple(
@@ -11586,9 +11620,14 @@ __all__ = []
 def _rename_statics(
     statics: tuple[QiecStaticArgument, ...],
     type_subst: Mapping[str, ObjectExpr],
+    morphisms: Mapping[str, str],
     step: DrawStep,
 ) -> tuple[QiecStaticArgument, ...]:
-    """Substitute a program's object parameters into a draw's statics.
+    """Substitute a program's static parameters into a draw's statics.
+
+    The rule is the one every template application renames its body's
+    statics by (`rename_template_statics`); a program instantiated here has
+    object and morphism parameters, and no other static binder.
 
     Parameters
     ----------
@@ -11596,13 +11635,16 @@ def _rename_statics(
         The draw's static arguments.
     type_subst : Mapping[str, ObjectExpr]
         The object each object parameter of the enclosing program takes.
+    morphisms : Mapping[str, str]
+        The declared morphism or program each morphism parameter takes.
     step : DrawStep
         The draw, for the location.
 
     Returns
     -------
     tuple[QiecStaticArgument, ...]
-        The statics with every object parameter replaced by its object.
+        The statics with every object and morphism parameter replaced by
+        the declared name it takes.
 
     Raises
     ------
@@ -11612,7 +11654,7 @@ def _rename_statics(
     """
     if not statics:
         return statics
-    names: dict[str, QiecStaticArgument] = {}
+    objects: dict[str, str] = {}
     for name, target in type_subst.items():
         if not isinstance(target, TypeName):
             raise CompileError(
@@ -11621,5 +11663,7 @@ def _rename_statics(
                 step.line,
                 step.col,
             )
-        names[name] = QiecTypeName(name=target.name, line=step.line, col=step.col)
-    return tuple(rename_static_argument(argument, names) for argument in statics)
+        objects[name] = target.name
+    return rename_template_statics(
+        statics, objects, morphisms, {}, line=step.line, col=step.col
+    )
