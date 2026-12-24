@@ -2151,42 +2151,107 @@ def erase_axes[T](root: T) -> T:
         key = id(root)
         entry = _ERASED.get(key)
         if entry is not None and entry[0]() is root:
-            return cast(T, entry[1])
+            return cast(T, root if entry[1] is None else entry[1])
         erased = _erase(root, {})
-
-        def forget(
-            reference: weakref.ref[QiecModel],
-            key: int = key,
-            cache: dict[int, tuple[weakref.ref[QiecModel], object]] = _ERASED,
-        ) -> None:
-            """Drop the entry of a collected root, unless already replaced.
-
-            Parameters
-            ----------
-            reference : weakref.ref[QiecModel]
-                The dead reference.
-            key : int
-                The identity it was stored under.
-            cache : dict[int, tuple[weakref.ref[QiecModel], object]]
-                The cache, bound when the entry is made, since module
-                globals may already be gone at interpreter shutdown.
-            """
-            current = cache.get(key)
-            if current is not None and current[0] is reference:
-                del cache[key]
-
-        _ERASED[key] = (weakref.ref(root, forget), erased)
+        # An unchanged root is remembered as None, so the entry holds no
+        # strong reference to the root it is keyed by.
+        _ERASED[key] = (
+            weakref.ref(root, _forgetter(_ERASED, key)),
+            None if erased is root else cast(QiecModel, erased),
+        )
         return cast(T, erased)
     return cast(T, _erase(root, {}))
 
 
-_ERASED: dict[int, tuple[weakref.ref[QiecModel], object]] = {}
+def _forgetter[V](
+    cache: dict[int, tuple[weakref.ref[QiecModel], V]], key: int
+) -> Callable[[weakref.ref[QiecModel]], None]:
+    """The callback that drops a collected root's entry from a cache.
+
+    Parameters
+    ----------
+    cache : dict[int, tuple[weakref.ref[QiecModel], V]]
+        The cache, bound when the entry is made, since module globals may
+        already be gone at interpreter shutdown.
+    key : int
+        The identity the entry is stored under.
+
+    Returns
+    -------
+    Callable[[weakref.ref[QiecModel]], None]
+        Drops the entry for the dead reference, unless it was replaced.
+    """
+
+    def forget(reference: weakref.ref[QiecModel]) -> None:
+        """Drop the entry of a collected root, unless already replaced.
+
+        Parameters
+        ----------
+        reference : weakref.ref[QiecModel]
+            The dead reference.
+        """
+        current = cache.get(key)
+        if current is not None and current[0] is reference:
+            del cache[key]
+
+    return forget
+
+
+def is_axis_erased(root: QiecModel) -> bool:
+    """Whether a kernel graph is axis-erased: erasing axis names fixes it.
+
+    An axis-erased graph is one `erase_axes` returns unchanged: it names no
+    axis, holds no ``Fin`` type and no ordinal of a finite element, so it
+    is in the erased type system the compiled runtime and every transpile
+    target read, where a dimension is its plain extent and an element of
+    ``Fin n`` the integer it is. Every graph `erase_axes` returns is one,
+    and no other graph is, so the property is read off the graph itself and
+    no stored mark can claim it. The answer is remembered for the graph's
+    life, by identity and without keeping the graph alive.
+
+    Parameters
+    ----------
+    root : QiecModel
+        A module, or any kernel node.
+
+    Returns
+    -------
+    bool
+        Whether erasing the graph's axis names returns the graph itself;
+        false for a graph that holds the size of an abstract family outside
+        the axis it sizes, which `erase_axes` refuses as a checking
+        program's type.
+    """
+    key = id(root)
+    erased = _ERASED.get(key)
+    if erased is not None and erased[0]() is root:
+        return erased[1] is None
+    known = _AXIS_ERASED.get(key)
+    if known is not None and known[0]() is root:
+        return known[1]
+    try:
+        erased_root = _erase(root, {}) is root
+    except TypeError:
+        erased_root = False
+    _AXIS_ERASED[key] = (weakref.ref(root, _forgetter(_AXIS_ERASED, key)), erased_root)
+    return erased_root
+
+
+_ERASED: dict[int, tuple[weakref.ref[QiecModel], QiecModel | None]] = {}
 """The erasure of each live root already erased, keyed by the root's identity.
 
 Two equal modules are distinct objects whose readers may compare what they
 are given by identity, so an erasure is never shared between them: the key
 is ``id(root)``, guarded by a weak reference that must still be the root,
-and dropped when the root is collected.
+and dropped when the root is collected. ``None`` records a root erasure
+leaves unchanged.
+"""
+
+_AXIS_ERASED: dict[int, tuple[weakref.ref[QiecModel], bool]] = {}
+"""Whether each live root `is_axis_erased` judged and never erased is axis-erased.
+
+Keyed and guarded as `_ERASED` is; only the answer is kept, not the erased
+graph, since a module's registry is built many times over its life.
 """
 
 
@@ -2214,6 +2279,7 @@ __all__ = [
     "element_at",
     "element_ordinal",
     "erase_axes",
+    "is_axis_erased",
     "family_of",
     "is_abstract_alphabet",
     "int_apart",

@@ -4,7 +4,8 @@ Every kernel of the axis catalogue is called in a program that every
 target is asked to transpile. A target with a declared native spelling
 renders the call with the spelling's path, its keywords for the axis and
 other options, and its constants; any other target refuses by the
-kernel's declaration, naming the kernel. The Pyro rendering of the axis
+kernel's declaration, naming the kernel. A kernel declared the identity on
+entries renders as its operand on every target. The Pyro rendering of the axis
 forms is executed, and each let it computes is held to the QVR reference
 machine.
 """
@@ -76,8 +77,8 @@ _CALLS = {
     "segment_sum": ("segment_sum(t, s, count=3)", _COLUMNS),
     "segment_max": ("segment_max(t, s, count=3)", _COLUMNS),
     "segment_min": ("segment_min(t, s, count=3)", _COLUMNS),
-    "window": ("slice(t, 1, 2, axis=1)", "concat(r[0], [1.0])"),
-    "concat_axis": ("concat(t, t, axis=0)", _COLUMNS),
+    "window": ("slice(t, 1, 2, axis=1)", "reindex_axis[Fin 3](concat(r[0], [1.0]))"),
+    "concat_axis": ("reindex_axis[Fin 4](concat(t, t, axis=0), axis=0)", _COLUMNS),
     "interpolate": ('interpolate(t, [[0.5, 1.5]], padding="border")', "r[0] * v"),
     "compact": ("compact(t[0] > 0.0, v, capacity=3)", "r.values"),
     "runs": ("runs(s, capacity=3)", "real(r.lengths)"),
@@ -114,6 +115,10 @@ def test_each_target_renders_a_declared_spelling_or_refuses_by_declaration(
 ) -> None:
     module = parse(_program(name))
     spec = TENSOR_KERNELS[name]
+    if spec.identity:
+        rendered = _rendered(transpile(module, target=target))
+        assert name not in rendered
+        return
     spelling = spec.spelling(target)
     if isinstance(spelling, KernelNative) and (
         target in KEYWORD_CALL_TARGETS

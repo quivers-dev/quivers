@@ -39,7 +39,10 @@ program inputs to constructors, effects, handlers, and family indices.
 The built-in value types are `Unit`, `Bool`, `Int`, `Real`, [`Complex`](complex-numbers.md), `String`, `LogWeight`,
 `A[Fin d1, Fin ...]`, `Sampleable[A]`, and `Site[A]`. A
 [product type](../../guides/core.md#productset-and-coproductset) is written `A * B`. A tuple value
-is written `(a, b)`, and `pair[0]` and `pair[1]` project its components.
+is written `(a, b)`, and `pair[0]` and `pair[1]` project its components. The
+[sum](finite-axes.md#sum-axes) `A + B` of finite types is their coproduct, its elements laid out
+summand by summand in the written order. An unparenthesized chain is one sum, so `A + B + C` and
+`(A + B) + C` are isomorphic but different types, and `reindex_axis` converts between them.
 Record types `{l : A, m : B}`, variant types `<l : A, m>`, and function types `A -> B !{e}` are
 described in [Records, variants, and function values](records-variants-and-functions.qvr.md).
 
@@ -492,7 +495,8 @@ of fixed shape `map`, `fold`, `length`, and `logsumexp_over`.
 | `softmax`, `log_softmax`, `cumsum`, `sort`, `normalize` | act along the last axis, or the one `axis=k` names, and keep the shape |
 | `median`, `quantile`, `var`, `std`, `argsort`, `topk`, `cummax`, ... | the [axis and order-statistic builtins](axes-and-order-statistics.md), along any axis |
 | `gather`, `scatter_add`, `segment_sum`, `interpolate`, `compact`, `runs` | the [indexing, segment, interpolation, and compaction builtins](axes-and-order-statistics.md#catalogue) |
-| `concat(a, b, ...)` | join tensors along the last axis, or the one `axis=k` names, whose extents add, with the other axes equal |
+| `concat(a, b, ...)` | join tensors along the last axis, or the one `axis=k` names, into the axis over the sum of their types, `A + B + ...`, with the other axes equal |
+| `reindex_axis[U](x)` | move the last axis, or the one `axis=k` names, to the [type `U` of the same size](finite-axes.md#sum-axes), keeping every entry |
 | `slice(v, start, length)` | keep `length` entries of the last axis, or the one `axis=k` names, from `start`, an `Int` literal or one computed at run time and checked before any entry is read |
 | `select(c, a, b)` | `a` where the `Bool` `c` holds and `b` elsewhere, entry by entry, with both evaluated |
 | `real(c)`, `int(c)` | read a `Bool` as one or zero |

@@ -434,6 +434,17 @@ class TensorKernelSpec(QiecModel):
         ``Fin s``, for ``s`` the axis's size, which is held as an ``Int``
         whatever the axis's kind. A source call of the kernel denotes the
         element of the axis's type at each position.
+    statics
+        The options a call's static arguments fill, in order, as in
+        ``reindex_axis[U](x)``. Each is written as an axis is written in a
+        tensor type, a finite type or ``Fin e``, and holds that axis's
+        dimension, so every option named here has kind ``"index"``.
+    identity
+        Whether the kernel has one operand and leaves every entry of it
+        where it is, at the same shape, changing only the types its axes
+        range over, so its result is the operand's entries unchanged.
+        Every transpile target renders a call of such a kernel as its
+        operand, needing no spelling of its own.
     """
 
     name: str
@@ -468,6 +479,8 @@ class TensorKernelSpec(QiecModel):
     positions: Callable[[KernelTyping], Mapping[str, IndexTerm]] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    statics: tuple[str, ...] = ()
+    identity: bool = False
 
     @property
     def arities(self) -> frozenset[int]:

@@ -187,6 +187,7 @@ from quivers.qiec.axes import (
     FiniteAxisError,
     axis_size,
     check_axes,
+    erase_axes,
     permuted_axes_note,
 )
 from quivers.qiec.canonical import (
@@ -591,6 +592,12 @@ class KernelRegistry(QiecModel):
         The instances whose higher-order requests elaboration replaces,
         each with the row its elaborator introduces: a request to one
         performs that row, which is what the request becomes.
+    axis_erased
+        Whether the module is axis-erased (`is_axis_erased`), so its terms
+        are checked in the erased type system: a kernel's claimed result
+        type is compared with the type its rule derives with axis names
+        and finite types erased. Read off the module when its registry is
+        built, never stated by it.
     """
 
     distribution_families: tuple[DistributionFamily, ...] = dx.field(
@@ -629,6 +636,7 @@ class KernelRegistry(QiecModel):
     elaborated: dict[EffectInstanceId, EffectRow] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    axis_erased: bool = dx.field(default=False, opaque=True, extras=OPAQUE_BY_VALUE)
 
     @cached_property
     def _pure_records(self) -> dict[TypeConstructorRef, ConstructorDecl]:
@@ -3293,37 +3301,6 @@ def _first_order_record(type_: TypeExpr) -> TypeExpr:
     return product_type(*fields)
 
 
-def _first_order_positions(type_: TypeExpr) -> TypeExpr:
-    """A kernel's positions as axis erasure writes them.
-
-    Parameters
-    ----------
-    type_ : TypeExpr
-        A kernel's result type.
-
-    Returns
-    -------
-    TypeExpr
-        The type with each element of ``Fin s``, alone, in a tensor, or in
-        a closed record's field, read as the ``Int`` that holds it.
-    """
-    if fin_extent(type_) is not None:
-        return INT
-    split = tensor_shape(type_)
-    if split is not None and fin_extent(split[0]) is not None:
-        return tensor_type(INT, tuple(split[1]))
-    if isinstance(type_, RecordType) and type_.row.closed:
-        return RecordType(
-            row=type_.row.with_(
-                fields=tuple(
-                    field.with_(type=_first_order_positions(field.type))
-                    for field in type_.row.fields
-                )
-            )
-        )
-    return type_
-
-
 def infer_value(
     value: Value,
     registry: KernelRegistry,
@@ -3640,26 +3617,22 @@ def infer_value(
                     option.value, context, subject=f"{value.kernel} option"
                 )
         try:
-            actual = kernel_result_type(value.kernel, operands, value.options)
+            derived = kernel_result_type(value.kernel, operands, value.options)
         except KernelTypeError as error:
             raise KernelError(
                 error.message if error.phrase is None else error.phrase, error.code
             ) from error
         registry.validate_type(value.result_type)
+        # An axis-erased module is checked in the erased type system, whose
+        # claims have forgotten the axis names and finite types a rule
+        # still derives from erased operands: the sum a join of positional
+        # axes ranges over, or the Fin s a position belongs to.
+        actual = erase_axes(derived) if registry.axis_erased else derived
         if context.converts(value.result_type, actual):
             return actual
-        if any(
-            context.converts(value.result_type, form)
-            for form in (
-                _first_order_record(actual),
-                _first_order_positions(actual),
-                _first_order_record(_first_order_positions(actual)),
-            )
-        ):
-            # After axis erasure a kernel's positions, elements of Fin s,
-            # are the Ints that hold them; after row elimination a record
-            # result is the tuple of its fields in label order, which the
-            # machines then hold.
+        if context.converts(value.result_type, _first_order_record(actual)):
+            # After row elimination a record result is the tuple of its
+            # fields in label order, which the machines then hold.
             return value.result_type
         raise KernelError(
             f"{value.kernel} has type {render_static(actual)}, not the claimed "

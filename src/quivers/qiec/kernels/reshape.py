@@ -504,6 +504,8 @@ def _kernel(
     canonical: Callable[[KernelTyping], Mapping[str, KernelOptionValue]],
     example: KernelExample | None = None,
     exact: bool = False,
+    statics: tuple[str, ...] = (),
+    identity: bool = False,
 ) -> TensorKernelSpec:
     """Declare one reshape kernel.
 
@@ -525,6 +527,11 @@ def _kernel(
         A call the kernel computes, for a kernel with a required option.
     exact : bool
         Whether the implementation accepts exact rational operands.
+    statics : tuple[str, ...]
+        The options its static arguments fill, in order.
+    identity : bool
+        Whether it leaves every entry where it is at the same shape, so a
+        target renders a call as its operand.
 
     Returns
     -------
@@ -542,6 +549,8 @@ def _kernel(
         canonical=canonical,
         example=example,
         exact=exact,
+        statics=statics,
+        identity=identity,
     )
 
 
@@ -585,6 +594,8 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
             options=(("to", 6),),
         ),
         exact=True,
+        statics=("to",),
+        identity=True,
     ),
 )
 """The reshape catalogue."""

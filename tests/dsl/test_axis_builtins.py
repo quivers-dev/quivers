@@ -340,7 +340,11 @@ def test_windows_at_run_time_starts_and_along_an_axis() -> None:
         params="s : Int",
     )
     np.testing.assert_allclose(last.numpy(), _CUBE[..., 1:4])
-    joined = _run("concat(x, x, axis=0)", "Real[Fin 4, Fin 3, Fin 4]", _nested(_CUBE))
+    joined = _run(
+        "reindex_axis[Fin 4](concat(x, x, axis=0), axis=0)",
+        "Real[Fin 4, Fin 3, Fin 4]",
+        _nested(_CUBE),
+    )
     np.testing.assert_allclose(joined.numpy(), np.concatenate([_CUBE, _CUBE], axis=0))
 
 

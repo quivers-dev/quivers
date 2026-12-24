@@ -144,6 +144,7 @@ from quivers.qiec.types import (
     render_static,
     size_atoms,
     sum_summands,
+    sum_type,
 )
 from quivers.qiec.kernel_application import checked_options, kernel_result_type
 from quivers.qiec.tensor_kernels import KernelTypeError
@@ -1151,6 +1152,8 @@ class _AxisElaboration:
                 name, scope, static_bindings
             ):
                 axis = sort
+        if isinstance(authored, surface.QiecSumType | surface.QiecProductType):
+            axis = self._compound_axis_type(authored, scope, static_bindings)
         if axis is None:
             axis = self._lower_type(authored, scope, static_bindings)
         try:
@@ -1161,6 +1164,95 @@ class _AxisElaboration:
         if isinstance(authored, surface.QiecTypeName):
             return extent.with_(label=authored.name)
         return extent
+
+    def _compound_axis_type(
+        self: _Elaborator,
+        authored: surface.QiecStaticArgument,
+        scope: Telescope,
+        static_bindings: Mapping[str, StaticArgument] | None,
+    ) -> TypeExpr:
+        """The finite type a sum or product written as an axis ranges over.
+
+        A part of a compound axis is a finite type, as an axis is: ``Fin e``
+        is the type of the naturals below ``e``, a nested sum or product is
+        its own compound type, and any other part is lowered as a type. The
+        chain is read as written: ``A + B + C`` is one sum of three
+        summands and ``(A + B) + C`` a sum of two whose first is a sum, two
+        isomorphic and distinct types, the first the type ``concat`` of
+        three parts gives.
+
+        Parameters
+        ----------
+        authored : surface.QiecStaticArgument
+            The axis or one of its parts.
+        scope : Telescope
+            Static binders in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+
+        Returns
+        -------
+        TypeExpr
+            The type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a part is a size, an extent, or an index sort, none of
+            which is a type.
+        """
+        if isinstance(authored, surface.QiecSumType):
+            return sum_type(
+                *(
+                    self._compound_axis_type(item, scope, static_bindings)
+                    for item in authored.summands
+                )
+            )
+        if isinstance(authored, surface.QiecProductType):
+            return product_type(
+                *(
+                    self._compound_axis_type(item, scope, static_bindings)
+                    for item in authored.components
+                )
+            )
+        if isinstance(authored, QiecFinType):
+            return fin_type(
+                self._lower_index(authored.extent, NAT, scope, static_bindings)
+            )
+        if isinstance(authored, surface.QiecIndexLiteral):
+            self._fail(
+                authored,
+                f"the size {authored.value} is not a type; a part of an axis "
+                f"of {authored.value} positions is written `Fin {authored.value}`",
+                code="qiec-axis",
+            )
+        if isinstance(authored, surface.QiecTypeName):
+            name = authored.name
+            if enumerated_object(self, name) is None and (
+                any(
+                    isinstance(binder, IndexBinder) and binder.name == name
+                    for binder in scope
+                )
+                or isinstance((static_bindings or {}).get(name), _INDEX_TERMS)
+            ):
+                self._fail(
+                    authored,
+                    f"{name!r} is an extent; a part of {name} positions is "
+                    f"written `Fin {name}`",
+                    code="qiec-axis",
+                )
+            if name in self.index_sorts and not self._saturated_type_name(
+                name, scope, static_bindings
+            ):
+                self._fail(
+                    authored,
+                    f"the index sort {name!r} cannot be a part of a sum or "
+                    "product: a sum or product is formed from types, and no "
+                    f"type has the terms of an index sort as its elements; "
+                    f"an axis over {name} alone is written `{name}`",
+                    code="qiec-axis",
+                )
+        return self._lower_type(authored, scope, static_bindings)
 
     def _declaration_tables(self: _Elaborator) -> _DeclarationTables:
         """The families and constructors declared so far, by identity.

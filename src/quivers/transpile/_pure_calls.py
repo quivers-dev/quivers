@@ -59,6 +59,7 @@ from quivers.qiec.discharge import (
     _Tables,
 )
 from quivers.qiec.identifiers import ComputationId, SourceOrigin
+from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.primitives import primitive
 from quivers.qiec.effects import EffectRequest
@@ -1280,6 +1281,15 @@ def _expression(
             func=value.operator,
             args=(_expression(value.value, cards, target, program, families=families),),
         )
+    if (
+        isinstance(value, TensorKernel)
+        and TENSOR_KERNELS[value.kernel].identity
+        and target not in (RUNTIME_TARGET, NEUTRAL_TARGET)
+    ):
+        # A kernel that leaves every entry where it is renders as its
+        # operand on every target.
+        (operand,) = value.arguments
+        return _expression(operand, cards, target, program, families=families)
     if isinstance(value, TensorKernel):
         # The kernel's declaration settles the target before any operand
         # or option is spelled, so a refusal names the kernel.

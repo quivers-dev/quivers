@@ -105,7 +105,7 @@ from quivers.qiec.scoped_elaboration import (
     _elaborate_static_scope,
     _validate_static_scope_signature,
 )
-from quivers.qiec.types import IndexProduct, multiply_indices, render_static
+from quivers.qiec.types import IndexProduct, multiply_indices, render_static, sum_type
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.abstract_families import concrete_use
 from quivers.qiec.phrases import Mention, Phrase, mention_type, phrase
@@ -183,7 +183,7 @@ from quivers.qiec.kernel_application import (
 )
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.dsl.kernel_options import literal_option
-from quivers.qiec.kernels.axis import AXIS_FORMS
+from quivers.qiec.kernels.axis import AXIS_FORMS, joined_dimension
 from quivers.qiec.kinds import DATA_ROW
 from quivers.qiec.tensor_kernels import (
     KernelTypeError,
@@ -1397,7 +1397,8 @@ def _last_axis_reduction(
 
 def _rebuild_last_axis(
     tensors: tuple[Value, ...],
-    extents: tuple[int, ...],
+    lasts: tuple[IndexTerm, ...],
+    width: IndexTerm,
     element: TypeExpr,
     leading: tuple[IndexTerm, ...],
     picks: tuple[tuple[int, int], ...],
@@ -1411,8 +1412,10 @@ def _rebuild_last_axis(
     tensors : tuple[Value, ...]
         The tensors read, each of shape ``leading`` followed by its own
         last extent.
-    extents : tuple[int, ...]
-        Each tensor's last extent.
+    lasts : tuple[IndexTerm, ...]
+        Each tensor's last dimension.
+    width : IndexTerm
+        The new last dimension, of as many positions as there are picks.
     element : TypeExpr
         Their element type.
     leading : tuple[IndexTerm, ...]
@@ -1443,17 +1446,16 @@ def _rebuild_last_axis(
         taken.add(name)
         binders.append(Local(name=name, type=INT))
     rows: list[Value] = []
-    for tensor, extent in zip(tensors, extents, strict=True):
+    for tensor, last in zip(tensors, lasts, strict=True):
         row = tensor
         for axis, binder in enumerate(binders):
-            remaining = (*leading[axis + 1 :], IndexLiteral(value=extent, sort=NAT))
+            remaining = (*leading[axis + 1 :], last)
             row = Gather(
                 value=row,
                 index=Var(local=binder),
                 result_type=tensor_type(element, remaining),
             )
         rows.append(row)
-    width = IndexLiteral(value=len(picks), sort=NAT)
     body: Value = TensorValue(
         items=tuple(_entry(rows[operand], entry, element) for operand, entry in picks),
         result_type=tensor_type(element, (width,)),
@@ -5024,6 +5026,18 @@ class _Elaborator(
                     for item in authored.components
                 )
             )
+        if isinstance(authored, surface.QiecSumType):
+            summands: list[TypeExpr] = []
+            for item in authored.summands:
+                if isinstance(item, surface.QiecIndexLiteral):
+                    self._fail(
+                        item,
+                        f"the size {item.value} is not a type; a summand of "
+                        f"{item.value} positions is written `Fin {item.value}`",
+                        code="qiec-kind",
+                    )
+                summands.append(self._lower_type(item, scope, static_bindings))
+            return sum_type(*summands)
         self._fail(authored, "unknown type expression", code="qiec-kind")
 
     def _effect(self, name: str) -> EffectDef | None:
@@ -5637,6 +5651,40 @@ class _Elaborator(
         """
         if isinstance(authored, surface.QiecConstructorValue):
             candidates = self._constructor_candidates(authored.constructor)
+            kernel = TENSOR_KERNELS.get(authored.constructor)
+            if kernel is not None and kernel.surface:
+                declared = (
+                    "constructor"
+                    if candidates
+                    else "computation"
+                    if authored.constructor in self.computation_signatures
+                    else "local"
+                    if context.local_type(authored.constructor) is not None
+                    else None
+                )
+                if declared is not None:
+                    self._fail(
+                        authored,
+                        f"{authored.constructor!r} names both a declared {declared} "
+                        f"and the tensor kernel {authored.constructor}, and a call "
+                        f"with static arguments could be either; rename the "
+                        f"{declared}",
+                        code="qiec-index",
+                    )
+                return self._lower_kernel_application(
+                    surface.LetExprCall(
+                        func=authored.constructor,
+                        args=authored.fields,
+                        arg_names=authored.field_names,
+                        line=authored.line,
+                        col=authored.col,
+                    ),
+                    scope,
+                    context,
+                    static_bindings,
+                    path,
+                    statics=authored.static_arguments,
+                )
             if not candidates:
                 self._fail(
                     authored,
@@ -8417,16 +8465,20 @@ class _Elaborator(
         path: tuple[str | int, ...],
         *,
         kernel: str | None = None,
+        statics: tuple[surface.QiecStaticArgument, ...] = (),
     ) -> Value:
         """Lower a call of a registered tensor kernel.
 
         Positional arguments are the kernel's operands in declared order.
         A named argument is an operand when it names one, and otherwise a
         static option: a literal, or for an ``index`` option an integer
-        literal or a static ``Nat`` binder in scope. A builtin whose call
-        with options is another kernel (``sum(x, axis=0)`` is the kernel
-        ``sum_axis``) names that kernel in ``kernel``; diagnostics name the
-        builtin as written.
+        literal or a static ``Nat`` binder in scope. Static arguments in
+        brackets fill the options the kernel declares for them
+        (`TensorKernelSpec.statics`), each written as an axis and read as
+        that axis's dimension, so ``reindex_axis[W](x)`` moves the axis to
+        ``W`` itself. A builtin whose call with options is another kernel
+        (``sum(x, axis=0)`` is the kernel ``sum_axis``) names that kernel
+        in ``kernel``; diagnostics name the builtin as written.
 
         Parameters
         ----------
@@ -8442,6 +8494,8 @@ class _Elaborator(
             Structural path of the call.
         kernel : str or None
             The kernel applied, when it is not the called builtin.
+        statics : tuple[surface.QiecStaticArgument, ...]
+            The static arguments written in brackets.
 
         Returns
         -------
@@ -8454,7 +8508,8 @@ class _Elaborator(
         ------
         QiecDiagnosticError
             If an argument is repeated, the operand count is invalid, an
-            option is not static, or the kernel's rule refuses the call.
+            option is not static, a static argument has no option to fill
+            or is not an axis, or the kernel's rule refuses the call.
         """
         applied = authored.func if kernel is None else kernel
         spec = TENSOR_KERNELS[applied]
@@ -8494,6 +8549,35 @@ class _Elaborator(
             given[name] = self._kernel_option(
                 authored, name, argument, scope, static_bindings
             )
+        if statics and len(statics) != len(spec.statics):
+            wanted = (
+                "no static arguments"
+                if not spec.statics
+                else f"{len(spec.statics)} static argument"
+                f"{'s' if len(spec.statics) > 1 else ''} in brackets, its "
+                + ", ".join(repr(name) for name in spec.statics)
+            )
+            self._fail(
+                statics[min(len(spec.statics), len(statics) - 1)],
+                f"{authored.func} takes {wanted}, not {len(statics)}",
+                code=f"kernel:{authored.func}:arguments",
+            )
+        for name, static in zip(spec.statics if statics else (), statics, strict=True):
+            if name in given:
+                self._fail(
+                    static,
+                    f"{authored.func}'s option {name!r} is given both in brackets "
+                    "and by name",
+                    code=f"kernel:{authored.func}:arguments",
+                )
+            if isinstance(static, surface.QiecIndexLiteral):
+                self._fail(
+                    static,
+                    f"{authored.func}'s static argument is an axis: write "
+                    f"`Fin {static.value}`",
+                    code=f"kernel:{authored.func}:option",
+                )
+            given[name] = self._axis_dimension(static, scope, static_bindings)
         if sorted(operands) != list(range(len(operands))):
             missing = operand_names[min(set(range(len(operand_names))) - set(operands))]
             self._fail(
@@ -8854,6 +8938,7 @@ class _Elaborator(
             tensors = arguments[:1]
             tensor_types = types[:1]
         shapes: list[tuple[TypeExpr, tuple[IndexTerm, ...], int]] = []
+        lasts: list[IndexTerm] = []
         for position, (argument_type, source) in enumerate(
             zip(tensor_types, authored.args, strict=False)
         ):
@@ -8886,6 +8971,7 @@ class _Elaborator(
                     code="qiec-primitive",
                 )
             shapes.append((element, tuple(dimensions[:-1]), last))
+            lasts.append(final)
         element, leading, _ = shapes[0]
         for position, (other, other_leading, _) in enumerate(shapes[1:], start=2):
             if other != element:
@@ -8909,6 +8995,14 @@ class _Elaborator(
                 for operand, (_, _, extent) in enumerate(shapes)
                 for entry in range(extent)
             ]
+            try:
+                width = joined_dimension("concat", tuple(lasts))
+            except KernelTypeError as error:
+                self._fail(
+                    authored,
+                    error.message if error.phrase is None else error.phrase,
+                    code=error.code,
+                )
         else:
             start = self._static_slice_bound(authored, 1, "start")
             length = self._static_slice_bound(authored, 2, "length")
@@ -8928,6 +9022,7 @@ class _Elaborator(
                     code="qiec-primitive",
                 )
             picks = [(0, start + offset) for offset in range(length)]
+            width = IndexLiteral(value=length, sort=NAT)
         # An operand that is no name is bound once, so each selection
         # reads it by name rather than repeating its construction; a
         # list literal of numbers is read entry by entry in place.
@@ -8944,7 +9039,8 @@ class _Elaborator(
             shared.append(Var(local=local))
         body = _rebuild_last_axis(
             tuple(shared),
-            tuple(extent for _, _, extent in shapes),
+            tuple(lasts),
+            width,
             element,
             leading,
             tuple(picks),

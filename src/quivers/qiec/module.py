@@ -29,7 +29,7 @@ from quivers.qiec.checking import (
 )
 from quivers.qiec.holes import holes_in
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
-from quivers.qiec.axes import FiniteAxisError, registration_order
+from quivers.qiec.axes import FiniteAxisError, is_axis_erased, registration_order
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
@@ -910,7 +910,9 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
     -------
     KernelRegistry
         Its families, constructors, effects, instance names, computation
-        signatures, and handlers, against which a body can be checked.
+        signatures, and handlers, against which a body can be checked, and
+        whether it is axis-erased, which decides the type system its
+        bodies are checked in.
 
     Raises
     ------
@@ -925,6 +927,7 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
         ),
         bijectors=declared_bijector_table(module),
         computation_bodies={item.id: item.body for item in module.computations},
+        axis_erased=is_axis_erased(module),
     )
     for family in module.families:
         registry.register_family(family)

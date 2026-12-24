@@ -1,15 +1,17 @@
 """``concat`` at extents that are static binders or size terms.
 
-The extent of a join is the size sum of its parts' extents. When every
-part's extent is a literal the sum is a literal; when one is a static
-``Nat`` binder or a size term over binders the sum is the index term
-``nat_add`` of them, which the declared result type of a definition
-generic in its extents states. The join is checked once at the binders and
-runs at every instance: under ``qvr test``, ``qvr check``, ``load`` and
-``loads``, on the reference machine (exactly and in ``float64``), and on
-the compiled runtime against an independent ``torch`` oracle. A declared
-extent that is not the sum is refused, and a join at literal extents keeps
-its elaboration into selections.
+The join of parts over ``Fin A`` and ``Fin B`` is over their sum,
+``Fin A + Fin B``, whose size is the size sum of the parts' extents: a
+number when every extent is a literal, and the index term ``nat_add`` of
+them when one is a static ``Nat`` binder or a size term over binders. The
+declared result type of a definition generic in its extents states the
+sum. The join is checked once at the binders and runs at every instance:
+under ``qvr test``, ``qvr check``, ``load`` and ``loads``, on the reference
+machine (exactly and in ``float64``), and on the compiled runtime against
+an independent ``torch`` oracle; a program returns the join at a
+positional codomain through ``reindex_axis[Fin 5]``. A declared type that is not the sum is
+refused, and a join at literal extents keeps its elaboration into
+selections.
 """
 
 from __future__ import annotations
@@ -23,27 +25,26 @@ import torch.distributions as D
 from quivers.cli.check import check_file
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import Compiler, load, loads, parse
-from quivers.dsl.modules.errors import ModuleError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.testing import run_module
 
 _GENERIC = """\
-define stacked[A : Nat, B : Nat](left : Real[Fin A], right : Real[Fin B]) : Real[Fin nat_add(A, B)] !{} =
+define stacked[A : Nat, B : Nat](left : Real[Fin A], right : Real[Fin B]) : Real[Fin A + Fin B] !{} =
     return concat(left, right)
 
-define along_first[A : Nat, B : Nat](left : Real[Fin A], right : Real[Fin B]) : Real[Fin nat_add(A, B)] !{} =
+define along_first[A : Nat, B : Nat](left : Real[Fin A], right : Real[Fin B]) : Real[Fin A + Fin B] !{} =
     return concat(left, right, axis=0)
 
-define wide[R : Nat, A : Nat, B : Nat](left : Real[Fin R, Fin A], right : Real[Fin R, Fin B]) : Real[Fin R, Fin nat_add(A, B)] !{} =
+define wide[R : Nat, A : Nat, B : Nat](left : Real[Fin R, Fin A], right : Real[Fin R, Fin B]) : Real[Fin R, Fin A + Fin B] !{} =
     return concat(left, right, axis=1)
 
-define tall[A : Nat, B : Nat, C : Nat](left : Real[Fin A, Fin C], right : Real[Fin B, Fin C]) : Real[Fin nat_add(A, B), Fin C] !{} =
+define tall[A : Nat, B : Nat, C : Nat](left : Real[Fin A, Fin C], right : Real[Fin B, Fin C]) : Real[Fin A + Fin B, Fin C] !{} =
     return concat(left, right, axis=0)
 
-define padded[A : Nat](left : Real[Fin A], right : Real[Fin 2]) : Real[Fin nat_add(A, 2)] !{} =
+define padded[A : Nat](left : Real[Fin A], right : Real[Fin 2]) : Real[Fin A + Fin 2] !{} =
     return concat(left, right)
 
-define doubled[A : Nat](part : Real[Fin nat_mul(2, A)]) : Real[Fin nat_mul(4, A)] !{} =
+define doubled[A : Nat](part : Real[Fin nat_mul(2, A)]) : Real[Fin nat_mul(2, A) + Fin nat_mul(2, A)] !{} =
     return concat(part, part)
 
 define total() : Real !{} =
@@ -76,17 +77,18 @@ _PROGRAM = """\
 object Row : FinSet 1
 object Packed : Real 5
 
-define stacked[A : Nat, B : Nat](left : Real[Fin A], right : Real[Fin B]) : Real[Fin nat_add(A, B)] !{} =
+define stacked[A : Nat, B : Nat](left : Real[Fin A], right : Real[Fin B]) : Real[Fin A + Fin B] !{} =
     return concat(left, right)
 
 program p : Row -> Packed
     let s <- sample Normal(loc=0.0, scale=1.0)
     let t <- sample Normal(loc=0.0, scale=1.0)
     let packed <- stacked[2, 3]([s, t], [s * t, s + t, 1.0])
-    let weights = [1.0, 2.0, 3.0, 4.0, 5.0]
+    let weights = concat([1.0, 2.0], [3.0, 4.0, 5.0])
     let mean = sum(packed * weights)
     observe y <- Normal(loc=mean, scale=1.0)
-    return packed
+    let flat = reindex_axis[Fin 5](packed)
+    return flat
 export p
 """
 
@@ -248,13 +250,13 @@ def _kernels(source: str) -> str:
 
 def test_a_join_at_literal_extents_keeps_its_selections() -> None:
     literal = _kernels(
-        "define joined(left : Real[Fin 2], right : Real[Fin 1]) : Real[Fin 3] !{} =\n"
+        "define joined(left : Real[Fin 2], right : Real[Fin 1]) : Real[Fin 2 + Fin 1] !{} =\n"
         "    return concat(left, right)\n"
     )
     assert "concat_axis" not in literal
     generic = _kernels(
         "define joined[A : Nat](left : Real[Fin A], right : Real[Fin 1]) "
-        ": Real[Fin nat_add(A, 1)] !{} =\n"
+        ": Real[Fin A + Fin 1] !{} =\n"
         "    return concat(left, right)\n"
     )
     assert "concat_axis" in generic
@@ -271,10 +273,6 @@ module Two : Sizes
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="concat over abstract finite axes is indexed by their coproduct",
-)
 def test_concat_over_abstract_finite_axes_is_indexed_by_their_coproduct() -> None:
     program = loads(
         _SIZES
@@ -293,8 +291,8 @@ define total() : Real !{} =
     assert program.run("total").value == pytest.approx(6.0, abs=0.0)
 
 
-def test_concat_over_abstract_finite_axes_is_refused_at_the_join() -> None:
-    with pytest.raises(ModuleError, match="kernel:concat:extent") as refused:
+def test_a_positional_declaration_of_a_join_over_abstract_axes_is_refused() -> None:
+    with pytest.raises(QiecDiagnosticError) as refused:
         loads(
             _SIZES
             + """
@@ -303,15 +301,16 @@ module Join(S : Sizes)
         return concat(a, b)
 """
         )
-    assert "only the module realizing it fixes" in str(refused.value)
-    assert "<source>:11:15:" in str(refused.value)
+    message = str(refused.value)
+    assert message.startswith("<source>:10:11: [qiec-kind]"), message
+    assert "Real[(S.Words + S.Slots)], expected Real[Fin 3]" in message
 
 
-def test_concat_at_a_named_realization_sums_its_sizes() -> None:
+def test_concat_at_a_named_realization_is_over_the_sum_of_its_alphabets() -> None:
     program = loads(
         _SIZES
         + """
-define join(a : Real[Two.Words], b : Real[Two.Slots]) : Real[Fin 3] !{} =
+define join(a : Real[Two.Words], b : Real[Two.Slots]) : Real[Two.Words + Two.Slots] !{} =
     return concat(a, b)
 
 define total() : Real !{} =

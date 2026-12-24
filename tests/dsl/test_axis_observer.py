@@ -31,13 +31,13 @@ define round[n : Nat, m : Nat](x : Real[Fin n, Fin m]) : Real[Fin n, Fin m] !{} 
 define middle(x : Real[Fin 2, Fin 3, Fin 4]) : Real[Fin 2 * Fin 3, Fin 4] !{} =
     return flatten(x, axis=0)
 
-define joined(a : Real[Fin 2], b : Real[Fin 3]) : Real[Fin 5] !{} =
+define joined(a : Real[Fin 2], b : Real[Fin 3]) : Real[Fin 2 + Fin 3] !{} =
     return concat(a, b)
 
-define grown[n : Nat](a : Real[Fin n], b : Real[Fin 2]) : Real[Fin nat_add(n, 2)] !{} =
+define grown[n : Nat](a : Real[Fin n], b : Real[Fin 2]) : Real[Fin n + Fin 2] !{} =
     return concat(a, b)
 
-define stacked(a : Real[Fin 2, Fin 3], b : Real[Fin 1, Fin 3]) : Real[Fin 3, Fin 3] !{} =
+define stacked(a : Real[Fin 2, Fin 3], b : Real[Fin 1, Fin 3]) : Real[Fin 2 + Fin 1, Fin 3] !{} =
     return concat(a, b, axis=0)
 
 define transposed(t : Real[Fin 2, Fin 3]) : Real[Fin 3, Fin 2] !{} =

@@ -51,6 +51,7 @@ from quivers.dsl.ast_nodes import (
     MarginalizeStep,
     ObserveStep,
     ProgramStep,
+    QiecConstructorValue,
     SampleStep,
     ScoreStep,
     TypeName,
@@ -1532,17 +1533,25 @@ def _applies_kernel_options(expr: LetExprNode) -> bool:
         The expression.
 
     A kernel taking a function operand is lowered from its checked form
-    too, where the operand is the lambda the kernel runs.
+    too, where the operand is the lambda the kernel runs, and so is a
+    kernel given static arguments in brackets, as ``reindex_axis[U](x)``,
+    whose options the checker reads from those arguments.
 
     Returns
     -------
     bool
         Whether a builtin that takes options is called with a named
-        argument, ``slice`` with a start that is not a literal, or a kernel
-        that takes a function operand.
+        argument, ``slice`` with a start that is not a literal, a kernel
+        that takes a function operand, or a kernel with static arguments.
     """
     return any(
-        isinstance(node, LetExprCall)
+        (
+            isinstance(node, QiecConstructorValue)
+            and bool(node.static_arguments)
+            and (spec := TENSOR_KERNELS.get(node.constructor)) is not None
+            and spec.surface
+        )
+        or isinstance(node, LetExprCall)
         and (node.func in OPTION_BUILTINS or node.func in _FUNCTION_KERNELS)
         and (
             node.func in _FUNCTION_KERNELS

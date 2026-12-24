@@ -1,0 +1,520 @@
+"""Run-time elements of a positional sum ``A + B``.
+
+``inj[k](x)`` is the element ``x`` of the summand at position ``k``, read
+at the sum the position it stands in calls for. Its position in the sum is
+the sizes of the summands before it plus the position of ``x``, so
+``argmax`` over an axis ``Real[A + B]`` returns one. A case analysis takes
+one branch per summand, written ``inj[k](a) =>``. The reference machine
+runs these values, the exact machine agrees with it, and a compiled
+runtime, the QIEC IR and every transpile target refuse them by name.
+"""
+
+from __future__ import annotations
+
+import pytest
+import torch
+
+from quivers._values import HeldValue
+from quivers.core.exact import rational
+from quivers.continuous.programs import MonadicProgram
+from quivers.dsl import Compiler, loads, parse
+from quivers.effects.checked_program import CheckedProgram
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec import run_named
+from quivers.qiec.execution import ExecutionFailure
+from quivers.qiec._tensor_compile import TensorCompileError
+from quivers.qiec.discharge import discharge_module
+from quivers.qiec.elimination import first_order_module, nodes
+from quivers.qiec.evaluator import RuntimeInjection
+from quivers.qiec.host_values import UNSPELLED_SUM, HostValueError, typed_host_value
+from quivers.qiec.module import declaration_registry
+from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.checking import (
+    CheckContext,
+    KernelError,
+    KernelRegistry,
+    infer_computation,
+    infer_value,
+)
+from quivers.qiec.terms import (
+    LiteralValue,
+    Local,
+    Return,
+    SumBranch,
+    SumCase,
+    SumInjection,
+    Var,
+)
+from quivers.qiec.types import BOOL, INT, fin_type, sum_type
+from quivers.qiec.types import IndexLiteral, TypeExpr
+from quivers.qiec.kinds import NAT
+from quivers.transpile import UnsupportedConstruct, transpile
+from quivers.transpile.qiec_ir import project_for_target
+
+COLORS = """\
+family Color : Type
+    constructor Red : Color
+    constructor Green : Color
+    constructor Blue : Color
+
+"""
+
+SUMS = (
+    COLORS
+    + """\
+define position_of_color(k : Int) : Int !{} =
+    let x = from_int[Color](k)
+    let c : Color + Bool = inj[0](x)
+    return int(c)
+
+define position_of_truth(b : Bool) : Int !{} =
+    let c : Color + Bool = inj[1](b)
+    return int(c)
+
+define element_at(k : Int) : Color + Bool !{} =
+    return from_int[Color + Bool](k)
+
+define classify(c : Color + Bool) : Int !{} =
+    case c
+        inj[0](x) =>
+            return int(x)
+        inj[1](b) =>
+            return 10 + int(b)
+
+define classify_by_function(c : Color + Bool) : Int !{} =
+    let g : Color + Bool -> Int = case { inj[1](b) => 10 + int(b), inj[0](x) => int(x) }
+    return g(c)
+
+define best(t : Real[Color + Bool]) : Color + Bool !{} =
+    return argmax(t)
+
+define read_best(t : Real[Color + Bool]) : Real !{} =
+    let c = argmax(t)
+    return t[c]
+
+define tensor_injection(t : Real[Fin 3]) : Real[Fin 3] !{} =
+    let c : Color + Bool = inj[1](true)
+    return for j : Fin 3. t[j] + real(int(c))
+"""
+)
+
+
+def _run(entry: str, *arguments: torch.Tensor | HeldValue) -> HeldValue:
+    return run_named(Compiler(parse(SUMS)).qiec_module, entry, arguments).value
+
+
+def _int(value: HeldValue) -> int:
+    assert isinstance(value, torch.Tensor)
+    return int(value.item())
+
+
+def test_an_injection_is_at_the_offset_of_its_summand() -> None:
+    colors = [_int(_run("position_of_color", torch.tensor(k))) for k in range(3)]
+    truths = [
+        _int(_run("position_of_truth", torch.tensor(flag))) for flag in (False, True)
+    ]
+    assert colors == [0, 1, 2]
+    assert truths == [3, 4]
+
+
+def test_the_element_at_a_position_round_trips() -> None:
+    module = Compiler(parse(SUMS)).qiec_module
+    elements = [
+        run_named(module, "element_at", (torch.tensor(k),)).value for k in range(5)
+    ]
+    assert [
+        element.position
+        for element in elements
+        if isinstance(element, RuntimeInjection)
+    ] == [0, 0, 0, 1, 1]
+    assert [
+        _int(run_named(module, "classify", (element,)).value) for element in elements
+    ] == [
+        0,
+        1,
+        2,
+        10,
+        11,
+    ]
+
+
+def test_a_case_function_agrees_with_a_case_whatever_the_branch_order() -> None:
+    module = Compiler(parse(SUMS)).qiec_module
+    for k in range(5):
+        element = run_named(module, "element_at", (torch.tensor(k),)).value
+        assert _int(
+            run_named(module, "classify_by_function", (element,)).value
+        ) == _int(run_named(module, "classify", (element,)).value)
+
+
+@pytest.mark.parametrize(
+    ("weights", "position", "payload"),
+    [((0.1, 0.3, 0.2, 0.9, 0.05), 1, False), ((0.1, 0.3, 0.95, 0.9, 0.05), 0, None)],
+)
+def test_argmax_over_a_sum_axis_returns_an_injection(
+    weights: tuple[float, ...], position: int, payload: bool | None
+) -> None:
+    best = _run("best", torch.tensor(weights))
+    assert isinstance(best, RuntimeInjection)
+    assert best.position == position
+    if payload is not None:
+        assert bool(best.payload) is payload
+    assert _int(_run("classify", best)) == (10 if position else 2)
+
+
+def test_the_exact_machine_returns_the_same_injection() -> None:
+    module = Compiler(parse(SUMS)).qiec_module
+    weights = [1, 3, 2, 9, 0]
+    exact = run_named(
+        module, "best", (rational(weights),), numbers=NumberDomain.exact()
+    ).value
+    floating = run_named(
+        module, "best", (torch.tensor([float(w) for w in weights]),)
+    ).value
+    assert isinstance(exact, RuntimeInjection) and isinstance(
+        floating, RuntimeInjection
+    )
+    assert exact.position == floating.position == 1
+    assert bool(exact.payload) is bool(floating.payload) is False
+
+
+def test_an_entry_is_read_at_an_injection() -> None:
+    weights = torch.tensor([0.1, 0.3, 0.2, 0.9, 0.05])
+    assert float(_run("read_best", weights)) == pytest.approx(0.9)
+
+
+@pytest.mark.parametrize(
+    ("body", "code", "location", "needle"),
+    [
+        (
+            "define f(x : Color) : Int !{} =\n    let c = inj[0](x)\n    return 0\n",
+            "qiec-kind",
+            (7, 12),
+            "state the sum",
+        ),
+        (
+            "define f(x : Color) : Color + Bool !{} =\n    return inj[2](x)\n",
+            "qiec-kind",
+            (7, 15),
+            "positions 0 to 1, not 2",
+        ),
+        (
+            "define f(x : Color) : Color + Bool !{} =\n    return inj[1](x)\n",
+            "qiec-kind",
+            (7, 18),
+            "summand 1 of (Color + Bool) is Bool, not Color",
+        ),
+        (
+            "define f(x : Color) : Color + Bool !{} =\n"
+            "    let y <- inj[0](x)\n    return y\n",
+            "qiec-route",
+            (7, 13),
+            "`<-` does not bind",
+        ),
+        (
+            "define f(c : Color + Bool) : Int !{} =\n    case c\n"
+            "        inj[0](x) =>\n            return int(x)\n",
+            "qiec-coverage",
+            (7, 4),
+            "inj[1](_)",
+        ),
+        (
+            "define f(c : Color + Bool) : Int !{} =\n    case c\n"
+            "        inj[n](x) =>\n            return 0\n"
+            "        inj[1](b) =>\n            return 1\n",
+            "qiec-coverage",
+            (8, 8),
+            "a name in the brackets is not a position",
+        ),
+        (
+            "define f(c : Color + Bool) : Int !{} =\n"
+            "    let g : Color + Bool -> Int = case { inj[0](x) => 0 }\n"
+            "    return g(c)\n",
+            "qiec-coverage",
+            None,
+            "misses inj[1]",
+        ),
+    ],
+)
+def test_an_ill_formed_injection_or_case_is_refused_where_it_is_written(
+    body: str, code: str, location: tuple[int, int] | None, needle: str
+) -> None:
+    with pytest.raises(QiecDiagnosticError) as refused:
+        loads(COLORS + body)
+    assert refused.value.code == code
+    assert needle in str(refused.value)
+    if location is not None:
+        assert (refused.value.line, refused.value.column) == location
+
+
+def test_axis_erasure_keeps_sum_values_for_the_reference_machine() -> None:
+    first = first_order_module(Compiler(parse(SUMS)).qiec_module)
+    kinds = {type(node) for node in nodes(first)}
+    assert SumInjection in kinds and SumCase in kinds
+
+
+def test_the_compiled_runtime_refuses_an_element_of_a_sum() -> None:
+    with pytest.raises(TensorCompileError, match="an element of a positional sum"):
+        loads(SUMS).compile_tensor("tensor_injection")
+
+
+def test_the_qiec_ir_has_no_form_for_an_element_of_a_sum() -> None:
+    first = first_order_module(Compiler(parse(SUMS)).qiec_module)
+    with pytest.raises(UnsupportedConstruct) as refused:
+        project_for_target(first, discharge_module(first), "pyro")
+    assert refused.value.kinds == ["qiec:capability:positional-sum-value:module"]
+
+
+PROGRAM = (
+    COLORS
+    + """\
+object Row : FinSet 1
+object Out : Real 1
+object H : FinSet 5
+program p : Row -> Out
+    let draws : H <- sample Normal(loc=0.0, scale=1.0)
+    let h = for c : Color + Bool. draws[int(c)]
+    let best = argmax(h)
+    let total = {use}
+    observe y <- Normal(loc=total, scale=1.0)
+    return total
+export p
+"""
+)
+
+DRAWS = (0.1, 0.7, 0.4, 0.9, 0.2)
+
+
+@pytest.mark.parametrize(("use", "value"), [("real(int(best))", 3.0), ("h[best]", 0.9)])
+def test_a_let_bound_argmax_over_a_sum_runs_compiles_and_transpiles(
+    use: str, value: float
+) -> None:
+    source = PROGRAM.replace("{use}", use)
+    run = loads(source).run(
+        "p", data={"y": 0.5}, sites={"draws": torch.tensor(DRAWS)}, seed=0
+    )
+    compiled = loads(source).morphism.log_joint(
+        torch.zeros(1, 1), {"draws": torch.tensor([DRAWS]), "y": torch.tensor([0.5])}
+    )
+    assert float(run.value) == pytest.approx(value)
+    assert float(compiled) == pytest.approx(float(run.log_joint), abs=1e-5)
+    transpile(parse(source), target="pyro")
+
+
+def test_a_transpile_target_refuses_an_element_of_a_sum_by_name() -> None:
+    source = PROGRAM.replace(
+        "    let total = {use}\n",
+        "    let c = (inj[1](true) : Color + Bool)\n"
+        "    let total = real(int(c)) + h[best]\n",
+    )
+    with pytest.raises(UnsupportedConstruct) as refused:
+        transpile(parse(source), target="pyro")
+    assert refused.value.kinds == ["qiec:expression:SumInjection:p"]
+
+
+SUM = sum_type(fin_type(IndexLiteral(value=2, sort=NAT)), BOOL)
+
+
+def _branch(name: str, type_: TypeExpr) -> SumBranch:
+    binder = Local(name=name, type=type_)
+    return SumBranch(binder=binder, body=Return(value=LiteralValue(value=0, type=INT)))
+
+
+@pytest.mark.parametrize(
+    ("branches", "needle"),
+    [
+        (
+            lambda: (_branch("a", fin_type(IndexLiteral(value=2, sort=NAT))),),
+            "one branch per summand",
+        ),
+        (
+            lambda: (
+                _branch("a", fin_type(IndexLiteral(value=2, sort=NAT))),
+                _branch("b", INT),
+            ),
+            "summand 1",
+        ),
+    ],
+    ids=["missing-branch", "wrong-binder"],
+)
+def test_the_checker_holds_a_sum_case_to_one_branch_per_summand(
+    branches: object, needle: str
+) -> None:
+    element = Local(name="element", type=SUM)
+    case = SumCase(
+        scrutinee=Var(local=element),
+        branches=branches(),  # type: ignore[operator]
+        result_type=INT,
+    )
+    with pytest.raises(KernelError, match=needle):
+        infer_computation(case, KernelRegistry(), CheckContext().extend(element))
+
+
+@pytest.mark.parametrize(
+    ("position", "payload", "needle"),
+    [
+        (2, LiteralValue(value=True, type=BOOL), "positions 0 to 1, not 2"),
+        (1, LiteralValue(value=1, type=INT), "summand 1"),
+    ],
+    ids=["no-summand", "wrong-payload"],
+)
+def test_the_checker_holds_an_injection_to_its_summand(
+    position: int, payload: LiteralValue, needle: str
+) -> None:
+    with pytest.raises(KernelError, match=needle):
+        infer_value(
+            SumInjection(position=position, payload=payload, result_type=SUM),
+            KernelRegistry(),
+            CheckContext(),
+        )
+
+
+HOST = (
+    COLORS
+    + """\
+define position(c : Color + Bool) : Int !{} =
+    return int(c)
+
+define held(t : Real[Fin 2], r : {a : Real, b : Color + Bool}) : Real[Fin 2] !{} =
+    return t
+
+object Row : Real 1
+object Out : Real 1
+program drawn(c : Color + Bool) : Row -> Out
+    let y <- sample Normal(loc=real(int(c)), scale=1.0)
+    return y
+
+program ignored(c : Color + Bool) : Row -> Out
+    let y <- sample Normal(loc=0.0, scale=1.0)
+    return y
+export drawn
+"""
+)
+"""Computations and programs taking an element of a sum from the host.
+
+``drawn`` takes the position of its parameter, so it runs as its checked
+computation; ``ignored`` does not, so it compiles to native steps.
+"""
+
+UNSPELLED = "host values of a sum have no spelling yet"
+
+
+def _refusal(raised: pytest.ExceptionInfo[ExecutionFailure]) -> tuple[str, int | None]:
+    """The code and line of a host-boundary refusal.
+
+    Parameters
+    ----------
+    raised : pytest.ExceptionInfo[ExecutionFailure]
+        The refusal.
+
+    Returns
+    -------
+    tuple[str, int | None]
+        Its code and the line of the entry it is located at.
+    """
+    diagnostic = raised.value.diagnostic
+    assert diagnostic.origin is not None
+    return diagnostic.code, diagnostic.origin.line
+
+
+@pytest.mark.parametrize(
+    ("entry", "arguments", "data", "line", "named"),
+    [
+        ("position", (0,), None, 6, "(Color + Bool)"),
+        ("position", ({"inj[0]": {"Red": []}},), None, 6, "(Color + Bool)"),
+        ("held", (torch.zeros(2), {"a": 1.0, "b": 0}), None, 9, "(Color + Bool)"),
+        ("drawn", (), {"c": 0, "row": torch.zeros(1)}, 14, "(Color + Bool)"),
+    ],
+    ids=["integer", "json-injection", "record-field", "program"],
+)
+def test_a_run_refuses_a_host_value_of_a_sum_at_its_entry(
+    entry: str,
+    arguments: tuple[object, ...],
+    data: dict[str, object] | None,
+    line: int,
+    named: str,
+) -> None:
+    program = loads(HOST)
+    with pytest.raises(ExecutionFailure, match=UNSPELLED) as raised:
+        program.run(
+            entry,
+            *arguments,  # type: ignore[arg-type]
+            data=data,  # type: ignore[arg-type]
+            sites={"y": torch.tensor(0.5)} if data else None,
+        )
+    assert _refusal(raised) == ("qiec-run-argument", line)
+    assert named in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "value", [{"inj[1]": True}, 4, [{"Red": []}]], ids=["json-form", "integer", "array"]
+)
+def test_the_host_reader_refuses_a_value_of_a_sum_as_unspelled(value: object) -> None:
+    # experiment data and stored values are read by this reader directly,
+    # not through an entry's boundary
+    module = Compiler(parse(HOST)).qiec_module
+    position = next(c for c in module.computations if c.name == "position")
+    with pytest.raises(HostValueError) as raised:
+        typed_host_value(
+            declaration_registry(module),
+            position.parameters[0].type,
+            value,
+            "$c",
+            NumberDomain(),
+        )
+    assert raised.value.path == "$c"
+    assert raised.value.detail == UNSPELLED_SUM
+
+
+def test_a_run_passes_an_element_of_a_sum_another_run_returned() -> None:
+    axis = "(Color + Bool)"
+    weights = {
+        "dims": [axis],
+        "coords": {
+            axis: [
+                "inj[0](Red)",
+                "inj[0](Green)",
+                "inj[0](Blue)",
+                "inj[1](false)",
+                "inj[1](true)",
+            ]
+        },
+        "data": [0.1, 0.3, 0.2, 0.9, 0.05],
+    }
+    program = loads(SUMS)
+    best = program.run("best", weights).value
+    assert isinstance(best, RuntimeInjection)
+    assert _int(program.run("classify", best).value) == 10
+
+
+@pytest.mark.parametrize(
+    ("entry", "line", "named"),
+    [
+        ("position", 6, "is at (Color + Bool):"),
+        ("held", 9, "holds elements of the sum (Color + Bool):"),
+    ],
+)
+def test_a_compiled_computation_refuses_a_parameter_of_a_sum_at_its_entry(
+    entry: str, line: int, named: str
+) -> None:
+    with pytest.raises(ExecutionFailure, match=UNSPELLED) as raised:
+        loads(HOST).compile_tensor(entry)
+    assert _refusal(raised) == ("qiec-run-argument", line)
+    assert named in str(raised.value)
+
+
+@pytest.mark.parametrize(("entry", "line"), [("drawn", 14), ("ignored", 18)])
+def test_a_compiled_program_refuses_a_host_datum_of_a_sum_at_its_entry(
+    entry: str, line: int
+) -> None:
+    morphism = loads(HOST.replace("export drawn", f"export {entry}")).morphism
+    assert isinstance(morphism, MonadicProgram)
+    assert isinstance(morphism, CheckedProgram) is (entry == "drawn")
+    with pytest.raises(ExecutionFailure, match=UNSPELLED) as raised:
+        morphism.log_joint(
+            torch.zeros(1, 1), {"c": torch.tensor([0]), "y": torch.tensor([0.5])}
+        )
+    assert _refusal(raised) == ("qiec-run-argument", line)
+    assert f"parameter 'c' of program {entry!r} is at (Color + Bool)" in str(
+        raised.value
+    )

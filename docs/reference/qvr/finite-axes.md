@@ -210,6 +210,59 @@ one with `kernel:flatten:axis-product`. The axes `unflatten` produces are put in
 `Real[Fin nat_mul(m, n), Fin 2]`, and `kron` of matrices over `A, B` and `C, D` is a matrix over
 `A * C, B * D`, positional sizes multiplying.
 
+## Sum axes
+
+`A + B` is an axis over the positional sum of `A` and `B`: the elements of `A` and then those of
+`B`, each in its own order, so a tensor over `A + B` holds a tensor over `A` followed by one over
+`B`. Its size is the sum of the summands' sizes. `Fin` takes one extent, so `Fin n + Fin m` is a sum
+of two types and `Fin nat_add(n, m)` one positional axis of the same size. A chain is read as
+written: `A + B + C` is one sum of three summands, and `(A + B) + C` a sum of two whose first
+summand is itself a sum. The two lay out their entries in one order and are isomorphic, but they are
+different types, and `reindex_axis` moves a tensor from one to the other without moving an entry.
+
+`concat(a, b, ...)` joins tensors over `A`, `B`, and so on into one over their sum, a single sum of
+all its parts, which is the type an author writes for the result:
+
+<!-- compile: qiec -->
+```qvr
+object A : {a1, a2}
+object B : {b1}
+
+define joined(x : Real[A], y : Real[B], z : Real[Bool]) : Real[A + B + Bool] !{} =
+    return concat(x, y, z)
+
+define stacked[n : Nat, m : Nat](x : Real[Fin n], y : Real[Fin m]) : Real[Fin n + Fin m] !{} =
+    return concat(x, y)
+```
+
+A join of a join, `concat(concat(x, y), z)`, is over `(A + B) + Bool`. Over abstract alphabets the
+size of a sum is the sum of their sizes, fixed at the application. An index sort is no summand: a sum
+is formed from types, and no type has the terms of an index sort as its elements, so for an index
+sort `Item` both `Real[Item + Bool]` and the `concat` of a tensor over `Item` are refused; the axis
+over the index sort alone is written `Real[Item]`.
+
+`reindex_axis[U](x, axis=k)` moves the axis at `k` (the last when `axis` is omitted) to the type `U`
+of the same size, position by position, keeping every entry where it is. `U` is written as an axis
+is written in a tensor type, so the result axis is `U` itself: a flat sum and a nested one convert
+both ways, and a join becomes the positional axis its size sum counts:
+
+<!-- compile: qiec -->
+```qvr
+object A : {a1, a2}
+object B : {b1}
+
+define flat(v : Real[(A + B) + Bool]) : Real[A + B + Bool] !{} =
+    return reindex_axis[A + B + Bool](v)
+
+define positional[n : Nat, m : Nat](x : Real[Fin n], y : Real[Fin m]) : Real[Fin nat_add(n, m)] !{} =
+    return reindex_axis[Fin nat_add(n, m)](concat(x, y))
+```
+
+The two sizes are compared as polynomials in the static extents and the alphabets' sizes, so
+`Fin nat_add(n, m)` and `Fin nat_add(m, n)` are one size; sizes without one normal form are refused
+with `kernel:reindex_axis:size`. A size where the axis belongs, `reindex_axis[5](v)`, is refused and
+written `reindex_axis[Fin 5](v)`.
+
 ## Abstract alphabets
 
 A functor parameter's `alphabet` item is a finite type whose symbols are known only once the functor

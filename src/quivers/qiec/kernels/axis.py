@@ -36,7 +36,8 @@ from typing import Literal, cast
 import torch
 
 from quivers.qiec import axis_kernels as K
-from quivers.qiec.kinds import NAT
+from quivers.qiec.axes import dimension_size, named_extent
+from quivers.qiec.kinds import NAT, UserIndexSort
 from quivers.qiec.tensor_kernels import (
     HostOption,
     KernelCall,
@@ -67,7 +68,9 @@ from quivers.qiec.types import (
     IndexTerm,
     TypeExpr,
     add_indices,
+    fin_type,
     render_static,
+    sum_type,
 )
 
 _FAMILY = "axis"
@@ -1469,12 +1472,20 @@ _PARTS = 64
 
 
 def _concat_rule(typing: KernelTyping) -> TypeExpr:
-    """Join tensors along an axis whose extents add.
+    """Join tensors along an axis: the joined axis is the sum of theirs.
 
-    The joined axis is positional, and its extent is the size sum of the
-    parts' extents: a literal when every part's is one, and otherwise the
-    index term ``nat_add`` of them, so a definition generic in its static
-    extents has the one result type each of its instances has.
+    For parts ``E[F, A_0, G]``, ..., ``E[F, A_m, G]`` over one frame, the
+    join is ``E[F, A_0 + ... + A_m, G]``: its axis ranges over the
+    positional sum of the parts' axis types in their order, whose layout
+    is the parts' entries one part after another. A part's axis type is
+    the finite type that names its axis, or ``Fin e`` for a positional
+    extent ``e``. The sum's size is the size sum of the parts' sizes, and
+    the joined axis is named by it as every axis over a finite type is
+    (`named_extent`): by the number when the size is one, and otherwise
+    by the size polynomial, in static variables and in the size atoms of
+    abstract families. A join is thus the authored ``E[A + B]`` exactly,
+    and a definition generic in its parts' sizes has the one result type
+    each of its instances has.
 
     Parameters
     ----------
@@ -1484,16 +1495,17 @@ def _concat_rule(typing: KernelTyping) -> TypeExpr:
     Returns
     -------
     TypeExpr
-        The first part's type with the axis's extent the sum of the parts'.
+        The first part's type with the axis the sum of the parts' axes.
 
     Raises
     ------
     KernelTypeError
-        If the parts differ in element, rank, or another axis, or an
-        extent along the axis is not a size.
+        If the parts differ in element, rank, or another axis, an axis
+        along the join ranges over an index sort, or a positional extent
+        along it is not a size.
     """
     element, axes, position = _axis_of("concat", typing, "part0")
-    extents: list[IndexTerm] = []
+    dimensions: list[IndexTerm] = []
     for index, operand in enumerate(typing.operands):
         if operand is None:
             continue
@@ -1505,18 +1517,48 @@ def _concat_rule(typing: KernelTyping) -> TypeExpr:
                 f"{render_static(element)} and {render_static(part_element)}",
             )
         _same_frame("concat", axes, part_axes, position, "the parts")
-        extents.append(_summand("concat", part_axes[position]))
-    return tensor(element, _replaced(axes, position, add_indices(*extents)))
+        dimensions.append(part_axes[position])
+    joined = joined_dimension("concat", tuple(dimensions))
+    return tensor(element, _replaced(axes, position, joined))
 
 
-def _summand(kernel: str, dimension: IndexTerm) -> IndexTerm:
-    """A dimension as a term of the size sum its kernel forms.
+def joined_dimension(kernel: str, dimensions: tuple[IndexTerm, ...]) -> IndexTerm:
+    """The dimension that lays axes end to end: the axis over their sum.
 
-    A positional extent is a size: a literal, a static ``Nat`` binder, or
-    a sum or product of them. A dimension named by a closed finite type
-    counts its elements. A dimension over an abstract family has no size
-    term, since its cardinality is fixed only by the module that realizes
-    the family.
+    The joined axis ranges over the positional sum of the parts' axis
+    types, in their order, as one sum however many parts there are; its
+    size is the size sum of theirs, and it is named by that size as every
+    axis over a finite type is (`named_extent`).
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel or builtin that joins them, for the diagnostic.
+    dimensions : tuple[IndexTerm, ...]
+        The parts' dimensions along the join, at least two.
+
+    Returns
+    -------
+    IndexTerm
+        The joined dimension.
+
+    Raises
+    ------
+    KernelTypeError
+        If a dimension ranges over an index sort, or is a positional
+        extent that is not a size.
+    """
+    return named_extent(
+        sum_type(*(_summand(kernel, dimension) for dimension in dimensions)),
+        add_indices(*(dimension_size(dimension) for dimension in dimensions)),
+    )
+
+
+def _summand(kernel: str, dimension: IndexTerm) -> TypeExpr:
+    """The finite type a tensor dimension ranges over, as a summand.
+
+    A dimension named by a finite type ranges over that type, and a
+    positional extent ``e`` over ``Fin e``.
 
     Parameters
     ----------
@@ -1527,32 +1569,37 @@ def _summand(kernel: str, dimension: IndexTerm) -> IndexTerm:
 
     Returns
     -------
-    IndexTerm
-        Its size, as a ``Nat`` term.
+    TypeExpr
+        The type.
 
     Raises
     ------
     KernelTypeError
-        If the dimension has no size term.
+        If the dimension ranges over an index sort, whose values are
+        indices and so no summand of a type; or it is a positional extent
+        that is not a size.
     """
-    if isinstance(dimension, AxisExtent):
-        return IndexLiteral(value=dimension.value, sort=NAT)
-    if isinstance(dimension, AbstractAxisExtent):
-        raise KernelTypeError(
-            f"kernel:{kernel}:extent",
-            f"{kernel} adds the extents along its axis, and "
-            f"{render_static(dimension)} ranges over a type whose size only "
-            "the module realizing it fixes",
-        )
+    if isinstance(dimension, AxisExtent | AbstractAxisExtent):
+        axis = dimension.axis
+        if isinstance(axis, UserIndexSort):
+            raise KernelTypeError(
+                f"kernel:{kernel}:extent",
+                f"{kernel} joins axes into the axis over the sum of their types, "
+                f"and {render_static(dimension)} ranges over the index sort "
+                f"{axis.name}: no type has the terms of an index sort as its "
+                "elements, so an index sort is no summand",
+            )
+        return axis
     try:
-        return add_indices(dimension)
+        add_indices(dimension)
     except TypeError:
         raise KernelTypeError(
             f"kernel:{kernel}:extent",
-            f"{kernel} adds the extents along its axis, and "
+            f"{kernel} joins the axes along its axis, and "
             f"{render_static(dimension)} is not a size: write a literal, a "
             "static Nat binder, or a sum or product of them",
         ) from None
+    return fin_type(dimension)
 
 
 def _concat(call: KernelCall) -> KernelOutput:
