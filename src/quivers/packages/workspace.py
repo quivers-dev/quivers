@@ -614,6 +614,7 @@ class Workspace:
         *,
         extra_links: Mapping[str, str] | None = None,
         overlay: Mapping[str, str] | None = None,
+        overlay_labels: Mapping[str, str] | None = None,
     ) -> ModuleGraph:
         """Load the module graph rooted at one module of the build.
 
@@ -628,6 +629,9 @@ class Workspace:
         overlay : Mapping[str, str] | None
             Module texts, by path, read instead of the packages' files (an
             editor's buffers, a migration's output).
+        overlay_labels : Mapping[str, str] | None
+            The label of an overlaid module, by path: the file its places
+            are reported in. A module without one is labelled by its path.
 
         Returns
         -------
@@ -645,7 +649,14 @@ class Workspace:
         """
         loader = self.loader(resolution)
         finder: ModuleLoader = (
-            ChainLoader((MappingLoader(dict(overlay), label="<overlay>"), loader))
+            ChainLoader(
+                (
+                    MappingLoader(
+                        dict(overlay), label="<overlay>", labels=overlay_labels
+                    ),
+                    loader,
+                )
+            )
             if overlay
             else loader
         )

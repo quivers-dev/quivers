@@ -626,20 +626,34 @@ class MigrationUnit(ValueModel):
             self.memo[path] = found
         return found
 
-    def _overlay(self, workspace: Workspace) -> dict[str, str]:
+    def _overlay(self, workspace: Workspace) -> tuple[dict[str, str], dict[str, str]]:
         """The unit's modules read in one workspace's build, by module path.
 
         Without a `build`, those are the modules of the workspace's own
         package; with one, every package module of the unit is read there.
+
+        Parameters
+        ----------
+        workspace : Workspace
+            The workspace.
+
+        Returns
+        -------
+        tuple[dict[str, str], dict[str, str]]
+            Each module's source, and its file's path in the unit, which
+            labels it, so that a declaration, an observation or a diagnostic
+            of it is placed in that file.
         """
         overlay: dict[str, str] = {}
+        labels: dict[str, str] = {}
         for item in (*self.files, *self.context):
             found = _package_module(item.path)
             if found is not None and (
                 self.build is not None or found[0].root == workspace.root
             ):
                 overlay[found[1]] = item.source.decode("utf-8")
-        return overlay
+                labels[found[1]] = item.path
+        return overlay, labels
 
     def _loose_loader(self, directories: tuple[Path, ...]) -> MappingLoader:
         """The unit's loose files below each directory, by module path.
@@ -750,9 +764,15 @@ class MigrationUnit(ValueModel):
             workspace, module = found
             if self.build is not None:
                 workspace = Workspace(Path(self.build))
-            overlay = self._overlay(workspace)
+            overlay, labels = self._overlay(workspace)
             overlay[module] = text
-            return workspace.load(module, self._build(workspace), overlay=overlay)
+            labels[module] = path
+            return workspace.load(
+                module,
+                self._build(workspace),
+                overlay=overlay,
+                overlay_labels=labels,
+            )
         directories = _distinct_directories(
             (Path(path).parent, *(Path(root) for root in self.roots))
         )
@@ -763,10 +783,11 @@ class MigrationUnit(ValueModel):
         if host is None:
             return load_source_graph(text, label=path, loader=loose, roots=directories)
         resolution = self._build(host)
+        overlay, labels = self._overlay(host)
         loader = ChainLoader(
             (
                 loose,
-                MappingLoader(self._overlay(host), label="<migration unit>"),
+                MappingLoader(overlay, label="<migration unit>", labels=labels),
                 host.loader(resolution),
             )
         )

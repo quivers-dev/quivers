@@ -13,6 +13,7 @@ import pytest
 import quivers.cli.migrate as migrate_cli
 import quivers.cli.migrations._unit as unit_module
 from quivers.cli.migrations import compose_unit_migration
+from quivers.cli.migrations import v0_97_0_to_v0_98_0 as latest_hop
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
     Edit,
@@ -444,6 +445,82 @@ def test_the_modules_of_one_workspace_form_one_unit(
     arguments = (package / "shapes" / "left", package / "shapes" / "right", loose)
     assert migrate_cli.main(_args(*arguments)) == 0
     assert sorted(recorder.units) == [("a.qvr", "b.qvr"), ("c.qvr",)]
+
+
+_OBSERVED = {
+    "flatten": """define flat(x : Real[Fin 2, Fin 3]) : Real[Fin 6] !{} =
+    return flatten(x)
+""",
+    "concat": """define joined(x : Real[Fin 2], y : Real[Fin 3]) : Real[Fin 5] !{} =
+    return concat(x, y)
+""",
+    "codomain": """object Obs : Real 1
+
+program count(n : Int) : Obs -> Obs
+    let m = n + 1
+    return m
+""",
+    "class-draw": """object In : Real 2
+object Out : FinSet 4
+
+morphism kernel : In -> Out ~ Categorical
+
+program prog(k : Int) : In -> Out
+    let x <- sample kernel
+    let y = x + k
+    return x
+""",
+}
+"""Sources the hop rewrites by what the compiler observes at one site."""
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        *(pytest.param(text, id=name) for name, text in _OBSERVED.items()),
+        *(
+            pytest.param(
+                example.source.decode("utf-8"), id=f"{feature.name}-{example.name}"
+            )
+            for feature in latest_hop.FEATURES
+            for example in feature.rewrites
+        ),
+    ],
+)
+def test_a_module_of_a_package_migrates_as_the_same_loose_file(
+    tmp_path: Path, source: str
+) -> None:
+    """What the compiler observes of a package's module is placed in its file.
+
+    Mutation caught: labelling a unit's package modules with anything but
+    their files' paths, which drops each observation, so that a rewrite read
+    from the checked program leaves the module as it was.
+    """
+    package = write_package(
+        tmp_path / "package",
+        package_manifest("held", "0.1.0", modules=("held.lib",)),
+        {"held.lib": source},
+    )
+    loose = tmp_path / "loose" / "lib.qvr"
+    loose.parent.mkdir()
+    loose.write_text(source, encoding="utf-8")
+
+    def migrated(path: Path) -> tuple[bytes | str, list[tuple[int, int, str]]]:
+        try:
+            result = migrate_unit_with(
+                latest_hop.FEATURES,
+                MigrationUnit.of(((str(path), path.read_bytes()),)),
+                source_revision=REVISION,
+                target_revision="HEAD",
+            )
+        except MigrationError as error:
+            return str(error).replace(str(path), "lib.qvr"), []
+        notes = [(note.line, note.column, note.message) for note in result.notes]
+        return result.files[0].source, notes
+
+    written = migrated(loose)
+    assert written[0] != source.encode("utf-8")
+    assert migrated(package / "held" / "lib.qvr") == written
 
 
 def test_a_loose_file_resolves_its_imports_from_the_unit_roots(tmp_path: Path) -> None:
