@@ -289,9 +289,10 @@ module F(W : WorldModel with family pick = Int)
 def test_a_program_given_in_full_is_a_manifest_item() -> None:
     signature = """\
 object Row : FinSet 4
+object Values : Real 1
 
 signature Fixed
-    program draw : Row -> Row
+    program draw : Row -> Values
         let z <- sample Normal(loc=0.0, scale=1.0)
         return z
 """
@@ -299,7 +300,7 @@ signature Fixed
         signature
         + """
 module Same : Fixed
-    export program draw : Row -> Row
+    export program draw : Row -> Values
         let z <- sample Normal(loc=0.0, scale=1.0)
         return z
 """
@@ -308,7 +309,7 @@ module Same : Fixed
         signature
         + """
 module Other : Fixed
-    export program draw : Row -> Row
+    export program draw : Row -> Values
         let z <- sample Normal(loc=0.0, scale=2.0)
         return z
 """
