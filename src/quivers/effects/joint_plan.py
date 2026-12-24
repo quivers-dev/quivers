@@ -93,7 +93,13 @@ from quivers.qiec.builtins import (
     SCORE_ADD,
     occurrence_value,
 )
-from quivers.qiec.evaluator import EvaluationError, RuntimeTypeMismatch, trip_count
+from quivers.qiec.evaluator import (
+    EvaluationError,
+    RuntimeConstructor,
+    RuntimeInjection,
+    RuntimeTypeMismatch,
+    trip_count,
+)
 from quivers.qiec.tensor_kernels import literal_extent
 from quivers.qiec.terms import (
     Bind,
@@ -1372,9 +1378,12 @@ class JointPlan:
                 densities[label] = weight if earlier is None else earlier + weight
                 continue
             assert step is not None and isinstance(step.spec, Let | Score)
-            if step.kind != "score" and isinstance(payload, tuple | list):
-                # As `TraceHandler` records them: a let binding a product or
-                # a collection of values contributes no density.
+            if step.kind != "score" and isinstance(
+                payload, tuple | list | RuntimeConstructor | RuntimeInjection
+            ):
+                # As `TraceHandler` records them: a let binding a product, a
+                # collection of values, or an element of a family or a sum
+                # contributes no density.
                 continue
             assert isinstance(payload, torch.Tensor)
             if step.kind == "score":

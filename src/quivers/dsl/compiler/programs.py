@@ -4201,7 +4201,7 @@ class _ProgramsMixin:
                     draws_a_law(
                         steps, frozenset(item.name for item in module.computations)
                     )
-                    or builds_data_values(module, program)
+                    or builds_data_values(module, program, steps)
                 )
             )
         ):

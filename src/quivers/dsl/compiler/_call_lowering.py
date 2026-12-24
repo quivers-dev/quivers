@@ -25,7 +25,7 @@ program still runs on the reference machine, but it cannot be fit.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 
 from quivers.qiec.elimination import EliminationError, first_order_module, nodes
 from quivers.dsl.ast_nodes import (
@@ -64,6 +64,7 @@ from quivers.dsl.let_expr_traversal import (
     substitute_let_expr,
     walk_let_expr,
 )
+from quivers.dsl.program_elaboration import marginal_helper_name
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY, OPTION_BUILTINS
 from quivers.dsl.step_resolution import located
 from quivers.qiec.kernels import TENSOR_KERNELS
@@ -1234,31 +1235,68 @@ def _value_type(value: Value) -> TypeExpr:
     return REAL
 
 
-def _local_types(module: QiecModule, program: str) -> dict[str, TypeExpr]:
-    """The checked type of each parameter and binder of a program.
+def _program_computation(module: QiecModule, program: str) -> NamedComputation | None:
+    """The checked computation of a program's body.
 
     Parameters
     ----------
     module : QiecModule
-        The checked module, before records become products.
+        The checked module.
     program : str
         The program's name.
 
     Returns
     -------
-    dict[str, TypeExpr]
-        The type of each of the program's parameters and binders, with
-        records still records; the first binding of a name wins.
+    NamedComputation | None
+        The computation the program's entry runs, or None for a program
+        without one.
     """
     entry = next((item for item in module.entries if item.name == program), None)
-    computation = next(
-        (
-            item
-            for item in module.computations
-            if entry is not None and item.id == entry.computation
-        ),
-        None,
+    if entry is None:
+        return None
+    return next(
+        (item for item in module.computations if item.id == entry.computation), None
     )
+
+
+def _block_computation(
+    module: QiecModule, program: str, latent: str
+) -> NamedComputation | None:
+    """The checked computation of a ``marginalize`` block's body.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    program : str
+        The program holding the block.
+    latent : str
+        The latent the block marginalizes.
+
+    Returns
+    -------
+    NamedComputation | None
+        The computation the block's steps are the body of, or None for a
+        block without one.
+    """
+    name = marginal_helper_name(program, latent)
+    return next((item for item in module.computations if item.name == name), None)
+
+
+def _local_types(computation: NamedComputation | None) -> dict[str, TypeExpr]:
+    """The checked type of each parameter and binder of a computation.
+
+    Parameters
+    ----------
+    computation : NamedComputation | None
+        The computation, before records become products.
+
+    Returns
+    -------
+    dict[str, TypeExpr]
+        The type of each parameter and binder, with records still records;
+        the first binding of a name wins. Empty without a computation.
+    """
     if computation is None:
         return {}
     locals_ = [
@@ -1269,6 +1307,25 @@ def _local_types(module: QiecModule, program: str) -> dict[str, TypeExpr]:
     for local in locals_:
         found.setdefault(local.name, local.type)
     return found
+
+
+def _record_heads(types: Mapping[str, TypeExpr]) -> frozenset[str]:
+    """The names a path of fields reads.
+
+    Parameters
+    ----------
+    types : Mapping[str, TypeExpr]
+        The checked type of each name in scope.
+
+    Returns
+    -------
+    frozenset[str]
+        The names whose checked type is a record. A path through any other
+        name (an arrow's ``f.dagger``) is that value's own operation.
+    """
+    return frozenset(
+        name for name, type_ in types.items() if isinstance(type_, RecordType)
+    )
 
 
 def _checked_bindings(body: Computation | None) -> dict[str, tuple[Local, Computation]]:
@@ -1355,7 +1412,9 @@ def _holds_data(value: Value) -> bool:
     return any(isinstance(node, BuiltData) for node in nodes(value))
 
 
-def builds_data_values(module: QiecModule, program: str) -> bool:
+def builds_data_values(
+    module: QiecModule, program: str, steps: Sequence[ProgramStep]
+) -> bool:
     """Whether a program has a let that builds a data value.
 
     Parameters
@@ -1364,24 +1423,27 @@ def builds_data_values(module: QiecModule, program: str) -> bool:
         The checked module.
     program : str
         The program's name.
+    steps : Sequence[ProgramStep]
+        The program's steps, whose ``marginalize`` blocks are searched too.
 
     Returns
     -------
     bool
-        Whether a let of the program's checked computation returns a value
-        with a data value in it, which the let is lowered from.
+        Whether a let of the program's checked computation, or of a
+        block's, returns a value with a data value in it, which the let is
+        lowered from.
     """
-    entry = next((item for item in module.entries if item.name == program), None)
-    computation = next(
-        (
-            item
-            for item in module.computations
-            if entry is not None and item.id == entry.computation
-        ),
-        None,
-    )
-    return computation is not None and any(
+
+    def blocks(body: Sequence[ProgramStep]) -> Iterator[NamedComputation | None]:
+        for step in body:
+            if isinstance(step, MarginalizeStep) and step.scope:
+                yield _block_computation(module, program, step.var)
+                yield from blocks(step.scope)
+
+    return any(
         _builds_data_value(binding)
+        for computation in (_program_computation(module, program), *blocks(steps))
+        if computation is not None
         for binding in _checked_bindings(computation.body).values()
     )
 
@@ -1817,7 +1879,8 @@ class CallLowering:
         occupied: set[str],
     ) -> None:
         self.program = program
-        self.local_types = _local_types(module, program)
+        self.typed_module = module
+        self.local_types = _local_types(_program_computation(module, program))
         module = first_order_module(module)
         self.module = module
         self.families = {
@@ -1831,15 +1894,7 @@ class CallLowering:
         self.occupied = occupied
         self.computations = Callees(discharge_module(module), module)
         self.entries = {item.name: item for item in module.entries}
-        entry = self.entries.get(program)
-        self.owner: NamedComputation | None = next(
-            (
-                item
-                for item in module.computations
-                if entry is not None and item.id == entry.computation
-            ),
-            None,
-        )
+        self.owner = _program_computation(module, program)
         self.checked_body: Computation | None = (
             self.owner.body if self.owner is not None else None
         )
@@ -1848,14 +1903,7 @@ class CallLowering:
         self.extents: dict[str, tuple[int, ...]] = {}
         self.lambdas: dict[str, LetExprLambda] = {}
         self.bindings = _checked_bindings(self.checked_body)
-        # the names a path of fields reads: the program's parameters and
-        # binders whose checked type is a record; a path through any other
-        # name (an arrow's `f.dagger`) is that value's own operation
-        self.heads = frozenset(
-            name
-            for name, type_ in self.local_types.items()
-            if isinstance(type_, RecordType)
-        )
+        self.heads = _record_heads(self.local_types)
         self.sampleables: dict[Local, Value] = {}
         # a data value a let builds or a call returns is held as its
         # construction, so a call passed it analyzes a case on it as on a
@@ -1865,6 +1913,44 @@ class CallLowering:
         # a traverse of a computation returning a law binds one law per
         # iteration: the plate it runs along and the law of one iteration
         self.plated_laws: dict[str, tuple[_Plate, Value]] = {}
+
+    def block(self, block: MarginalizeStep) -> tuple[ProgramStep, ...]:
+        """Lower the calls and lets of a ``marginalize`` block's body.
+
+        The block's body is checked as a computation of its own, whose
+        parameters are the names the block reads. Its lets are read there,
+        so a name a block binds is that block's, whatever the program or
+        another block binds under it; a name it does not bind keeps its
+        reading outside.
+
+        Parameters
+        ----------
+        block : MarginalizeStep
+            The block.
+
+        Returns
+        -------
+        tuple[ProgramStep, ...]
+            The lowered body.
+        """
+        steps = tuple(block.scope or ())
+        checked = _block_computation(self.module, self.program, block.var)
+        if checked is None:
+            return self.body(steps)
+        outer = (self.owner, self.bindings, self.local_types, self.heads)
+        self.owner = checked
+        self.bindings = {**self.bindings, **_checked_bindings(checked.body)}
+        self.local_types = {
+            **self.local_types,
+            **_local_types(
+                _block_computation(self.typed_module, self.program, block.var)
+            ),
+        }
+        self.heads = _record_heads(self.local_types)
+        try:
+            return self.body(steps)
+        finally:
+            self.owner, self.bindings, self.local_types, self.heads = outer
 
     def body(self, steps: tuple[ProgramStep, ...]) -> tuple[ProgramStep, ...]:
         """Lower every call a body makes, searching marginalization scopes.
@@ -1912,10 +1998,10 @@ class CallLowering:
                 if isinstance(step, MarginalizeStep) and step.scope:
                     lowered = out[-1]
                     assert isinstance(lowered, MarginalizeStep)
-                    out[-1] = lowered.with_(scope=self.body(step.scope))
+                    out[-1] = lowered.with_(scope=self.block(step))
                 continue
             if isinstance(step, MarginalizeStep) and step.scope:
-                out.append(step.with_(scope=self.body(step.scope)))
+                out.append(step.with_(scope=self.block(step)))
                 continue
             if isinstance(step, LetStep) and isinstance(step.value, LetExprLambda):
                 self.lambdas[step.name] = step.value
