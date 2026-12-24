@@ -4867,6 +4867,25 @@ class Evaluator:
         rank = 0 if shape is None else len(shape[1])
 
         def position(entry: object, depth: int) -> object:
+            """The positions of the elements one held entry has.
+
+            Parameters
+            ----------
+            entry : object
+                An element, or a tuple of entries.
+            depth : int
+                The axes the entry still has.
+
+            Returns
+            -------
+            object
+                The element's position, or the entries' positions stacked.
+
+            Raises
+            ------
+            EvaluationError
+                If an entry with axes is not a tuple.
+            """
             if depth == 0:
                 tree = self._element_tree(value.axis, entry, registry)
                 return self.numbers.number(
@@ -5025,6 +5044,23 @@ class Evaluator:
             return position
 
         def decode(entry: object) -> object:
+            """The elements at the positions one list entry has.
+
+            Parameters
+            ----------
+            entry : object
+                A position, or a list of entries.
+
+            Returns
+            -------
+            object
+                The element, or a tuple of the entries' elements.
+
+            Raises
+            ------
+            AssertionError
+                If a position is not an integer.
+            """
             if isinstance(entry, list):
                 return tuple(decode(item) for item in entry)
             assert isinstance(entry, int), "a position tensor holds integers"

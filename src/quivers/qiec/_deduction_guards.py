@@ -1166,6 +1166,11 @@ def matched_type(
         ``Int`` for a position or an integer, ``String`` for a string, the term's type
         for a term the guard captures, ``None`` for a term of a guard that
         reads no terms.
+
+    Raises
+    ------
+    RuleError
+        If the guard's captured terms have no types under the rule.
     """
     binder = next(
         (

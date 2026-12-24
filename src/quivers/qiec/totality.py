@@ -3,7 +3,7 @@
 A computation is *total* when every call of it returns. Quivers decides a
 sufficient condition, sound and incomplete, in the style of the
 [size-change principle](https://doi.org/10.1145/360204.360210)
-[@lee2001size]:
+[@lee2001sizechange]:
 
 - the computation has an empty effect row, and so does every computation
   it reaches through its calls;
@@ -597,6 +597,13 @@ def _components(
     components: list[frozenset[ComputationId]] = []
 
     def visit(node: ComputationId) -> None:
+        """Number a computation and those it reaches, and close its component.
+
+        Parameters
+        ----------
+        node : ComputationId
+            A computation not yet numbered.
+        """
         index[node] = low[node] = len(index)
         stack.append(node)
         on_stack.add(node)

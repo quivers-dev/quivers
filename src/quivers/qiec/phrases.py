@@ -319,6 +319,18 @@ class Phrase(QiecModel):
         written: list[str] = []
 
         def record(stored: str) -> str:
+            """Note a stored name and write it unchanged.
+
+            Parameters
+            ----------
+            stored : str
+                The name as it is stored.
+
+            Returns
+            -------
+            str
+                The same name.
+            """
             written.append(stored)
             return stored
 

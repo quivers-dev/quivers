@@ -1727,6 +1727,11 @@ class _WitnessQuery:
             branch; a refutation when the closure is complete and the
             budget cut nothing new; otherwise an incomplete result naming
             the budgets at which the search stopped.
+
+        Raises
+        ------
+        AssertionError
+            If a node given a rule instance's premises is an input.
         """
         closure = GradedClosure(
             IndexedChart(self.bridge.presentation, spend=charge),
@@ -1739,14 +1744,38 @@ class _WitnessQuery:
         sources: dict[tuple[Item, Grade], _InputEvidence | GradedInference] = {}
 
         def source_of(node: tuple[Item, Grade]) -> _Evidence:
-            """The evidence of one graded node, read without its counts."""
+            """The evidence of one graded node, read without its counts.
+
+            Parameters
+            ----------
+            node : tuple of Item and Grade
+                The item and its counts.
+
+            Returns
+            -------
+            _Evidence
+                The input's occurrence, or the rule instance that proved it.
+            """
             found = sources[node]
             return found.inference if isinstance(found, GradedInference) else found
 
         def children_of(
             node: tuple[Item, Grade], inference: BooleanInference
         ) -> tuple[tuple[Item, Grade], ...]:
-            """The graded premises a rule instance used, in premise order."""
+            """The graded premises a rule instance used, in premise order.
+
+            Parameters
+            ----------
+            node : tuple of Item and Grade
+                The conclusion and its counts.
+            inference : BooleanInference
+                The rule instance that proved it.
+
+            Returns
+            -------
+            tuple of tuple of Item and Grade
+                Each premise with its counts.
+            """
             found = sources[node]
             assert isinstance(found, GradedInference)
             return tuple(zip(inference.premises, found.grades, strict=True))
