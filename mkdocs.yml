@@ -624,6 +624,7 @@ nav:
     - Incremental Compilation and Caching:
       - Overview: api/incremental/index.md
       - Project store: api/incremental/store.md
+      - Lowered bodies: api/incremental/bodies.md
       - Query engine: api/incremental/queries.md
       - Module build: api/incremental/pipeline.md
       - Fit cache: api/incremental/fits.md

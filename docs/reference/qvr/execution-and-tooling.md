@@ -188,6 +188,21 @@ generated as the JSON of their statements, so reading an entry decodes data and 
 store checks each entry's digest on every read, and an entry that does not decode is removed and
 lowered again. `--no-cache` keeps lowerings for the command only.
 
+The body of each computation of an imported module is lowered once for every program that imports the
+module, whichever file or package the program is in, and is kept in the project cache too. The key is
+the text of the module and of every module it can reach, without line and column positions, the
+instances the program supplies at builtin types, the way it is checked, and the engine identity. An
+edit to a module thus lowers its bodies again, and those of the modules that reach it, and no others.
+The stored form is data, and the kernel rechecks a body read from the cache before a program uses it.
+The importing program's own code, a functor application, a module that reaches a hole, and an
+instance written because the importing program asked for it are lowered by each program.
+
+The packages of a workspace share these bodies when `$QVR_CACHE_DIR` names one directory for all of
+them. A continuous-integration job can save that directory and restore it in a later run: an entry
+is read only when its key, recomputed from the sources and the engine of that run, is the same, so a
+restored cache of other sources or of another version of Quivers is never read, and `qvr check`
+reports what it reports with an empty one.
+
 A kept module is stored as a Python pickle, which runs code when it is read, so each entry is
 signed with a key kept in the user's own configuration directory (`$XDG_CONFIG_HOME/quivers/cache-key`,
 by default `~/.config/quivers/cache-key`, made on first use and readable by its owner alone). An

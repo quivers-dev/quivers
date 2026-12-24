@@ -92,7 +92,7 @@ def provenance_digest(
 type SyntaxValue = dx.Model | tuple[SyntaxValue, ...] | str | int | float | bool | None
 """A syntax node, a tuple of them, or a leaf of a syntax tree."""
 
-_POSITION_FIELDS = frozenset({"line", "col", "docs"})
+POSITION_FIELDS = frozenset({"line", "col", "docs"})
 """Syntax fields that record where and how code was written, not what it says."""
 
 
@@ -117,7 +117,7 @@ def canonical_syntax(node: SyntaxValue) -> str:
         fields = ", ".join(
             f"{name}={canonical_syntax(getattr(node, name))}"
             for name in type(node).__field_specs__
-            if name not in _POSITION_FIELDS
+            if name not in POSITION_FIELDS
         )
         return f"{type(node).__name__}({fields})"
     return repr(node)

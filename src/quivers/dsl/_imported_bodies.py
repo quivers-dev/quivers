@@ -3,21 +3,32 @@
 The lowering of an imported computation reads its own declaration, the
 declarations of its module, and those of the modules that module can reach.
 Its key digests all of them, so a program in which they are the same takes
-the body lowered for another and places it at the lines its modules have
-there. An edit to any of those modules changes the key. The digests leave
-source positions out, and what a program puts before or beside a module
-moves its lines and nothing else.
+the body lowered for another. An edit to what any of those modules says
+changes the key. The digests leave source positions out: a held body names
+the syntax nodes its positions come from, and takes the positions those
+nodes have in the program that uses it.
 """
 
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import cached_property
+import json
+from typing import Protocol
+
+import didactic.api as dx
 
 from quivers._values import HeldValue
 from quivers.dsl.ast_nodes import ExportDecl, Statement
-from quivers.dsl.ast_nodes.module import ImportedCode, ImportedModule, LineSpan
-from quivers.dsl.meta.provenance import canonical_syntax
+from quivers.dsl.ast_nodes.module import ImportedCode, ImportedModule
+from quivers.dsl.meta.provenance import (
+    POSITION_FIELDS,
+    SyntaxValue,
+    canonical_syntax,
+)
 from quivers.qiec._models import QiecModel
 from quivers.qiec._recheck_reads import carry_reads
 from quivers.qiec.content_hash import CoreJson, tagged_digest
@@ -25,9 +36,80 @@ from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import SourceOrigin
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.names import MEMBER_SEPARATOR, split_module
+from quivers.qiec.serialization import (
+    SerializationError,
+    from_shared_data,
+    to_shared_data,
+)
 
 type GeneratedFamily = tuple[FamilyDecl, tuple[ConstructorDecl, ...]]
 """A family a body's lowering generated, with its constructors."""
+
+
+type Position = tuple[int, int | None]
+"""A flat line and its column, where one is recorded."""
+
+type Address = tuple[str, int, int]
+"""A module and a run of positions in the walk of its syntax, first to past the last."""
+
+
+class ModuleSyntax:
+    """One module's statements in one program, and where each node is written.
+
+    Two programs that hold the same module have equal `canonical_syntax`,
+    so one walk visits the same nodes in both. A node's place in the walk
+    names it wherever it is written.
+
+    Parameters
+    ----------
+    statements : tuple[Statement, ...]
+        The statements, in the order the module's digest holds them.
+    """
+
+    def __init__(self, statements: tuple[Statement, ...]) -> None:
+        self._statements = statements
+
+    @cached_property
+    def positions(self) -> tuple[Position, ...]:
+        """The position of every node that has one, in the order of the walk."""
+        found: list[Position] = []
+        for statement in self._statements:
+            _walk_positions(statement, found)
+        return tuple(found)
+
+    @cached_property
+    def runs(self) -> dict[Position, tuple[tuple[int, int], ...]]:
+        """The runs of nodes written at each position."""
+        found: dict[Position, list[tuple[int, int]]] = {}
+        for index, position in enumerate(self.positions):
+            runs = found.setdefault(position, [])
+            if runs and runs[-1][1] == index:
+                runs[-1] = (runs[-1][0], index + 1)
+            else:
+                runs.append((index, index + 1))
+        return {position: tuple(runs) for position, runs in found.items()}
+
+
+def _walk_positions(node: SyntaxValue, found: list[Position]) -> None:
+    """Collect the positions of a node and of those below it.
+
+    Parameters
+    ----------
+    node : SyntaxValue
+        The node, walked through the fields `canonical_syntax` renders.
+    found : list[Position]
+        Receives them, a node's own before those below it.
+    """
+    if isinstance(node, tuple):
+        for item in node:
+            _walk_positions(item, found)
+    elif isinstance(node, dx.Model):
+        fields = type(node).__field_specs__
+        if "line" in fields:
+            found.append((getattr(node, "line"), getattr(node, "col", None)))
+        for name in fields:
+            if name not in POSITION_FIELDS:
+                _walk_positions(getattr(node, name), found)
 
 
 class Place:
@@ -39,106 +121,59 @@ class Place:
         The root's module name, which every origin records.
     file : str
         The root's file, which every origin records.
-    lines : Mapping[str, LineSpan]
-        The lines of each module in the flat program, by module path.
+    modules : Mapping[str, ModuleSyntax]
+        The modules as the program holds them, by module path.
     """
 
-    def __init__(self, root: str, file: str, lines: Mapping[str, LineSpan]) -> None:
+    def __init__(
+        self, root: str, file: str, modules: Mapping[str, ModuleSyntax]
+    ) -> None:
         self.root = root
         self.file = file
-        self.lines = dict(lines)
+        self._modules = dict(modules)
+        self._found: dict[tuple[Address, ...], Position | None] = {}
 
-    def moved(self, line: int, other: Place) -> int:
-        """The line of another place that holds the same source line.
-
-        Parameters
-        ----------
-        line : int
-            A line of this place.
-        other : Place
-            A place of the same modules.
-
-        Returns
-        -------
-        int
-            The line there.
-
-        Raises
-        ------
-        ValueError
-            If the line is in none of the modules.
-        """
-        for name, span in self.lines.items():
-            if span.holds(line):
-                return line - span.first + other.lines[name].first
-        raise ValueError(f"flat line {line} is in none of {', '.join(self.lines)}")
-
-    def covers(self, computation: NamedComputation) -> bool:
-        """Whether every source position of a body is in one of the modules.
+    def addresses(self, position: Position) -> tuple[Address, ...]:
+        """The nodes of the modules written at a position.
 
         Parameters
         ----------
-        computation : NamedComputation
-            The body.
+        position : Position
+            The position.
 
         Returns
         -------
-        bool
-            False for a body with a position elsewhere, as an instance has
-            that the meta phase writes at the root's request for it.
+        tuple[Address, ...]
+            The nodes, empty when none of the modules has one there.
         """
-        return all(
-            any(span.holds(line) for span in self.lines.values())
-            for line in _source_lines(computation)
+        return tuple(
+            (name, first, last)
+            for name, module in self._modules.items()
+            for first, last in module.runs.get(position, ())
         )
 
-    def agrees(self, other: Place) -> bool:
-        """Whether a body has the same source origins at another place.
+    def position(self, addresses: tuple[Address, ...]) -> Position | None:
+        """Where this program has nodes another has at one position.
 
         Parameters
         ----------
-        other : Place
-            A place of the same modules.
+        addresses : tuple[Address, ...]
+            The nodes.
 
         Returns
         -------
-        bool
-            True when the root, its file and every module's lines agree.
+        Position or None
+            Their position, or None when they are not at one position here.
         """
-        return (
-            self.root == other.root
-            and self.file == other.file
-            and self.lines == other.lines
-        )
-
-
-def _source_lines(body: NamedComputation) -> set[int]:
-    """The flat lines the origins of a body name.
-
-    Parameters
-    ----------
-    body : NamedComputation
-        The body.
-
-    Returns
-    -------
-    set[int]
-        The lines, without those of origins that name none.
-    """
-    lines: set[int] = set()
-    seen: set[int] = set()
-    pending: list[HeldValue] = [body]
-    while pending:
-        value = pending.pop()
-        if isinstance(value, tuple):
-            pending.extend(value)
-        elif isinstance(value, SourceOrigin):
-            if value.line:
-                lines.add(value.line)
-        elif isinstance(value, QiecModel) and id(value) not in seen:
-            seen.add(id(value))
-            pending.extend(getattr(value, name) for name in type(value).__field_specs__)
-    return lines
+        if addresses not in self._found:
+            here = {
+                position
+                for name, first, last in addresses
+                if name in self._modules
+                for position in self._modules[name].positions[first:last]
+            }
+            self._found[addresses] = here.pop() if len(here) == 1 else None
+        return self._found[addresses]
 
 
 class LoweredBody:
@@ -150,55 +185,129 @@ class LoweredBody:
         The computation.
     families : tuple[GeneratedFamily, ...]
         The families its lowering generated, in the order it asked for them.
-    place : Place
-        Where that program holds the modules its origins are in.
+    addresses : Mapping[Position, tuple[Address, ...]]
+        For each source position in the computation, the nodes of the
+        modules' syntax that are written there.
     """
 
     def __init__(
         self,
         computation: NamedComputation,
         families: tuple[GeneratedFamily, ...],
-        place: Place,
+        addresses: Mapping[Position, tuple[Address, ...]],
     ) -> None:
         self.computation = computation
         self.families = families
-        self.place = place
+        self.addresses = dict(addresses)
 
-    def at(self, place: Place) -> NamedComputation:
-        """The computation as a program with its modules elsewhere lowers it.
+    @classmethod
+    def lowered(
+        cls,
+        computation: NamedComputation,
+        families: tuple[GeneratedFamily, ...],
+        place: Place,
+    ) -> LoweredBody | None:
+        """The body a program has just lowered, for others to use.
+
+        Parameters
+        ----------
+        computation : NamedComputation
+            The computation.
+        families : tuple[GeneratedFamily, ...]
+            The families its lowering generated.
+        place : Place
+            Where the program holds the modules.
+
+        Returns
+        -------
+        LoweredBody or None
+            The body, or None when a position in it is not one of the
+            modules' syntax, as in an instance the meta phase writes at the
+            root's request.
+        """
+        addresses = {
+            position: place.addresses(position) for position in _positions(computation)
+        }
+        if not all(addresses.values()):
+            return None
+        return cls(computation, families, addresses)
+
+    def at(self, place: Place) -> NamedComputation | None:
+        """The computation as a program that holds the modules lowers it.
 
         Parameters
         ----------
         place : Place
-            Where that program holds them.
+            Where the program holds them.
 
         Returns
         -------
-        NamedComputation
-            The same body with its source origins there. A kernel recheck
-            it has passed stands, since a recheck reads no origin.
+        NamedComputation or None
+            The same body with the source positions its syntax has there. A
+            kernel recheck it has passed stands, since a recheck reads no
+            origin. None when nodes that share a position in the body no
+            longer do, so that the body does not say which one it means.
         """
-        if self.place.agrees(place):
-            return self.computation
-        moved = _Relocation(self.place, place).computation(self.computation)
-        carry_reads(self.computation, moved)
+        there: dict[Position, Position] = {}
+        for position, addresses in self.addresses.items():
+            found = place.position(addresses)
+            if found is None:
+                return None
+            there[position] = found
+        moved = _Relocation(place.root, place.file, there).computation(self.computation)
+        if moved is not self.computation:
+            carry_reads(self.computation, moved)
         return moved
 
 
-class _Relocation:
-    """One rewriting of a body's source origins from one place to another.
+def _positions(body: NamedComputation) -> set[Position]:
+    """The source positions the origins in a body name.
 
     Parameters
     ----------
-    here : Place
-        Where the origins are.
-    there : Place
-        Where they belong.
+    body : NamedComputation
+        The body.
+
+    Returns
+    -------
+    set[Position]
+        The positions, without origins that name no line.
+    """
+    positions: set[Position] = set()
+    seen: set[int] = set()
+    pending: list[HeldValue] = [body]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, tuple):
+            pending.extend(value)
+        elif isinstance(value, SourceOrigin):
+            if value.line:
+                positions.add((value.line, value.column))
+        elif isinstance(value, QiecModel) and id(value) not in seen:
+            seen.add(id(value))
+            pending.extend(getattr(value, name) for name in type(value).__field_specs__)
+    return positions
+
+
+class _Relocation:
+    """One rewriting of a body's source origins.
+
+    Parameters
+    ----------
+    root : str
+        The root module the origins are to record.
+    file : str
+        The file they are to record.
+    positions : Mapping[Position, Position]
+        The new position of each position in the body.
     """
 
-    def __init__(self, here: Place, there: Place) -> None:
-        self._here = here
-        self._there = there
+    def __init__(
+        self, root: str, file: str, positions: Mapping[Position, Position]
+    ) -> None:
+        self._root = root
+        self._file = file
+        self._positions = positions
         self._done: dict[int, tuple[QiecModel, QiecModel]] = {}
 
     def computation(self, computation: NamedComputation) -> NamedComputation:
@@ -212,14 +321,11 @@ class _Relocation:
         Returns
         -------
         NamedComputation
-            The computation with every origin moved.
-
-        Raises
-        ------
-        ValueError
-            If an origin's line is in none of the modules.
+            The computation with every origin moved, the same object when
+            none moves.
         """
-        return computation.with_(**self._fields(computation))
+        changed = self._fields(computation)
+        return computation.with_(**changed) if changed else computation
 
     def _fields(self, node: QiecModel) -> dict[str, HeldValue]:
         """The fields of a node that change.
@@ -261,13 +367,7 @@ class _Relocation:
             same = all(new is old for new, old in zip(items, value, strict=True))
             return value if same else items
         if isinstance(value, SourceOrigin):
-            return value.with_(
-                module=self._there.root,
-                file=self._there.file,
-                line=self._here.moved(value.line, self._there)
-                if value.line
-                else value.line,
-            )
+            return self._origin(value)
         if not isinstance(value, QiecModel):
             return value
         done = self._done.get(id(value))
@@ -277,9 +377,36 @@ class _Relocation:
             self._done[id(value)] = done
         return done[1]
 
+    def _origin(self, origin: SourceOrigin) -> SourceOrigin:
+        """Rewrite one origin.
+
+        Parameters
+        ----------
+        origin : SourceOrigin
+            The origin.
+
+        Returns
+        -------
+        SourceOrigin
+            The origin in the root and file, at its position there.
+        """
+        line, column = origin.line, origin.column
+        if line:
+            line, column = self._positions[line, column]
+        if (origin.module, origin.file, origin.line, origin.column) == (
+            self._root,
+            self._file,
+            line,
+            column,
+        ):
+            return origin
+        return origin.with_(
+            module=self._root, file=self._file, line=line, column=column
+        )
+
 
 class ImportedBodies:
-    """The keys of the imported computations of one program.
+    """The closures of the modules one program imports.
 
     Parameters
     ----------
@@ -314,7 +441,8 @@ class ImportedBodies:
         self._root = root
         self._file = file
         self._closures: dict[str, str | None] = {}
-        own: dict[str, list[CoreJson]] = {name: [] for name in self._modules}
+        self._places: dict[str, Place] = {}
+        own: dict[str, list[Statement]] = {name: [] for name in self._modules}
         beside: list[CoreJson] = []
         if modules:
             for statement in statements:
@@ -324,13 +452,17 @@ class ImportedBodies:
                 line = getattr(statement, "line", 0)
                 owner = self._holding(line)
                 if owner is not None:
-                    own[owner].append(canonical_syntax(statement))
+                    own[owner].append(statement)
                 elif not line or not _is_the_roots_own(statement, names):
                     beside.append(canonical_syntax(statement))
         self._own = {
-            name: tagged_digest("module-statements", {"statements": items})
+            name: tagged_digest(
+                "module-statements",
+                {"statements": [canonical_syntax(item) for item in items]},
+            )
             for name, items in own.items()
         }
+        self._syntax = {name: ModuleSyntax(tuple(items)) for name, items in own.items()}
         self._context: dict[str, CoreJson] = {**context, "beside": beside}
 
     def _holding(self, line: int) -> str | None:
@@ -351,8 +483,8 @@ class ImportedBodies:
                 return name
         return None
 
-    def key(self, name: str) -> tuple[str, Place] | None:
-        """The key of a computation's body, with its modules' place.
+    def find(self, name: str) -> tuple[str, Place] | None:
+        """The closure a computation's body is held under, with its modules' place.
 
         Parameters
         ----------
@@ -362,7 +494,9 @@ class ImportedBodies:
         Returns
         -------
         tuple[str, Place] or None
-            The key and the place, or None for a computation whose body may
+            The digest of all its module can read (`HeldBodies` holds the
+            module's bodies under it, each by its flat name) and the place,
+            or None for a computation whose body may
             read more than its module can reach: the root's, a functor
             application's, whose arguments may be the root's, and one of a
             module that reaches a hole.
@@ -371,12 +505,12 @@ class ImportedBodies:
         closure = None if owner is None else self._closure(owner)
         if owner is None or closure is None:
             return None
-        reach = (owner, *self._modules[owner].imports)
-        lines = {item: self._modules[item].lines for item in reach}
-        return (
-            tagged_digest("imported-body", {"modules": closure, "name": name}),
-            Place(self._root, self._file, lines),
-        )
+        if owner not in self._places:
+            reach = (owner, *self._modules[owner].imports)
+            self._places[owner] = Place(
+                self._root, self._file, {item: self._syntax[item] for item in reach}
+            )
+        return closure, self._places[owner]
 
     def _declaring(self, name: str) -> str | None:
         """The imported source module a flat name's declaration is in.
@@ -481,52 +615,256 @@ def _is_the_roots_own(statement: Statement, names: tuple[str, ...]) -> bool:
     )
 
 
-_BODIES: OrderedDict[str, LoweredBody] = OrderedDict()
-"""The bodies lowered in this process, the latest used last."""
-
-_LIMIT = 8192
-"""How many bodies are held."""
+type ModuleBodies = Mapping[str, LoweredBody]
+"""The lowered bodies of one module, by flat name."""
 
 
-def lowered_body(key: str) -> LoweredBody | None:
-    """The body lowered before under a key.
+class HeldBodies(Protocol):
+    """Where the lowered bodies of imported modules are held."""
+
+    def bodies(self, closure: str) -> ModuleBodies:
+        """The bodies held under a module's closure.
+
+        Parameters
+        ----------
+        closure : str
+            The digest of all the module can read (`ImportedBodies.find`).
+
+        Returns
+        -------
+        ModuleBodies
+            The bodies, empty when no program has lowered one.
+        """
+        ...
+
+    def keep(self, closure: str, bodies: ModuleBodies) -> None:
+        """Hold bodies beside those the closure has.
+
+        Parameters
+        ----------
+        closure : str
+            The closure.
+        bodies : ModuleBodies
+            The bodies.
+        """
+        ...
+
+
+class ProcessBodies:
+    """Lowered bodies held for the life of the process.
 
     Parameters
     ----------
-    key : str
-        The key.
+    limit : int
+        How many closures are held; the one used longest ago goes first.
+    """
+
+    def __init__(self, limit: int = 1024) -> None:
+        self._limit = limit
+        self._held: OrderedDict[str, dict[str, LoweredBody]] = OrderedDict()
+
+    def bodies(self, closure: str) -> ModuleBodies:
+        """The bodies held under a module's closure.
+
+        Parameters
+        ----------
+        closure : str
+            The closure.
+
+        Returns
+        -------
+        ModuleBodies
+            The bodies, empty when no program has lowered one.
+        """
+        held = self._held.get(closure)
+        if held is None:
+            return {}
+        self._held.move_to_end(closure)
+        return held
+
+    def keep(self, closure: str, bodies: ModuleBodies) -> None:
+        """Hold bodies beside those the closure has.
+
+        Parameters
+        ----------
+        closure : str
+            The closure.
+        bodies : ModuleBodies
+            The bodies.
+        """
+        self._held.setdefault(closure, {}).update(bodies)
+        self._held.move_to_end(closure)
+        while len(self._held) > self._limit:
+            self._held.popitem(last=False)
+
+
+_HELD: ContextVar[HeldBodies] = ContextVar("held_bodies", default=ProcessBodies())
+
+
+def held_bodies() -> HeldBodies:
+    """The holder of lowered bodies in the current context.
 
     Returns
     -------
-    LoweredBody or None
-        The body, or None when no program has lowered it.
+    HeldBodies
+        The holder a command installed, or the process's own.
     """
-    body = _BODIES.get(key)
-    if body is not None:
-        _BODIES.move_to_end(key)
-    return body
+    return _HELD.get()
 
 
-def keep_body(key: str, body: LoweredBody) -> None:
-    """Hold a lowered body for the programs that import it next.
+@contextmanager
+def using_held_bodies(holder: HeldBodies) -> Iterator[None]:
+    """Hold lowered bodies in ``holder`` within the block.
 
     Parameters
     ----------
-    key : str
-        Its key.
-    body : LoweredBody
-        The body.
+    holder : HeldBodies
+        The holder.
+
+    Yields
+    ------
+    None
+        Control, with ``holder`` installed.
     """
-    _BODIES[key] = body
-    while len(_BODIES) > _LIMIT:
-        _BODIES.popitem(last=False)
+    token = _HELD.set(holder)
+    try:
+        yield
+    finally:
+        _HELD.reset(token)
+
+
+BODIES_FORMAT = "imported-bodies/v1"
+"""The layout of stored bodies; a payload of another layout is made again."""
+
+
+def encode_bodies(bodies: ModuleBodies) -> bytes:
+    """The data-only stored form of one module's lowered bodies.
+
+    The bodies and the families they generated are one QIEC node table
+    (`quivers.qiec.serialization.to_shared_data`). What a kernel recheck
+    read is left out, so a body read back is rechecked where it is first
+    used.
+
+    Parameters
+    ----------
+    bodies : ModuleBodies
+        The bodies.
+
+    Returns
+    -------
+    bytes
+        UTF-8 JSON text.
+
+    Raises
+    ------
+    SerializationError
+        If a body does not read back as itself.
+    """
+    names = sorted(bodies)
+    payload = json.dumps(
+        {
+            "format": BODIES_FORMAT,
+            "names": names,
+            "positions": [
+                [
+                    [*position, nodes]
+                    for position, nodes in bodies[name].addresses.items()
+                ]
+                for name in names
+            ],
+            "terms": to_shared_data(
+                tuple(
+                    (bodies[name].computation, bodies[name].families) for name in names
+                )
+            ),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    back = decode_bodies(payload)
+    for name in names:
+        body, read = bodies[name], back[name]
+        if (
+            read.computation != body.computation
+            or read.families != body.families
+            or read.addresses != body.addresses
+        ):
+            raise SerializationError(
+                f"the body of {name!r} changed during its stored serialization"
+            )
+    return payload
+
+
+def decode_bodies(payload: bytes) -> dict[str, LoweredBody]:
+    """Read the stored form of one module's bodies (`encode_bodies`).
+
+    Parameters
+    ----------
+    payload : bytes
+        The stored form.
+
+    Returns
+    -------
+    dict[str, LoweredBody]
+        The bodies, by flat name.
+
+    Raises
+    ------
+    SerializationError
+        If the payload is not stored bodies of this layout.
+    """
+    try:
+        data = json.loads(payload)
+        if data["format"] != BODIES_FORMAT:
+            raise SerializationError(f"stored bodies of layout {data['format']!r}")
+        terms = from_shared_data(data["terms"])
+        if not isinstance(terms, tuple):
+            raise SerializationError("the stored bodies are not a table")
+        found: dict[str, LoweredBody] = {}
+        for name, positions, (computation, families) in zip(
+            data["names"], data["positions"], terms, strict=True
+        ):
+            if (
+                not isinstance(computation, NamedComputation)
+                or computation.name != name
+            ):
+                raise SerializationError(f"no computation is stored for {name!r}")
+            body = LoweredBody(
+                computation,
+                families,
+                {
+                    (line, column): tuple(
+                        (module, first, last) for module, first, last in nodes
+                    )
+                    for line, column, nodes in positions
+                },
+            )
+            if not _positions(computation) <= body.addresses.keys():
+                raise SerializationError(f"{name!r} is stored without its positions")
+            found[name] = body
+        return found
+    except SerializationError:
+        raise
+    except (
+        AttributeError,
+        KeyError,
+        TypeError,
+        ValueError,
+        dx.ValidationError,
+    ) as error:
+        raise SerializationError(f"not stored bodies: {error}") from error
 
 
 __all__ = [
     "GeneratedFamily",
+    "HeldBodies",
     "ImportedBodies",
     "LoweredBody",
+    "ModuleBodies",
     "Place",
-    "keep_body",
-    "lowered_body",
+    "ProcessBodies",
+    "decode_bodies",
+    "encode_bodies",
+    "held_bodies",
+    "using_held_bodies",
 ]

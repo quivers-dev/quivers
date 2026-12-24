@@ -9,10 +9,12 @@ lines fall, and a change to anything a body's lowering reads lowers it again.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import didactic.api as dx
 import pytest
 
+from quivers.cli import main
 from quivers.dsl import _imported_bodies as imported_bodies
 from quivers.dsl.ast_nodes import Statement
 from quivers.dsl.ast_nodes.qiec import QiecComputationDecl, QiecEffectInstanceDecl
@@ -20,6 +22,8 @@ from quivers.dsl.loading import check_flat_program
 from quivers.dsl.modules import MappingLoader, interpret, load_source_graph
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_lowering import _Elaborator
+from quivers.incremental.bodies import BODIES_NAMESPACE, StoredBodies
+from quivers.incremental.store import ArtifactStore
 from quivers.qiec import KernelError
 from quivers.qiec._recheck_reads import RecheckReads, RecordingRegistry
 from quivers.qiec.checking import KernelRegistry
@@ -78,11 +82,32 @@ define twice(s : S.Shape) : Real !{} =
 """
 
 
+class _Recorded(imported_bodies.ProcessBodies):
+    """Held bodies, with the names of those lowered."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lowered: list[str] = []
+        self.kept: list[imported_bodies.ModuleBodies] = []
+
+    def keep(self, closure: str, bodies: imported_bodies.ModuleBodies) -> None:
+        self.lowered.extend(bodies)
+        self.kept.append(dict(bodies))
+        super().keep(closure, bodies)
+
+
 @pytest.fixture(autouse=True)
-def _no_held_bodies() -> Iterator[None]:
-    imported_bodies._BODIES.clear()
-    yield
-    imported_bodies._BODIES.clear()
+def held() -> Iterator[_Recorded]:
+    """A process that has lowered nothing."""
+    holder = _Recorded()
+    with imported_bodies.using_held_bodies(holder):
+        yield holder
+
+
+def _fresh(root: str, text: str, *, shapes: str = SHAPES) -> str:
+    """The core a program has when it lowers every body itself."""
+    with imported_bodies.using_held_bodies(imported_bodies.ProcessBodies()):
+        return dumps(_check(root, text, shapes=shapes))
 
 
 def _check(
@@ -104,19 +129,6 @@ def _computation(core: QiecModule, name: str) -> NamedComputation:
     return found
 
 
-def _lowered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The names of the imported bodies a check lowers and holds from here on."""
-    names: list[str] = []
-    keep = imported_bodies.keep_body
-
-    def record(key: str, body: imported_bodies.LoweredBody) -> None:
-        names.append(body.computation.name)
-        keep(key, body)
-
-    monkeypatch.setattr("quivers.dsl.qiec_lowering.keep_body", record)
-    return names
-
-
 IMPORTED = [
     "lib.base:scale",
     "lib.shapes:area",
@@ -125,15 +137,12 @@ IMPORTED = [
 ]
 
 
-def test_a_second_importer_lowers_no_imported_body(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    lowered = _lowered(monkeypatch)
+def test_a_second_importer_lowers_no_imported_body(held: _Recorded) -> None:
     _check("alpha", ALPHA)
-    assert sorted(lowered) == IMPORTED
-    lowered.clear()
+    assert sorted(held.lowered) == IMPORTED
+    held.lowered.clear()
     _check("beta", BETA)
-    assert lowered == ["lib.aside:unrelated"]
+    assert held.lowered == ["lib.aside:unrelated"]
 
 
 def _key(root: str, *extra: Statement, checking: str = "strict") -> str:
@@ -147,7 +156,7 @@ def _key(root: str, *extra: Statement, checking: str = "strict") -> str:
         root="alpha",
         file="alpha.qvr",
         context={"checking": checking},
-    ).key("lib.shapes:area")
+    ).find("lib.shapes:area")
     assert found is not None
     return found[0]
 
@@ -181,8 +190,7 @@ def test_the_way_a_program_is_checked_is_in_its_keys() -> None:
 def test_a_held_body_is_the_one_the_program_lowers() -> None:
     _check("alpha", ALPHA)
     taken = dumps(_check("beta", BETA))
-    imported_bodies._BODIES.clear()
-    assert dumps(_check("beta", BETA)) == taken
+    assert _fresh("beta", BETA) == taken
 
 
 def test_a_held_body_has_the_importers_source_positions() -> None:
@@ -193,14 +201,14 @@ def test_a_held_body_has_the_importers_source_positions() -> None:
     assert second.origin.line != first.origin.line
 
 
-def test_an_edit_lowers_what_reaches_it_again(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_edit_lowers_what_reaches_it_again(held: _Recorded) -> None:
     _check("alpha", ALPHA)
-    lowered = _lowered(monkeypatch)
+    held.lowered.clear()
     _check("alpha", ALPHA, shapes=SHAPES.replace("r * r", "r * r * 3.0"))
-    assert sorted(lowered) == IMPORTED[1:]
-    lowered.clear()
+    assert sorted(held.lowered) == IMPORTED[1:]
+    held.lowered.clear()
     _check("alpha", ALPHA, base=BASE.replace("2.0", "4.0"))
-    assert sorted(lowered) == IMPORTED
+    assert sorted(held.lowered) == IMPORTED
 
 
 @pytest.mark.parametrize(
@@ -218,8 +226,55 @@ def test_an_edit_lowers_what_reaches_it_again(monkeypatch: pytest.MonkeyPatch) -
 def test_an_edited_declaration_gives_the_core_of_a_fresh_check(edited: str) -> None:
     _check("alpha", ALPHA)
     after = dumps(_check("alpha", ALPHA, shapes=edited))
-    imported_bodies._BODIES.clear()
-    assert dumps(_check("alpha", ALPHA, shapes=edited)) == after
+    assert _fresh("alpha", ALPHA, shapes=edited) == after
+
+
+@pytest.mark.parametrize(
+    "spaced",
+    [
+        SHAPES.replace("export define area", "\n# a remark\n\nexport define area"),
+        SHAPES.replace("return r * r", "return    r  *  r"),
+        SHAPES.replace("        Disc(r) =>\n", "\n        Disc(r)   =>\n\n", 1),
+        SHAPES.replace("    B.scale(a)", "    B.scale( a )"),
+    ],
+    ids=["line", "column", "case", "argument"],
+)
+def test_a_spacing_edit_reuses_a_body_at_its_new_positions(
+    spaced: str, held: _Recorded
+) -> None:
+    assert spaced != SHAPES
+    before = _computation(_check("alpha", ALPHA), "lib.shapes:area")
+    held.lowered.clear()
+    core = _check("alpha", ALPHA, shapes=spaced)
+    assert held.lowered == []
+    assert dumps(core) == _fresh("alpha", ALPHA, shapes=spaced)
+    assert (dumps(_computation(core, "lib.shapes:area")) == dumps(before)) == (
+        "B.scale( a )" in spaced
+    )
+
+
+def test_nodes_at_one_position_that_part_name_none() -> None:
+    def place(*lines: int) -> imported_bodies.Place:
+        syntax = imported_bodies.ModuleSyntax(
+            tuple(_instance("score", line) for line in lines)
+        )
+        return imported_bodies.Place("root", "root.qvr", {"m": syntax})
+
+    shared = place(3, 3, 5).addresses((3, 0))
+    assert len(shared) == 2
+    assert place(7, 7, 9).position(shared) == (7, 0)
+    assert place(7, 8, 9).position(shared) is None
+
+
+def test_a_body_that_cannot_be_placed_is_lowered_again(
+    monkeypatch: pytest.MonkeyPatch, held: _Recorded
+) -> None:
+    _check("alpha", ALPHA)
+    held.lowered.clear()
+    monkeypatch.setattr(imported_bodies.LoweredBody, "at", lambda *_: None)
+    core = _check("beta", BETA)
+    assert set(IMPORTED) < set(held.lowered)
+    assert dumps(core) == _fresh("beta", BETA)
 
 
 def test_the_kernel_rechecks_a_held_body_it_has_not_passed() -> None:
@@ -297,13 +352,15 @@ def test_the_kernel_rechecks_only_the_bodies_new_to_it(
     assert not set(IMPORTED) & set(rechecked)
 
 
-def test_an_instance_written_at_the_roots_request_is_lowered_by_each_root() -> None:
+def test_an_instance_written_at_the_roots_request_is_lowered_by_each_root(
+    held: _Recorded,
+) -> None:
     request = "\nderiving (Eq) for S.Shape\n"
     first = _check("alpha", ALPHA + request)
     assert "lib.shapes:Shape.eq" in {item.name for item in first.computations}
+    assert "lib.shapes:Shape.eq" not in held.lowered
     taken = dumps(_check("beta", BETA + request))
-    imported_bodies._BODIES.clear()
-    assert dumps(_check("beta", BETA + request)) == taken
+    assert _fresh("beta", BETA + request) == taken
 
 
 def test_a_family_a_held_body_uses_is_declared_with_it() -> None:
@@ -316,7 +373,7 @@ def test_a_family_a_held_body_uses_is_declared_with_it() -> None:
 
 
 def test_a_body_whose_lowering_leaves_more_behind_is_not_held(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, held: _Recorded
 ) -> None:
     lower = _Elaborator._lower_declared_computation
 
@@ -332,9 +389,168 @@ def test_a_body_whose_lowering_leaves_more_behind_is_not_held(
         return computation
 
     monkeypatch.setattr(_Elaborator, "_lower_declared_computation", leave)
-    lowered = _lowered(monkeypatch)
     # The repeated body is refused as a duplicate, after every one is lowered.
     with pytest.raises(dx.ValidationError, match="duplicate computation"):
         _check("alpha", ALPHA)
-    assert "lib.shapes:scaled" in lowered
-    assert "lib.shapes:area" not in lowered
+    assert "lib.shapes:scaled" in held.lowered
+    assert "lib.shapes:area" not in held.lowered
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> ArtifactStore:
+    return ArtifactStore(tmp_path / "cache")
+
+
+def _stored(
+    store: ArtifactStore, monkeypatch: pytest.MonkeyPatch, engine: str = "engine"
+) -> tuple[StoredBodies, list[str]]:
+    """The bodies of a store in a process of its own, with those it lowers."""
+    holder = StoredBodies(store, engine)
+    lowered: list[str] = []
+    keep = holder.keep
+
+    def record(closure: str, bodies: imported_bodies.ModuleBodies) -> None:
+        lowered.extend(bodies)
+        keep(closure, bodies)
+
+    monkeypatch.setattr(holder, "keep", record)
+    return holder, lowered
+
+
+def test_a_later_process_reads_the_bodies_an_earlier_one_stored(
+    store: ArtifactStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for root, text, expected in (
+        ("alpha", ALPHA, IMPORTED),
+        ("beta", BETA, ["lib.aside:unrelated"]),
+        ("beta", BETA, []),
+    ):
+        holder, lowered = _stored(store, monkeypatch)
+        with imported_bodies.using_held_bodies(holder):
+            core = _check(root, text)
+        assert sorted(lowered) == expected
+        assert dumps(core) == _fresh(root, text)
+
+
+def test_another_engine_reads_no_stored_body(
+    store: ArtifactStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for engine in ("one", "two"):
+        holder, lowered = _stored(store, monkeypatch, engine)
+        with imported_bodies.using_held_bodies(holder):
+            _check("alpha", ALPHA)
+        assert sorted(lowered) == IMPORTED
+
+
+@pytest.mark.parametrize("payload", [b"not json", b"{}", b'{"format": "other"}'])
+def test_an_entry_that_does_not_decode_is_made_again(
+    store: ArtifactStore, monkeypatch: pytest.MonkeyPatch, payload: bytes
+) -> None:
+    holder, _ = _stored(store, monkeypatch)
+    with imported_bodies.using_held_bodies(holder):
+        _check("alpha", ALPHA)
+    for entry in store.entries(BODIES_NAMESPACE):
+        store.put(BODIES_NAMESPACE, entry.key, payload)
+    holder, lowered = _stored(store, monkeypatch)
+    with imported_bodies.using_held_bodies(holder):
+        core = _check("alpha", ALPHA)
+    assert sorted(lowered) == IMPORTED
+    assert dumps(core) == _fresh("alpha", ALPHA)
+
+
+def test_bodies_stored_one_after_another_are_read_together(
+    store: ArtifactStore, held: _Recorded
+) -> None:
+    _check("alpha", ALPHA)
+    (bodies,) = (item for item in held.kept if "lib.shapes:area" in item)
+    holder = StoredBodies(store, "engine")
+    for name, body in bodies.items():
+        holder.keep("closure", {name: body})
+    assert set(StoredBodies(store, "engine").bodies("closure")) == set(bodies)
+
+
+def test_an_entry_that_does_not_decode_is_removed(
+    store: ArtifactStore, held: _Recorded
+) -> None:
+    _check("alpha", ALPHA)
+    StoredBodies(store, "engine").keep("closure", held.kept[0])
+    (entry,) = store.entries(BODIES_NAMESPACE)
+    store.put(BODIES_NAMESPACE, entry.key, b"not json")
+    assert not StoredBodies(store, "engine").bodies("closure")
+    assert store.entries(BODIES_NAMESPACE) == ()
+
+
+def _tampered(
+    store: ArtifactStore, monkeypatch: pytest.MonkeyPatch, *, addressed: bool
+) -> None:
+    """Store ``area`` with the body of ``scale``, which has another type."""
+    holder, _ = _stored(store, monkeypatch)
+    with imported_bodies.using_held_bodies(holder):
+        _check("alpha", ALPHA)
+    entries = {}
+    for entry in store.entries(BODIES_NAMESPACE):
+        payload = store.get(BODIES_NAMESPACE, entry.key)
+        assert payload is not None
+        entries[entry.key] = imported_bodies.decode_bodies(payload)
+    bodies = {name: body for held in entries.values() for name, body in held.items()}
+    area, scale = bodies["lib.shapes:area"], bodies["lib.base:scale"]
+    wrong = imported_bodies.LoweredBody(
+        area.computation.with_(body=scale.computation.body),
+        area.families,
+        {**area.addresses, **scale.addresses} if addressed else {},
+    )
+    monkeypatch.setattr(imported_bodies, "decode_bodies", lambda _: {**bodies, **new})
+    for key, held in entries.items():
+        if "lib.shapes:area" in held:
+            new = {**held, "lib.shapes:area": wrong}
+            store.put(BODIES_NAMESPACE, key, imported_bodies.encode_bodies(new))
+    monkeypatch.undo()
+
+
+def test_the_kernel_refuses_a_stored_body_of_another_type(
+    store: ArtifactStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tampered(store, monkeypatch, addressed=True)
+    with (
+        imported_bodies.using_held_bodies(StoredBodies(store, "engine")),
+        pytest.raises(KernelError),
+    ):
+        _check("alpha", ALPHA)
+
+
+def test_a_stored_body_without_its_positions_is_made_again(
+    store: ArtifactStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tampered(store, monkeypatch, addressed=False)
+    with imported_bodies.using_held_bodies(StoredBodies(store, "engine")):
+        core = _check("alpha", ALPHA)
+    assert dumps(core) == _fresh("alpha", ALPHA)
+
+
+def test_two_packages_share_the_bodies_of_a_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("QVR_CACHE_DIR", str(tmp_path / "shared"))
+    library = tmp_path / "library" / "lib"
+    library.mkdir(parents=True)
+    for name, text in (("base", BASE), ("shapes", SHAPES), ("aside", ASIDE)):
+        (library / f"{name}.qvr").write_text(text, encoding="utf-8")
+    kept: list[tuple[str, ...]] = []
+    keep = StoredBodies.keep
+
+    def record(
+        self: StoredBodies, closure: str, bodies: imported_bodies.ModuleBodies
+    ) -> None:
+        kept.append(tuple(sorted(bodies)))
+        keep(self, closure, bodies)
+
+    monkeypatch.setattr(StoredBodies, "keep", record)
+    for package, text in (("one", ALPHA), ("two", BETA)):
+        root = tmp_path / package / "main.qvr"
+        root.parent.mkdir()
+        root.write_text(text, encoding="utf-8")
+        kept.clear()
+        roots = ["--root", str(root.parent), "--root", str(library.parent)]
+        assert main(["check", str(root), *roots]) == 0, capsys.readouterr().err
+        names = sorted({name for names in kept for name in names})
+        assert names == (IMPORTED if package == "one" else ["lib.aside:unrelated"])

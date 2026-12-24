@@ -387,8 +387,7 @@ from quivers.dsl._imported_bodies import (
     GeneratedFamily,
     ImportedBodies,
     LoweredBody,
-    keep_body,
-    lowered_body,
+    held_bodies,
 )
 from quivers.qiec.holes import holes_in
 from quivers.qiec.names import (
@@ -3275,6 +3274,8 @@ class _Elaborator(
         self._readings: dict[Local, Value] = {}
         # Each family a lowering generates, whenever it asks for one.
         self._generated_families: list[GeneratedFamily] = []
+        # The imported bodies lowered here, by their modules' closures.
+        self._lowered_bodies: dict[str, dict[str, LoweredBody]] = {}
         self._authored_names = _authored_strings(source.syntax)
         self._program_state: _ProgramState | None = None
         self._program_objects: dict[str, ObjectInfo] = {}
@@ -4846,6 +4847,9 @@ class _Elaborator(
             if self._is_generic(declaration):
                 continue
             computations.append(self._declared_or_imported_computation(declaration))
+        for closure, bodies in self._lowered_bodies.items():
+            held_bodies().keep(closure, bodies)
+        self._lowered_bodies.clear()
         return (*computations, *self._generic_computations())
 
     @cached_property
@@ -4874,10 +4878,10 @@ class _Elaborator(
 
         An imported computation whose module and all it can reach are as
         they were when another program lowered it has the body it had there
-        (`quivers.dsl._imported_bodies`), at this program's lines. A body is
-        held for other programs only when its source positions are all in those
-        modules and its lowering left nothing in the elaborator but the
-        families it generated, which are held with it. The module's independent recheck checks a held body as it checks any.
+        (`quivers.dsl._imported_bodies`), with this program's source
+        positions. A body is held for other programs only when its source
+        positions are all in those modules and its lowering left nothing in
+        the elaborator but the families it generated, which are held with it. The module's independent recheck checks a held body as it checks any.
 
         Parameters
         ----------
@@ -4901,29 +4905,28 @@ class _Elaborator(
         found = (
             None
             if self.source.distribution_families
-            else self._imported_bodies.key(name)
+            else self._imported_bodies.find(name)
         )
         if found is None:
             return self._lower_declared_computation(declaration, name, telescope)
-        key, place = found
-        held = lowered_body(key)
-        if held is not None:
+        closure, place = found
+        held = held_bodies().bodies(closure).get(name)
+        placed = None if held is None else held.at(place)
+        if held is not None and placed is not None:
             for family, constructors in held.families:
                 self._register_generated(family, constructors, declaration)
-            return held.at(place)
+            return placed
         before = self._lowering_state()
         generated = len(self._generated_families)
         computation = self._lower_declared_computation(declaration, name, telescope)
-        if (
-            self._lowering_state() == before
-            and not holes_in(computation.body)
-            and place.covers(computation)
-        ):
+        if self._lowering_state() == before and not holes_in(computation.body):
             families = {
                 family.id: (family, constructors)
                 for family, constructors in self._generated_families[generated:]
             }
-            keep_body(key, LoweredBody(computation, tuple(families.values()), place))
+            body = LoweredBody.lowered(computation, tuple(families.values()), place)
+            if body is not None:
+                self._lowered_bodies.setdefault(closure, {})[name] = body
         return computation
 
     def _lowering_state(self) -> dict[str, HeldValue | int]:
