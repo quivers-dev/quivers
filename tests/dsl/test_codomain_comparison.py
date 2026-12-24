@@ -445,24 +445,41 @@ def test_a_scalar_is_returned_only_at_a_codomain_of_its_type(
     )
 
 
-@pytest.mark.parametrize(("codomain", "parameter"), [("Bool", "Int"), ("Unit", "Real")])
-def test_a_finite_type_written_as_an_object_is_an_uncompared_finite_codomain(
-    codomain: str, parameter: str
+@pytest.mark.parametrize("builtin", ["Bool", "Unit", "Int", "String", "LogWeight"])
+@pytest.mark.parametrize("side", ["domain", "codomain"])
+def test_a_builtin_value_type_names_an_object_only_by_a_declaration(
+    builtin: str, side: str
 ) -> None:
-    """The open gap: `Bool` or `Unit` as a codomain is a finite codomain.
+    """A builtin value type written bare where an object stands names none.
 
-    A finite type written as an object is the finite set of its values, and
-    a finite codomain also names the plate a program's draws range over
-    (`Unit` is the one-point plate), so it is not compared: a value of
-    another type returned there is accepted and no factor is observed.
-    Comparing it needs a plate object separate from the value object; this
-    test pins the gap so that work changes it deliberately.
+    `object Flags : Bool` declares an object of `Bool` values, which is
+    compared as a declared type is; the bare name `Bool` in a program's
+    signature is no object, so no program returns values at it uncompared.
+    The control declares the object and returns the same value there.
     """
-    source = (
-        f"program step(w : {parameter}) : {codomain} -> {codomain}\n"
-        "    return w\n\nexport step\n"
+    signature = f"{builtin} -> Row" if side == "domain" else f"Row -> {builtin}"
+    body = "    return w\n" if side == "codomain" else "    return r\n"
+    params = f"(w : {builtin})" if side == "codomain" else "(r : Real)"
+    with pytest.raises(CompileError) as raised:
+        loads(
+            f"object Row : Real 1\nprogram p{params} : {signature}\n{body}\nexport p\n"
+        )
+    assert f"undefined object or space {builtin!r}" in str(raised.value)
+    declared = signature.replace(builtin, "Values")
+    loads(
+        f"object Row : Real 1\nobject Values : {builtin}\n"
+        f"program p{params} : {declared}\n{body}\nexport p\n"
     )
-    assert _observed(source) == []
+
+
+def test_an_operation_type_names_builtin_value_types() -> None:
+    """`Bool` and `Unit` in an effect operation's type are types, not objects."""
+    loads(
+        "effect Cell\n    read : Bool\n    write : Bool -> Unit\n\ninstance cell : Cell\n\n"
+        "define flip() : Unit !{cell} =\n"
+        "    let b <- perform cell.read()\n"
+        "    perform cell.write(not b)\n"
+    )
 
 
 def _observed(source: str) -> list[CodomainFactor]:

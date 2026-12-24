@@ -887,6 +887,16 @@ class _DeclarationsMixin:
             if values is not None:
                 self._objects[name] = values
                 return
+            finite = (
+                self._finite_type_object(expr.name, expr, declared=True)
+                if isinstance(expr, TypeName)
+                and expr.name not in self._objects
+                and expr.name not in self._spaces
+                else None
+            )
+            if finite is not None:
+                self._objects[name] = finite
+                return
             try:
                 resolved = self._resolve_any_space(expr)
             except CompileError as exc:

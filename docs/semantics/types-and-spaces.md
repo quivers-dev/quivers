@@ -125,7 +125,9 @@ in a binder (`rows : Meaning.Proofs`), a computation's signature, or a tensor's 
 Neither stands for the other, so `program p : Token -> Meaning.Proofs` is refused, since a program's
 domain and codomain name objects only, and `x : Proofs` is refused, since `Proofs` is not a type.
 A program that returns at `Proofs` returns values of type `Meaning.Proofs`, over its plates, and
-one that returns at `object Flags : Bool` returns booleans. `Real` and `Complex` declare no such
+one that returns at `object Flags : Bool` returns booleans. A builtin value type names an object only
+through such a declaration: a bare `Bool` or `Unit` in a program's domain or codomain is refused as
+no object, while in a binder or an operation's type (`read : Bool`) it is the type. `Real` and `Complex` declare no such
 object: their values are the coordinates of the spaces `Real n` and `Complex n`. An object whose type
 has unboundedly many values is never an axis: it has no cardinality, so a plate over it is refused.
 

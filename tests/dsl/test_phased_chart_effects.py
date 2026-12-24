@@ -36,6 +36,7 @@ deduction Phased : Token -> Token [start=S]
         "seed" : A = lex
 
 object Proofs : Phased.Proofs
+object Verdict : Bool
 
 effect Cell
     read : Bool
@@ -130,7 +131,7 @@ define fit(rows : Phased.Proofs, p : Real) : __VALUE__ !{random} =
         handle cell with thread((false, false, false, false, false, false, false)) in
             response(rows)
 
-program judge(p : Real) : Token -> Bool
+program judge(p : Real) : Token -> Verdict
     let rows = parse_proofs(Phased, sentence, 1)
     let returned <- fit(rows, p)
     let observed = returned[0]

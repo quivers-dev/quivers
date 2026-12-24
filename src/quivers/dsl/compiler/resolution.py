@@ -240,7 +240,7 @@ class _ResolutionMixin:
             The object, or None when the name declares no type of the
             module's checked core, or one whose elements are finitely many.
         """
-        axis = self._declared_axis(texpr.name)
+        axis = self._value_type(texpr.name)
         if axis is None or self.qiec_module is None:
             return None
         try:
@@ -249,8 +249,34 @@ class _ResolutionMixin:
             return ValueSet(name=name, type_name=texpr.name)
         return None
 
+    def _value_type(self, name: str) -> AxisType | None:
+        """The value type an object declaration may name.
+
+        ``object Flags : Bool`` declares an object of a builtin value type,
+        and ``object Proofs : Meaning.Proofs`` one of a type the module
+        declares. Only a declaration names a builtin value type as an
+        object; written bare where an object stands, a builtin names none
+        (`_declared_axis`).
+
+        Parameters
+        ----------
+        name : str
+            The type as the declaration writes it.
+
+        Returns
+        -------
+        AxisType or None
+            The builtin value type the name is (``Bool``, ``Unit``,
+            ``Int``, ``String``, ``LogWeight``), or the type the module
+            declares by it (`_declared_axis`); None otherwise.
+        """
+        if self.qiec_module is None or self._qiec_source is None:
+            return None
+        builtin = _BUILTIN_VALUE_TYPES.get(name)
+        return builtin if builtin is not None else self._declared_axis(name)
+
     def _declared_axis(self, name: str) -> AxisType | None:
-        """The value type a name is: a builtin, or one the module declares.
+        """The type a name declares in the module's checked core.
 
         Parameters
         ----------
@@ -260,17 +286,12 @@ class _ResolutionMixin:
         Returns
         -------
         AxisType or None
-            The builtin value type the name is (``Bool``, ``Unit``,
-            ``Int``, ``String``, ``LogWeight``), or the index sort or the
-            application of the family without parameters or indices the
-            name declares; None otherwise.
+            The index sort, or the application of the family without
+            parameters or indices, the name declares; None otherwise.
         """
         module = self.qiec_module if self._qiec_source is not None else None
         if module is None:
             return None
-        builtin = _BUILTIN_VALUE_TYPES.get(name)
-        if builtin is not None:
-            return builtin
         axis: AxisType | None = next(
             (sort for sort in module.index_sorts if sort.name == name), None
         )
@@ -288,12 +309,16 @@ class _ResolutionMixin:
             return None
         return TypeApplication(constructor=family.type_constructor)
 
-    def _finite_type_object(self, name: str, texpr: TypeName) -> EnumSet | None:
+    def _finite_type_object(
+        self, name: str, texpr: TypeName, *, declared: bool = False
+    ) -> EnumSet | None:
         """The finite set of a finite type's elements, named by the type.
 
         An index sort or an unparameterized family of the module's checked
         core names a set whose elements are the type's elements in canonical
-        order, so a step may range a plate over it as over an object.
+        order, so a step may range a plate over it as over an object. A
+        builtin finite value type (``Bool``, ``Unit``) names such a set only
+        in an object declaration, ``object Flags : Bool``.
 
         Parameters
         ----------
@@ -301,6 +326,10 @@ class _ResolutionMixin:
             The name.
         texpr : TypeName
             The name as written, for diagnostics.
+        declared : bool
+            Whether an object declaration names the type, so that a builtin
+            value type is read (`_value_type`) as well as the module's
+            declared types (`_declared_axis`).
 
         Returns
         -------
@@ -312,7 +341,7 @@ class _ResolutionMixin:
         CompileError
             If the type is not finite.
         """
-        axis = self._declared_axis(name)
+        axis = self._value_type(name) if declared else self._declared_axis(name)
         if axis is None or self.qiec_module is None:
             return None
         try:
