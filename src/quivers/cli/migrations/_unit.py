@@ -62,10 +62,13 @@ from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
 from quivers.qiec.types import IndexTerm
-from quivers.packages.manifest import find_package_root
+from quivers.packages.lockfile import LockfileError
+from quivers.packages.manifest import ManifestError, find_package_root
+from quivers.packages.resolve import ResolutionError
 from quivers.packages.workspace import (
     PackageError,
     Workspace,
+    package_build,
     package_module_of,
 )
 from quivers.packages.workspace import Resolution as WorkspaceResolution
@@ -583,9 +586,11 @@ class MigrationUnit(ValueModel):
     def graph(self, path: str) -> ModuleGraph:
         """The loaded module graph rooted at one file of the unit.
 
-        A module of a package is loaded in its package's build, every
-        module of the unit read from the unit; a loose file resolves its
-        imports among the unit's files and then beside itself.
+        A unit given no import roots reads a file of a package in its
+        package's build, every module of the unit read from the unit; any
+        other file, and every file of a unit given roots, resolves its
+        imports among the unit's files, then beside itself and below the
+        roots.
 
         Parameters
         ----------
@@ -600,14 +605,22 @@ class MigrationUnit(ValueModel):
         Raises
         ------
         MigrationError
-            If the graph does not load or a name does not resolve; the
-            message names the file and the compiler's diagnostic.
+            If the graph does not load, a package's build does not resolve,
+            or a name does not resolve; the message names the file and the
+            diagnostic.
         """
         found = self.graphs.get(path)
         if found is None:
             try:
                 found = self._load_graph(path)
-            except (ModuleError, PackageError, ParseError) as error:
+            except (
+                LockfileError,
+                ManifestError,
+                ModuleError,
+                PackageError,
+                ParseError,
+                ResolutionError,
+            ) as error:
                 raise MigrationError(
                     f"{path}: the hop reads what the source's names refer to, and "
                     f"the source does not resolve: {error}"
@@ -616,25 +629,27 @@ class MigrationUnit(ValueModel):
         return found
 
     def _build(self, workspace: Workspace) -> WorkspaceResolution:
-        """The build a workspace's files are read in, resolved once per unit."""
+        """The build a package's files are read in (`package_build`), once per unit."""
         resolution = self.builds.get(workspace.root)
         if resolution is None:
-            resolution = workspace.resolve()
+            resolution = package_build(workspace)
             self.builds[workspace.root] = resolution
         return resolution
 
     def _load_graph(self, path: str) -> ModuleGraph:
         """Load the module graph rooted at one file of the unit.
 
-        A module of a package is loaded as that module in its package's
-        build. Any other file, or a block of a Markdown file, is a root:
-        its imports resolve among the unit's loose files, then, when it
-        lies in a package's directory, among the modules of that package's
-        build (with the build's links to the holes the graph imports), and
-        then beside it and below the unit's roots.
+        As every command reads a file, a unit given import roots reads each
+        file loosely below them, and a unit given none reads a file of a
+        package in its package's build (`package_build`). There a module of
+        the package is loaded as that module. Any other file, or a block of
+        a Markdown file, is a root: its imports resolve among the unit's
+        loose files, then, when it lies in a package's directory, among the
+        modules of that package's build (with the build's links to the holes
+        the graph imports), and then beside it.
         """
         text = self.source(path).decode("utf-8")
-        found = _package_module(path)
+        found = None if self.roots else _package_module(path)
         if found is not None:
             workspace, module = found
             overlay = self._overlay(workspace)
@@ -642,7 +657,7 @@ class MigrationUnit(ValueModel):
             return workspace.load(module, self._build(workspace), overlay=overlay)
         directories = (Path(path).parent, *(Path(root) for root in self.roots))
         loose = self._loose_loader(directories)
-        host = _host_workspace(path)
+        host = None if self.roots else _host_workspace(path)
         if host is None:
             return load_source_graph(text, label=path, loader=loose, roots=directories)
         resolution = self._build(host)

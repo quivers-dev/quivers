@@ -663,3 +663,33 @@ def test_a_literate_module_resolves_its_imports_in_its_package(tmp_path: Path) -
     assert migrate_cli.main(_args(package)) == 0
     assert durations.read_text() == _DURATIONS.replace("Real * Real", "Real, Real")
     assert widths.read_text() == importer
+
+
+def test_a_package_that_does_not_resolve_migrates_below_its_import_roots(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Without roots a package file is read in its build; with roots, loosely."""
+    package = write_package(
+        tmp_path / "spans",
+        package_manifest(
+            "spans",
+            "0.1.0",
+            'absent = { path = "../absent" }',
+            modules=("spans.dur", "spans.use"),
+        ),
+        {},
+    )
+    (package / "spans").mkdir()
+    durations = package / "spans" / "dur.qvr.md"
+    widths = package / "spans" / "use.qvr.md"
+    durations.write_text(_DURATIONS)
+    importer = _WIDTHS.replace("import dur as T", "import spans.dur as T")
+    widths.write_text(importer)
+    assert migrate_cli.main(_args(package)) == 2
+    assert "the source does not resolve" in capsys.readouterr().err
+    assert durations.read_text() == _DURATIONS
+    rooted = _args(package)
+    rooted.roots = [str(package)]
+    assert migrate_cli.main(rooted) == 0
+    assert durations.read_text() == _DURATIONS.replace("Real * Real", "Real, Real")
+    assert widths.read_text() == importer
