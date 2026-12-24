@@ -9,6 +9,7 @@ declared and abstract, and never reaches the first-order boundary.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import cast
 
@@ -44,6 +45,7 @@ from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.kinds import NAT
 from quivers.qiec.substitution import StaticSubstitution, substitute_type
+from quivers.qiec.serialization import dumps, loads
 from quivers.qiec.types import (
     IndexTerm,
     RecordType,
@@ -237,6 +239,21 @@ def test_the_atom_s_family_is_part_of_the_content_hash() -> None:
         for family in (WORDS, SLOTS)
     ]
     assert alpha_hash(spelled_alike[0]) != alpha_hash(spelled_alike[1])
+
+
+def test_a_variable_that_sizes_no_family_keeps_its_wire_form() -> None:
+    """A core without size atoms serializes, and so hashes, as before atoms.
+
+    Only an atom carries ``size_of`` on the wire, and it reads back with
+    its family; an ordinary variable has no such field.
+    """
+    plain = json.loads(dumps(N))["root"]["fields"]
+    assert [field["name"] for field in plain] == ["name", "sort", "identity", "tag"]
+    atom = size_atom(WORDS)
+    fields = json.loads(dumps(atom))["root"]["fields"]
+    assert "size_of" in [field["name"] for field in fields]
+    assert loads(dumps(atom)) == atom
+    assert loads(dumps(N)) == N
 
 
 def test_an_atom_is_a_nat_or_refused() -> None:

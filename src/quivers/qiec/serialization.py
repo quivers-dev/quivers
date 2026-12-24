@@ -965,6 +965,7 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
     QiecModule: frozenset({"declared_families", "declared_bijectors"}),
     RulePresentation: frozenset({"laws"}),
     Rule: frozenset({"scopes"}),
+    IndexVariable: frozenset({"size_of"}),
 }
 """Default-empty additions that do not change older records' wire identities."""
 
