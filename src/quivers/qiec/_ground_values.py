@@ -38,6 +38,37 @@ def text_ground(value: str) -> Ground:
     return (TEXT_HEAD, value)
 
 
+class MalformedTerm(ValueError):
+    """A value is not a term of the sort or type expected."""
+
+
+def ground_application(term: Ground) -> tuple[str, tuple[Ground, ...]]:
+    """Separate a ground term's label from its arguments.
+
+    Parameters
+    ----------
+    term : Ground
+        A nullary constructor by its label, a label applied to arguments,
+        or a string, whose head is `TEXT_HEAD`.
+
+    Returns
+    -------
+    tuple of str and tuple of Ground
+        The head and its arguments in order; a nullary constructor has
+        none.
+
+    Raises
+    ------
+    MalformedTerm
+        If the value has no head: a number.
+    """
+    if isinstance(term, str):
+        return term, ()
+    if isinstance(term, tuple) and term and isinstance(term[0], str):
+        return term[0], term[1:]
+    raise MalformedTerm(f"the value {term!r} has no constructor head")
+
+
 def ground_text(value: Ground) -> str | None:
     """The string a ground value holds, if it is one.
 
@@ -61,4 +92,11 @@ def ground_text(value: Ground) -> str | None:
     return None
 
 
-__all__ = ["TEXT_HEAD", "Ground", "ground_text", "text_ground"]
+__all__ = [
+    "TEXT_HEAD",
+    "Ground",
+    "MalformedTerm",
+    "ground_application",
+    "ground_text",
+    "text_ground",
+]

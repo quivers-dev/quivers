@@ -13,11 +13,11 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE, HeldValue
 from quivers.qiec._boolean_chart import (
     BooleanInference,
-    _application,
     boolean_discoveries,
     chart_depth,
 )
-from quivers.qiec._deduction_terms import DeductionTerms, MalformedTerm
+from quivers.qiec._deduction_terms import DeductionTerms
+from quivers.qiec._ground_values import MalformedTerm, ground_application
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.checking import CheckContext, KernelError, KernelRegistry, infer_value
@@ -764,7 +764,7 @@ class _ItemBridge:
             If the term names no suitable judgment or its indices fail checking.
         """
         ground = self.read_term(value)
-        name, arguments = _application(ground)
+        name, arguments = ground_application(ground)
         if name not in self.forms:
             arguments = (ground,)
             name = "_term"

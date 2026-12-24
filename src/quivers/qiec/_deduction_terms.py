@@ -21,8 +21,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from quivers._values import HeldValue
+from quivers.qiec._ground_values import MalformedTerm, ground_application
 from quivers.qiec.axes import constructor_field_types
-from quivers.qiec._boolean_chart import _application
 from quivers.qiec.checking import KernelError
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import RuntimeConstructor
@@ -53,10 +53,6 @@ from quivers.qiec.types import (
 
 #: The judgment form a bare term of the item family is read as.
 TERM_FORM = "_term"
-
-
-class MalformedTerm(ValueError):
-    """A runtime value is not a term of the deduction at the type expected."""
 
 
 class DeductionTerms:
@@ -575,7 +571,7 @@ class DeductionTerms:
         RuntimeConstructor
             The value, at its label's type.
         """
-        label, arguments = _application(term)
+        label, arguments = ground_application(term)
         fields = self.fields(label)
         type_ = self.types[label]
         return RuntimeConstructor(

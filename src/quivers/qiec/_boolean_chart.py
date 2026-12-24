@@ -9,6 +9,7 @@ from functools import cache
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
+from quivers.qiec._ground_values import ground_application
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.checking import KernelError, KernelRegistry
@@ -88,7 +89,7 @@ def chart_depth(term: Ground) -> int:
     """
     if isinstance(term, (int, str)):
         return 0
-    label, fields = _application(term)
+    label, fields = ground_application(term)
     if label == _SPAN:
         return chart_depth(fields[2])
     if label == "bound" or not fields:
@@ -355,31 +356,6 @@ def validate_boolean_chart(
         raise KernelError("indexed Boolean chart has an invalid query signature")
 
 
-def _application(term: Ground) -> tuple[str, tuple[Ground, ...]]:
-    """Separate a ground item's head from its fields.
-
-    Parameters
-    ----------
-    term
-        A ground item or one of its subterms.
-
-    Returns
-    -------
-    tuple
-        The symbol and its arguments in order.
-
-    Raises
-    ------
-    InvalidHandlerError
-        If the value has no constructor head.
-    """
-    if isinstance(term, str):
-        return term, ()
-    if isinstance(term, tuple) and term and isinstance(term[0], str):
-        return term[0], term[1:]
-    raise InvalidHandlerError("indexed Boolean chart expected a ground item")
-
-
 def boolean_chart_handler(
     definition: HandlerDef,
     operation: OperationId,
@@ -474,7 +450,7 @@ def boolean_chart_handler(
         RuntimeConstructor
             The goal in the outer item family.
         """
-        label, fields = _application(value)
+        label, fields = ground_application(value)
         return RuntimeConstructor(
             constructor=by_name[label],
             static_arguments=(),
@@ -562,7 +538,7 @@ def boolean_chart_handler(
             item, truth, facts = facts.fields
             if decide(truth, "indexed Boolean chart fact"):
                 ground = read(item)
-                label, fields = _application(ground)
+                label, fields = ground_application(ground)
                 family = families.get(label)
                 if family is None:
                     family, fields = term_family, (ground,)
@@ -600,7 +576,7 @@ def boolean_chart_handler(
         truth = numbers.number("truth", True)
         for item in reversed(seen):
             ground = term_of(item)
-            label, fields = _application(ground)
+            label, fields = ground_application(ground)
             if label == _SPAN and fields[:2] != (0, len(tokens)):
                 continue
             if adapter.start not in (None, label) and not (
