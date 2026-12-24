@@ -37,9 +37,27 @@ from quivers.qiec.types import (
     IndexLiteral,
     IndexTerm,
     RecordType,
+    ShapeIndex,
     TypeExpr,
+    index_sort,
     render_static,
 )
+
+
+def _is_nat(term: IndexTerm) -> bool:
+    """Whether an index term is of sort ``Nat``.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        The term.
+
+    Returns
+    -------
+    bool
+        True for a term of sort ``Nat``; a shape is not one.
+    """
+    return not isinstance(term, ShapeIndex) and index_sort(term) == NAT
 
 
 def kernel_spec(name: str) -> TensorKernelSpec:
@@ -90,7 +108,8 @@ def _option_value(
     ------
     KernelTypeError
         If the kernel has no such option, or the value has the wrong sort
-        or is not among the declared choices.
+        or is not among the declared choices. An ``index`` option is an
+        extent, so its value is an index term of sort ``Nat``.
     """
     declared = spec.option(name)
     if declared is None:
@@ -115,6 +134,16 @@ def _option_value(
         raise KernelTypeError(
             f"kernel:{spec.name}:option",
             f"{spec.name}'s option {name!r} takes a {kind} value, not {value!r}",
+        )
+    if (
+        kind == "index"
+        and not isinstance(value, bool | int | float | str)
+        and not _is_nat(value)
+    ):
+        raise KernelTypeError(
+            f"kernel:{spec.name}:option",
+            f"{spec.name}'s option {name!r} is an extent, a term of sort Nat, "
+            f"and {render_static(value)} is not a natural number",
         )
     if kind == "str" and declared.choices and value not in declared.choices:
         raise KernelTypeError(

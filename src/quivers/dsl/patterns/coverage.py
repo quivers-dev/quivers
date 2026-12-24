@@ -743,9 +743,9 @@ def _hidden(nabla: _Nabla, variable: int, space: _Space, depth: int) -> Iterator
             return
         alternative = space.alternative(representative, key, nabla.assumptions)
         assert alternative is not None
-        if alternative.form == "hidden":
-            yield written_item(alternative.name)
-            return
+        assert alternative.form != "hidden", (
+            "no pattern names the representative of a hidden family"
+        )
         if depth > 0:
             for field in fields:
                 yield from _hidden(nabla, field, space, depth - 1)

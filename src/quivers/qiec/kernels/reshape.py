@@ -369,10 +369,9 @@ def _reindex_rule(typing: KernelTyping) -> TypeExpr:
     position = _position("reindex_axis", typing.options["axis"], len(axes))
     source = axes[position]
     target = typing.options["to"]
-    if isinstance(target, bool | int | float | str):
-        raise KernelTypeError(
-            "kernel:reindex_axis:option", "reindex_axis's option 'to' is an axis"
-        )
+    assert not isinstance(target, bool | int | float | str), (
+        "an index option is normalized to an index term of sort Nat"
+    )
     sizes = (
         multiply_indices(dimension_size(source)),
         multiply_indices(dimension_size(target)),
