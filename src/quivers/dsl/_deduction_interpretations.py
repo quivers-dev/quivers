@@ -39,6 +39,7 @@ from quivers.qiec.identifiers import (
 )
 from quivers.qiec.module import NamedComputation, NamedEffectInstance, QiecModule
 from quivers.qiec.rules import InterpretationDecl, RuleError
+from quivers.qiec.names import declaration_of
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -174,7 +175,9 @@ def _prefold_installation(
             "pre_fold needs a named lexical instance and authored handler",
             code="qiec-interpretation",
         )
-    return instance.entry.instance, HandlerId.derive(module, "handler", handler_name)
+    return instance.entry.instance, HandlerId.owned(
+        module, handler_name, "handler", handler_name
+    )
 
 
 def _interpretation(
@@ -256,8 +259,11 @@ def _interpretation(
 
     (judgment,) = presentation.judgments
     origin = elaborator._origin(declaration, ("proof_interpretations",), "computation")
-    identity = InterpretationId.derive(
-        origin.module, *origin.structural_path, declaration.name
+    identity = InterpretationId.owned(
+        origin.module,
+        declaration_of(origin.structural_path),
+        *origin.structural_path,
+        declaration.name,
     )
     if opted_in and prefix is not None:
         application = slots.get(("rule", prefix.application), ())

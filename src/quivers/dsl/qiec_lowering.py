@@ -387,6 +387,7 @@ from quivers.qiec.names import (
     split_member,
     split_module,
     value_reading,
+    declaration_of,
 )
 
 
@@ -3631,11 +3632,11 @@ class _Elaborator(
                         f"{declaration.name!r}",
                         code="qiec-kind",
                     )
-            family_id = FamilyId.derive(
-                self.source.module_name, "family", declaration.name
+            family_id = FamilyId.owned(
+                self.source.module_name, declaration.name, "family", declaration.name
             )
             constructor_ids = tuple(
-                ConstructorId.derive(family_id, "constructor", item.name)
+                ConstructorId.declared(family_id, item.name)
                 for item in declaration.constructors
             )
             self.families[declaration.name] = FamilyDecl(
@@ -3767,8 +3768,9 @@ class _Elaborator(
         for declaration in declarations:
             if declaration.name in self.effects:
                 self._fail(declaration, f"duplicate effect {declaration.name!r}")
-            effect_id = EffectId.derive(
+            effect_id = EffectId.owned(
                 self.source.module_name,
+                declaration.name,
                 "effect",
                 declaration.name,
             )
@@ -4073,8 +4075,11 @@ class _Elaborator(
                 )
             try:
                 handler = HandlerDef(
-                    id=HandlerId.derive(
-                        self.source.module_name, "handler", declaration.name
+                    id=HandlerId.owned(
+                        self.source.module_name,
+                        declaration.name,
+                        "handler",
+                        declaration.name,
                     ),
                     name=declaration.name,
                     effect=effect,
@@ -4670,8 +4675,9 @@ class _Elaborator(
                 for parameter in declaration.parameters
             )
             signature = ComputationSignature(
-                id=ComputationId.derive(
+                id=ComputationId.owned(
                     self.source.module_name,
+                    declaration.name,
                     "computation",
                     declaration.name,
                 ),
@@ -4861,8 +4867,9 @@ class _Elaborator(
             self._expected_result = enclosing
             self._cases_decided = judged
         computation = NamedComputation(
-            id=ComputationId.derive(
+            id=ComputationId.owned(
                 self.source.module_name,
+                name,
                 "computation",
                 name,
             ),
@@ -5809,8 +5816,11 @@ class _Elaborator(
             try:
                 tail = RowVariable(
                     name=authored.tail,
-                    identity=RowVariableId.derive(
-                        self.source.module_name, path, authored.tail
+                    identity=RowVariableId.owned(
+                        self.source.module_name,
+                        declaration_of(path),
+                        path,
+                        authored.tail,
                     ),
                     lacks=tuple(lacks),
                 )
@@ -9064,7 +9074,9 @@ class _Elaborator(
             f"{stem}_argument", function_type.parameter, context
         )
         return Lambda(
-            code=ComputationId.derive(self.source.module_name, "function", *path),
+            code=ComputationId.owned(
+                self.source.module_name, declaration_of(path), "function", *path
+            ),
             name=f"__{stem}",
             parameter=parameter,
             body=Apply(

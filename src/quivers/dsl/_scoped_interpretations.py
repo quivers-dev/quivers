@@ -405,8 +405,11 @@ def selected_scoped_interpretations(
         binding = ScopedInterpretationBinding(
             presentation=presentation,
             interpretation=InterpretationDecl(
-                id=InterpretationId.derive(
-                    module.module, declaration.name, "scoped-interpretation"
+                id=InterpretationId.owned(
+                    module.module,
+                    declaration.name,
+                    declaration.name,
+                    "scoped-interpretation",
                 ),
                 presentation=presentation.id,
                 operations=operations,

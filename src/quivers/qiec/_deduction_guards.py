@@ -1008,7 +1008,7 @@ class _TermGuard(NamedComputation):
             or tuple(item.id for item in self.item_constructors) != family.constructors
             or any(
                 item.family != family.id
-                or item.id != ConstructorId.derive(family.id, "constructor", item.name)
+                or item.id != ConstructorId.declared(family.id, item.name)
                 or not is_member_of(item.name, self.origin.module)
                 or len(member_path(item.name, self.origin.module)) != 1
                 for item in self.item_constructors

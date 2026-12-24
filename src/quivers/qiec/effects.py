@@ -18,7 +18,9 @@ from quivers.qiec.identifiers import (
     OperationId,
     RowVariableId,
     SiteProvenance,
+    owning_module,
 )
+from quivers.qiec.names import declaration_of
 from quivers.qiec.kinds import Telescope, validate_telescope
 from quivers.qiec.types import (
     bind_effect_rows,
@@ -1154,12 +1156,8 @@ def instantiate_effect(
         The fresh instance paired with the interface it implements, ready
         to add to a row.
     """
-    instance = EffectInstanceId.derive(
-        str(effect.id),
-        effect.arguments,
-        module,
-        lexical_path,
-    )
+    owner, path = owning_module(module, declaration_of(lexical_path), lexical_path)
+    instance = EffectInstanceId.derive(str(effect.id), effect.arguments, owner, path)
     return RowEntry(instance=instance, effect=effect)
 
 

@@ -496,7 +496,9 @@ def _build_draw_wrapper(module: QiecModule, name: str) -> tuple[QiecModule, str]
             static_arguments=statics,
         )
     wrapper = NamedComputation(
-        id=ComputationId.derive(module.module, "computation", wrapper_name),
+        id=ComputationId.owned(
+            module.module, wrapper_name, "computation", wrapper_name
+        ),
         name=wrapper_name,
         telescope=computation.telescope,
         parameters=parameters,

@@ -505,7 +505,7 @@ class StructureDecl(QiecModel):
         StructureId
             The derived identity.
         """
-        return StructureId.derive(module, "structure", kind, name, occurrence)
+        return StructureId.owned(module, name, "structure", kind, name, occurrence)
 
 
 def term_children(term: StructureTerm) -> tuple[StructureTerm, ...]:

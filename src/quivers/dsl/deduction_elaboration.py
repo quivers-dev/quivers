@@ -310,7 +310,12 @@ from quivers.qiec.types import (
 )
 from quivers.qiec.axes import constructor_field_types
 from quivers.dsl._signature_operations import SignatureOperations
-from quivers.qiec.names import hidden_member_name, member_name, source_spelling
+from quivers.qiec.names import (
+    hidden_member_name,
+    member_name,
+    source_spelling,
+    declaration_of,
+)
 from quivers.dsl.semirings.instances import (
     SemiringError,
     declared_instances,
@@ -3916,10 +3921,12 @@ class _DeductionElaboration:
             If the kernel rejects a declaration.
         """
         family_name = system.name("Item")
-        family_id = FamilyId.derive(self.source.module_name, "family", family_name)
+        family_id = FamilyId.owned(
+            self.source.module_name, family_name, "family", family_name
+        )
         names = tuple(system.symbols)
         constructor_ids = tuple(
-            ConstructorId.derive(family_id, "constructor", system.declared(symbol))
+            ConstructorId.declared(family_id, system.declared(symbol))
             for symbol in names
         )
         family = FamilyDecl(
@@ -3990,12 +3997,12 @@ class _DeductionElaboration:
             The system, whose item family is declared.
         """
         family_name = system.name("Chain")
-        family_id = FamilyId.derive(self.source.module_name, "family", family_name)
+        family_id = FamilyId.owned(
+            self.source.module_name, family_name, "family", family_name
+        )
         symbols = ("nil", "cons")
         constructor_ids = tuple(
-            ConstructorId.derive(
-                family_id, "constructor", system.name(f"chain_{symbol}")
-            )
+            ConstructorId.declared(family_id, system.name(f"chain_{symbol}"))
             for symbol in symbols
         )
         family = FamilyDecl(
@@ -4396,8 +4403,8 @@ class _DeductionElaboration:
             ComputationSignature
                 The registered signature.
             """
-            identity = ComputationId.derive(
-                self.source.module_name, "computation", name
+            identity = ComputationId.owned(
+                self.source.module_name, name, "computation", name
             )
             signature = ComputationSignature(
                 id=identity,
@@ -4854,7 +4861,9 @@ class _DeductionElaboration:
         shot = product_type(UNIT, carrier)
         search_name = system.name("search")
         search_handler = HandlerDef(
-            id=HandlerId.derive(self.source.module_name, "handler", search_name),
+            id=HandlerId.owned(
+                self.source.module_name, search_name, "handler", search_name
+            ),
             name=search_name,
             effect=search.ref,
             clauses=(
@@ -4873,7 +4882,9 @@ class _DeductionElaboration:
         collect_name = system.name("collect")
         add = next(item for item in weight_effect.operations if item.name == "add")
         collect_handler = HandlerDef(
-            id=HandlerId.derive(self.source.module_name, "handler", collect_name),
+            id=HandlerId.owned(
+                self.source.module_name, collect_name, "handler", collect_name
+            ),
             name=collect_name,
             effect=weight_effect.apply((carrier,)),
             clauses=(HandlerClauseDef(operation=add.id, grade=ResumptionGrade.LINEAR),),
@@ -4886,7 +4897,9 @@ class _DeductionElaboration:
         )
         settle_name = system.name("settle")
         settle_handler = HandlerDef(
-            id=HandlerId.derive(self.source.module_name, "handler", settle_name),
+            id=HandlerId.owned(
+                self.source.module_name, settle_name, "handler", settle_name
+            ),
             name=settle_name,
             effect=settle.ref,
             clauses=(
@@ -5359,8 +5372,9 @@ class _Context:
                     static_arguments=(),
                     fields=fields,
                     body=body,
-                    scope=StaticScopeId.derive(
+                    scope=StaticScopeId.owned(
                         self.module,
+                        declaration_of((*self.path, *path)),
                         (*self.path, *path),
                         "branch",
                         position,
@@ -8326,8 +8340,9 @@ class _Context:
                 static_arguments=(),
                 fields=fields,
                 body=body,
-                scope=StaticScopeId.derive(
+                scope=StaticScopeId.owned(
                     self.module,
+                    declaration_of((*self.path, "count")),
                     (*self.path, "count"),
                     "branch",
                     position,

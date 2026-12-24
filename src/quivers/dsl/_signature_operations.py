@@ -54,7 +54,7 @@ from quivers.qiec.identifiers import (
     StaticScopeId,
 )
 from quivers.qiec.module import NamedComputation
-from quivers.qiec.names import member_name, split_module
+from quivers.qiec.names import member_name, split_module, declaration_of
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -233,17 +233,15 @@ class SignatureOperations:
             ``Sig.Names`` with ``nil`` and ``cons``.
         """
         name = names_family_name(self.signature.name)
-        identity = FamilyId.derive(self.module, "family", name)
+        identity = FamilyId.owned(self.module, name, "family", name)
         return FamilyDecl(
             id=identity,
             name=name,
             parameters=(),
             indices=(),
             constructors=(
-                ConstructorId.derive(identity, "constructor", member_name(name, "nil")),
-                ConstructorId.derive(
-                    identity, "constructor", member_name(name, "cons")
-                ),
+                ConstructorId.declared(identity, member_name(name, "nil")),
+                ConstructorId.declared(identity, member_name(name, "cons")),
             ),
             closed=True,
         )
@@ -585,8 +583,9 @@ class SignatureOperations:
                     static_arguments=(),
                     fields=fields,
                     body=branches(declared.name, fields),
-                    scope=StaticScopeId.derive(
+                    scope=StaticScopeId.owned(
                         self.module,
+                        declaration_of(self.origin_path("case", next(self._serial))),
                         self.origin_path("case", next(self._serial)),
                         "branch",
                         position,
@@ -673,7 +672,7 @@ class SignatureOperations:
         if name in self.provided:
             return
         signature = ComputationSignature(
-            id=ComputationId.derive(self.module, "computation", name),
+            id=ComputationId.owned(self.module, name, "computation", name),
             name=name,
             telescope=(),
             parameters=parameters,
@@ -1777,8 +1776,13 @@ class SignatureOperations:
                         static_arguments=(),
                         fields=(),
                         body=Return(value=free),
-                        scope=StaticScopeId.derive(
-                            self.module, self.origin_path("lookup"), "branch", 0, nil.id
+                        scope=StaticScopeId.owned(
+                            self.module,
+                            declaration_of(self.origin_path("lookup")),
+                            self.origin_path("lookup"),
+                            "branch",
+                            0,
+                            nil.id,
                         ),
                     ),
                     CaseBranch(
@@ -1796,8 +1800,9 @@ class SignatureOperations:
                                 self.prim("sub_int", Var(local=index), self.integer(1)),
                             ),
                         ),
-                        scope=StaticScopeId.derive(
+                        scope=StaticScopeId.owned(
                             self.module,
+                            declaration_of(self.origin_path("lookup")),
                             self.origin_path("lookup"),
                             "branch",
                             1,

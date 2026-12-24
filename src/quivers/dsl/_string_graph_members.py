@@ -79,7 +79,7 @@ from quivers.qiec.identifiers import (
     StaticScopeId,
 )
 from quivers.qiec.module import NamedComputation
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, declaration_of
 from quivers.qiec.relation_cascades import RelationCascadeSpec
 from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.string_graphs import StringFactorGraphSpec
@@ -680,7 +680,9 @@ def _option(
     transcriptions = option.of(STRING)
     transcription = Local(name="transcription", type=transcriptions)
     signature = ComputationSignature(
-        id=ComputationId.derive(module, "computation", computation_name),
+        id=ComputationId.owned(
+            module, computation_name, "computation", computation_name
+        ),
         name=computation_name,
         telescope=(),
         parameters=(transcription.type,),
@@ -695,7 +697,7 @@ def _option(
         elaborator.registry.constructor(option.empty),
         elaborator.registry.constructor(option.full),
     ):
-        scope = StaticScopeId.derive(module, *path, constructor.id)
+        scope = StaticScopeId.owned(module, declaration_of(path), *path, constructor.id)
         skolems = constructor_skolems(constructor, scope)
         # the branch refines the element type to the scrutinee's String
         substitution = instantiate_telescope(
@@ -764,7 +766,9 @@ def _declare_word(
             f"string graph variable {variable!r} conflicts with a declaration",
             code="qiec-string-graph-declaration",
         )
-    family_id = FamilyId.derive(elaborator.source.module_name, "family", family_name)
+    family_id = FamilyId.owned(
+        elaborator.source.module_name, family_name, "family", family_name
+    )
     constructors = tuple(
         ConstructorDecl(
             id=ConstructorId.derive(family_id, role),
@@ -1100,7 +1104,9 @@ def _slots_helper(
             code="qiec-string-graph-declaration",
         )
     signature = ComputationSignature(
-        id=ComputationId.derive(source.module_name, "computation", computation_name),
+        id=ComputationId.owned(
+            source.module_name, computation_name, "computation", computation_name
+        ),
         name=computation_name,
         telescope=(),
         parameters=(user_weights,),

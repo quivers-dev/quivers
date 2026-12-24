@@ -49,7 +49,7 @@ from quivers.qiec.checking import ComputationSignature
 from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.effects import EffectRow
 from quivers.qiec.identifiers import ComputationId, StaticScopeId
-from quivers.qiec.names import MEMBER_SEPARATOR, member_name
+from quivers.qiec.names import MEMBER_SEPARATOR, member_name, declaration_of
 from quivers.qiec.structural_laws import StructuralLaw
 from quivers.qiec.terms import (
     Bind,
@@ -445,7 +445,9 @@ def lower_certificate_interpretation(
         effects = effects.union(operation.effects)
     module = elaborator.source.module_name
     signature = ComputationSignature(
-        id=ComputationId.derive(module, "computation", declaration.name),
+        id=ComputationId.owned(
+            module, declaration.name, "computation", declaration.name
+        ),
         name=declaration.name,
         telescope=(),
         parameters=(certificate,),
@@ -461,7 +463,7 @@ def lower_certificate_interpretation(
         assert conversion is not None
         name = member_name(declaration.name, CONVERT)
         convert = ComputationSignature(
-            id=ComputationId.derive(module, "computation", name),
+            id=ComputationId.owned(module, name, "computation", name),
             name=name,
             telescope=(),
             parameters=(
@@ -560,8 +562,13 @@ def lower_certificate_interpretation(
             static_arguments=(),
             fields=fields,
             body=body(fields),
-            scope=StaticScopeId.derive(
-                module, (*path, *where), "branch", position, constructor.id
+            scope=StaticScopeId.owned(
+                module,
+                declaration_of((*path, *where)),
+                (*path, *where),
+                "branch",
+                position,
+                constructor.id,
             ),
         )
 

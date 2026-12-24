@@ -1434,7 +1434,7 @@ def _handler(module: IRQiecModule, handler_id: str):
 
 def _address(request: object) -> tuple[object, ...]:
     origin = request.origin.origin  # type: ignore[attr-defined]
-    static = SiteId.derive(
+    static = SiteId.at(
         origin.source_protocol, origin.module, origin.structural_path, origin.role
     ).to_data()
     dynamic = tuple(

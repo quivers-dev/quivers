@@ -235,8 +235,8 @@ def _slot_identity(module_name: str, slot: WeightSlot | None, name: str) -> Para
     # a scalar weight keeps the identity it has always had; an entry of an
     # indexed weight is named by its entry; a constant is shared by value
     if slot is not None and slot.constant is not None:
-        return ParameterId.derive(module_name, "relation_constant", name)
-    return ParameterId.derive(module_name, "relation_weights", name)
+        return ParameterId.owned(module_name, name, "relation_constant", name)
+    return ParameterId.owned(module_name, name, "relation_weights", name)
 
 
 def _transform_spec(

@@ -228,8 +228,8 @@ class _Bindings:
                 f"expected {render_static(expected)}",
             )
         return NamedComputation(
-            id=ComputationId.derive(
-                lowerer.source.module_name, "experiment-binding", entry
+            id=ComputationId.owned(
+                lowerer.source.module_name, entry, "experiment-binding", entry
             ),
             name=entry,
             telescope=(),

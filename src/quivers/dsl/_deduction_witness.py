@@ -389,7 +389,7 @@ def witness_queries(
         semantics = adapter if mode == adapter.mode else adapter.with_(mode=mode)
         member = QUERY_MEMBERS[mode]
         effect_name = member_name(system.decl.name, CERTIFICATE, f"{member}_effect")
-        effect_id = EffectId.derive(module, "effect", effect_name)
+        effect_id = EffectId.owned(module, effect_name, "effect", effect_name)
         scope = (
             (IndexBinder(name="n", sort=NAT),)
             if mode == "check_step" or lexicon

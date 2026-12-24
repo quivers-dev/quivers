@@ -203,17 +203,16 @@ class SignatureFamilies(ValueModel):
             if sort.kind != "object":
                 continue
             name = family_name(self.signature.name, sort.name)
-            identity = FamilyId.derive(self.module, "family", name)
+            identity = FamilyId.owned(self.module, name, "family", name)
             members = [
-                ConstructorId.derive(identity, "constructor", c.name)
+                ConstructorId.declared(identity, c.name)
                 for c in self.signature.constructors_t
                 if c.codomain == sort.name
             ]
             if sort.name in self.signature.variable_sorts:
                 members.append(
-                    ConstructorId.derive(
+                    ConstructorId.declared(
                         identity,
-                        "constructor",
                         variable_name(self.signature.name, sort.name),
                     )
                 )
@@ -291,7 +290,7 @@ class SignatureFamilies(ValueModel):
                 for position, sort in enumerate(constructor.domain)
             )
             found[constructor.name] = ConstructorDecl(
-                id=ConstructorId.derive(family.id, "constructor", constructor.name),
+                id=ConstructorId.declared(family.id, constructor.name),
                 family=family.id,
                 name=constructor.name,
                 telescope=(),
@@ -302,7 +301,7 @@ class SignatureFamilies(ValueModel):
             family = self.families[sort]
             name = variable_name(self.signature.name, sort)
             found[name] = ConstructorDecl(
-                id=ConstructorId.derive(family.id, "constructor", name),
+                id=ConstructorId.declared(family.id, name),
                 family=family.id,
                 name=name,
                 telescope=(),

@@ -80,9 +80,7 @@ def representative_id(family: FamilyDecl) -> ConstructorId:
         The identity of the constructor named `representative_name` of
         the family's name.
     """
-    return ConstructorId.derive(
-        family.id, "constructor", representative_name(family.name)
-    )
+    return ConstructorId.declared(family.id, representative_name(family.name))
 
 
 def hides_constructors(family: FamilyDecl) -> bool:

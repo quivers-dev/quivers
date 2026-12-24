@@ -269,7 +269,7 @@ def native_pushforward_law(
         score_type = REAL
 
     density = NamedComputation(
-        id=ComputationId.derive(module.module, "native-law", name, "density"),
+        id=ComputationId.owned(module.module, name, "native-law", name, "density"),
         name=f"{name}_density",
         telescope=(),
         parameters=(*formals, point),
@@ -278,7 +278,7 @@ def native_pushforward_law(
         origin=origin,
     )
     jacobian = density.with_(
-        id=ComputationId.derive(module.module, "native-law", name, "jacobian"),
+        id=ComputationId.owned(module.module, name, "native-law", name, "jacobian"),
         name=f"{name}_jacobian_value",
         body=Return(value=adjustment),
         type=ComputationType(result=REAL, effects=EffectRow()),
@@ -335,7 +335,7 @@ def native_pushforward_law(
                 origin=SiteProvenance(origin=origin),
             )
         computation = NamedComputation(
-            id=ComputationId.derive(module.module, "native-law", name, "sampler"),
+            id=ComputationId.owned(module.module, name, "native-law", name, "sampler"),
             name=f"{name}_sampler",
             telescope=(),
             parameters=tuple(formals),
@@ -355,7 +355,7 @@ def native_pushforward_law(
         role = f"guard_{index}"
         guard = _convert(
             density.with_(
-                id=ComputationId.derive(module.module, "native-law", name, role),
+                id=ComputationId.owned(module.module, name, "native-law", name, role),
                 name=f"{name}_{role}",
                 body=Return(value=condition),
                 type=ComputationType(result=BOOL, effects=EffectRow()),

@@ -1413,8 +1413,11 @@ def _check_deduction_guard_scope(
         scoped = None
         if outer is not None:
             if isinstance(guard, _deduction_guards._TermGuard):
-                owner = FamilyId.derive(
-                    module.module, "family", member_name(presentation.name, "Item")
+                owner = FamilyId.owned(
+                    module.module,
+                    member_name(presentation.name, "Item"),
+                    "family",
+                    member_name(presentation.name, "Item"),
                 )
                 families, constructors = guard.declarations
                 if (

@@ -224,9 +224,11 @@ def validate_linear_goal(
     handler_name = member_name(name, "query_linear_goal")
     if (
         definition.name != handler_name
-        or definition.id != HandlerId.derive(module, "handler", handler_name)
+        or definition.id
+        != HandlerId.owned(module, handler_name, "handler", handler_name)
         or interface.ref.name != effect_name
-        or interface.ref.id != EffectId.derive(module, "effect", effect_name)
+        or interface.ref.id
+        != EffectId.owned(module, effect_name, "effect", effect_name)
     ):
         raise KernelError("linear deduction goal names a different nominal recurrence")
     if (

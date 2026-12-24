@@ -143,8 +143,8 @@ structure declarations differ from the ones it was built from.
 
 The core checks every structure declaration with its module:
 
-- identities are distinct and derive from the module, the kind, the name, and
-  the occurrence;
+- identities are distinct and derive from the declaring module, the kind, the
+  name, and the occurrence;
 - exports are numbered in order from zero, and only exports carry an order;
 - every reference names a structure declaration of the module;
 - a record's field labels are distinct, a mapping's keys are distinct and

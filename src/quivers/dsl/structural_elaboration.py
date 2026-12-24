@@ -528,7 +528,9 @@ class _StructuralElaboration:
         )
         family_name = member_name(declaration.name, "Graph")
         family = FamilyDecl(
-            id=FamilyId.derive(self.source.module_name, "family", family_name),
+            id=FamilyId.owned(
+                self.source.module_name, family_name, "family", family_name
+            ),
             name=family_name,
             parameters=(),
             indices=(IndexBinder(name="sort", sort=sort, refinable=True),),
@@ -663,8 +665,9 @@ class _StructuralElaboration:
 
         for component in getattr(self, "_structural_components", {}).values():
             signature = ComputationSignature(
-                id=ComputationId.derive(
+                id=ComputationId.owned(
                     self.source.module_name,
+                    component.name,
                     "computation",
                     component.name,
                 ),
@@ -689,8 +692,9 @@ class _StructuralElaboration:
             if encoder is None or decoder is None:
                 continue
             signature = ComputationSignature(
-                id=ComputationId.derive(
+                id=ComputationId.owned(
                     self.source.module_name,
+                    declaration.name,
                     "computation",
                     declaration.name,
                 ),

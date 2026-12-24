@@ -303,10 +303,10 @@ def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
             f"object {root!r} repeats the symbol {repeated!r}, so it is not a type",
             code="qiec-kind",
         )
-    family_id = FamilyId.derive(elaborator.source.module_name, "family", root)
+    family_id = FamilyId.owned(elaborator.source.module_name, root, "family", root)
     constructors = tuple(
         ConstructorDecl(
-            id=ConstructorId.derive(family_id, "constructor", symbol),
+            id=ConstructorId.declared(family_id, symbol),
             family=family_id,
             name=quoted_member_name(root, symbol),
             telescope=(),

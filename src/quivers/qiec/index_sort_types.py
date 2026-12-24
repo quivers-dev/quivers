@@ -87,7 +87,7 @@ def index_sort_family(sort: UserIndexSort) -> IndexSortFamily:
     family_id = FamilyId.derive("index sort", sort.name, sort.constructors)
     constructors = tuple(
         ConstructorDecl(
-            id=ConstructorId.derive(family_id, "constructor", name),
+            id=ConstructorId.declared(family_id, name),
             family=family_id,
             name=name,
             telescope=(),

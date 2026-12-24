@@ -108,6 +108,7 @@ from quivers.qiec.names import (
     split_member,
     split_module,
     value_reading,
+    declaration_of,
 )
 from quivers.qiec.substitution import (
     StaticSubstitution,
@@ -2415,8 +2416,12 @@ class _PatternElaboration:
                         continue
                     parameters.append(variable)
         names = tuple(f"p{position}" for position in range(len(parameters)))
-        family_id = FamilyId.derive(
-            self.source.module_name, "selector", match.path, node
+        family_id = FamilyId.owned(
+            self.source.module_name,
+            declaration_of(match.path),
+            "selector",
+            match.path,
+            node,
         )
         family_name = _generated_name("__select", family_id)
         constructors: dict[int, ConstructorDecl] = {}
@@ -2533,8 +2538,14 @@ class _PatternElaboration:
         for arm_index in sorted(region.arms):
             arm = region.arms[arm_index]
             constructor = selector.constructors[arm_index]
-            scope_id = StaticScopeId.derive(
-                self.source.module_name, match.path, "select", node, "branch", arm_index
+            scope_id = StaticScopeId.owned(
+                self.source.module_name,
+                declaration_of(match.path),
+                match.path,
+                "select",
+                node,
+                "branch",
+                arm_index,
             )
             skolems = constructor_skolems(constructor, scope_id)
             substitution = _selector_substitution(selector, constructor, skolems)
@@ -3112,8 +3123,12 @@ class _PatternElaboration:
                         continue
                     parameters.append(variable)
         names = tuple(f"p{position}" for position in range(len(parameters)))
-        family_id = FamilyId.derive(
-            self.source.module_name, "stage", match.path, switch.id
+        family_id = FamilyId.owned(
+            self.source.module_name,
+            declaration_of(match.path),
+            "stage",
+            match.path,
+            switch.id,
         )
         family_name = _generated_name("__stage", family_id)
         stage_constructors: dict[str, ConstructorDecl] = {}
@@ -3218,8 +3233,13 @@ class _PatternElaboration:
             alternative = alternatives[cast(str, branch.key)]
             stage = stage_constructors[alternative.key]
             item = inputs[alternative.key]
-            scope_id = StaticScopeId.derive(
-                self.source.module_name, match.path, "stage", switch.id, alternative.key
+            scope_id = StaticScopeId.owned(
+                self.source.module_name,
+                declaration_of(match.path),
+                match.path,
+                "stage",
+                switch.id,
+                alternative.key,
             )
             skolems = constructor_skolems(stage, scope_id)
             substitution = StaticSubstitution(
@@ -3296,8 +3316,13 @@ class _PatternElaboration:
                     scope=scope_id,
                 )
             )
-        default_scope = StaticScopeId.derive(
-            self.source.module_name, match.path, "stage", switch.id, "default"
+        default_scope = StaticScopeId.owned(
+            self.source.module_name,
+            declaration_of(match.path),
+            match.path,
+            "stage",
+            switch.id,
+            "default",
         )
         body, body_type = self._lower_node(
             match,
@@ -3356,11 +3381,17 @@ class _PatternElaboration:
         """
         if switch.occurrence == () and switch.id == match.tree.root:
             position = _first_clause(match.resolved, alternative.key)
-            return StaticScopeId.derive(
-                self.source.module_name, match.path, "branch", position, constructor.id
+            return StaticScopeId.owned(
+                self.source.module_name,
+                declaration_of(match.path),
+                match.path,
+                "branch",
+                position,
+                constructor.id,
             )
-        return StaticScopeId.derive(
+        return StaticScopeId.owned(
             self.source.module_name,
+            declaration_of(match.path),
             match.path,
             "test",
             switch.id,

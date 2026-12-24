@@ -79,6 +79,7 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
 )
+from quivers.qiec.names import declaration_of
 
 if TYPE_CHECKING:
     from quivers.dsl.deduction_elaboration import _Context, _System
@@ -134,7 +135,7 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
         return
     module = elaborator.source.module_name
     name = system.name("Members")
-    identity = FamilyId.derive(module, "family", name)
+    identity = FamilyId.owned(module, name, "family", name)
     ids = tuple(ConstructorId.derive(identity, tag) for tag in ("nil", "cons"))
     family = FamilyDecl(
         id=identity, name=name, parameters=(), indices=(), constructors=ids
@@ -184,7 +185,7 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
     )
     for mode, arguments, result in modes:
         effect_name = system.interface(f"Structural_{mode}")
-        effect_id = EffectId.derive(module, "effect", effect_name)
+        effect_id = EffectId.owned(module, effect_name, "effect", effect_name)
         operation = OperationDef(
             id=OperationId.derive(effect_id, "operation", "query"),
             name="query",
@@ -317,7 +318,9 @@ def declare_chart(
             )
         else:
             name = system.name(name)
-            identity = FamilyId.derive(elaborator.source.module_name, "family", name)
+            identity = FamilyId.owned(
+                elaborator.source.module_name, name, "family", name
+            )
             family = FamilyDecl(
                 id=identity,
                 name=name,
@@ -831,8 +834,9 @@ class _Chart:
                     static_arguments=(),
                     fields=fs,
                     body=body,
-                    scope=StaticScopeId.derive(
+                    scope=StaticScopeId.owned(
                         self.c.module,
+                        declaration_of(self.c.path),
                         self.c.path,
                         "chart",
                         *(f.name for f in fields),
@@ -1854,8 +1858,12 @@ class _Chart:
                     static_arguments=(),
                     fields=(),
                     body=Return(value=accumulated),
-                    scope=StaticScopeId.derive(
-                        c.module, c.path, "members", quotient.empty.id
+                    scope=StaticScopeId.owned(
+                        c.module,
+                        declaration_of(c.path),
+                        c.path,
+                        "members",
+                        quotient.empty.id,
                     ),
                 ),
                 CaseBranch(
@@ -1863,8 +1871,9 @@ class _Chart:
                     static_arguments=(),
                     fields=fields,
                     body=prefix(0, {}, Var(local=member_field), Var(local=tail_field)),
-                    scope=StaticScopeId.derive(
+                    scope=StaticScopeId.owned(
                         c.module,
+                        declaration_of(c.path),
                         c.path,
                         "members",
                         *(f.name for f in fields),
@@ -2178,7 +2187,9 @@ def _indexed_goals(context: _Context) -> Callable[[Value, Value], Computation] |
     )
     term_type = tensor_type(system.item, (IndexLiteral(value=len(terms), sort=NAT),))
     effect_name = system.interface("BooleanChart")
-    effect_id = EffectId.derive(elaborator.source.module_name, "effect", effect_name)
+    effect_id = EffectId.owned(
+        elaborator.source.module_name, effect_name, "effect", effect_name
+    )
     operation = OperationDef(
         id=OperationId.derive(effect_id, "operation", "query"),
         name="query",

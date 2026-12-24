@@ -2608,7 +2608,9 @@ def _elaborate_marginal_chain(
     sequence = _helper_local(_CHAIN, "xs", local.type)
     carried = _helper_local(_CHAIN, "log_filter", filter_type)
     passed_locals = tuple(_helper_input(_CHAIN, item) for item in passed)
-    identity = ComputationId.derive(elaborator.source.module_name, "computation", name)
+    identity = ComputationId.owned(
+        elaborator.source.module_name, name, "computation", name
+    )
     helper = ComputationSignature(
         id=identity,
         name=name,
@@ -3180,7 +3182,9 @@ def _elaborate_gaussian_chain(
     covariance = _helper_local(_CHAIN, "covariance", matrix_type)
     observed_params = tuple(_helper_input(_CHAIN, item) for item in observed_locals)
     passed_locals = tuple(_helper_input(_CHAIN, item) for item in passed)
-    identity = ComputationId.derive(elaborator.source.module_name, "computation", name)
+    identity = ComputationId.owned(
+        elaborator.source.module_name, name, "computation", name
+    )
     helper = ComputationSignature(
         id=identity,
         name=name,
@@ -5024,7 +5028,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         declared_handlers: dict[str, HandlerDef] = {}
         for (grouped, reduction), name in MARGINAL_HANDLERS.items():
             declared_handlers[name] = HandlerDef(
-                id=HandlerId.derive(self.source.module_name, "handler", name),
+                id=HandlerId.owned(self.source.module_name, name, "handler", name),
                 name=name,
                 effect=random.ref,
                 clauses=(
@@ -5242,8 +5246,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if parameter.name in available:
                 authored.append(available.pop(parameter.name))
         telescope = (*authored, *available.values())
-        identity = ComputationId.derive(
-            self.source.module_name, "computation", declaration.name
+        identity = ComputationId.owned(
+            self.source.module_name, declaration.name, "computation", declaration.name
         )
         signature = ComputationSignature(
             id=identity,
@@ -5362,7 +5366,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the computation does not check.
         """
         name = f"{declaration.name}.reports"
-        identity = ComputationId.derive(self.source.module_name, "computation", name)
+        identity = ComputationId.owned(
+            self.source.module_name, name, "computation", name
+        )
         signature = ComputationSignature(
             id=identity,
             name=name,
@@ -7997,7 +8003,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for index, value in enumerate(extra)
         )
         telescope = (IndexBinder(name=extent.name, sort=extent.sort),)
-        identity = ComputationId.derive(self.source.module_name, "computation", name)
+        identity = ComputationId.owned(
+            self.source.module_name, name, "computation", name
+        )
         helper = ComputationSignature(
             id=identity,
             name=name,
@@ -8358,7 +8366,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         result_type = states_type if gathers else state_type
         initial = _helper_local(_SCAN, "initial", state_type)
         carried = tuple(_helper_input(_SCAN, item) for item in passed)
-        identity = ComputationId.derive(self.source.module_name, "computation", name)
+        identity = ComputationId.owned(
+            self.source.module_name, name, "computation", name
+        )
         helper = ComputationSignature(
             id=identity,
             name=name,
@@ -12020,7 +12030,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         statics: tuple[StaticArgument, ...] = tuple(
             IndexVariable(name=binder.name, sort=binder.sort) for binder in telescope
         )
-        identity = ComputationId.derive(self.source.module_name, "computation", name)
+        identity = ComputationId.owned(
+            self.source.module_name, name, "computation", name
+        )
         signature = ComputationSignature(
             id=identity,
             name=name,

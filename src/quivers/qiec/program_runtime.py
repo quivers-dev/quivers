@@ -363,7 +363,7 @@ def _build_wrapped_module(
             The declaration, scoring into the ``score`` instance.
         """
         return HandlerDef(
-            id=HandlerId.derive(module.module, "handler", handler_name),
+            id=HandlerId.owned(module.module, handler_name, "handler", handler_name),
             name=handler_name,
             effect=random.entry.effect,
             clauses=(
@@ -504,7 +504,9 @@ def _build_wrapped_module(
         handlers.append(store)
     wrapper_name = f"__{role}_{name}"
     wrapper = NamedComputation(
-        id=ComputationId.derive(module.module, "computation", wrapper_name),
+        id=ComputationId.owned(
+            module.module, wrapper_name, "computation", wrapper_name
+        ),
         name=wrapper_name,
         telescope=computation.telescope,
         parameters=parameters,
@@ -1594,7 +1596,9 @@ def _build_deduction_wrapper(
     )
     wrapper_name = f"__deduction_{computation.name}"
     wrapper = NamedComputation(
-        id=ComputationId.derive(module.module, "computation", wrapper_name),
+        id=ComputationId.owned(
+            module.module, wrapper_name, "computation", wrapper_name
+        ),
         name=wrapper_name,
         telescope=computation.telescope,
         parameters=parameters,

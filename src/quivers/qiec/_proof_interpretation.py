@@ -59,7 +59,12 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
 )
-from quivers.qiec.names import MEMBER_SEPARATOR, member_name, split_module
+from quivers.qiec.names import (
+    MEMBER_SEPARATOR,
+    member_name,
+    split_module,
+    declaration_of,
+)
 
 
 class PrefoldInterpretationDecl(InterpretationDecl):
@@ -758,7 +763,7 @@ def _fold_signature(
         ),
     )
     return ComputationSignature(
-        id=ComputationId.derive(module, "computation", name),
+        id=ComputationId.owned(module, name, "computation", name),
         name=name,
         telescope=tuple(telescope),
         parameters=(proof,),
@@ -849,7 +854,7 @@ def _fold_branch(
         The branch with canonical rigid constructor indices and ordered calls.
     """
     path = (*origin.structural_path, "branch", constructor.name)
-    scope = StaticScopeId.derive(origin.module, path)
+    scope = StaticScopeId.owned(origin.module, declaration_of(path), path)
     skolems = constructor_skolems(constructor, scope)
     substitution = instantiate_telescope(constructor.telescope, skolems)
     fields = tuple(

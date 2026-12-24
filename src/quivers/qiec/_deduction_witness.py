@@ -289,7 +289,7 @@ def weighted_items_family(module: str, owner: str) -> FamilyDecl:
         The ``WeightedItems`` family with its ``nil`` and ``cons`` constructors.
     """
     name = member_name(owner, "WeightedItems")
-    identity = FamilyId.derive(module, "family", name)
+    identity = FamilyId.owned(module, name, "family", name)
     return FamilyDecl(
         id=identity,
         name=name,
@@ -484,7 +484,7 @@ def witness_layout(
             path is not a sequence of identifier segments.
         """
         family_name = member_name(owner, name)
-        family_id = FamilyId.derive(module, "family", family_name)
+        family_id = FamilyId.owned(module, family_name, "family", family_name)
         labels = tuple(MEMBER_SEPARATOR.join((name, member)) for member in members)
         ids = tuple(ConstructorId.derive(family_id, key, label) for label in labels)
         declaration = FamilyDecl(
@@ -869,7 +869,9 @@ def validate_witness(
         raise KernelError(f"invalid finite witness budgets: {refusal}")
     owner = presentation.name
     item = registry.families.get(
-        FamilyId.derive(module, "family", member_name(owner, "Item"))
+        FamilyId.owned(
+            module, member_name(owner, "Item"), "family", member_name(owner, "Item")
+        )
     )
     if item is None:
         raise KernelError("invalid finite witness item family")

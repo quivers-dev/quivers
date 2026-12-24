@@ -471,12 +471,68 @@ def split_module(name: str) -> tuple[str | None, str]:
     -------
     tuple[str | None, str]
         The module path (``None`` for a root module's own declaration)
-        and the name within the module.
+        and the name within the module. A separator inside brackets belongs
+        to the path of a sealing, ``(M:>S)#site``, or to an argument of the
+        name, and does not split it.
     """
-    module, separator, local = name.partition(MODULE_SEPARATOR)
-    if not separator:
+    if MODULE_SEPARATOR not in name:
         return None, name
-    return module, local
+    depth = 0
+    for position, char in enumerate(name):
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            depth -= 1
+        elif char == MODULE_SEPARATOR and depth == 0:
+            return name[:position], name[position + 1 :]
+    return None, name
+
+
+def declaration_of(structural_path: tuple[str | int, ...]) -> str:
+    """The module-level declaration a structural path lies under.
+
+    A path begins with the kind of the declaration and then its flat name,
+    ``("computations", "f", ...)``; a structural component's has its role
+    between the two, ``("structural", "encoder", "E", ...)``.
+
+    Parameters
+    ----------
+    structural_path : tuple[str | int, ...]
+        A source origin's structural path.
+
+    Returns
+    -------
+    str
+        The declaration's flat name, or the empty string for a path that
+        names none.
+    """
+    position = 2 if structural_path[:1] == ("structural",) else 1
+    if len(structural_path) <= position:
+        return ""
+    name = structural_path[position]
+    return name if isinstance(name, str) else ""
+
+
+def within_module(module_path: str, text: str) -> str:
+    """Write a text's flat names as the named module writes them.
+
+    Parameters
+    ----------
+    module_path : str
+        The module.
+    text : str
+        A flat name, or a text that contains some.
+
+    Returns
+    -------
+    str
+        The text with the module's own names bare; every other module's stay
+        qualified.
+    """
+    qualifier = f"{module_path}{MODULE_SEPARATOR}"
+    if qualifier not in text:
+        return text
+    return re.sub(rf"(?<![\w.#)]){re.escape(qualifier)}(?!>)", "", text)
 
 
 def source_spelling(name: str) -> str:

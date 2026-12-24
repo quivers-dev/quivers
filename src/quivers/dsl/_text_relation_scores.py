@@ -105,7 +105,7 @@ from quivers.qiec.foreign import (
 from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId, HandlerId
 from quivers.qiec.kinds import DATA_ROW, NAT, TypeBinder
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, declaration_of
 from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.rows import RowContainment, RowOptional, RowPredicate
 from quivers.qiec.terms import (
@@ -890,8 +890,8 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
                     f"relation tape {index} conflicts with a declaration",
                     code="qiec-relation-declaration",
                 )
-            family_id = FamilyId.derive(
-                elaborator.source.module_name, "family", family_name
+            family_id = FamilyId.owned(
+                elaborator.source.module_name, family_name, "family", family_name
             )
             constructors = tuple(
                 ConstructorDecl(
@@ -1365,7 +1365,9 @@ def _slots_helper(
             code="qiec-relation-declaration",
         )
     signature = ComputationSignature(
-        id=ComputationId.derive(source.module_name, "computation", computation_name),
+        id=ComputationId.owned(
+            source.module_name, computation_name, "computation", computation_name
+        ),
         name=computation_name,
         telescope=(),
         parameters=(user_weights,),
@@ -1887,7 +1889,9 @@ def declare_query(
         slots = Local(name="slots", type=inputs[count])
         arguments[count] = Var(local=slots)
     signature = ComputationSignature(
-        id=ComputationId.derive(source.module_name, "computation", computation_name),
+        id=ComputationId.owned(
+            source.module_name, computation_name, "computation", computation_name
+        ),
         name=computation_name,
         telescope=telescope,
         parameters=tuple(local.type for local in parameters),
@@ -1926,7 +1930,7 @@ def declare_query(
     argument_type = product_type(*inputs)
     handler = HandlerDef(
         name=member_name(computation_name, "handler"),
-        id=HandlerId.derive(source.module_name, *path, "handler"),
+        id=HandlerId.owned(source.module_name, declaration_of(path), *path, "handler"),
         effect=effect,
         clauses=(
             HandlerClauseDef(

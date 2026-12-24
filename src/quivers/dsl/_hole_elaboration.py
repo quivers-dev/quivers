@@ -166,7 +166,7 @@ class _HoleElaboration:
                 if name in self.families:
                     continue
                 self.families[name] = FamilyDecl(
-                    id=FamilyId.derive(self.source.module_name, "family", name),
+                    id=FamilyId.owned(self.source.module_name, name, "family", name),
                     name=name,
                     parameters=(),
                     indices=(),

@@ -34,7 +34,7 @@ from collections.abc import Callable
 
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.identifiers import ConstructorId, FamilyId, StaticScopeId
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, declaration_of
 from quivers.qiec.terms import (
     Case,
     LiteralValue,
@@ -168,19 +168,15 @@ class SignatureNormalizer:
             ``Sig.S.Step`` with ``none`` and ``some``.
         """
         name = self.ops.op(sort, "Step")
-        identity = FamilyId.derive(self.ops.module, "family", name)
+        identity = FamilyId.owned(self.ops.module, name, "family", name)
         return FamilyDecl(
             id=identity,
             name=name,
             parameters=(),
             indices=(),
             constructors=(
-                ConstructorId.derive(
-                    identity, "constructor", member_name(name, "none")
-                ),
-                ConstructorId.derive(
-                    identity, "constructor", member_name(name, "some")
-                ),
+                ConstructorId.declared(identity, member_name(name, "none")),
+                ConstructorId.declared(identity, member_name(name, "some")),
             ),
             closed=True,
         )
@@ -336,8 +332,13 @@ class SignatureNormalizer:
                         static_arguments=(),
                         fields=(),
                         body=none(),
-                        scope=StaticScopeId.derive(
-                            self.ops.module, path, "branch", 0, none_decl.id
+                        scope=StaticScopeId.owned(
+                            self.ops.module,
+                            declaration_of(path),
+                            path,
+                            "branch",
+                            0,
+                            none_decl.id,
                         ),
                     ),
                     CaseBranch(
@@ -345,8 +346,13 @@ class SignatureNormalizer:
                         static_arguments=(),
                         fields=(term,),
                         body=some(term),
-                        scope=StaticScopeId.derive(
-                            self.ops.module, path, "branch", 1, some_decl.id
+                        scope=StaticScopeId.owned(
+                            self.ops.module,
+                            declaration_of(path),
+                            path,
+                            "branch",
+                            1,
+                            some_decl.id,
                         ),
                     ),
                 ),

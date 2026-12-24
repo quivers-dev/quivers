@@ -133,6 +133,7 @@ from quivers.qiec.types import (
     sum_summands,
 )
 from quivers.qiec.phrases import Mention, joined, mention_row, mention_static, phrase
+from quivers.qiec.names import declaration_of
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -714,7 +715,7 @@ class _RowElaboration:
         )
         name = f"{signature.name}__fields_{count}"
         instance = ComputationSignature(
-            id=ComputationId.derive(self.source.module_name, "computation", name),
+            id=ComputationId.owned(self.source.module_name, name, "computation", name),
             name=name,
             telescope=(),
             parameters=tuple(
@@ -1550,7 +1551,9 @@ class _RowElaboration:
                 then=body,
             )
         function = Lambda(
-            code=ComputationId.derive(self.source.module_name, "function", *path),
+            code=ComputationId.owned(
+                self.source.module_name, declaration_of(path), "function", *path
+            ),
             name=local.name,
             parameter=argument,
             body=body,
@@ -1883,7 +1886,9 @@ class _RowElaboration:
             else self._synthesized_function_type(domain, body, inner, authored)
         )
         function = Lambda(
-            code=ComputationId.derive(self.source.module_name, "function", *path),
+            code=ComputationId.owned(
+                self.source.module_name, declaration_of(path), "function", *path
+            ),
             name=name or f"__lambda_{authored.line}_{authored.col}",
             parameter=parameter,
             body=body,
@@ -2095,8 +2100,12 @@ class _RowElaboration:
                 for position, type_ in enumerate(parameters)
             )
         return Lambda(
-            code=ComputationId.derive(
-                self.source.module_name, "function", *path, signature.name
+            code=ComputationId.owned(
+                self.source.module_name,
+                declaration_of(path),
+                "function",
+                *path,
+                signature.name,
             ),
             name=signature.name,
             parameter=argument,
@@ -3136,7 +3145,9 @@ class _RowElaboration:
             result_type=result_type,
         )
         function = Lambda(
-            code=ComputationId.derive(self.source.module_name, "function", *path),
+            code=ComputationId.owned(
+                self.source.module_name, declaration_of(path), "function", *path
+            ),
             name=f"__case_{authored.line}_{authored.col}",
             parameter=parameter,
             body=body,
@@ -3346,7 +3357,9 @@ class _RowElaboration:
             result_type=result_type,
         )
         function = Lambda(
-            code=ComputationId.derive(self.source.module_name, "function", *path),
+            code=ComputationId.owned(
+                self.source.module_name, declaration_of(path), "function", *path
+            ),
             name=f"__case_{authored.line}_{authored.col}",
             parameter=parameter,
             body=body,
@@ -3694,7 +3707,9 @@ class _RowElaboration:
             )
 
         return Lambda(
-            code=ComputationId.derive(self.source.module_name, "function", *path),
+            code=ComputationId.owned(
+                self.source.module_name, declaration_of(path), "function", *path
+            ),
             name=f"__cases_{authored.line}_{authored.col}",
             parameter=parameter,
             body=VariantSplit(

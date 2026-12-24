@@ -1529,8 +1529,8 @@ class TermEvaluator:
         computation, result, effects = body(values)
         return RuntimeClosure(
             function=Lambda(
-                code=ComputationId.derive(
-                    self.module.module, "test-function", term.name
+                code=ComputationId.owned(
+                    self.module.module, term.name, "test-function", term.name
                 ),
                 name=term.name,
                 parameter=argument,

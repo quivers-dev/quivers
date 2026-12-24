@@ -366,10 +366,12 @@ def check_packed_boolean_bindings(
         if (
             wrapper.name != wrapper_name
             or wrapper.id
-            != ComputationId.derive(module.module, "computation", wrapper_name)
+            != ComputationId.owned(
+                module.module, wrapper_name, "computation", wrapper_name
+            )
             or query.name != query_name
             or query.id
-            != ComputationId.derive(module.module, "computation", query_name)
+            != ComputationId.owned(module.module, query_name, "computation", query_name)
             or wrapper.origin.structural_path != path
         ):
             raise RuleError("packed Boolean interpretation has a stale nominal use")

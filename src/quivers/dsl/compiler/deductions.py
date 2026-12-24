@@ -1383,7 +1383,12 @@ def _item_declarations(
         The family ``<D>.Item`` and its constructors in family order, or
         ``None`` when the module declares none.
     """
-    family_id = FamilyId.derive(module.module, "family", member_name(deduction, "Item"))
+    family_id = FamilyId.owned(
+        module.module,
+        member_name(deduction, "Item"),
+        "family",
+        member_name(deduction, "Item"),
+    )
     family = next((item for item in module.families if item.id == family_id), None)
     if family is None:
         return None
