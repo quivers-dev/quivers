@@ -541,11 +541,20 @@ export p
 """
 
 
+FAMILY_PARAMETER_LET = FAMILY_PARAMETER.replace(
+    "    let y <- sample Normal(loc=real(int(c)), scale=1.0)\n",
+    "    let k = int(c)\n    let y <- sample Normal(loc=real(k), scale=1.0)\n",
+)
+
+
+@pytest.mark.parametrize(
+    "source", [FAMILY_PARAMETER, FAMILY_PARAMETER_LET], ids=["argument", "let"]
+)
 @pytest.mark.parametrize(("constructor", "position"), [("Red", 0), ("Blue", 2)])
 def test_a_compiled_program_takes_the_position_of_a_family_parameter_as_a_run_does(
-    constructor: str, position: int
+    source: str, constructor: str, position: int
 ) -> None:
-    program = loads(FAMILY_PARAMETER)
+    program = loads(source)
     compiled = program.morphism
     assert compiled is not None
     joint = compiled.log_joint(  # type: ignore[operator]

@@ -15,6 +15,7 @@ from collections.abc import (
     Collection,
     Hashable,
     Iterable,
+    Iterator,
     Mapping,
     Sequence,
 )
@@ -1165,9 +1166,7 @@ def _uses_checked_tensors(
             isinstance(argument, QiecFinType) for argument in written.static_arguments
         ):
             return True
-    stack: list[object] = list(decl.draws)
-    while stack:
-        node = stack.pop()
+    for node in _authored_nodes(decl):
         if isinstance(node, LetExprTabulation | LetExprReduction):
             return True
         if isinstance(node, LetExprBinOp) and node.op in (">>", "<<", "@"):
@@ -1190,11 +1189,57 @@ def _uses_checked_tensors(
             and has_finite_arrow_type()
         ):
             return True
+    return False
+
+
+def _authored_nodes(decl: ProgramDecl) -> Iterator[dx.Model]:
+    """Every syntax node of a program's body, as written.
+
+    Parameters
+    ----------
+    decl : ProgramDecl
+        The program.
+
+    Yields
+    ------
+    dx.Model
+        Each node of its steps, depth first.
+    """
+    stack: list[object] = list(decl.draws)
+    while stack:
+        node = stack.pop()
         if isinstance(node, tuple):
             stack.extend(node)
         elif isinstance(node, dx.Model):
+            yield node
             stack.extend(getattr(node, name) for name in type(node).__field_specs__)
-    return False
+
+
+def _takes_positions(decl: ProgramDecl) -> bool:
+    """Whether a program's body writes ``int(...)``, in a let or a draw's argument.
+
+    Outside the tabulations and tensor parameters `_uses_checked_tensors`
+    reads, an element of a named finite type meets its position only in
+    ``int(...)``, whose position the checked computation alone evaluates.
+    Only such a body is decided by lowering the checked module
+    (`_has_named_positions`); any other body is decided without it, so a
+    refusal of the module does not preempt the compiled program's own.
+
+    Parameters
+    ----------
+    decl : ProgramDecl
+        The program.
+
+    Returns
+    -------
+    bool
+        True when the body writes ``int(...)``.
+    """
+    return any(
+        (isinstance(node, LetExprCall) and node.func == "int")
+        or (isinstance(node, DrawArgDist) and node.family == "int")
+        for node in _authored_nodes(decl)
+    )
 
 
 _ELEMENT_TYPES = frozenset({"Real", "Int", "Bool", "String", "LogWeight", "Unit"})
@@ -5553,7 +5598,7 @@ class _ProgramsMixin:
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
             or parameter_law
             or decl.name in self._call_refusals
-            or self._has_named_positions(decl.name)
+            or (_takes_positions(decl) and self._has_named_positions(decl.name))
             or _uses_checked_tensors(
                 decl,
                 has_finite_arrow_type=self._has_finite_arrow_type,
