@@ -641,3 +641,25 @@ def test_a_three_level_chain_migrates_in_one_run(tmp_path: Path) -> None:
         "B.Duration * Real", "B.Duration, Real"
     )
     assert paths["top"][0].read_text() == _LENGTHS
+
+
+def test_a_literate_module_resolves_its_imports_in_its_package(tmp_path: Path) -> None:
+    """A block of a package's literate module imports a sibling by package path.
+
+    The block is a root read in the package's build, and its sibling is
+    read migrated, so the package migrates in one command.
+    """
+    package = write_package(
+        tmp_path / "spans",
+        package_manifest("spans", "0.1.0", modules=("spans.dur", "spans.use")),
+        {},
+    )
+    (package / "spans").mkdir()
+    durations = package / "spans" / "dur.qvr.md"
+    widths = package / "spans" / "use.qvr.md"
+    durations.write_text(_DURATIONS)
+    importer = _WIDTHS.replace("import dur as T", "import spans.dur as T")
+    widths.write_text(importer)
+    assert migrate_cli.main(_args(package)) == 0
+    assert durations.read_text() == _DURATIONS.replace("Real * Real", "Real, Real")
+    assert widths.read_text() == importer

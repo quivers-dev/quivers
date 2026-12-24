@@ -46,10 +46,15 @@ from quivers.dsl.compiler._checked_verdicts import (
     using_checked_verdicts,
 )
 from quivers.dsl.loading import check_flat_program, module_stem
-from quivers.dsl.modules import MappingLoader, ModuleGraph, load_source_graph
+from quivers.dsl.modules import (
+    ChainLoader,
+    MappingLoader,
+    ModuleGraph,
+    load_source_graph,
+)
 from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
 from quivers.dsl.modules.errors import ModuleError
-from quivers.dsl.modules.identity import parse_module_path
+from quivers.dsl.modules.identity import HoleModule, parse_module_path
 from quivers.dsl.program_elaboration import CODOMAIN_OBSERVER, CodomainFactor
 from quivers.dsl.modules.interpret import FlatProgram, interpret
 from quivers.dsl.modules.resolve import Resolution
@@ -57,6 +62,7 @@ from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
 from quivers.qiec.types import IndexTerm
+from quivers.packages.manifest import find_package_root
 from quivers.packages.workspace import (
     PackageError,
     Workspace,
@@ -609,25 +615,60 @@ class MigrationUnit(ValueModel):
             self.graphs[path] = found
         return found
 
+    def _build(self, workspace: Workspace) -> WorkspaceResolution:
+        """The build a workspace's files are read in, resolved once per unit."""
+        resolution = self.builds.get(workspace.root)
+        if resolution is None:
+            resolution = workspace.resolve()
+            self.builds[workspace.root] = resolution
+        return resolution
+
     def _load_graph(self, path: str) -> ModuleGraph:
-        """Load the module graph rooted at one file of the unit."""
+        """Load the module graph rooted at one file of the unit.
+
+        A module of a package is loaded as that module in its package's
+        build. Any other file, or a block of a Markdown file, is a root:
+        its imports resolve among the unit's loose files, then, when it
+        lies in a package's directory, among the modules of that package's
+        build (with the build's links to the holes the graph imports), and
+        then beside it and below the unit's roots.
+        """
         text = self.source(path).decode("utf-8")
         found = _package_module(path)
         if found is not None:
             workspace, module = found
-            resolution = self.builds.get(workspace.root)
-            if resolution is None:
-                resolution = workspace.resolve()
-                self.builds[workspace.root] = resolution
             overlay = self._overlay(workspace)
             overlay[module] = text
-            return workspace.load(module, resolution, overlay=overlay)
+            return workspace.load(module, self._build(workspace), overlay=overlay)
         directories = (Path(path).parent, *(Path(root) for root in self.roots))
+        loose = self._loose_loader(directories)
+        host = _host_workspace(path)
+        if host is None:
+            return load_source_graph(text, label=path, loader=loose, roots=directories)
+        resolution = self._build(host)
+        loader = ChainLoader(
+            (
+                loose,
+                MappingLoader(self._overlay(host), label="<migration unit>"),
+                host.loader(resolution),
+            )
+        )
+        graph = load_source_graph(text, label=path, loader=loader, roots=directories)
+        imported = {
+            ".".join(resolved.module.path)
+            for checked in graph.checked.values()
+            for resolved in checked.imports
+            if isinstance(resolved.module, HoleModule)
+        }
+        links = {
+            hole: filler
+            for hole, filler in host.links(resolution).items()
+            if hole in imported
+        }
+        if not links:
+            return graph
         return load_source_graph(
-            text,
-            label=path,
-            loader=self._loose_loader(directories),
-            roots=directories,
+            text, label=path, loader=loader, roots=directories, links=links
         )
 
     def _flat_program(self, path: str) -> FlatProgram:
@@ -849,6 +890,19 @@ def _package_module(path: str) -> tuple[Workspace, str] | None:
     if not candidate.is_file():
         return None
     return package_module_of(candidate)
+
+
+def _host_workspace(path: str) -> Workspace | None:
+    """The package whose directory holds a file, or the file a block is of.
+
+    A block of a Markdown file is labelled ``FILE#block`` (or below
+    ``FILE#files``); it lies where its file does.
+    """
+    candidate = Path(path.split("#", 1)[0])
+    if not candidate.is_file():
+        return None
+    directory = find_package_root(candidate.resolve())
+    return Workspace(directory) if directory is not None else None
 
 
 class FileContext(dx.Model):
