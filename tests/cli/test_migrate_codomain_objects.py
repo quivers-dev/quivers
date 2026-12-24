@@ -192,21 +192,157 @@ def test_a_product_return_gets_a_product_codomain(tmp_path: Path) -> None:
     ).replace(": Obs -> Obs", ": Obs -> Values * Flags")
 
 
+def _migrated(source: str, path: Path) -> str:
+    """Migrate one file through the row, each round read by the compiler.
+
+    Parameters
+    ----------
+    source : str
+        The released source.
+    path : Path
+        The file's path.
+
+    Returns
+    -------
+    str
+        The migrated source, which the compiler accepts.
+    """
+    path.write_text(source, encoding="utf-8")
+    result = migrate_unit_with(
+        (FEATURE,),
+        MigrationUnit.of(((str(path), source.encode("utf-8")),)),
+        source_revision="v0.97.0",
+        target_revision="HEAD",
+    )
+    migrated = result.files[0].source.decode("utf-8")
+    loads(migrated)
+    return migrated
+
+
+_SHIFT = """object Row : FinSet 4
+object Obs : Real 3
+
+program shift : Row -> Obs
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    return x
+"""
+
+
 def test_two_programs_share_one_inserted_object(tmp_path: Path) -> None:
+    text = _SHIFT + "\n" + _SHIFT.split("\n\n", 1)[1].replace("shift", "again")
+    migrated = _migrated(text, tmp_path / "typing.qvr")
+    assert migrated == text.replace(
+        "program shift", "object Values : Real 1\n\nprogram shift"
+    ).replace("Row -> Obs", "Row -> Values")
+
+
+_DRAW = """    export program {name}(offset : Real) : Row -> Obs
+        let x <- sample Normal(loc=offset, scale=1.0)
+        return x
+"""
+_FUNCTOR = (
+    "object Row : FinSet 4\nobject Obs : Real 3\n\n"
+    "signature Scale\n    define spread() : Real !{}\n\n"
+    "module Model(S : Scale)\n" + _DRAW.format(name="fit")
+)
+
+
+def test_the_programs_of_a_functor_share_one_object_of_the_file(
+    tmp_path: Path,
+) -> None:
+    """The object is declared once, where every body can name it."""
     text = (
-        REGRESSION
+        _FUNCTOR
         + "\n"
-        + REGRESSION.split("\n\n", 1)[1].replace("regression", "again")
+        + _DRAW.format(name="again")
+        + "\nprogram outside : Row -> Obs\n"
+        "    let x <- sample Normal(loc=0.0, scale=1.0)\n    return x\n"
     )
-    migrated = _retargeted(
-        tmp_path / "typing.qvr",
-        text,
-        _factor(text, "regression", "Real"),
-        _factor(text, "again", "Real"),
+    assert _migrated(text, tmp_path / "functor.qvr") == text.replace(
+        "signature Scale", "object Values : Real 1\n\nsignature Scale"
+    ).replace("Row -> Obs", "Row -> Values")
+
+
+def test_an_object_declared_after_the_program_is_not_reused(tmp_path: Path) -> None:
+    """A later declaration is not in scope at the program."""
+    text = _SHIFT + "\nobject Out : Real 1\n"
+    assert _migrated(text, tmp_path / "later.qvr") == text.replace(
+        "program shift", "object Values : Real 1\n\nprogram shift"
+    ).replace("Row -> Obs", "Row -> Values")
+
+
+def test_an_object_of_the_enclosing_body_is_reused(tmp_path: Path) -> None:
+    text = _FUNCTOR.replace(
+        "module Model(S : Scale)\n",
+        "module Model(S : Scale)\n    object Out : Real 1\n\n",
     )
-    assert migrated.count("object Values : Real 1") == 1
-    assert migrated.index("object Values") < migrated.index("program regression")
-    assert migrated.count("-> Values") == 2
+    assert _migrated(text, tmp_path / "body.qvr") == text.replace(
+        "Row -> Obs", "Row -> Out"
+    )
+
+
+def test_a_name_an_enclosing_body_declares_is_refused(tmp_path: Path) -> None:
+    text = _FUNCTOR.replace(
+        "module Model(S : Scale)\n",
+        "module Model(S : Scale)\n    object Values : FinSet 2\n\n",
+    )
+    with pytest.raises(MigrationError, match="already names a declaration in scope"):
+        _migrated(text, tmp_path / "body.qvr")
+
+
+_DRAWING = (
+    "object Row : FinSet 4\nobject Obs : Real 3\n\n"
+    "signature Drawing\n"
+    "    program draw(offset : Real) : Row -> Obs [effects = [Sample]] returns Real\n"
+)
+
+
+@pytest.mark.parametrize("ascription", [" : Drawing", ""])
+def test_the_header_a_signature_states_is_retargeted_with_its_modules(
+    tmp_path: Path, ascription: str
+) -> None:
+    """The signature and both modules matched against it change at once.
+
+    Parameters
+    ----------
+    ascription : str
+        The second module's ascription; without one the module is matched
+        where the functor is applied to it.
+    """
+    text = (
+        _DRAWING
+        + "\nmodule First : Drawing\n"
+        + _DRAW.format(name="draw")
+        + f"\nmodule Second{ascription}\n"
+        + _DRAW.format(name="draw")
+        + "\nmodule Use(D : Drawing)\n"
+        "    export program top : Row -> Row\n"
+        "        let a <- D.draw(2.0)\n"
+        "        observe y : Row <- Normal(loc=a, scale=1.0)\n"
+        "        return y\n"
+        "\nmodule Applied = Use(Second)\n"
+    )
+    assert _migrated(text, tmp_path / "sealed.qvr") == text.replace(
+        "signature Drawing", "object Values : Real 1\n\nsignature Drawing"
+    ).replace("Row -> Obs", "Row -> Values")
+
+
+def test_a_program_no_signature_states_leaves_other_modules_alone(
+    tmp_path: Path,
+) -> None:
+    """A program of the same name in an unmatched module keeps its codomain."""
+    other = (
+        "\nmodule Other\n    export program draw(offset : Real) : Row -> Obs\n"
+        "        let x <- sample Normal(loc=offset, scale=1.0) [over=Dim]\n"
+        "        return x\n"
+    )
+    text = (
+        _DRAWING.replace("\nsignature", "object Dim : FinSet 3\n\nsignature")
+        + "\nmodule First : Drawing\n"
+        + _DRAW.format(name="draw")
+        + other
+    )
+    assert _migrated(text, tmp_path / "other.qvr").endswith(other)
 
 
 def test_an_export_keeps_its_place_after_the_inserted_object(tmp_path: Path) -> None:
@@ -370,11 +506,9 @@ def test_tuple_and_integer_returns_migrate_to_objects_the_target_checks(
             "program pairs : Item -> Out",
             "object Strings : String\n\n"
             "object StringsAndStrings : Strings * Strings\n\n"
+            "object Integers : Int\n\n"
             "program pairs : Item -> StringsAndStrings",
-        ).replace(
-            "program count : Item -> Out",
-            "object Integers : Int\n\nprogram count : Item -> Integers",
-        )
+        ).replace("program count : Item -> Out", "program count : Item -> Integers")
     )
     module = loads(migrated)
     assert module.run("pairs").value == (("a", "b"), ("c", "d"))

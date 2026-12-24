@@ -16,14 +16,22 @@ an object of that builtin value type, and a value of a declared type ``T``
 the object ``T`` itself. An element that is a product, as in a table of
 tuples, gets an object whose space is the product of its components'
 objects, each component retargeted by the same rule. Each object is the
-first the module declares with exactly that space, in source order;
-otherwise ``object <Local> : <space>`` is written before the program, with
-``<Local>`` ``Values``, ``ComplexValues``, ``Flags``, ``Weights``,
-``Integers``, ``Strings``, the last segment of ``T``'s written path, or for
-a product its components' object names joined by ``And``, components first.
-A ``<Local>`` that already names a declaration of another kind or space is
-refused at the factor. A product return gets a product codomain, one
-retargeted factor per component.
+first one with exactly that space which the program can name: declared
+before it, in its own module body or an enclosing one. Otherwise
+``object <Local> : <space>`` is written, with ``<Local>`` ``Values``,
+``ComplexValues``, ``Flags``, ``Weights``, ``Integers``, ``Strings``, the
+last segment of ``T``'s written path, or for a product its components'
+object names joined by ``And``, components first. An object of builtin
+values goes before the first program, module or signature of the file, so
+that every one of them can name it; an object of a declared type goes
+before the program, where the type is known to be in scope. A ``<Local>``
+that already names a declaration in one of those scopes is refused at the
+factor. A product return gets a product codomain, one retargeted factor per
+component.
+
+A signature of the file may state the program's header. The codomain it
+states, and that of every module which implements it, is retargeted along
+with the program's, since the headers must agree.
 
 Whether a return fits its factor is the compiler's comparison, so the hop
 reads it from the target check of the migrated file
@@ -64,12 +72,15 @@ _SPACES: dict[str, tuple[str, str]] = {
 
 
 def _programs(view: SchemaView) -> list[str]:
-    """The program declarations of a file, in document order."""
+    """The program headers of a file, declared or stated, in document order.
+
+    A signature's program is checked too, where a functor draws from it.
+    """
     return sorted(
         (
             vertex.id
             for vertex in view.schema.vertices
-            if view.kind(vertex.id) == "program_decl"
+            if view.kind(vertex.id) in ("program_decl", "program_spec")
         ),
         key=view.span,
     )
@@ -108,27 +119,93 @@ def site_bound(view: SchemaView) -> int:
     )
 
 
-def _object_spaces(view: SchemaView) -> list[tuple[str, str]]:
-    """Each object the file declares at top level, with its written space."""
+_BODIES = frozenset({"module_decl", "signature_decl"})
+_DECLARES_PROGRAMS = _BODIES | {"program_decl"}
+
+
+def _unexported(view: SchemaView, vid: str) -> str:
+    """The declaration an ``export`` wraps, or the vertex itself."""
+    if view.kind(vid) != "exported_decl":
+        return vid
+    inner = view.outgoing_vids(vid)
+    return inner[0] if inner else vid
+
+
+def _members(view: SchemaView, body: str | None) -> list[str]:
+    """The declarations of a module or signature body, or of the file."""
+    if body is None:
+        return view.top_level_decls()
+    own = {view.field(body, "name"), view.field(body, "signature")}
+    return sorted(
+        (item for item in view.outgoing_vids(body) if item not in own),
+        key=view.span,
+    )
+
+
+def _scopes(view: SchemaView, vid: str) -> list[tuple[str | None, str]]:
+    """The bodies around a declaration, innermost first, the file last.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The target revision's parse of the file.
+    vid : str
+        A declaration.
+
+    Returns
+    -------
+    list[tuple[str | None, str]]
+        Each body (None for the file) with the member of it that holds the
+        declaration.
+    """
+    start, end = view.span(vid)
+    found: list[tuple[str | None, str]] = []
+    body: str | None = None
+    while True:
+        member = next(
+            (
+                item
+                for item in _members(view, body)
+                if view.span(item)[0] <= start and end <= view.span(item)[1]
+            ),
+            None,
+        )
+        if member is None:
+            break
+        found.append((body, member))
+        inner = _unexported(view, member)
+        if inner == vid or view.kind(inner) not in _BODIES:
+            break
+        body = inner
+    return found[::-1]
+
+
+def _spaces_before(
+    view: SchemaView, body: str | None, member: str
+) -> list[tuple[str, str]]:
+    """Each object a body declares before a member, with its written space."""
     found: list[tuple[str, str]] = []
-    for vid in view.top_level_decls():
-        if view.kind(vid) != "object_decl":
-            continue
-        value = view.field(vid, "value")
-        names = view.fields(vid, "names")
-        if value is None or not names:
+    for item in _members(view, body):
+        if view.span(item)[0] >= view.span(member)[0]:
+            break
+        declaration = _unexported(view, item)
+        value = view.field(declaration, "value")
+        if view.kind(declaration) != "object_decl" or value is None:
             continue
         space = " ".join(view.text(value).split())
-        found.extend((view.text(name), space) for name in names)
+        found.extend(
+            (view.text(name), space) for name in view.fields(declaration, "names")
+        )
     return found
 
 
-def _declared_names(view: SchemaView) -> set[str]:
-    """The names the file's top-level declarations bind."""
+def _declared_names(view: SchemaView, body: str | None) -> set[str]:
+    """The names a body's declarations bind."""
     names: set[str] = set()
-    for vid in view.top_level_decls():
+    for item in _members(view, body):
+        declaration = _unexported(view, item)
         for field in ("name", "names"):
-            names.update(view.text(item) for item in view.fields(vid, field))
+            names.update(view.text(name) for name in view.fields(declaration, field))
     return names
 
 
@@ -176,22 +253,42 @@ def _leaf_space(factor: LocatedCodomain, element: CodomainElement) -> tuple[str,
 
 
 class _Objects:
-    """The objects a file's retargeted factors name, reused or inserted.
+    """The objects a program's retargeted factors name, reused or inserted.
 
     Parameters
     ----------
     view : SchemaView
         The target revision's parse of the file.
+    program : str
+        The program declaration whose factors are retargeted.
+    shared : bool
+        Whether a signature of the file states the program's header, so
+        that the objects must be ones the signature can name too.
     """
 
-    def __init__(self, view: SchemaView) -> None:
-        self.declared = _object_spaces(view)
-        self.names = _declared_names(view) | {name for name, _ in self.declared}
-        self.inserted: dict[str, str] = {}
-        self.pending: list[tuple[str, str]] = []
+    def __init__(self, view: SchemaView, program: str, shared: bool) -> None:
+        self.scopes = _scopes(view, program)
+        self.shared = shared
+        self.outer = next(
+            member
+            for member in view.top_level_decls()
+            if view.kind(_unexported(view, member)) in _DECLARES_PROGRAMS
+        )
+        usable = [(None, self.outer)] if shared else self.scopes
+        self.declared = [
+            pair
+            for body, member in usable
+            for pair in _spaces_before(view, body, member)
+        ]
+        self.names = {
+            name for body, _ in self.scopes for name in _declared_names(view, body)
+        }
+        self.pending: list[tuple[str, str, str]] = []
 
-    def object_for(self, factor: LocatedCodomain, space: str, local: str) -> str:
-        """The object of a space: the first declared, else one to insert.
+    def object_for(
+        self, factor: LocatedCodomain, space: str, local: str, builtin: bool
+    ) -> str:
+        """The object of a space: the first in scope, else one to insert.
 
         Parameters
         ----------
@@ -201,6 +298,8 @@ class _Objects:
             The object's space as written.
         local : str
             The name an inserted object takes.
+        builtin : bool
+            Whether the space names builtin values only.
 
         Returns
         -------
@@ -211,22 +310,29 @@ class _Objects:
         ------
         MigrationError
             If the object must be inserted and its name already names a
-            declaration of the file.
+            declaration in scope, or it is of a declared type and a
+            signature states the program's header.
         """
         reuse = next((name for name, held in self.declared if held == space), None)
         if reuse is not None:
             return reuse
-        if space in self.inserted:
-            return self.inserted[space]
+        if self.shared and not builtin:
+            raise MigrationError(
+                f"{_where(factor)}: the program's return lies in {space}, and a "
+                "signature states the program's header; declare an object of that "
+                "space before the signature and write it as the codomain in both"
+            )
         if local in self.names:
             raise MigrationError(
                 f"{_where(factor)}: the program's return lies in {space}, and the "
                 f"hop would declare `object {local} : {space}` for it, but "
-                f"`{local}` already names a declaration of this module; declare an "
+                f"`{local}` already names a declaration in scope there; declare an "
                 "object of that space and write it as the codomain"
             )
-        self.inserted[space] = local
-        self.pending.append((local, space))
+        self.names.add(local)
+        self.declared.append((local, space))
+        anchor = self.outer if builtin else self.scopes[0][1]
+        self.pending.append((anchor, local, space))
         return local
 
     def element(
@@ -234,7 +340,7 @@ class _Objects:
         factor: LocatedCodomain,
         nodes: tuple[CodomainElement, ...],
         start: int,
-    ) -> tuple[str, int]:
+    ) -> tuple[str, int, bool]:
         """The object of the element type whose pre-order starts at a node.
 
         Parameters
@@ -248,8 +354,9 @@ class _Objects:
 
         Returns
         -------
-        tuple[str, int]
-            The object's name and the index after the element's nodes.
+        tuple[str, int, bool]
+            The object's name, the index after the element's nodes, and
+            whether the element is made of builtin values only.
 
         Raises
         ------
@@ -265,13 +372,127 @@ class _Objects:
         node = nodes[start]
         if node.kind != "product":
             space, local = _leaf_space(factor, node)
-            return self.object_for(factor, space, local), start + 1
+            builtin = node.kind != "declared"
+            name = self.object_for(factor, space, local, builtin)
+            return name, start + 1, builtin
         parts: list[str] = []
+        builtin = True
         index = start + 1
         for _ in range(node.parts):
-            name, index = self.element(factor, nodes, index)
+            name, index, plain = self.element(factor, nodes, index)
             parts.append(name)
-        return self.object_for(factor, " * ".join(parts), "And".join(parts)), index
+            builtin = builtin and plain
+        joined = self.object_for(factor, " * ".join(parts), "And".join(parts), builtin)
+        return joined, index, builtin
+
+
+def _stated_signatures(view: SchemaView, program: str) -> list[str]:
+    """The signatures a program's module is matched against, as written.
+
+    A program a signature states belongs to that signature. A module is matched against the signature it is ascribed and against
+    that of each functor parameter it is the argument of.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The target revision's parse of the file.
+    program : str
+        A program declaration, or a program a signature states.
+
+    Returns
+    -------
+    list[str]
+        The signature names, empty for a program of the file itself.
+    """
+    body = _scopes(view, program)[0][0]
+    if body is None:
+        return []
+    name = view.field(body, "name")
+    module = None if name is None else view.text(name)
+    if view.kind(body) == "signature_decl":
+        return [] if module is None else [module]
+    ascribed = [
+        view.text(item).split()[0]
+        for item in view.outgoing_vids(body)
+        if view.kind(item) == "signature_expr"
+    ]
+    functors: dict[str, list[str]] = {}
+    applications: list[str] = []
+    for vertex in view.schema.vertices:
+        kind = view.kind(vertex.id)
+        if kind == "module_decl" and (own := view.field(vertex.id, "name")) is not None:
+            functors[view.text(own)] = [
+                view.text(expression).split()[0]
+                for item in view.outgoing_vids(vertex.id)
+                if view.kind(item) == "module_parameter"
+                and (expression := view.field(item, "signature")) is not None
+            ]
+        elif kind == "module_application":
+            applications.append(vertex.id)
+    for vid in applications:
+        functor = view.field(vid, "functor")
+        if functor is None:
+            continue
+        taken = functors.get(view.text(functor), [])
+        arguments = view.fields(vid, "arguments")
+        ascribed.extend(
+            signature
+            for signature, argument in zip(taken, arguments, strict=False)
+            if view.text(argument) == module
+        )
+    return list(dict.fromkeys(ascribed))
+
+
+def _factor_tokens(view: SchemaView, header: str) -> list[str]:
+    """The object names a program's written codomain is a product of."""
+    codomain = view.field(header, "codomain")
+    if codomain is None:
+        return []
+    names: list[str] = []
+    stack = [codomain]
+    while stack:
+        current = stack.pop()
+        if view.kind(current) == "identifier":
+            names.append(current)
+        stack.extend(view.outgoing_vids(current))
+    return sorted(names, key=view.span)
+
+
+def _header_name(view: SchemaView, header: str) -> str | None:
+    """The name of a program declaration or of the program a signature states."""
+    name = view.field(header, "name")
+    return None if name is None else view.text(name)
+
+
+def _shared_headers(view: SchemaView, program: str) -> list[str]:
+    """The other headers of the file that must agree with a program's.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The target revision's parse of the file.
+    program : str
+        A program declaration.
+
+    Returns
+    -------
+    list[str]
+        The headers of the program's name in the signatures its module is
+        matched against (`_stated_signatures`) and in the other modules
+        matched against them. Empty when no signature of the file states
+        the program.
+    """
+    signatures = set(_stated_signatures(view, program))
+    name = _header_name(view, program)
+    matched = [
+        header
+        for header in _programs(view)
+        if _header_name(view, header) == name
+        and signatures & set(_stated_signatures(view, header))
+    ]
+    if all(view.kind(header) == "program_decl" for header in matched):
+        return []
+    return [header for header in matched if header != program]
 
 
 def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
@@ -305,23 +526,27 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
     pending = [factor for factor in checked.codomains if not factor.fits]
     if not pending:
         return []
-    objects = _Objects(view)
     insertions: dict[int, list[tuple[str, str]]] = {}
-    edits: list[Edit] = []
-    for factor in sorted(pending, key=lambda item: (item.factor_line, item.position)):
+    edits: dict[tuple[int, int], Edit] = {}
+    # A report changes what the next program can name, so one program is
+    # retargeted at a time; the row runs again on the result.
+    first = min(factor.program_line for factor in pending)
+    program = next(
+        vid
+        for vid in programs
+        if line_column(view.source, view.span(vid)[0])[0] == first
+    )
+    headers = _shared_headers(view, program)
+    stated = view.kind(program) == "program_spec" or bool(headers)
+    objects = _Objects(view, program, shared=stated)
+    for factor in sorted(pending, key=lambda item: item.position):
+        if factor.program_line != first:
+            continue
         targets: list[str] = []
         index = 0
         while index < len(factor.elements):
-            name, index = objects.element(factor, factor.elements, index)
+            name, index, _ = objects.element(factor, factor.elements, index)
             targets.append(name)
-        if objects.pending:
-            program = next(
-                vid
-                for vid in programs
-                if line_column(view.source, view.span(vid)[0])[0] == factor.program_line
-            )
-            insertions.setdefault(view.span(program)[0], []).extend(objects.pending)
-            objects.pending.clear()
         if factor.object_name is None:
             raise MigrationError(
                 f"line {factor.factor_line}, column {factor.factor_column + 1}: the "
@@ -336,21 +561,30 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
                 f"compiler reports the codomain factor `{factor.object_name}` here, "
                 "and the source writes something else"
             )
-        edits.append(Edit(start=start, end=end, replacement=" * ".join(targets)))
+        spans = [(start, end)]
+        for header in headers:
+            tokens = _factor_tokens(view, header)
+            if factor.position < len(tokens):
+                token = tokens[factor.position]
+                if view.text(token) == factor.object_name:
+                    spans.append(view.span(token))
+        for span in spans:
+            edits[span] = Edit(
+                start=span[0], end=span[1], replacement=" * ".join(targets)
+            )
+    for anchor, local, space in objects.pending:
+        insertions.setdefault(view.span(anchor)[0], []).append((local, space))
     for offset, declarations in insertions.items():
         line_start = view.source.rfind(b"\n", 0, offset) + 1
         prefix = view.source[line_start:offset].decode("utf-8")
         indent = prefix[: len(prefix) - len(prefix.lstrip())]
-        edits.append(
-            insert_at(
-                line_start,
-                "".join(
-                    f"{indent}object {local} : {space}\n\n"
-                    for local, space in declarations
-                ),
-            )
+        edits[line_start, line_start] = insert_at(
+            line_start,
+            "".join(
+                f"{indent}object {local} : {space}\n\n" for local, space in declarations
+            ),
         )
-    return edits
+    return list(edits.values())
 
 
 FEATURE = Feature(
