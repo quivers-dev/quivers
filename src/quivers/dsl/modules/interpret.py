@@ -31,6 +31,7 @@ from pathlib import Path
 
 import didactic.api as dx
 
+from quivers._values import ValueModel
 from quivers.dsl.ast_nodes import (
     MODULE_STATEMENT_TYPES,
     ExportDecl,
@@ -181,7 +182,7 @@ class CheckSite(dx.Model):
     location: SourceLocation
 
 
-class FlatProgram(dx.Model):
+class FlatProgram(ValueModel):
     """The module graph interpreted as one program.
 
     Attributes

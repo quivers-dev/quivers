@@ -2,6 +2,7 @@
 
 import didactic.api as dx
 
+from quivers._values import ValueModel
 from quivers.dsl.ast_nodes.declarations import Statement
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
@@ -61,7 +62,7 @@ class ImportedCode(dx.Model):
     sources: tuple[str, ...] = ()
 
 
-class Module(dx.Model):
+class Module(ValueModel):
     """A complete .qvr program (sequence of statements).
 
     Parameters
