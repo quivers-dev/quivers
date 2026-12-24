@@ -2232,7 +2232,11 @@ class _DeductionElaboration:
                 self._certificate_interpretations[declaration.name] = interpretation
                 interpretation = None
             proof_declaration = interpretation or proof
-            if proof_declaration is None and system.name("Term") in map_sort_names:
+            if proof_declaration is None and (
+                system.name("Term") in map_sort_names or has_span_proofs(system)
+            ):
+                # A lexical span deduction's proofs are a family of the
+                # module whether or not anything lists them.
                 proof_declaration = declaration
             if proof_declaration is not None:
                 self._lexical_proofs[declaration.name] = declare_lexical_proofs(
