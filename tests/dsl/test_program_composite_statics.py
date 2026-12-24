@@ -156,9 +156,7 @@ export applied
     torch.testing.assert_close(result.output, values)
 
 
-def test_a_positional_index_set_is_refused_as_a_value_type_where_it_is_written() -> (
-    None
-):
+def test_a_finite_type_is_one_static_type_argument() -> None:
     source = (
         HEAD
         + """program typed_identity[A : Type](x : A) : Row -> Row
@@ -168,11 +166,15 @@ define applied = typed_identity[Fin 3](position)
 export applied
 """
     )
-    with pytest.raises(
-        QiecDiagnosticError,
-        match=r"^<source>:6:32: \[qiec-axis\] `Fin n` is the positional index set",
-    ):
-        loads(source)
+    program = _program(loads(source))
+    assert render_static(program.host_data_types["position"]) == "Fin 3"
+    assert [
+        (name, render_static(type_)) for name, type_ in program.host_output_types
+    ] == [("x", "Fin 3")]
+    result = trace(
+        program, torch.zeros(1, 1), observations={"position": torch.tensor([2])}
+    )
+    torch.testing.assert_close(result.output, torch.tensor([2]))
 
 
 def test_a_size_where_a_type_belongs_is_refused_with_the_binder() -> None:
