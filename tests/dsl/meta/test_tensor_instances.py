@@ -18,14 +18,13 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 import torch
 
-from quivers.dsl.meta import library as meta_library_module
-from quivers.dsl.meta.library import LIBRARY_DIRECTORY, LIBRARY_FILES, meta_library
+from quivers.dsl.meta.library import LIBRARY_DIRECTORY
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.source_files import source_overrides
 from quivers.qiec.module import QiecModule
 
 from tests.dsl.meta._support import as_int, compile_source, run
@@ -338,21 +337,13 @@ REVERSED = (
 
 
 @pytest.fixture
-def reversed_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def reversed_library() -> Iterator[None]:
     """The meta library with each axis's enumeration order reversed."""
-    for name in LIBRARY_FILES:
-        text = (LIBRARY_DIRECTORY / name).read_text()
-        if name == "deriving.qvr":
-            assert text.count(ORDINALS) == 1
-            text = text.replace(ORDINALS, REVERSED)
-        (tmp_path / name).write_text(text)
-    monkeypatch.setattr(meta_library_module, "LIBRARY_DIRECTORY", tmp_path)
-    meta_library.cache_clear()
-    try:
+    path = LIBRARY_DIRECTORY / "deriving.qvr"
+    text = path.read_text(encoding="utf-8")
+    assert text.count(ORDINALS) == 1
+    with source_overrides({path: text.replace(ORDINALS, REVERSED).encode("utf-8")}):
         yield
-    finally:
-        monkeypatch.undo()
-        meta_library.cache_clear()
 
 
 MUTATION_PROBE = """index World = Here | There

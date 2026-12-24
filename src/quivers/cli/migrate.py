@@ -31,6 +31,12 @@ its ``<!-- compile: ... -->`` marker (see
 attempted on its own and always listed as ``review PATH:LINE`` for a
 reader to check, whether or not it migrated.
 
+The units of one run migrate in dependency order. A unit is checked
+against the migrated text of every other unit of the run that it reads,
+and the order follows from the files each check loads, so the modules of
+a multi-module package or of the standard library migrate in one command
+whatever order the paths are given in.
+
 ``--dry-run`` reports which files would change without writing
 output. ``--output DIR`` writes migrated copies under ``DIR``
 instead of overwriting the originals.
@@ -72,6 +78,7 @@ from quivers.cli.migrations._unit import (
 from quivers.packages.manifest import ManifestError
 from quivers.packages.workspace import package_module_of
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
+from quivers.dsl.source_files import recorded_source_reads, source_overrides
 from quivers.cli._derivation_migration import migrate_derivation_main
 from quivers.cli.packages import migrate_dependency_main
 
@@ -287,13 +294,112 @@ def _migrate_markdown_file(
     return result.text.encode("utf-8")
 
 
+class _RunItem(dx.Model):
+    """One unit of a migration run: what migrates and is checked together.
+
+    Parameters
+    ----------
+    files : tuple[Path, ...]
+        The unit's files, in walk order.
+    markdown : bool
+        Whether the unit is one Markdown file, migrated block by block.
+    """
+
+    files: tuple[Path, ...]
+    markdown: bool = False
+
+
+def _run_items(inputs: list[_MigrationInput]) -> list[_RunItem]:
+    """Group the inputs into the run's units.
+
+    Parameters
+    ----------
+    inputs : list[_MigrationInput]
+        The inputs, in walk order.
+
+    Returns
+    -------
+    list[_RunItem]
+        Each Markdown file alone, in walk order, then the ``.qvr`` files of
+        each unit key together, in the order the keys are first met.
+    """
+    units: dict[str, list[Path]] = {}
+    items: list[_RunItem] = []
+    for item in inputs:
+        if is_markdown(item.source):
+            items.append(_RunItem(files=(item.source,), markdown=True))
+        else:
+            units.setdefault(item.unit, []).append(item.source)
+    items.extend(_RunItem(files=tuple(members)) for members in units.values())
+    return items
+
+
+def _migrate_item(
+    item: _RunItem,
+    sources: dict[Path, bytes],
+    migrate: UnitMigrator,
+    roots: tuple[str, ...],
+) -> tuple[dict[Path, bytes], list[MigrationNote]]:
+    """Migrate one unit of the run.
+
+    Parameters
+    ----------
+    item : _RunItem
+        The unit.
+    sources : dict[Path, bytes]
+        Each input's bytes.
+    migrate : Callable[[MigrationUnit], UnitMigration]
+        The composed migration of units.
+    roots : tuple[str, ...]
+        Further import roots of every unit's loose files.
+
+    Returns
+    -------
+    tuple[dict[Path, bytes], list[MigrationNote]]
+        Each of the unit's files migrated, and the notes the hops attached.
+
+    Raises
+    ------
+    FileMigrationError
+        If a file or block of the unit does not migrate; it names the file.
+    UnicodeDecodeError
+        If a Markdown file is not UTF-8.
+    """
+    notes: list[MigrationNote] = []
+    if item.markdown:
+        (path,) = item.files
+        try:
+            text = _migrate_markdown_file(path, sources[path], migrate, notes, roots)
+        except MigrationError as error:
+            raise FileMigrationError.located(str(path), error) from error
+        return {path: text}, notes
+    result = migrate(
+        MigrationUnit.of(((str(path), sources[path]) for path in item.files), roots=roots)
+    )
+    migrated = {
+        path: migrated_file.source
+        for path, migrated_file in zip(item.files, result.files, strict=True)
+    }
+    return migrated, list(result.notes)
+
+
 def _migrate_all(
     inputs: list[_MigrationInput],
     sources: dict[Path, bytes],
     migrate: UnitMigrator,
     roots: tuple[str, ...] = (),
 ) -> tuple[dict[Path, bytes], list[MigrationNote]]:
-    """Migrate every input before anything is written.
+    """Migrate every input before anything is written, in dependency order.
+
+    A unit is checked against the migrated text of every other unit of the
+    run it reads: the files of a migrated unit stand in for themselves on
+    disk (`quivers.dsl.source_files.source_overrides`) while the units
+    after it are checked. Which units a unit reads is recorded as it is
+    checked (`quivers.dsl.source_files.recorded_source_reads`): a unit that
+    reads a file of a unit not yet migrated is set aside, that unit is
+    migrated first, and the first is checked again. The order follows
+    from the files each check loads, the standard library's and the meta
+    library's included, so no list of modules fixes it.
 
     Parameters
     ----------
@@ -309,37 +415,72 @@ def _migrate_all(
     Returns
     -------
     tuple[dict[Path, bytes], list[MigrationNote]]
-        Each input's migrated bytes, and every note the hops attached.
+        Each input's migrated bytes, and every note the hops attached, in
+        the order the units migrated.
 
     Raises
     ------
     FileMigrationError
-        If any file or block does not migrate; it names the file.
+        If any file or block does not migrate, or two units each read a
+        file of the other; it names the file.
     UnicodeDecodeError
         If a Markdown file is not UTF-8.
     """
+    items = _run_items(inputs)
+    owners = {
+        path.resolve(strict=False): index
+        for index, item in enumerate(items)
+        for path in item.files
+    }
     migrated: dict[Path, bytes] = {}
+    standing: dict[Path, bytes] = {}
     notes: list[MigrationNote] = []
-    units: dict[str, list[Path]] = {}
-    for item in inputs:
-        if is_markdown(item.source):
-            try:
-                migrated[item.source] = _migrate_markdown_file(
-                    item.source, sources[item.source], migrate, notes, roots
-                )
-            except MigrationError as error:
-                raise FileMigrationError.located(str(item.source), error) from error
-        else:
-            units.setdefault(item.unit, []).append(item.source)
-    for members in units.values():
-        result = migrate(
-            MigrationUnit.of(
-                ((str(path), sources[path]) for path in members), roots=roots
-            )
+    done: set[int] = set()
+    active: list[int] = []
+    reasons: dict[int, Path] = {}
+
+    def finish(index: int) -> None:
+        active.append(index)
+        while True:
+            failure: MigrationError | None = None
+            output: dict[Path, bytes] = {}
+            found: list[MigrationNote] = []
+            with source_overrides(standing), recorded_source_reads() as reads:
+                try:
+                    output, found = _migrate_item(items[index], sources, migrate, roots)
+                except MigrationError as error:
+                    failure = error
+            waiting: dict[int, Path] = {}
+            for path in sorted(reads):
+                other = owners.get(path)
+                if other is not None and other != index and other not in done:
+                    waiting.setdefault(other, path)
+            if not waiting:
+                break
+            for other, path in sorted(waiting.items()):
+                if other in active:
+                    raise FileMigrationError(
+                        str(path),
+                        f"its unit reads {reasons[other]}, and that unit's "
+                        f"migration reads {path} back; migrate the files that "
+                        "import each other in one unit, below one directory "
+                        "argument",
+                    )
+                reasons[index] = path
+                finish(other)
+        active.pop()
+        if failure is not None:
+            raise failure
+        migrated.update(output)
+        standing.update(
+            (path.resolve(strict=False), data) for path, data in output.items()
         )
-        for path, item in zip(members, result.files, strict=True):
-            migrated[path] = item.source
-        notes.extend(result.notes)
+        notes.extend(found)
+        done.add(index)
+
+    for index in range(len(items)):
+        if index not in done:
+            finish(index)
     return migrated, notes
 
 

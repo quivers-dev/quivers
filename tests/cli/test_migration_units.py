@@ -20,6 +20,7 @@ from quivers.cli.migrations._features import (
     migrate_with,
     replace_span,
 )
+from quivers.dsl.literate.tangle import read_module_text
 from tests.packages._support import package_manifest, write_package
 from quivers.cli.migrations._unit import (
     FileContext,
@@ -420,3 +421,223 @@ def test_a_file_named_by_no_module_path_is_read_as_a_root(tmp_path: Path) -> Non
     path.write_bytes(source)
     unit = MigrationUnit.of(((str(path), source),))
     assert unit.graph(str(path)) is not None
+
+
+# ---------------------------------------------------------------------------
+# Dependency order across the units of one run
+# ---------------------------------------------------------------------------
+
+
+class _Reader:
+    """A unit migration that loads the files its sources name.
+
+    A line ``uses PATH`` names a file, relative to the source's directory,
+    that the source imports; the migration reads it as the compiler loads a
+    module, and refuses when it reads ``old`` there. Every unit it is asked
+    to migrate is recorded, in order.
+    """
+
+    def __init__(self) -> None:
+        self.attempts: list[tuple[str, ...]] = []
+
+    def __call__(self, unit: MigrationUnit) -> UnitMigration:
+        self.attempts.append(tuple(Path(item.path).name for item in unit.files))
+        files: list[UnitFile] = []
+        for item in unit.files:
+            for line in item.source.decode("utf-8").splitlines():
+                if line.startswith("uses "):
+                    used = Path(item.path).parent / line.removeprefix("uses ")
+                    if read_module_text(used).startswith("old"):
+                        raise FileMigrationError(
+                            item.path, f"line 1, column 1: reads unmigrated {used.name}"
+                        )
+            files.append(
+                UnitFile(path=item.path, source=item.source.replace(b"old", b"new"))
+            )
+        return UnitMigration(files=tuple(files))
+
+
+@pytest.fixture
+def reader(monkeypatch: pytest.MonkeyPatch) -> _Reader:
+    reading = _Reader()
+    monkeypatch.setattr(
+        migrate_cli, "compose_unit_migration", lambda source, target: reading
+    )
+    return reading
+
+
+def _chain(root: Path) -> tuple[Path, Path, Path]:
+    """Three units, each importing the one below it."""
+    for name in ("top", "mid", "base"):
+        (root / name).mkdir()
+    top = root / "top" / "top.qvr"
+    mid = root / "mid" / "mid.qvr"
+    base = root / "base" / "base.qvr"
+    top.write_bytes(b"old top\nuses ../mid/mid.qvr\n")
+    mid.write_bytes(b"old mid\nuses ../base/base.qvr\n")
+    base.write_bytes(b"old base\n")
+    return top, mid, base
+
+
+def test_a_unit_is_checked_after_the_units_it_reads(
+    tmp_path: Path, reader: _Reader
+) -> None:
+    """The importers come first on the command line; their imports migrate first."""
+    top, mid, base = _chain(tmp_path)
+    assert migrate_cli.main(_args(top.parent, mid.parent, base.parent)) == 0
+    assert top.read_bytes() == b"new top\nuses ../mid/mid.qvr\n"
+    assert mid.read_bytes() == b"new mid\nuses ../base/base.qvr\n"
+    assert base.read_bytes() == b"new base\n"
+    assert reader.attempts == [
+        ("top.qvr",),
+        ("mid.qvr",),
+        ("base.qvr",),
+        ("mid.qvr",),
+        ("top.qvr",),
+    ]
+
+
+def test_units_already_in_dependency_order_migrate_once_each(
+    tmp_path: Path, reader: _Reader
+) -> None:
+    top, mid, base = _chain(tmp_path)
+    assert migrate_cli.main(_args(base.parent, mid.parent, top.parent)) == 0
+    assert reader.attempts == [("base.qvr",), ("mid.qvr",), ("top.qvr",)]
+
+
+def test_a_dry_run_checks_against_migrated_text_and_writes_nothing(
+    tmp_path: Path, reader: _Reader, capsys: pytest.CaptureFixture[str]
+) -> None:
+    top, mid, base = _chain(tmp_path)
+    args = _args(top.parent, mid.parent, base.parent)
+    args.dry_run = True
+    assert migrate_cli.main(args) == 0
+    assert base.read_bytes() == b"old base\n"
+    assert read_module_text(base) == "old base\n"
+    out = capsys.readouterr().out
+    assert all(f"would migrate {path}" in out for path in (top, mid, base))
+
+
+def test_a_file_outside_the_run_is_read_from_disk(
+    tmp_path: Path, reader: _Reader, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only the run's own units stand in for files; an unmigrated import refuses."""
+    top, mid, _ = _chain(tmp_path)
+    assert migrate_cli.main(_args(top.parent, mid.parent)) == 2
+    assert capsys.readouterr().err == (
+        f"qvr migrate: {mid}: line 1, column 1: reads unmigrated base.qvr\n"
+    )
+    assert top.read_bytes() == b"old top\nuses ../mid/mid.qvr\n"
+
+
+def test_two_units_that_read_each_other_are_refused(
+    tmp_path: Path, reader: _Reader, capsys: pytest.CaptureFixture[str]
+) -> None:
+    left = tmp_path / "left"
+    right = tmp_path / "right"
+    left.mkdir()
+    right.mkdir()
+    (left / "a.qvr").write_bytes(b"old a\nuses ../right/c.qvr\n")
+    (left / "b.qvr").write_bytes(b"old b\n")
+    (right / "c.qvr").write_bytes(b"old c\n")
+    (right / "d.qvr").write_bytes(b"old d\nuses ../left/b.qvr\n")
+    assert migrate_cli.main(_args(left, right)) == 2
+    back = (left / "b.qvr").resolve()
+    assert capsys.readouterr().err == (
+        f"qvr migrate: {back}: its unit reads {(right / 'c.qvr').resolve()}, and "
+        f"that unit's migration reads {back} back; migrate the files that import "
+        "each other in one unit, below one directory argument\n"
+    )
+    assert (left / "a.qvr").read_bytes() == b"old a\nuses ../right/c.qvr\n"
+
+
+_DURATIONS = """\
+# Durations
+
+```qvr
+export family Duration : Type
+    constructor Between : Real * Real -> Duration
+
+export define width(d : Duration) : Real !{} =
+    case d
+        Between(low, high) =>
+            return high - low
+```
+"""
+
+_WIDTHS = """\
+# Widths
+
+```qvr
+import dur as T
+
+export define widths[n : Nat](lo : Real[Fin n]) : Real[Fin n] !{} =
+    let d <- T.width(T.Between(1.0, 2.0))
+    return for i : Fin n. lo[i] + d
+```
+"""
+
+_SPANS = """\
+# Spans
+
+```qvr
+import dur as B
+
+export family Span : Type
+    constructor Span : B.Duration * Real -> Span
+
+export define length(s : Span) : Real !{} =
+    case s
+        Span(d, scale) =>
+            let w <- B.width(d)
+            return scale * w
+```
+"""
+
+_LENGTHS = """\
+# Lengths
+
+```qvr
+import dur as B
+import span as S
+
+export define lengths[n : Nat](lo : Real[Fin n]) : Real[Fin n] !{} =
+    let s <- S.length(S.Span(B.Between(1.0, 2.0), 3.0))
+    return for i : Fin n. lo[i] + s
+```
+"""
+
+
+def test_an_importer_reads_its_siblings_migrated_constructor(tmp_path: Path) -> None:
+    """The importer's tabulation is checked against `Real, Real`, two fields.
+
+    Checked against the sibling on disk, `Real * Real` is one product field
+    and the sibling's own two-field branch does not check.
+    """
+    durations = tmp_path / "dur.qvr.md"
+    widths = tmp_path / "use.qvr.md"
+    durations.write_text(_DURATIONS)
+    widths.write_text(_WIDTHS)
+    args = _args(widths, durations)
+    assert migrate_cli.main(args) == 0
+    assert durations.read_text() == _DURATIONS.replace("Real * Real", "Real, Real")
+    assert widths.read_text() == _WIDTHS
+
+
+def test_a_three_level_chain_migrates_in_one_run(tmp_path: Path) -> None:
+    """Each level's check reads the levels below it, migrated."""
+    paths = {
+        "dur": (tmp_path / "dur.qvr.md", _DURATIONS),
+        "span": (tmp_path / "span.qvr.md", _SPANS),
+        "top": (tmp_path / "top.qvr.md", _LENGTHS),
+    }
+    for path, text in paths.values():
+        path.write_text(text)
+    assert migrate_cli.main(_args(*(paths[name][0] for name in ("top", "span", "dur")))) == 0
+    assert paths["dur"][0].read_text() == _DURATIONS.replace(
+        "Real * Real", "Real, Real"
+    )
+    assert paths["span"][0].read_text() == _SPANS.replace(
+        "B.Duration * Real", "B.Duration, Real"
+    )
+    assert paths["top"][0].read_text() == _LENGTHS

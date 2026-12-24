@@ -23,6 +23,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecPatternSynonymDecl,
 )
 from quivers.dsl.parser import parse
+from quivers.dsl.source_files import observe_source
 from quivers.qiec.content_hash import CoreJson, tagged_digest
 
 LIBRARY_DIRECTORY = Path(__file__).resolve().parent
@@ -88,19 +89,39 @@ def declared_names(statement: Statement) -> tuple[str, ...]:
 
 
 @cache
+def _disk_sources() -> tuple[bytes, ...]:
+    """The library's files as shipped, read once per process."""
+    return tuple((LIBRARY_DIRECTORY / name).read_bytes() for name in LIBRARY_FILES)
+
+
 def meta_library() -> MetaLibrary:
-    """Parse the meta-phase library once per process.
+    """The parsed meta-phase library.
+
+    Each library file is read through `quivers.dsl.source_files`, so a
+    scope that stands in for one gives its bytes and a recording scope
+    notes the read; the shipped files are read once per process, and the
+    library is parsed once per distinct set of sources.
 
     Returns
     -------
     MetaLibrary
         The library's declarations, names, and digest.
     """
+    shipped = _disk_sources()
+    sources = tuple(
+        found if (found := observe_source(LIBRARY_DIRECTORY / name)) is not None else disk
+        for name, disk in zip(LIBRARY_FILES, shipped, strict=True)
+    )
+    return _parsed_library(sources)
+
+
+@cache
+def _parsed_library(files: tuple[bytes, ...]) -> MetaLibrary:
+    """Parse the library from its files' bytes, in `LIBRARY_FILES` order."""
     statements: list[Statement] = []
     sources: dict[str, CoreJson] = {}
-    for name in LIBRARY_FILES:
+    for name, source in zip(LIBRARY_FILES, files, strict=True):
         path = LIBRARY_DIRECTORY / name
-        source = path.read_bytes()
         sources[name] = source.decode("utf-8")
         module: Module = parse(source, file_path=str(path))
         statements.extend(module.statements)
