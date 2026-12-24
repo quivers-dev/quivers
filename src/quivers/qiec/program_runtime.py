@@ -765,6 +765,7 @@ def run_program(
     static_arguments: Sequence[StaticArgument] = (),
     fuel: int | None = None,
     observer: TraceObserver | None = None,
+    record_trace: bool = True,
     providers: tuple[RuntimeProvider, ...] = (),
     numbers: NumberDomain | None = None,
     distributions: DistributionBackend | None = None,
@@ -797,6 +798,11 @@ def run_program(
         A step budget for the run.
     observer : TraceObserver | None
         A callback receiving every trace event as it is emitted.
+    record_trace : bool
+        Whether the result keeps every trace event. A run emits events in
+        proportion to its machine steps, so a caller that does not read
+        the trace passes ``False`` and the run holds only its live state;
+        an observer receives the events either way.
     providers : tuple[RuntimeProvider, ...]
         Additional typed providers used by computations the program calls.
     numbers : NumberDomain | None
@@ -843,6 +849,7 @@ def run_program(
         static_arguments=static_arguments,
         fuel=fuel,
         observer=observer,
+        record_trace=record_trace,
         providers=providers,
         numbers=numbers,
         distributions=distributions,
@@ -859,6 +866,7 @@ def sample_program(
     static_arguments: Sequence[StaticArgument] = (),
     fuel: int | None = None,
     observer: TraceObserver | None = None,
+    record_trace: bool = True,
     providers: tuple[RuntimeProvider, ...] = (),
     numbers: NumberDomain | None = None,
     distributions: DistributionBackend | None = None,
@@ -889,6 +897,11 @@ def sample_program(
         A step budget for the run.
     observer : TraceObserver | None
         A callback receiving every trace event as it is emitted.
+    record_trace : bool
+        Whether the result keeps every trace event. A run emits events in
+        proportion to its machine steps, so a caller that does not read
+        the trace passes ``False`` and the run holds only its live state;
+        an observer receives the events either way.
     providers : tuple[RuntimeProvider, ...]
         Additional typed providers used by computations the program calls.
     numbers : NumberDomain | None
@@ -936,6 +949,7 @@ def sample_program(
         static_arguments=static_arguments,
         fuel=fuel,
         observer=observer,
+        record_trace=record_trace,
         providers=providers,
         numbers=numbers,
         distributions=distributions,
@@ -1088,6 +1102,7 @@ def _run_wrapped(
     static_arguments: Sequence[StaticArgument],
     fuel: int | None,
     observer: TraceObserver | None,
+    record_trace: bool,
     providers: tuple[RuntimeProvider, ...],
     numbers: NumberDomain | None,
     distributions: DistributionBackend | None,
@@ -1118,6 +1133,11 @@ def _run_wrapped(
         A step budget for the run.
     observer : TraceObserver | None
         A callback receiving every trace event as it is emitted.
+    record_trace : bool
+        Whether the result keeps every trace event. A run emits events in
+        proportion to its machine steps, so a caller that does not read
+        the trace passes ``False`` and the run holds only its live state;
+        an observer receives the events either way.
     providers : tuple[RuntimeProvider, ...]
         Additional typed providers used by computations the program calls.
     numbers : NumberDomain | None
@@ -1182,6 +1202,7 @@ def _run_wrapped(
         runtime=runtime,
         fuel=fuel,
         observer=observer,
+        record_trace=record_trace,
         numbers=numbers,
         distributions=distributions,
     )

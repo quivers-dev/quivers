@@ -1805,6 +1805,7 @@ class TermEvaluator:
                 tuple(positional),
                 data=data,
                 static_arguments=tuple(statics),
+                record_trace=False,
                 fuel=self.settings.fuel,
                 seed=self.settings.seed,
             )

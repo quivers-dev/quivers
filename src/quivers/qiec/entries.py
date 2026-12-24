@@ -770,6 +770,7 @@ def invoke_entry(
     fuel: int | None = None,
     seed: int | None = None,
     observer: TraceObserver | None = None,
+    record_trace: bool = True,
     numbers: NumberDomain | None = None,
     distributions: DistributionBackend | None = None,
 ) -> EntryRun:
@@ -815,6 +816,11 @@ def invoke_entry(
         selections but no core selection leaves the instance unhandled.
     observer : TraceObserver | None
         A callback receiving every trace event as it is emitted.
+    record_trace : bool
+        Whether the result keeps every trace event. A run emits events in
+        proportion to its machine steps, so a caller that does not read
+        the trace passes ``False`` and the run holds only its live state;
+        an observer receives the events either way.
     numbers : NumberDomain | None
         The number domain of a computation's run: ``float64`` when
         ``None``, or `NumberDomain.exact` to compute its reals exactly as
@@ -889,6 +895,7 @@ def invoke_entry(
             static_arguments=statics,
             runtime=runtime,
             observer=observer,
+            record_trace=record_trace,
             fuel=fuel,
             numbers=numbers,
             distributions=distributions,
@@ -993,6 +1000,7 @@ def invoke_entry(
             static_arguments=statics,
             fuel=fuel,
             observer=observer,
+            record_trace=record_trace,
             providers=runtime.providers if runtime is not None else (),
             distributions=distributions,
         )
