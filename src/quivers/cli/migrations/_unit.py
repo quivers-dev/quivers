@@ -301,9 +301,13 @@ class MigrationUnit(ValueModel):
         path; filled on demand.
     reads : dict[str, CheckedFile]
         How the compiler reads each file's axes, by path; filled on demand.
+    roots : tuple[str, ...]
+        Further import roots of the unit's loose files, searched after a
+        file's own directory, as ``qvr check --root`` searches them.
     """
 
     files: tuple[UnitFile, ...]
+    roots: tuple[str, ...] = ()
     memo: dict[str, tuple[TensorSite, ...]] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -332,8 +336,34 @@ class MigrationUnit(ValueModel):
             raise ValueError(f"a migration unit names {repeated!r} more than once")
 
     @classmethod
-    def of(cls, files: Iterable[tuple[str, bytes]]) -> MigrationUnit:
+    def of(
+        cls, files: Iterable[tuple[str, bytes]], *, roots: tuple[str, ...] = ()
+    ) -> MigrationUnit:
         """Build a unit from paths and sources.
+
+        Parameters
+        ----------
+        files : Iterable[tuple[str, bytes]]
+            Each file's path and source.
+        roots : tuple[str, ...]
+            Further import roots of its loose files.
+
+        Returns
+        -------
+        MigrationUnit
+            The unit, with nothing resolved yet.
+        """
+        return cls(
+            files=tuple(UnitFile(path=path, source=source) for path, source in files),
+            roots=roots,
+            memo={},
+            builds={},
+            graphs={},
+            reads={},
+        )
+
+    def with_sources(self, files: Iterable[tuple[str, bytes]]) -> MigrationUnit:
+        """A unit of new sources under this unit's import roots.
 
         Parameters
         ----------
@@ -345,13 +375,7 @@ class MigrationUnit(ValueModel):
         MigrationUnit
             The unit, with nothing resolved yet.
         """
-        return cls(
-            files=tuple(UnitFile(path=path, source=source) for path, source in files),
-            memo={},
-            builds={},
-            graphs={},
-            reads={},
-        )
+        return MigrationUnit.of(files, roots=self.roots)
 
     def source(self, path: str) -> bytes:
         """The source of one file of the unit.
@@ -438,21 +462,29 @@ class MigrationUnit(ValueModel):
                 overlay[found[1]] = item.source.decode("utf-8")
         return overlay
 
-    def _loose_loader(self, directory: Path) -> MappingLoader:
-        """The unit's loose files below a directory, by module path.
+    def _loose_loader(self, directories: tuple[Path, ...]) -> MappingLoader:
+        """The unit's loose files below each directory, by module path.
 
-        Each module is labelled with its file's path in the unit, so that a
-        declaration read from it is placed in that file.
+        A module path is taken from the first directory a file lies below,
+        in the order given. Each module is labelled with its file's path in
+        the unit, so that a declaration read from it is placed in that file.
         """
         modules: dict[str, str] = {}
         labels: dict[str, str] = {}
-        for item in self.files:
-            candidate = Path(item.path)
-            if candidate.suffix != ".qvr" or not candidate.is_relative_to(directory):
-                continue
-            relative = ".".join(candidate.relative_to(directory).with_suffix("").parts)
-            modules[relative] = item.source.decode("utf-8")
-            labels[relative] = item.path
+        for directory in directories:
+            for item in self.files:
+                candidate = Path(item.path)
+                if candidate.suffix != ".qvr" or not candidate.is_relative_to(
+                    directory
+                ):
+                    continue
+                relative = ".".join(
+                    candidate.relative_to(directory).with_suffix("").parts
+                )
+                if relative in modules:
+                    continue
+                modules[relative] = item.source.decode("utf-8")
+                labels[relative] = item.path
         return MappingLoader(modules, label="<migration unit>", labels=labels)
 
     def graph(self, path: str) -> ModuleGraph:
@@ -503,12 +535,12 @@ class MigrationUnit(ValueModel):
             overlay = self._overlay(workspace)
             overlay[module] = text
             return workspace.load(module, resolution, overlay=overlay)
-        here = Path(path).parent
+        directories = (Path(path).parent, *(Path(root) for root in self.roots))
         return load_source_graph(
             text,
             label=path,
-            loader=self._loose_loader(here),
-            roots=(here,),
+            loader=self._loose_loader(directories),
+            roots=directories,
         )
 
     def _flat_program(self, path: str) -> FlatProgram:

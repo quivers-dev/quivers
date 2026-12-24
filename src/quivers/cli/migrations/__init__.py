@@ -741,7 +741,7 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
         notes: list[MigrationNote] = []
         files = unit.files
         for step in steps:
-            result = step(MigrationUnit.of((item.path, item.source) for item in files))
+            result = step(unit.with_sources((item.path, item.source) for item in files))
             files = result.files
             notes.extend(result.notes)
         return UnitMigration(files=files, notes=tuple(notes))

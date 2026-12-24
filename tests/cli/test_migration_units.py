@@ -12,7 +12,7 @@ import pytest
 
 import quivers.cli.migrate as migrate_cli
 from quivers.cli.migrations import compose_unit_migration
-from quivers.cli.migrations._common import SchemaView
+from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
     Edit,
     Feature,
@@ -323,3 +323,21 @@ def test_the_modules_of_one_workspace_form_one_unit(
     arguments = (package / "shapes" / "left", package / "shapes" / "right", loose)
     assert migrate_cli.main(_args(*arguments)) == 0
     assert sorted(recorder.units) == [("a.qvr", "b.qvr"), ("c.qvr",)]
+
+
+def test_a_loose_file_resolves_its_imports_from_the_unit_roots(tmp_path: Path) -> None:
+    """A file imports a sibling by a path taken from a root above both."""
+    root = tmp_path / "modules"
+    (root / "pkg").mkdir(parents=True)
+    used = root / "pkg" / "base.qvr"
+    user = root / "pkg" / "user.qvr"
+    used.write_text("export define one() : Real !{} =\n    return 1.0\n")
+    user.write_text(
+        "import pkg.base as B\n\ndefine two() : Real !{} =\n    return B.one() + 1.0\n"
+    )
+    files = tuple((str(path), path.read_bytes()) for path in (used, user))
+    with pytest.raises(MigrationError, match="no module pkg.base"):
+        MigrationUnit.of(files).graph(str(user))
+    rooted = MigrationUnit.of(files, roots=(str(root),))
+    assert rooted.graph(str(user)) is not None
+    assert rooted.with_sources(files).roots == (str(root),)

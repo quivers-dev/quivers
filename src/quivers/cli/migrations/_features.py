@@ -937,7 +937,7 @@ def _settle(
                 "rewriting " + ", ".join(_located_edits(unit, pending)),
             )
         rounds += 1
-        unit = MigrationUnit.of(
+        unit = unit.with_sources(
             (
                 item.path,
                 apply_edits(
@@ -1137,7 +1137,7 @@ def migrate_unit_with(
         except MigrationError as error:
             raise FileMigrationError.located(item.path, error) from error
         staged.append((item.path, rewritten))
-    rewritten_unit = MigrationUnit.of(staged)
+    rewritten_unit = unit.with_sources(staged)
     finished = rewritten_unit
     notes: tuple[MigrationNote, ...] = ()
     readers = tuple(feature for feature in features if feature.unit_collectors)

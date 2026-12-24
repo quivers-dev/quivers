@@ -33,7 +33,7 @@ from quivers.cli.migrations._features import (
     IdentityProbe,
     line_column,
 )
-from quivers.cli.migrations._unit import CheckedFile, FileContext, MigrationUnit
+from quivers.cli.migrations._unit import CheckedFile, FileContext
 
 __all__: list[str] = []
 
@@ -133,7 +133,7 @@ def decided_claims(view: SchemaView, context: FileContext) -> list[Edit]:
         )
     line, column = line_column(view.source, view.span(claim)[0])
     assumed = _assumed(view, claim)
-    trial = MigrationUnit.of(
+    trial = context.unit.with_sources(
         (item.path, assumed if item.path == context.path else item.source)
         for item in context.unit.files
     )
