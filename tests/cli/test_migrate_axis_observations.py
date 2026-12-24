@@ -6,13 +6,19 @@ from pathlib import Path
 
 import pytest
 
-from quivers.cli.migrations._common import MigrationError
-from quivers.cli.migrations._features import Feature, migrate_unit_with
+from quivers.cli.migrations._common import (
+    MigrationError,
+    SchemaView,
+    parse_validated_source,
+)
+from quivers.cli.migrations._features import Feature, apply_edits, migrate_unit_with
 from quivers.cli.migrations._unit import (
     AxisReads,
+    FileContext,
     LocatedObservation,
     MigrationUnit,
 )
+from quivers.cli.migrations.v0_97_0_to_v0_98_0.fin_selections import released_axes
 from quivers.dsl._axis_elaboration import SelectedIndex, SelectionObservation
 from quivers.qiec.types import NAT, IndexLiteral, fin_type
 from quivers.cli.migrations.v0_97_0_to_v0_98_0._axis_reads import released_selection
@@ -148,34 +154,40 @@ SOURCE = (
 )
 
 
-def _observed(
-    path: Path, text: str, observation: SelectionObservation
-) -> MigrationUnit:
+def _released_axes(path: Path, text: str, reads: AxisReads) -> str:
+    """Run the selection rewrite once over a file whose observations are given."""
     unit = _unit(path, text)
-    unit.reads[str(path)] = AxisReads(
+    unit.reads[str(path)] = reads
+    source = text.encode("utf-8")
+    view = SchemaView(parse_validated_source("HEAD", source), source)
+    edits = released_axes(view, FileContext(unit=unit, path=str(path), notes=[]))
+    return apply_edits(source, edits).decode("utf-8")
+
+
+def _observed(observation: SelectionObservation) -> AxisReads:
+    return AxisReads(
         observations=(LocatedObservation(line=2, column=26, observation=observation),)
     )
-    return unit
 
 
 def test_a_binder_whose_axis_changes_is_written_as_an_int_index(tmp_path: Path) -> None:
-    path = tmp_path / "s.qvr"
-    unit = _observed(path, SOURCE, _selection((1,), (2,)))
-    assert _migrate((SELECTIONS,), unit) == SOURCE.replace("m[j]", "m[int(j)]")
+    rewritten = _released_axes(
+        tmp_path / "s.qvr", SOURCE, _observed(_selection((1,), (2,)))
+    )
+    assert rewritten == SOURCE.replace("m[j]", "m[int(j)]")
 
 
 def test_a_binder_selecting_the_released_axis_keeps_its_spelling(
     tmp_path: Path,
 ) -> None:
-    path = tmp_path / "s.qvr"
-    unit = _observed(path, SOURCE, _selection((0,), (2,)))
-    assert _migrate((SELECTIONS,), unit) == SOURCE
+    assert (
+        _released_axes(tmp_path / "s.qvr", SOURCE, _observed(_selection((0,), (2,))))
+        == SOURCE
+    )
 
 
 def test_a_binder_index_no_program_elaborated_is_written_as_an_int_index(
     tmp_path: Path,
 ) -> None:
-    path = tmp_path / "s.qvr"
-    unit = _unit(path, SOURCE)
-    unit.reads[str(path)] = AxisReads(observations=())
-    assert _migrate((SELECTIONS,), unit) == SOURCE.replace("m[j]", "m[int(j)]")
+    rewritten = _released_axes(tmp_path / "s.qvr", SOURCE, AxisReads(observations=()))
+    assert rewritten == SOURCE.replace("m[j]", "m[int(j)]")

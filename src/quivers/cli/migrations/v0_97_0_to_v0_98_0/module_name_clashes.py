@@ -8,22 +8,30 @@ were accepted, and the other declaration's first use as a type was
 refused with an internal module identifier; a released file could
 declare it and never use it. No rename can be chosen for the author,
 since either name may be the one other modules import, so the hop finds
-the clash by resolving the unit and refuses it, naming both declarations
-and asking for one to be renamed. A scan of the repository corpus found
-no such name.
+the clash in the compiler's own table of the file's declarations (their
+names, kinds, regions and statements, read from the migrated text alone,
+without resolving imports) and refuses it, naming both declarations and asking
+for one to be renamed. A scan of the repository corpus found no such
+name.
 """
 
 from __future__ import annotations
 
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import Edit, Feature
+from quivers.dsl.parser import ParseError
 from quivers.cli.migrations._unit import FileContext
-from quivers.dsl.modules.errors import ModuleError
+from quivers.dsl.parser.core import file_names, parse_tree
+from quivers.dsl.parser.scopes import Declared
 
 __all__: list[str] = []
 
-_MODULE_KINDS = frozenset({"module_decl", "signature_decl"})
-_CLASH = "module-alias-clash"
+_MODULE_KINDS = frozenset({"module", "signature"})
+
+
+def _phrase(kind: str) -> str:
+    words = kind.replace("_", " ")
+    return f"{'an' if words[0] in 'aeiou' else 'a'} {words}"
 
 
 def site_bound(view: SchemaView) -> int:
@@ -46,12 +54,15 @@ def site_bound(view: SchemaView) -> int:
 def shared_names(view: SchemaView, context: FileContext) -> list[Edit]:
     """Refuse a file that declares a module's name for another declaration.
 
+    The file is read after the syntactic rewrites, in the target surface
+    the compiler reads.
+
     Parameters
     ----------
     view : SchemaView
         The target revision's parse of the file.
     context : FileContext
-        The unit, which resolves the file's names.
+        The unit; only the file's own text is read.
 
     Returns
     -------
@@ -61,26 +72,44 @@ def shared_names(view: SchemaView, context: FileContext) -> list[Edit]:
     Raises
     ------
     MigrationError
-        If the file declares a module or a signature whose name another
-        declaration of its region shares, naming both; or if the file does
-        not resolve for another reason.
+        If one statement of a region declares a name as a module or a
+        signature and another statement of that region declares it too,
+        naming both; or if the compiler cannot read the file's declarations.
     """
-    if not any(
-        view.kind(vertex.id) in _MODULE_KINDS for vertex in view.schema.vertices
-    ):
+    del context
+    text = view.source.decode("utf-8")
+    if "module" not in text and "signature" not in text:
         return []
     try:
-        context.unit.graph(context.path)
-    except MigrationError as error:
-        cause = error.__cause__
-        if isinstance(cause, ModuleError) and cause.code == _CLASH:
-            location = cause.diagnostic.location
-            raise MigrationError(
-                f"line {location.line}, column {location.column}: "
-                f"{cause.diagnostic.message}; rename one of the two declarations "
-                "and every use of it instead"
-            ) from error
-        raise
+        names = file_names(parse_tree(text, "<migrated file>"), "<migrated file>")
+    except ParseError as error:
+        raise MigrationError(
+            f"the hop reads the file's declarations, and the compiler does not "
+            f"read them: {error}"
+        ) from error
+    by_name: dict[str, list[Declared]] = {}
+    for item in (*names.declarations, *names.nested_declarations):
+        by_name.setdefault(item.name, []).append(item)
+    for declared in by_name.values():
+        ordered = sorted(declared, key=lambda item: item.start)
+        for index, later in enumerate(ordered):
+            for earlier in ordered[:index]:
+                if (
+                    earlier.region != later.region
+                    or earlier.statement == later.statement
+                ):
+                    continue
+                kinds = {earlier.kind, later.kind}
+                if not kinds & _MODULE_KINDS:
+                    continue
+                owner = "module" if "module" in kinds else "signature"
+                raise MigrationError(
+                    f"line {later.line}, column {later.column}: {later.name!r} names "
+                    f"both {_phrase(earlier.kind)}, declared at line {earlier.line}, "
+                    f"and {_phrase(later.kind)}; the name of a {owner} names nothing "
+                    "else in its scope; rename one of the two declarations and every "
+                    "use of it instead"
+                )
     return []
 
 

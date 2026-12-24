@@ -50,6 +50,7 @@ from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
 from quivers.dsl.modules.errors import ModuleError
 from quivers.dsl.modules.interpret import FlatProgram, interpret
 from quivers.dsl.modules.resolve import Resolution
+from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
 from quivers.packages.workspace import (
@@ -208,7 +209,9 @@ class AxisReads(dx.Model):
         the observations then cover what was elaborated before it.
     """
 
-    observations: tuple[LocatedObservation, ...]
+    observations: tuple[LocatedObservation, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
     failure: str | None = None
 
 
@@ -339,7 +342,7 @@ class MigrationUnit(ValueModel):
                     file_path=path,
                     checking=True,
                 )
-            except (ModuleError, PackageError, QiecDiagnosticError) as error:
+            except (ModuleError, PackageError, ParseError, QiecDiagnosticError) as error:
                 raise MigrationError(
                     f"{path}: the hop reads what the source's types denote, and the "
                     f"source does not resolve: {error}"
@@ -400,7 +403,7 @@ class MigrationUnit(ValueModel):
         if found is None:
             try:
                 found = self._load_graph(path)
-            except (ModuleError, PackageError) as error:
+            except (ModuleError, PackageError, ParseError) as error:
                 raise MigrationError(
                     f"{path}: the hop reads what the source's names refer to, and "
                     f"the source does not resolve: {error}"
@@ -462,7 +465,7 @@ class MigrationUnit(ValueModel):
             return found
         try:
             flat = self._flat_program(path)
-        except (ModuleError, PackageError) as error:
+        except (ModuleError, PackageError, ParseError) as error:
             raise MigrationError(
                 f"{path}: the hop reads how the source's axes are selected, and "
                 f"the source does not resolve: {error}"
@@ -473,7 +476,9 @@ class MigrationUnit(ValueModel):
         try:
             with using_checked_verdicts(DirectVerdicts()):
                 check_flat_program(flat, module_name=module_stem(path), file_path=path)
-        except (ModuleError, PackageError, CompileError, QiecDiagnosticError) as error:
+        except (
+            ModuleError, PackageError, ParseError, CompileError, QiecDiagnosticError
+        ) as error:
             failure = str(error)
         finally:
             AXIS_OBSERVER.reset(token)
