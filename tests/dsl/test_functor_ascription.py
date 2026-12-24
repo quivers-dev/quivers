@@ -145,6 +145,34 @@ def test_a_sealed_functor_is_matched_at_its_parameters() -> None:
     assert caught.value.diagnostic.message == KIND_MISMATCH
 
 
+def test_a_module_may_be_sealed_where_its_body_is_declared() -> None:
+    """A sealed body runs, and its abstract family stays abstract to clients."""
+    source = """\
+signature Counter
+    family State : Type
+    define start() : State !{}
+    define read(state : State) : Int !{}
+
+module Tally :> Counter
+    export family State : Type = Int
+    export define start() : State !{} =
+        return 3
+    export define read(state : State) : Int !{} =
+        return state + 1
+
+define seen() : Int !{} =
+    let state <- Tally.start()
+    Tally.read(state)
+
+export seen
+"""
+    program = loads(source)
+    assert program.qiec is not None
+    assert invoke_entry(program.qiec, "seen", ()).value == 4
+    with pytest.raises(ModuleError, match="module-abstraction"):
+        loads(source.replace("Tally.read(state)", "return state"))
+
+
 # -- the substitution property ------------------------------------------------
 
 CARRIER = """\

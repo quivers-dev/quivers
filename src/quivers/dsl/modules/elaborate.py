@@ -7545,8 +7545,15 @@ class ModuleSystem:
             self.emit(self.context(identity), mode, out, emitted)
         elif isinstance(identity, SealedModule):
             seal = self._seals.get(identity)
-            if seal is not None:
-                self.emit_value(seal.module.identity, mode, out, emitted)
+            if seal is None:
+                return
+            inner = seal.module
+            if isinstance(inner.identity, NestedModule) and inner.form == "structure":
+                # A body sealed where it is declared evaluates to the sealed
+                # module, so its own identity leads back here.
+                self.emit(self.context(inner.identity), mode, out, emitted)
+            else:
+                self.emit_value(inner.identity, mode, out, emitted)
         elif isinstance(identity, NestedModule):
             value = self.value(identity)
             if value.identity != identity:
