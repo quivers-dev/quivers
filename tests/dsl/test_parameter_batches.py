@@ -18,10 +18,12 @@ from quivers.dsl import loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.inference import trace
 from quivers.modeling import Model
+from quivers.qiec.types import IndexLiteral, IndexTerm
 
 HEAD = """object A : FinSet 2
 object Val : Real 1
-program p{parameters} : A -> Val
+object Classes : Int
+program p{parameters} : A -> {codomain}
 {body}
     return {result}
 export p
@@ -32,7 +34,9 @@ POINTS = [[0.2, 0.3, 0.5], [0.1, 0.6, 0.3]]
 IDENTITY = "[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]"
 
 
-def _source(body: str, result: str = "w", parameters: str = "") -> str:
+def _source(
+    body: str, result: str = "w", parameters: str = "", codomain: str = "Val"
+) -> str:
     """A program ``p`` with the given steps.
 
     Parameters
@@ -43,13 +47,18 @@ def _source(body: str, result: str = "w", parameters: str = "") -> str:
         The returned name.
     parameters : str
         The program's parameter list, with its parentheses, if any.
+    codomain : str
+        The program's codomain: ``Val`` for real values, ``Classes`` for
+        integer ones.
 
     Returns
     -------
     str
         The module's source.
     """
-    return HEAD.format(body=body, result=result, parameters=parameters)
+    return HEAD.format(
+        body=body, result=result, parameters=parameters, codomain=codomain
+    )
 
 
 def _checked(source: str, site: str) -> tuple[tuple[int, ...], tuple[int, ...]]:
@@ -72,9 +81,28 @@ def _checked(source: str, site: str) -> tuple[tuple[int, ...], tuple[int, ...]]:
     entry = next(e for e in checked.entries if e.name == "p")
     found = next(s for s in entry.sites if s.name == site)
     return (
-        tuple(int(axis.size.value) for axis in found.batch),
-        tuple(int(axis.size.value) for axis in found.event),
+        tuple(_fixed(axis.size) for axis in found.batch),
+        tuple(_fixed(axis.size) for axis in found.event),
     )
+
+
+def _fixed(extent: IndexTerm) -> int:
+    """A checked extent the program fixes, as a number.
+
+    Parameters
+    ----------
+    extent : IndexTerm
+        The extent of a checked site's axis.
+
+    Returns
+    -------
+    int
+        Its value.
+    """
+    assert isinstance(extent, IndexLiteral) and isinstance(extent.value, int), (
+        f"the checked extent {extent!r} is not a fixed number"
+    )
+    return extent.value
 
 
 def _program(source: str) -> MonadicProgram:
@@ -237,12 +265,16 @@ def test_an_observation_of_a_batched_dirichlet_scores_each_row() -> None:
 def test_a_categorical_draws_one_class_per_row_of_its_probabilities() -> None:
     """A matrix of probabilities batches a categorical over its rows."""
     source = _source(
-        f"    let pr = {POINTS}\n    let w <- sample Categorical(probs=pr)"
+        f"    let pr = {POINTS}\n    let w <- sample Categorical(probs=pr)",
+        codomain="Classes",
     )
     assert _checked(source, "w") == ((2,), ())
     w = torch.tensor([2, 1])
     expected = D.Categorical(torch.tensor(POINTS)).log_prob(w).sum()
     torch.testing.assert_close(_joint(source, {"w": w}), expected)
+    # Control: the classes are integers, which a codomain of reals does not hold.
+    with pytest.raises(QiecDiagnosticError, match="returns 'w' of type Int\\[Fin 2\\]"):
+        loads(source.replace("A -> Classes", "A -> Val"))
 
 
 def test_parameters_whose_batches_differ_are_refused_at_the_draw() -> None:
@@ -254,6 +286,6 @@ def test_parameters_whose_batches_differ_are_refused_at_the_draw() -> None:
     )
     with pytest.raises(
         QiecDiagnosticError,
-        match=r":5:4: .*reads parameters of 2 and 3 entries, which do not broadcast",
+        match=r":6:4: .*reads parameters of 2 and 3 entries, which do not broadcast",
     ):
         loads(source)
