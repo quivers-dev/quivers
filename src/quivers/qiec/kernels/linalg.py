@@ -58,7 +58,8 @@ from quivers.qiec.tensor_kernels import (
     tensor,
 )
 from quivers.qiec.terms import KernelOptionValue
-from quivers.qiec.types import INT, REAL, IndexTerm, TypeExpr, render_static
+from quivers.qiec.types import INT, REAL, IndexTerm, TypeExpr
+from quivers.qiec.phrases import mention_static, phrase
 
 if TYPE_CHECKING:
     from quivers.special import _native_library
@@ -188,7 +189,9 @@ def _real_parameter(
     if element != REAL:
         raise KernelTypeError(
             f"kernel:{kernel}:operand",
-            f"{kernel} takes {operand} as a Real, not {render_static(element)}",
+            phrase(
+                f"{kernel} takes {operand} as a Real, not ", mention_static(element)
+            ),
         )
     return broadcast_batch(kernel, batch, axes)
 

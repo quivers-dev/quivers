@@ -52,6 +52,7 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import INT, REAL, IndexLiteral, IndexTerm, TypeExpr
+from quivers.qiec.phrases import mention_name, mention_type, phrase
 
 if TYPE_CHECKING:
     from quivers.dsl.program_elaboration import _ProgramState, _Scope
@@ -185,8 +186,12 @@ class _SequenceFunctionElaboration:
         if len(call.args) != 1:
             self._fail(
                 node,
-                f"the sequence function {name!r} reads one sequence, but is "
-                f"called with {len(call.args)} arguments",
+                phrase(
+                    "the sequence function ",
+                    mention_name(name, quoted=True),
+                    f" reads one sequence, but is called with {len(call.args)} "
+                    "arguments",
+                ),
                 code="qiec-program",
             )
         (argument,) = call.args
@@ -222,12 +227,18 @@ class _SequenceFunctionElaboration:
         ):
             self._fail(
                 node,
-                f"the sequence function {name!r} reads a sequence of "
-                f"{width}-wide real rows, Real[Fin T, Fin {width}], but its "
-                f"argument has type {self._render(type_)}; a sequence is the "
-                f"every-state binding of a scan with outputs=all, a let over "
-                f"one, or a host table",
+                phrase(
+                    "the sequence function ",
+                    mention_name(name, quoted=True),
+                    f" reads a sequence of {width}-wide real rows, Real[Fin T, Fin {width}], but its "
+                    "argument has type ",
+                    mention_type(type_),
+                    "; a sequence is the "
+                    "every-state binding of a scan with outputs=all, a let over "
+                    "one, or a host table",
+                ),
                 code="qiec-program",
+                operand=type_,
             )
         length = shape[1][0]
         serial = state.function_calls_cell[0]
@@ -287,8 +298,11 @@ class _SequenceFunctionElaboration:
         if count is None:
             self._fail(
                 node,
-                f"the position table {name!r} names no length; declare it "
-                f"param_source=positions(N)",
+                phrase(
+                    "the position table ",
+                    mention_name(name, quoted=True),
+                    " names no length; declare it param_source=positions(N)",
+                ),
                 code="qiec-program",
             )
         d = IndexLiteral(value=width, sort=NAT)
@@ -395,15 +409,23 @@ class _SequenceFunctionElaboration:
         if causal_text not in ("true", "false"):
             self._fail(
                 node,
-                f"the self-attention function {name!r} does not say whether it "
-                f"is causal; declare causal=true or causal=false",
+                phrase(
+                    "the self-attention function ",
+                    mention_name(name, quoted=True),
+                    " does not say whether it is causal; declare causal=true or "
+                    "causal=false",
+                ),
                 code="qiec-program",
             )
         if heads < 1 or out_width % heads != 0:
             self._fail(
                 node,
-                f"the self-attention function {name!r} splits its model width "
-                f"{out_width} into {heads} heads of equal width",
+                phrase(
+                    "the self-attention function ",
+                    mention_name(name, quoted=True),
+                    f" splits its model width {out_width} into {heads} heads of "
+                    "equal width",
+                ),
                 code="qiec-program",
             )
         causal = causal_text == "true"

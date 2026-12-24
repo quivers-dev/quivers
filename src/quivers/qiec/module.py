@@ -133,6 +133,7 @@ from quivers.qiec.types import (
     render_static,
 )
 from quivers.qiec.names import member_name
+from quivers.qiec.phrases import joined, mention_static, phrase
 
 if TYPE_CHECKING:
     from quivers.qiec.rules import RulePresentation
@@ -936,7 +937,10 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
     try:
         constructors = registration_order(module.families, module.constructors)
     except FiniteAxisError as error:
-        raise KernelError(error.message, error.code) from error
+        raise KernelError(
+            error.message if error.phrase is None else error.phrase,
+            error.code,
+        ) from error
     for constructor in constructors:
         registry.register_constructor(constructor)
     for effect in module.effects:
@@ -1064,17 +1068,24 @@ def _check_member_signature(
         If the telescope, a parameter, the result, or the row differs.
     """
     actual = tuple(local.type for local in computation.parameters)
-    wanted = ", ".join(render_static(item) for item in parameters)
     if computation.telescope != telescope or actual != parameters:
         raise KernelError(
-            f"member {role!r} of {owner!r} must take the declaration's binders "
-            f"and ({wanted})",
+            phrase(
+                f"member {role!r} of {owner!r} must take the declaration's binders "
+                "and (",
+                *joined([mention_static(item) for item in parameters], ", "),
+                ")",
+            ),
             "qiec-declared-law",
         )
     if computation.type.result != result:
         raise KernelError(
-            f"member {role!r} of {owner!r} must return {render_static(result)}, "
-            f"not {render_static(computation.type.result)}",
+            phrase(
+                f"member {role!r} of {owner!r} must return ",
+                mention_static(result),
+                ", not ",
+                mention_static(computation.type.result),
+            ),
             "qiec-declared-law",
         )
     entries = computation.type.effects.entries
@@ -1553,10 +1564,16 @@ def _recheck_bodies(
             conforms = computation_type_conforms(actual, expected)
         if not conforms:
             raise KernelError(
-                f"computation {computation.name!r} has type "
-                f"{render_computation_type(actual, registry.instance_names)}, "
-                f"not declared {description} "
-                f"{render_computation_type(expected, registry.instance_names)}"
+                phrase(
+                    f"computation {computation.name!r} has type ",
+                    mention_static(actual.result),
+                    f" {render_row(actual.effects, registry.instance_names)}, "
+                    f"not declared {description} ",
+                    mention_static(expected.result),
+                    f" {render_row(expected.effects, registry.instance_names)}",
+                ),
+                expected=expected.result,
+                actual=actual.result,
             )
     return tuple(observations)
 

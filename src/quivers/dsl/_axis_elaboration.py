@@ -66,7 +66,6 @@ from quivers.qiec.axes import (
     axis_dimension,
     axis_extent,
     apart,
-    axis_name,
     axis_size,
     constructor_field_types,
     dimension_size,
@@ -110,12 +109,15 @@ from quivers.qiec.terms import (
 from quivers.qiec.phrases import (
     Mention,
     Phrase,
+    joined,
     mention_axis,
     mention_dimension,
+    mention_static,
     mention_type,
     phrase,
 )
 from quivers.qiec.types import (
+    axis_name,
     BOOL,
     INT,
     SCALAR_TYPES,
@@ -140,8 +142,6 @@ from quivers.qiec.types import (
     fin_type,
     multiply_indices,
     product_type,
-    render_axis,
-    render_static,
     size_atoms,
     sum_summands,
     sum_type,
@@ -1130,7 +1130,11 @@ class _AxisElaboration:
                         self._declaration_tables(),
                     )
                 except FiniteAxisError as error:
-                    self._fail(authored, error.message, code=error.code)
+                    self._fail(
+                        authored,
+                        error.message if error.phrase is None else error.phrase,
+                        code=error.code,
+                    )
                 return abstract.with_(label=name)
             # an enumerated object is the type of its symbols even where
             # its size is also an extent in scope, as in a program header
@@ -1160,7 +1164,11 @@ class _AxisElaboration:
             self._declare_enumerated_families(axis, frozenset())
             extent = axis_extent(axis, self._declaration_tables())
         except FiniteAxisError as error:
-            self._fail(authored, error.message, code=error.code)
+            self._fail(
+                authored,
+                error.message if error.phrase is None else error.phrase,
+                code=error.code,
+            )
         if isinstance(authored, surface.QiecTypeName):
             return extent.with_(label=authored.name)
         return extent
@@ -1319,9 +1327,12 @@ class _AxisElaboration:
             return
         if family.name in self._declaring_families:
             raise FiniteAxisError(
-                f"{render_axis(axis)} cannot index a tensor axis: a field of its "
-                "constructors indexes a tensor by it, so its values are not "
-                "finitely many"
+                phrase(
+                    mention_axis(axis),
+                    " cannot index a tensor axis: a field of its "
+                    "constructors indexes a tensor by it, so its values are not "
+                    "finitely many",
+                )
             )
         source = next(
             (
@@ -1992,8 +2003,10 @@ class _AxisElaboration:
         if split is None or not split[1]:
             self._fail(
                 authored,
-                f"unflatten splits an axis of a tensor, not "
-                f"{self._render(operand_type)}",
+                phrase(
+                    "unflatten splits an axis of a tensor, not ",
+                    mention_type(operand_type),
+                ),
                 code="kernel:unflatten:operand",
             )
         dimensions = tuple(split[1])
@@ -2061,9 +2074,13 @@ class _AxisElaboration:
             if written:
                 self._fail(
                     authored,
-                    f"unflatten reads the factors of {render_axis(dimension.axis)} "
-                    "from its type; outer and inner are written only for a "
-                    "positional axis",
+                    phrase(
+                        "unflatten reads the factors of ",
+                        mention_axis(dimension.axis),
+                        " "
+                        "from its type; outer and inner are written only for a "
+                        "positional axis",
+                    ),
                     code="kernel:unflatten:option",
                 )
             components = (
@@ -2074,8 +2091,11 @@ class _AxisElaboration:
             if components is None:
                 self._fail(
                     authored,
-                    f"unflatten splits a product axis, and "
-                    f"{render_axis(dimension.axis)} is not a product",
+                    phrase(
+                        "unflatten splits a product axis, and ",
+                        mention_axis(dimension.axis),
+                        " is not a product",
+                    ),
                     code="kernel:unflatten:extent",
                 )
             rest = (
@@ -2089,8 +2109,11 @@ class _AxisElaboration:
         if not written:
             self._fail(
                 authored,
-                f"unflatten splits the positional axis {render_static(dimension)} "
-                "at a written extent: give inner, outer, or both",
+                phrase(
+                    "unflatten splits the positional axis ",
+                    mention_static(dimension),
+                    " at a written extent: give inner, outer, or both",
+                ),
                 code="kernel:unflatten:option",
             )
         factors: dict[str, IndexTerm] = {}
@@ -2113,8 +2136,12 @@ class _AxisElaboration:
             if quotient is None:
                 self._fail(
                     authored,
-                    f"unflatten splits {render_static(dimension)}, which is not "
-                    f"a multiple of {render_static(factors[other])}",
+                    phrase(
+                        "unflatten splits ",
+                        mention_static(dimension),
+                        ", which is not a multiple of ",
+                        mention_static(factors[other]),
+                    ),
                     code="kernel:unflatten:extent",
                 )
             factors[name] = quotient
@@ -2496,8 +2523,11 @@ class _AxisElaboration:
         if not isinstance(axis, VariantType) or not axis.row.closed:
             self._fail(
                 authored,
-                f"a case function reads the alternative of a variant, and this "
-                f"binder ranges over {render_axis(axis)}",
+                phrase(
+                    "a case function reads the alternative of a variant, and this "
+                    "binder ranges over ",
+                    mention_axis(axis),
+                ),
                 code="qiec-axis",
             )
         labels = tuple(field.label for field in axis.row.fields)
@@ -2506,7 +2536,7 @@ class _AxisElaboration:
             if branch.label not in labels:
                 self._fail(
                     branch,
-                    f"{render_axis(axis)} has no alternative {branch.label!r}",
+                    phrase(mention_axis(axis), f" has no alternative {branch.label!r}"),
                     code="qiec-axis",
                 )
             if branch.label in branches:
@@ -2520,8 +2550,10 @@ class _AxisElaboration:
         if missing:
             self._fail(
                 authored,
-                f"the case function has no branch for {', '.join(missing)} of "
-                f"{render_axis(axis)}",
+                phrase(
+                    f"the case function has no branch for {', '.join(missing)} of ",
+                    mention_axis(axis),
+                ),
                 code="qiec-axis",
             )
         start: Value = self._int(0)
@@ -2551,9 +2583,12 @@ class _AxisElaboration:
             elif body_type != result_type:
                 self._fail(
                     branch,
-                    f"the branch for {field.label!r} has type "
-                    f"{self._render(body_type)}, and an earlier branch "
-                    f"{self._render(result_type)}",
+                    phrase(
+                        f"the branch for {field.label!r} has type ",
+                        mention_type(body_type),
+                        ", and an earlier branch ",
+                        mention_type(result_type),
+                    ),
                     code="qiec-axis",
                 )
             start = self._add_counts(
@@ -2684,7 +2719,11 @@ class _AxisElaboration:
         try:
             return axis_extent(type_, self._declaration_tables())
         except FiniteAxisError as error:
-            self._fail(authored, error.message, code=error.code)
+            self._fail(
+                authored,
+                error.message if error.phrase is None else error.phrase,
+                code=error.code,
+            )
 
     def _axis_count(
         self: _Elaborator,
@@ -2913,8 +2952,12 @@ class _AxisElaboration:
         if value_type != dimension.axis:
             self._fail(
                 authored,
-                f"a value of type {self._render(value_type)} is not an element of "
-                f"{render_axis(dimension.axis)}",
+                phrase(
+                    "a value of type ",
+                    mention_type(value_type),
+                    " is not an element of ",
+                    mention_axis(dimension.axis),
+                ),
                 code="qiec-axis",
             )
         return self._position_of(dimension, value, authored, path, context)
@@ -3410,7 +3453,7 @@ class _AxisElaboration:
         free = [
             position for position in range(len(dimensions)) if position not in selected
         ]
-        rendered = ", ".join(axis_name(item) for item in dimensions)
+        rendered_pieces = joined([mention_dimension(item) for item in dimensions], ", ")
         if isinstance(index, surface.LetExprVar):
             binding = self._axis_binders.get(index.name)
             if binding is not None:
@@ -3455,7 +3498,7 @@ class _AxisElaboration:
                     self._refuse_selection(
                         index,
                         f"{index.name!r} is a symbol of more than one of this "
-                        f"tensor's axes [{rendered}]; qualify it with its object",
+                        f"tensor's axes [{rendered_pieces}]; qualify it with its object",
                     )
                 if symbols:
                     dimension = cast(AxisExtent, dimensions[symbols[0]])
@@ -3495,7 +3538,7 @@ class _AxisElaboration:
                 self._refuse_selection(
                     index,
                     f"the index is an element of more than one of this tensor's "
-                    f"axes [{rendered}]",
+                    f"axes [{rendered_pieces}]",
                 )
             if matches:
                 return (*matches[0], True)
@@ -3805,7 +3848,11 @@ class _AxisElaboration:
                     type=INT,
                 )
             except FiniteAxisError as error:
-                self._fail(authored, error.message, code=error.code)
+                self._fail(
+                    authored,
+                    error.message if error.phrase is None else error.phrase,
+                    code=error.code,
+                )
         return self._encode_element(
             cast(TypeExpr, dimension.axis), value, authored, path, context
         )
@@ -4060,7 +4107,9 @@ class _AxisElaboration:
             else None
         )
         if family is None or not isinstance(axis, TypeApplication):
-            raise FiniteAxisError(f"{render_axis(axis)} has no run-time elements")
+            raise FiniteAxisError(
+                phrase(mention_axis(axis), " has no run-time elements")
+            )
         options: list[tuple[int, Callable[[Value], Value]]] = []
         for identity in family.constructors:
             constructor = self.registry.constructors[identity]

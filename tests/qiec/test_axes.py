@@ -40,6 +40,7 @@ from quivers.qiec import (
 from quivers.qiec import axes as axes_module
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.kinds import NAT, UserIndexSort
+from quivers.qiec.phrases import phrase
 from quivers.qiec.types import size_atom
 
 
@@ -176,14 +177,14 @@ def test_the_transpose_note_names_the_permutation() -> None:
     three = IndexLiteral(value=3, sort=NAT)
     have = tensor_type(REAL, (evidence, world, three))
     want = tensor_type(REAL, (three, evidence, world))
-    note = permuted_axes_note(have, want)
+    note = phrase(*permuted_axes_note(have, want)).render()
     assert note.endswith(
         "write the transpose, as `for x0 : Fin 3, x1 : Evidence, x2 : World. "
         "t[x1, x2, x0]` for the tensor `t`"
     )
-    assert permuted_axes_note(have, have) == ""
-    assert permuted_axes_note(have, tensor_type(REAL, (evidence, world))) == ""
-    assert permuted_axes_note(have, tensor_type(BOOL, (three, evidence, world))) == ""
+    assert permuted_axes_note(have, have) == ()
+    assert permuted_axes_note(have, tensor_type(REAL, (evidence, world))) == ()
+    assert permuted_axes_note(have, tensor_type(BOOL, (three, evidence, world))) == ()
 
 
 def test_first_order_readers_see_positional_extents() -> None:

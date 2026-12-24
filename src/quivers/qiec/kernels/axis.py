@@ -72,6 +72,7 @@ from quivers.qiec.types import (
     render_static,
     sum_type,
 )
+from quivers.qiec.phrases import mention_static, phrase
 
 _FAMILY = "axis"
 
@@ -115,8 +116,10 @@ def _elements(
         names = " or ".join(sorted(render_static(item) for item in admitted))
         raise KernelTypeError(
             f"kernel:{kernel}:element",
-            f"{kernel} takes {operand} with {names} entries, not "
-            f"{render_static(element)}",
+            phrase(
+                f"{kernel} takes {operand} with {names} entries, not ",
+                mention_static(element),
+            ),
         )
     return element
 
@@ -1032,8 +1035,11 @@ def _glu_rule(typing: KernelTyping) -> TypeExpr:
     if extent is None or extent % 2:
         raise KernelTypeError(
             "kernel:glu:extent",
-            f"glu halves its axis, whose extent {render_static(axes[position])} "
-            "is not an even literal",
+            phrase(
+                "glu halves its axis, whose extent ",
+                mention_static(axes[position]),
+                " is not an even literal",
+            ),
         )
     return tensor(
         REAL, _replaced(axes, position, IndexLiteral(value=extent // 2, sort=NAT))
@@ -1292,8 +1298,13 @@ def _scatter_rule(typing: KernelTyping) -> TypeExpr:
     if value_element != element:
         raise KernelTypeError(
             "kernel:scatter_add:element",
-            f"scatter_add adds {render_static(value_element)} values into a "
-            f"{render_static(element)} target",
+            phrase(
+                "scatter_add adds ",
+                mention_static(value_element),
+                " values into a ",
+                mention_static(element),
+                " target",
+            ),
         )
     if index_axes != value_axes:
         raise KernelTypeError(
@@ -1513,8 +1524,12 @@ def _concat_rule(typing: KernelTyping) -> TypeExpr:
         if part_element != element:
             raise KernelTypeError(
                 "kernel:concat:element",
-                "concat joins tensors of one element type, not "
-                f"{render_static(element)} and {render_static(part_element)}",
+                phrase(
+                    "concat joins tensors of one element type, not ",
+                    mention_static(element),
+                    " and ",
+                    mention_static(part_element),
+                ),
             )
         _same_frame("concat", axes, part_axes, position, "the parts")
         dimensions.append(part_axes[position])
@@ -1584,10 +1599,14 @@ def _summand(kernel: str, dimension: IndexTerm) -> TypeExpr:
         if isinstance(axis, UserIndexSort):
             raise KernelTypeError(
                 f"kernel:{kernel}:extent",
-                f"{kernel} joins axes into the axis over the sum of their types, "
-                f"and {render_static(dimension)} ranges over the index sort "
-                f"{axis.name}: no type has the terms of an index sort as its "
-                "elements, so an index sort is no summand",
+                phrase(
+                    f"{kernel} joins axes into the axis over the sum of their types, "
+                    "and ",
+                    mention_static(dimension),
+                    " ranges over the index sort "
+                    f"{axis.name}: no type has the terms of an index sort as its "
+                    "elements, so an index sort is no summand",
+                ),
             )
         return axis
     try:
@@ -1595,9 +1614,12 @@ def _summand(kernel: str, dimension: IndexTerm) -> TypeExpr:
     except TypeError:
         raise KernelTypeError(
             f"kernel:{kernel}:extent",
-            f"{kernel} joins the axes along its axis, and "
-            f"{render_static(dimension)} is not a size: write a literal, a "
-            "static Nat binder, or a sum or product of them",
+            phrase(
+                f"{kernel} joins the axes along its axis, and ",
+                mention_static(dimension),
+                " is not a size: write a literal, a "
+                "static Nat binder, or a sum or product of them",
+            ),
         ) from None
     return fin_type(dimension)
 
@@ -1655,9 +1677,11 @@ def _interpolate_rule(typing: KernelTyping) -> TypeExpr:
     if rank is None or not 1 <= rank <= len(grid_axes):
         raise KernelTypeError(
             "kernel:interpolate:coords",
-            f"interpolate reads coordinates whose last axis is a literal number of "
-            f"grid axes, at most {len(grid_axes)}, not "
-            f"{render_static(point_axes[-1])}",
+            phrase(
+                f"interpolate reads coordinates whose last axis is a literal number of "
+                f"grid axes, at most {len(grid_axes)}, not ",
+                mention_static(point_axes[-1]),
+            ),
         )
     return tensor(REAL, (*point_axes[:-1], *grid_axes[rank:]))
 

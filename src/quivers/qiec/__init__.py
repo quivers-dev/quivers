@@ -1375,7 +1375,13 @@ if TYPE_CHECKING:
         rewrite,
         substitute_locals,
     )
-    from quivers.qiec.types import AbstractAxisExtent, AxisExtent, AxisType, render_axis
+    from quivers.qiec.types import (
+        AbstractAxisExtent,
+        AxisExtent,
+        AxisType,
+        axis_name,
+        render_axis,
+    )
     from quivers.qiec.axis_data import (
         align_axes,
         AxisDataError,
@@ -1398,7 +1404,6 @@ if TYPE_CHECKING:
         axis_cardinality,
         axis_elements,
         axis_extent,
-        axis_name,
         apart,
         check_axes,
         check_axis_extent,

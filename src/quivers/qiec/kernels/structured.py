@@ -73,7 +73,8 @@ from quivers.qiec.tensor_kernels import (
     split_tensor,
     tensor,
 )
-from quivers.qiec.types import BOOL, INT, REAL, IndexTerm, TypeExpr, render_static
+from quivers.qiec.types import BOOL, INT, REAL, IndexTerm, TypeExpr
+from quivers.qiec.phrases import mention_static, phrase
 
 if TYPE_CHECKING:
     import numpy as np
@@ -144,7 +145,10 @@ def _real(
     if element != REAL:
         raise KernelTypeError(
             f"kernel:{kernel}:field",
-            f"{kernel} takes a real {operand}, not entries of {render_static(element)}",
+            phrase(
+                f"{kernel} takes a real {operand}, not entries of ",
+                mention_static(element),
+            ),
         )
     cut = len(axes) - rank
     return axes[:cut], axes[cut:]
@@ -178,8 +182,13 @@ def _static_vector(
     if found != element or len(axes) != 1:
         raise KernelTypeError(
             f"kernel:{kernel}:operand",
-            f"{kernel} takes {operand} as {render_static(element)} over one axis, not "
-            f"{render_static(found)} over {len(axes)}",
+            phrase(
+                f"{kernel} takes {operand} as ",
+                mention_static(element),
+                " over one axis, not ",
+                mention_static(found),
+                f" over {len(axes)}",
+            ),
         )
     return axes[0]
 

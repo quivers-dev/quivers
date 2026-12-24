@@ -127,7 +127,7 @@ from quivers.dsl.ast_nodes import (
     TypeFromExpr,
     TypeName,
 )
-from quivers.qiec.axes import axis_name, product_components
+from quivers.qiec.axes import product_components
 from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.kernel_application import (
     kernel_result_type,
@@ -244,6 +244,7 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.index_arithmetic import infer_index_extents, solve_extent
 from quivers.qiec.types import (
+    axis_name,
     BOOL,
     add_indices,
     multiply_indices,
@@ -376,6 +377,15 @@ from quivers.dsl.step_resolution import (
 )
 from quivers.dsl.deduction_interface import deduction_member_name
 from quivers.qiec.names import member_name, module_qualified
+from quivers.qiec.phrases import (
+    Mention,
+    Phrase,
+    joined,
+    mention_size,
+    mention_static,
+    mention_type,
+    phrase,
+)
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -2137,17 +2147,23 @@ def _scan_step_inputs(
             if expected == actual or _index_variables_in((expected,)) & binders:
                 continue
             read = reads.get((parameter.name, position))
-            reason = (
-                f"reads it by {read[0]!r}, an index of {read[1]!r}, whose extent "
-                f"is {render_static(expected)}"
+            reason_pieces = (
+                (
+                    f"reads it by {read[0]!r}, an index of {read[1]!r}, whose "
+                    "extent is ",
+                    mention_static(expected),
+                )
                 if read is not None
-                else f"reads it at extent {render_static(expected)}"
+                else ("reads it at extent ", mention_static(expected))
             )
             elaborator._fail(
                 node,
-                f"the scan passes {local.name!r} with extent "
-                f"{render_static(actual)} at axis {position}, but the cell "
-                f"{scan.step!r} {reason}",
+                phrase(
+                    f"the scan passes {local.name!r} with extent ",
+                    mention_static(actual),
+                    f" at axis {position}, but the cell {scan.step!r} ",
+                    *reason_pieces,
+                ),
                 code="qiec-program",
             )
     unresolved = [
@@ -2534,9 +2550,13 @@ def _elaborate_marginal_chain(
     if per_position != entry_type:
         elaborator._fail(
             node,
-            f"the marginalized chain feeds {cell.name!r} entries of "
-            f"{render_static(per_position)}, not the "
-            f"{render_static(entry_type)} it reads",
+            phrase(
+                f"the marginalized chain feeds {cell.name!r} entries of ",
+                mention_static(per_position),
+                ", not the ",
+                mention_static(entry_type),
+                " it reads",
+            ),
             code="qiec-program",
         )
     table_type = substitute_type(signature.result, substitution)
@@ -3066,9 +3086,13 @@ def _elaborate_gaussian_chain(
     if per_position != entry_type:
         elaborator._fail(
             node,
-            f"the marginalized chain feeds {cell.name!r} entries of "
-            f"{render_static(per_position)}, not the "
-            f"{render_static(entry_type)} it reads",
+            phrase(
+                f"the marginalized chain feeds {cell.name!r} entries of ",
+                mention_static(per_position),
+                ", not the ",
+                mention_static(entry_type),
+                " it reads",
+            ),
             code="qiec-program",
         )
     passed, positional, row_statics, substitution = _scan_step_inputs(
@@ -3626,9 +3650,13 @@ def _positions_value(
         elif shape[1][0] != extent:
             elaborator._fail(
                 node,
-                f"the branches paired position by position run over "
-                f"{render_static(extent)} and {render_static(shape[1][0])} "
-                f"positions; pair sequences over one input",
+                phrase(
+                    "the branches paired position by position run over ",
+                    mention_static(extent),
+                    " and ",
+                    mention_static(shape[1][0]),
+                    " positions; pair sequences over one input",
+                ),
                 code="qiec-program",
             )
         if len(shape[1]) == 1:
@@ -3733,8 +3761,12 @@ def _scan_initial_state(
         )
     elaborator._fail(
         node,
-        f"the scan starts from {init!r}, of type {render_static(bound.type)}, "
-        f"but its state has type {render_static(state_type)}",
+        phrase(
+            f"the scan starts from {init!r}, of type ",
+            mention_static(bound.type),
+            ", but its state has type ",
+            mention_static(state_type),
+        ),
         code="qiec-program",
     )
 
@@ -4577,10 +4609,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 ):
                     self._fail(
                         written,
-                        f"morphism {name!r} draws among {len(value.items)} classes "
-                        f"of {record.name} {parameter}, but its codomain "
-                        f"{codomain.name!r} has {render_static(_extent(info.extent))} "
-                        "elements; give one entry per element",
+                        phrase(
+                            f"morphism {name!r} draws among {len(value.items)} classes "
+                            f"of {record.name} {parameter}, but its codomain "
+                            f"{codomain.name!r} has ",
+                            mention_static(_extent(info.extent)),
+                            " elements; give one entry per element",
+                        ),
                         code="qiec-program",
                     )
 
@@ -4590,7 +4625,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         record: DistributionFamily,
         codomain: str,
         info: ObjectInfo,
-    ) -> str | None:
+    ) -> Phrase | None:
         """Why a kernel family's support has no reading at its codomain.
 
         Parameters
@@ -4606,7 +4641,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Returns
         -------
-        str | None
+        Phrase | None
             The refusal, naming the reading the family would need, or
             ``None`` when the family is read at the codomain.
         """
@@ -4616,39 +4651,48 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if element == info.coordinates:
                 return None
             if numbers:
-                return (
-                    f"kernel {name!r} draws from {record.name}, whose samples are "
-                    f"{render_static(element)}, at the coordinate space "
-                    f"{codomain!r} of {render_static(info.coordinates)} "
-                    "coordinates; declare the codomain over "
-                    f"{render_static(element)} coordinates"
+                return phrase(
+                    f"kernel {name!r} draws from {record.name}, whose samples are ",
+                    mention_static(element),
+                    f", at the coordinate space {codomain!r} of ",
+                    mention_static(info.coordinates),
+                    " coordinates; declare the codomain over ",
+                    mention_static(element),
+                    " coordinates",
                 )
-            return (
-                f"kernel {name!r} draws from {record.name}, whose samples are "
-                f"{render_static(element)} values, at the coordinate space "
+            return phrase(
+                f"kernel {name!r} draws from {record.name}, whose samples are ",
+                mention_static(element),
+                " values, at the coordinate space "
                 f"{codomain!r}; reading them as coordinates needs an embedding "
-                f"of {render_static(element)} into "
-                f"{render_static(info.coordinates)}, which a kernel does not have. "
-                "Draw from the family in a program step instead"
+                "of ",
+                mention_static(element),
+                " into ",
+                mention_static(info.coordinates),
+                ", which a kernel does not have. "
+                "Draw from the family in a program step instead",
             )
         if not info.finite or info.declared_type is not None or numbers:
             return None
         if record.class_count:
             return None
         if record.finite_support is not None:
-            return (
-                f"kernel {name!r} draws from {record.name}, whose samples are "
-                f"{render_static(element)} values, at the finite set "
-                f"{codomain!r}; reading them as its elements needs "
-                f"{render_static(element)}'s order on its "
+            return phrase(
+                f"kernel {name!r} draws from {record.name}, whose samples are ",
+                mention_static(element),
+                " values, at the finite set "
+                f"{codomain!r}; reading them as its elements needs ",
+                mention_static(element),
+                "'s order on its "
                 f"{len(record.finite_support)} values, which a kernel does not "
-                "have. Draw from the family in a program step instead"
+                "have. Draw from the family in a program step instead",
             )
-        return (
-            f"kernel {name!r} draws from {record.name}, whose samples are "
-            f"{render_static(element)} values, at the finite set {codomain!r}; "
-            f"a finite set does not hold {render_static(element)} values. "
-            "Draw from the family in a program step instead"
+        return phrase(
+            f"kernel {name!r} draws from {record.name}, whose samples are ",
+            mention_static(element),
+            f" values, at the finite set {codomain!r}; a finite set does not hold ",
+            mention_static(element),
+            " values. Draw from the family in a program step instead",
         )
 
     def _refuse_malformed_weight_options(self: _Elaborator) -> None:
@@ -5575,8 +5619,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             ):
                 self._fail(
                     node,
-                    f"program input {name!r} is read as {self._render(type_)} "
-                    f"here but as {self._render(existing.type)} elsewhere",
+                    phrase(
+                        f"program input {name!r} is read as ",
+                        mention_type(type_),
+                        " here but as ",
+                        mention_type(existing.type),
+                        " elsewhere",
+                    ),
                     code="qiec-program",
                 )
             if (
@@ -6321,7 +6370,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             ):
                 self._fail(
                     node,
-                    f"runtime parameter {parameter.name!r} of program {name!r} expects {self._render(expected)}, received {self._render(actual_type)}",
+                    phrase(
+                        f"runtime parameter {parameter.name!r} of program {name!r} expects ",
+                        mention_type(expected),
+                        ", received ",
+                        mention_type(actual_type),
+                    ),
                     code="qiec-program",
                 )
             if isinstance(expression, LetExprVar | LetExprLiteral):
@@ -6576,9 +6630,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if entry.type != observed_type:
                 self._fail(
                     step,
-                    f"the cell observes its entry {name!r} of type "
-                    f"{render_static(entry.type)} from a family over "
-                    f"{render_static(observed_type)}",
+                    phrase(
+                        f"the cell observes its entry {name!r} of type ",
+                        mention_static(entry.type),
+                        " from a family over ",
+                        mention_static(observed_type),
+                    ),
                     code="qiec-program",
                 )
             observed = entry
@@ -6751,8 +6808,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if actual != REAL and actual != expected:
                 self._fail(
                     step,
-                    f"observation weights {option.value!r} must be Real or "
-                    f"{self._render(expected)}, got {self._render(actual)}",
+                    phrase(
+                        f"observation weights {option.value!r} must be Real or ",
+                        mention_type(expected),
+                        ", got ",
+                        mention_type(actual),
+                    ),
                     code="qiec-program",
                 )
             weight_shape = dimensions if actual != REAL else None
@@ -7380,9 +7441,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
                 self._fail(
                     node,
-                    f"{label} input {source!r} must be a rank-one "
-                    "String tensor with a checked extent "
-                    f"(found {render_static(tokens.type)})",
+                    phrase(
+                        f"{label} input {source!r} must be a rank-one "
+                        "String tensor with a checked extent "
+                        "(found ",
+                        mention_static(tokens.type),
+                        ")",
+                    ),
                     code=code,
                 )
             (extent,) = layout[1]
@@ -7484,11 +7549,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if type_ != tensor_type(REAL, (IndexLiteral(value=size, sort=NAT),)):
                 self._fail(
                     binding,
-                    f"parse binds {binding.label!r} to a value of type "
-                    f"{render_static(type_)}, but {binding.label!r} has {size} "
-                    f"productions ({', '.join(item.label for item in group.productions)}) "
-                    f"and takes a probability vector of type "
-                    f"{render_static(tensor_type(REAL, (IndexLiteral(value=size, sort=NAT),)))}",
+                    phrase(
+                        f"parse binds {binding.label!r} to a value of type ",
+                        mention_static(type_),
+                        f", but {binding.label!r} has {size} "
+                        f"productions ({', '.join(item.label for item in group.productions)}) "
+                        f"and takes a probability vector of type ",
+                        mention_static(
+                            tensor_type(REAL, (IndexLiteral(value=size, sort=NAT),))
+                        ),
+                    ),
                     code="qiec-program",
                 )
             support = _sampled_support(binding.value, state.declaration)
@@ -7948,8 +8018,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if per_position != entry_type:
             self._fail(
                 node,
-                f"scan feeds {step_name!r} entries of {render_static(per_position)}, "
-                f"not the {render_static(entry_type)} it reads",
+                phrase(
+                    f"scan feeds {step_name!r} entries of ",
+                    mention_static(per_position),
+                    ", not the ",
+                    mention_static(entry_type),
+                    " it reads",
+                ),
                 code="qiec-program",
             )
         self._check_scan_site_labels(step_name, state, node, written)
@@ -8328,10 +8403,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             else:
                 self._fail(
                     step,
-                    f"call to {callee!r} performs on instance "
-                    f"`{render_instance(entry.instance, self.registry.instance_names)}"
-                    f" : {render_static(entry.effect)}`, which the program's row "
-                    f"cannot carry{self._unhandled_reason(entry)}",
+                    phrase(
+                        f"call to {callee!r} performs on instance "
+                        f"`{render_instance(entry.instance, self.registry.instance_names)}"
+                        " : ",
+                        mention_static(entry.effect),
+                        "`, which the program's row "
+                        f"cannot carry{self._unhandled_reason(entry)}",
+                    ),
                     code="qiec-program",
                 )
 
@@ -8724,8 +8803,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if type_ != REAL:
             self._fail(
                 step,
-                f"score {step.name!r} has type {self._render(type_)}; a score is a "
-                "Real",
+                phrase(
+                    f"score {step.name!r} has type ",
+                    mention_type(type_),
+                    "; a score is a Real",
+                ),
                 code="qiec-program",
             )
         binder = self._bind_step(scope, step.name, REAL, Return(value=value), step)
@@ -8830,8 +8912,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             ):
                 self._fail(
                     node,
-                    f"let-expression callee {unknown!r} has numeric type "
-                    f"{self._render(local.type)} and cannot be called",
+                    phrase(
+                        f"let-expression callee {unknown!r} has numeric type ",
+                        mention_type(local.type),
+                        " and cannot be called",
+                    ),
                     code="qiec-program",
                 )
             self._fail(
@@ -8888,10 +8973,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 if axis is not None and dimensions != (axis.size,):
                     self._fail(
                         node,
-                        f"host datum {name!r} is combined here with a value of "
-                        f"shape {self._render(tensor_type(REAL, dimensions))}, but "
-                        f"the plated step reading it ranges over "
-                        f"{axis.name!r}; the two uses disagree on its extent",
+                        phrase(
+                            f"host datum {name!r} is combined here with a value of "
+                            "shape ",
+                            mention_type(tensor_type(REAL, dimensions)),
+                            ", but "
+                            f"the plated step reading it ranges over "
+                            f"{axis.name!r}; the two uses disagree on its extent",
+                        ),
                         code="qiec-program",
                     )
                 element = inferred[0] if inferred is not None else REAL
@@ -9629,9 +9718,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if given != width:
                 self._fail(
                     node,
-                    f"argument {position} of the learned function {name!r} has "
-                    f"type {self._render(type_)}, but its domain factor is a "
-                    f"{width}-wide real vector",
+                    phrase(
+                        f"argument {position} of the learned function {name!r} has "
+                        "type ",
+                        mention_type(type_),
+                        f", but its domain factor is a {width}-wide real vector",
+                    ),
                     code="qiec-program",
                 )
             sources.append(value)
@@ -10150,11 +10242,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if not fits:
                 self._fail(
                     declaration,
-                    f"program {declaration.name!r} returns {paired.label} of type "
-                    f"{render_static(paired.type_)} at its codomain "
-                    f"{_codomain_text(paired.factor, value)}, whose values are "
-                    f"{_codomain_values(info, value)}; return such a value, or "
-                    "declare the codomain as an object of the returned values",
+                    phrase(
+                        f"program {declaration.name!r} returns {paired.label} of type ",
+                        mention_static(paired.type_),
+                        " at its codomain ",
+                        *_codomain_text(paired.factor, value),
+                        ", whose values are ",
+                        *_codomain_values(info, value),
+                        "; return such a value, or "
+                        "declare the codomain as an object of the returned values",
+                    ),
                     code="qiec-program",
                 )
 
@@ -10257,18 +10354,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             _position, factor, _info, value = compared[0]
             self._fail(
                 node,
-                f"program {program.name!r} returns {len(names)} values "
-                f"({returned}) at its codomain {_codomain_text(factor, value)}, "
-                "which holds one value; declare a product codomain with one "
-                "factor per returned value",
+                phrase(
+                    f"program {program.name!r} returns {len(names)} values "
+                    f"({returned}) at its codomain ",
+                    *_codomain_text(factor, value),
+                    ", "
+                    "which holds one value; declare a product codomain with one "
+                    "factor per returned value",
+                ),
                 code="qiec-program",
             )
         self._fail(
             node,
-            f"program {program.name!r} returns {len(names)} value(s) ({returned}) "
-            f"of type(s) {', '.join(render_static(item) for item in types)} at a "
-            f"codomain of {len(factors)} factors; return one value per factor, "
-            "or one product with a component per factor",
+            phrase(
+                f"program {program.name!r} returns {len(names)} value(s) ({returned}) "
+                "of type(s) ",
+                *joined([mention_static(item) for item in types], ", "),
+                " at a "
+                f"codomain of {len(factors)} factors; return one value per factor, "
+                "or one product with a component per factor",
+            ),
             code="qiec-program",
         )
 
@@ -10466,11 +10571,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         size = extent.value
         self._fail(
             declaration,
-            f"program {declaration.name!r} returns {paired.label} of type "
-            f"{render_static(paired.type_)}, whose elements are the {size} values "
-            f"of {render_static(element)}, at its codomain "
-            f"{_codomain_text(paired.factor, fin_type(_extent(info.extent)))}, "
-            f"a finite set of {info.extent} elements",
+            phrase(
+                f"program {declaration.name!r} returns {paired.label} of type ",
+                mention_static(paired.type_),
+                f", whose elements are the {size} values of ",
+                mention_static(element),
+                ", at its codomain ",
+                *_codomain_text(paired.factor, fin_type(_extent(info.extent))),
+                f", a finite set of {info.extent} elements",
+            ),
             code="qiec-program",
         )
 
@@ -10590,12 +10699,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if not self._returns_into(paired.type_, info, value, scope, state):
                 self._fail(
                     node,
-                    f"program {template.name!r}, instantiated here, returns "
-                    f"{paired.label} of type {render_static(paired.type_)} at its "
-                    f"codomain {_codomain_text(paired.factor, value)}, whose values "
-                    f"are {_codomain_values(info, value)}; instantiate it at a "
-                    "type whose values its codomain holds, or declare the "
-                    "codomain as an object of the returned values",
+                    phrase(
+                        f"program {template.name!r}, instantiated here, returns "
+                        f"{paired.label} of type ",
+                        mention_static(paired.type_),
+                        " at its codomain ",
+                        *_codomain_text(paired.factor, value),
+                        ", whose values are ",
+                        *_codomain_values(info, value),
+                        "; instantiate it at a "
+                        "type whose values its codomain holds, or declare the "
+                        "codomain as an object of the returned values",
+                    ),
                     code="qiec-program",
                 )
 
@@ -11511,8 +11626,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if actual.result != result_type or actual.effects.entries:
             self._fail(
                 step,
-                f"marginalization of {step.var!r} does not close to "
-                f"{render_static(result_type)}",
+                phrase(
+                    f"marginalization of {step.var!r} does not close to ",
+                    mention_static(result_type),
+                ),
                 code="qiec-program",
             )
         origin = _origin_at(
@@ -12277,17 +12394,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if sizes != dimensions:
                 self._fail(
                     step,
-                    f"`{step.morphism}` is a tensor of laws of type "
-                    f"{self._render(actual)}, whose axes are not the step's batch "
-                    f"axes {', '.join(axis.name for axis in plate.batch) or '(none)'}; "
-                    f"annotate the step with the axis the laws run over",
+                    phrase(
+                        f"`{step.morphism}` is a tensor of laws of type ",
+                        mention_type(actual),
+                        ", whose axes are not the step's batch "
+                        f"axes {', '.join(axis.name for axis in plate.batch) or '(none)'}; "
+                        f"annotate the step with the axis the laws run over",
+                    ),
                     code="qiec-program",
                 )
         else:
             self._fail(
                 step,
-                f"`{step.morphism}` has type {self._render(actual)}, which is not "
-                f"a law (a Sampleable) or a tensor of laws",
+                phrase(
+                    f"`{step.morphism}` has type ",
+                    mention_type(actual),
+                    ", which is not a law (a Sampleable) or a tensor of laws",
+                ),
                 code="qiec-program",
             )
         positions = tuple(
@@ -12776,15 +12899,19 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     if isinstance(step, MarginalizeStep)
                     else ", ".join(step.vars)
                 )
-                first, second = (
-                    " x ".join(render_static(axis.size) for axis in extent)
+                first_pieces, second_pieces = (
+                    joined([mention_static(axis.size) for axis in extent], " x ")
                     for extent in (axes, found)
                 )
                 self._fail(
                     step,
-                    f"{record.name} draw of {draw!r} reads parameters of "
-                    f"{first} and {second} entries, which do not broadcast to "
-                    f"one extent",
+                    phrase(
+                        f"{record.name} draw of {draw!r} reads parameters of ",
+                        *first_pieces,
+                        " and ",
+                        *second_pieces,
+                        " entries, which do not broadcast to one extent",
+                    ),
                     code="qiec-program",
                 )
         if axes is None:
@@ -13332,8 +13459,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                             source = names[0] if names else parameter.name
                             self._fail(
                                 step,
-                                f"{record.name} reads its {parameter.name!r} from {source!r}, an axis of extent "
-                                f"{render_static(found)}, but the sample's axis it spans has extent {render_static(wanted)}",
+                                phrase(
+                                    f"{record.name} reads its {parameter.name!r} from {source!r}, an axis of extent ",
+                                    mention_static(found),
+                                    ", but the sample's axis it spans has extent ",
+                                    mention_static(wanted),
+                                ),
                                 code="qiec-program",
                             )
             self._fail(
@@ -14272,7 +14403,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         indices: tuple[str | None, ...],
         scope: _Scope,
         state: _ProgramState,
-    ) -> str | None:
+    ) -> Phrase | None:
         """Size each axis of a tensor that a class-valued name reads.
 
         A name whose values range over an object (a finite domain
@@ -14298,7 +14429,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Returns
         -------
-        str | None
+        Phrase | None
             The refusal of the first axis read by an index of an object
             whose extent differs from the object's, for the caller to
             locate at its node; ``None`` when every axis agrees.
@@ -14331,10 +14462,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             else:
                 continue
             if not agrees:
-                return (
+                return phrase(
                     f"{base!r} is read at axis {position} by {index!r}, an index "
-                    f"of {alphabet.name!r}, whose extent is {render_static(size)}, "
-                    f"but that axis of {base!r} has extent {render_static(extent)}"
+                    f"of {alphabet.name!r}, whose extent is ",
+                    mention_static(size),
+                    f", but that axis of {base!r} has extent ",
+                    mention_static(extent),
                 )
         return None
 
@@ -15503,8 +15636,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if bound is not None and bound.type != index_type:
                 self._fail(
                     node,
-                    f"index map {name!r} is bound by a step at "
-                    f"{self._render(bound.type)}, not an Int tensor over the rows",
+                    phrase(
+                        f"index map {name!r} is bound by a step at ",
+                        mention_type(bound.type),
+                        ", not an Int tensor over the rows",
+                    ),
                     code="qiec-program",
                 )
             if bound is not None:
@@ -17473,7 +17609,7 @@ def _is_builtin_type(type_: TypeExpr) -> bool:
     )
 
 
-def _codomain_text(expr: ObjectExpr, value: TypeExpr) -> str:
+def _codomain_text(expr: ObjectExpr, value: TypeExpr) -> tuple[str | Mention, ...]:
     """How a diagnostic names a compared codomain factor.
 
     Parameters
@@ -17485,17 +17621,16 @@ def _codomain_text(expr: ObjectExpr, value: TypeExpr) -> str:
 
     Returns
     -------
-    str
-        ```D` (`T`)`` for a named object with value type ``T``, ```T```
-        otherwise.
+    tuple[str | Mention, ...]
+        The pieces of ```D` (`T`)`` for a named object with value type
+        ``T``, of ```T``` otherwise.
     """
-    spelled = f"`{render_static(value)}`"
     if isinstance(expr, TypeName):
-        return f"`{expr.name}` ({spelled})"
-    return spelled
+        return (f"`{expr.name}` (`", mention_type(value), "`)")
+    return ("`", mention_type(value), "`")
 
 
-def _codomain_values(info: ObjectInfo, value: TypeExpr) -> str:
+def _codomain_values(info: ObjectInfo, value: TypeExpr) -> tuple[str | Mention, ...]:
     """The values a compared codomain factor holds, for a diagnostic.
 
     Parameters
@@ -17507,20 +17642,29 @@ def _codomain_values(info: ObjectInfo, value: TypeExpr) -> str:
 
     Returns
     -------
-    str
-        Single numbers at width one, vectors whose trailing axis has the
-        width over any leading plates otherwise, and the declared type's
-        values for an object of a declared type.
+    tuple[str | Mention, ...]
+        The pieces of: single numbers at width one, vectors whose trailing
+        axis has the width over any leading plates otherwise, and the
+        declared type's values for an object of a declared type.
     """
     if info.coordinates is None or info.width is None:
-        return f"values of `{render_static(value)}`"
-    number = render_static(info.coordinates)
+        return ("values of `", mention_type(value), "`")
+    number = mention_type(info.coordinates)
     width = _extent(info.width)
     if width == IndexLiteral(value=1, sort=NAT):
-        return f"single numbers (`{number}`, or `{number}[Fin 1]`, over any plates)"
+        return (
+            "single numbers (`",
+            number,
+            "`, or `",
+            number,
+            "[Fin 1]`, over any plates)",
+        )
     return (
-        f"vectors of {render_static(width)} entries "
-        f"(`{render_static(value)}`, over any plates)"
+        "vectors of ",
+        mention_size(width),
+        " entries (`",
+        mention_type(value),
+        "`, over any plates)",
     )
 
 

@@ -48,7 +48,8 @@ from quivers.qiec.tensor_kernels import (
     split_tensor,
     tensor,
 )
-from quivers.qiec.types import BOOL, INT, REAL, IndexTerm, TypeExpr, render_static
+from quivers.qiec.types import BOOL, INT, REAL, IndexTerm, TypeExpr
+from quivers.qiec.phrases import mention_static, phrase
 from quivers.special._native_library import native_operator
 
 _FAMILY = "clusters"
@@ -80,7 +81,10 @@ def _components_rule(typing: KernelTyping) -> TypeExpr:
     if mask_element != BOOL:
         raise KernelTypeError(
             "kernel:connected_components:mask",
-            f"connected_components takes a Bool mask, not {render_static(mask_element)}",
+            phrase(
+                "connected_components takes a Bool mask, not ",
+                mention_static(mask_element),
+            ),
         )
     ends: list[tuple[IndexTerm, ...]] = []
     for position, name in ((1, "source"), (2, "target")):
@@ -90,15 +94,21 @@ def _components_rule(typing: KernelTyping) -> TypeExpr:
         if element != INT:
             raise KernelTypeError(
                 "kernel:connected_components:edges",
-                f"connected_components takes Int node indices as {name}, not "
-                f"{render_static(element)}",
+                phrase(
+                    f"connected_components takes Int node indices as {name}, not ",
+                    mention_static(element),
+                ),
             )
         ends.append(axes)
     if ends[0][-1] != ends[1][-1]:
         raise KernelTypeError(
             "kernel:connected_components:edges",
-            "connected_components takes source and target over one edge axis, not "
-            f"{render_static(ends[0][-1])} and {render_static(ends[1][-1])}",
+            phrase(
+                "connected_components takes source and target over one edge axis, not ",
+                mention_static(ends[0][-1]),
+                " and ",
+                mention_static(ends[1][-1]),
+            ),
         )
     batch = broadcast_batch(
         "connected_components", mask_axes[:-1], ends[0][:-1], ends[1][:-1]

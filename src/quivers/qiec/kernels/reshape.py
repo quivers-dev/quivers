@@ -50,7 +50,13 @@ from quivers.qiec.tensor_kernels import (
     tensor,
 )
 from quivers.qiec.axes import dimension_size, product_components
-from quivers.qiec.phrases import Mention, mention_axis, mention_size, phrase
+from quivers.qiec.phrases import (
+    Mention,
+    mention_axis,
+    mention_size,
+    mention_static,
+    phrase,
+)
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import (
     AbstractAxisExtent,
@@ -59,7 +65,6 @@ from quivers.qiec.types import (
     TypeExpr,
     multiply_indices,
     product_type,
-    render_static,
 )
 
 _FAMILY = "reshape"
@@ -217,15 +222,26 @@ def _unflatten_rule(typing: KernelTyping) -> TypeExpr:
     if not _named(split) and (_named(outer) or _named(inner)):
         raise KernelTypeError(
             "kernel:unflatten:extent",
-            f"unflatten splits the positional axis {render_static(split)} into "
-            f"positional factors, not {render_static(outer)} and "
-            f"{render_static(inner)}",
+            phrase(
+                "unflatten splits the positional axis ",
+                mention_static(split),
+                " into positional factors, not ",
+                mention_static(outer),
+                " and ",
+                mention_static(inner),
+            ),
         )
     if not _is_product(split, outer, inner):
         raise KernelTypeError(
             "kernel:unflatten:extent",
-            f"unflatten splits {render_static(split)}, which is not the product "
-            f"of {render_static(outer)} and {render_static(inner)}",
+            phrase(
+                "unflatten splits ",
+                mention_static(split),
+                ", which is not the product of ",
+                mention_static(outer),
+                " and ",
+                mention_static(inner),
+            ),
         )
     return tensor(element, (*axes[:position], outer, inner, *axes[position + 1 :]))
 

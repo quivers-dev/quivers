@@ -98,15 +98,24 @@ from quivers.qiec.types import (
     TypeVariable,
     VariantType,
     add_indices,
-    as_stored,
     fin_extent,
     is_type,
     multiply_indices,
+    axis_name,
     render_axis,
     render_static,
     size_atom,
     size_atoms,
     sum_summands,
+)
+from quivers.qiec.phrases import (
+    Mention,
+    Phrase,
+    mention_axis,
+    mention_dimension,
+    mention_size,
+    mention_static,
+    phrase,
 )
 
 
@@ -133,15 +142,18 @@ class FiniteAxisError(TypeError):
 
     Parameters
     ----------
-    message : str
-        What was refused and the property that fails.
+    message : str | Phrase
+        What was refused and the property that fails: text, or a phrase
+        that keeps the types it mentions so that the reporter writes them
+        as its user spells them.
     code : str
         The diagnostic code, ``qiec-axis``.
     """
 
-    def __init__(self, message: str, code: str = "qiec-axis") -> None:
-        super().__init__(message)
-        self.message = message
+    def __init__(self, message: str | Phrase, code: str = "qiec-axis") -> None:
+        self.phrase = message if isinstance(message, Phrase) else None
+        self.message = message if isinstance(message, str) else message.render()
+        super().__init__(self.message)
         self.code = code
 
 
@@ -320,22 +332,24 @@ def constructor_field_types(
     )
 
 
-def _not_finite(axis: AxisType, reason: str) -> FiniteAxisError:
+def _not_finite(axis: AxisType, *reason: str | Mention) -> FiniteAxisError:
     """The refusal of an axis type that is not finite.
 
     Parameters
     ----------
     axis : AxisType
         The type.
-    reason : str
-        The property that fails.
+    *reason : str | Mention
+        The property that fails, as the pieces of a phrase.
 
     Returns
     -------
     FiniteAxisError
         The diagnostic, code ``qiec-axis``.
     """
-    return FiniteAxisError(f"{render_axis(axis)} cannot index a tensor axis: {reason}")
+    return FiniteAxisError(
+        phrase(mention_axis(axis), " cannot index a tensor axis: ", *reason)
+    )
 
 
 def _literal_size(axis: AxisType, extent: IndexTerm) -> int:
@@ -367,8 +381,9 @@ def _literal_size(axis: AxisType, extent: IndexTerm) -> int:
         return extent.value
     raise _not_finite(
         axis,
-        f"its size {render_static(extent)} is not a number until its "
-        "static variables are instantiated",
+        "its size ",
+        mention_size(extent),
+        " is not a number until its static variables are instantiated",
     )
 
 
@@ -988,8 +1003,11 @@ def element_at(axis: AxisType, position: int, registry: Declarations) -> Element
     count = _cardinality(axis, registry, frozenset())
     if not 0 <= position < count:
         raise FiniteAxisError(
-            f"position {position} is outside {render_axis(axis)}, whose "
-            f"positions are 0 to {count - 1}"
+            phrase(
+                f"position {position} is outside ",
+                mention_axis(axis),
+                f", whose positions are 0 to {count - 1}",
+            )
         )
     return _element_at(axis, position, registry, frozenset())
 
@@ -1139,7 +1157,7 @@ def _not_element(axis: AxisType, tree: ElementTree) -> FiniteAxisError:
         The diagnostic.
     """
     return FiniteAxisError(
-        f"{element_label(tree)} is not an element of {render_axis(axis)}"
+        phrase(f"{element_label(tree)} is not an element of ", mention_axis(axis))
     )
 
 
@@ -1649,12 +1667,18 @@ def check_size_atom(atom: IndexVariable, registry: Declarations) -> None:
         raise TypeError(f"{atom.name} is a static variable, not a size atom")
     if family_of(atom.size_of, registry) is None:
         raise FiniteAxisError(
-            f"the size {render_static(atom)} names a family not declared here"
+            phrase(
+                "the size ", mention_static(atom), " names a family not declared here"
+            )
         )
     if not is_abstract_alphabet(atom.size_of, registry):
         raise FiniteAxisError(
-            f"the size {render_static(atom)} names a family whose elements are "
-            "known here, so its size is the number of them"
+            phrase(
+                "the size ",
+                mention_static(atom),
+                " names a family whose elements are "
+                "known here, so its size is the number of them",
+            )
         )
 
 
@@ -1680,8 +1704,11 @@ def check_axis_extent(
     """
     if fin_extent(extent.axis) is not None:
         raise FiniteAxisError(
-            f"axis {render_axis(extent.axis)} is positional: its dimension is "
-            "its extent, not a named extent"
+            phrase(
+                "axis ",
+                mention_axis(extent.axis),
+                " is positional: its dimension is its extent, not a named extent",
+            )
         )
     if isinstance(extent, AbstractAxisExtent):
         size = axis_size(extent.axis, registry)
@@ -1689,15 +1716,24 @@ def check_axis_extent(
             size, IndexLiteral
         ):
             raise FiniteAxisError(
-                f"axis {render_axis(extent.axis)} has size {render_static(size)}, "
-                f"not the claimed size {render_static(extent.size)}"
+                phrase(
+                    "axis ",
+                    mention_axis(extent.axis),
+                    " has size ",
+                    mention_static(size),
+                    ", not the claimed size ",
+                    mention_static(extent.size),
+                )
             )
         return
     count = axis_cardinality(extent.axis, registry)
     if count != extent.value:
         raise FiniteAxisError(
-            f"axis {render_axis(extent.axis)} has {count} elements, not the "
-            f"claimed extent {extent.value}"
+            phrase(
+                "axis ",
+                mention_axis(extent.axis),
+                f" has {count} elements, not the claimed extent {extent.value}",
+            )
         )
 
 
@@ -1798,7 +1834,9 @@ def _positional_literal(dimension: IndexTerm) -> bool:
     )
 
 
-def permuted_axes_note(actual: StaticArgument, expected: StaticArgument) -> str:
+def permuted_axes_note(
+    actual: StaticArgument, expected: StaticArgument
+) -> tuple[str | Mention, ...]:
     """The remedy for two tensor types whose axes differ only in order.
 
     A tensor type's axes are its layout, so a tensor over the same axes in
@@ -1814,38 +1852,41 @@ def permuted_axes_note(actual: StaticArgument, expected: StaticArgument) -> str:
 
     Returns
     -------
-    str
-        A sentence beginning with ``"; "`` when both are tensors of one
-        element type whose axes are one another's permutation, naming the
-        transpose to write; empty otherwise.
+    tuple[str | Mention, ...]
+        The pieces of a sentence beginning with ``"; "`` when both are
+        tensors of one element type whose axes are one another's
+        permutation, naming the transpose to write; empty otherwise.
     """
     if not isinstance(actual, TypeExpr.__value__) or not isinstance(
         expected, TypeExpr.__value__
     ):
-        return ""
+        return ()
     left = tensor_shape(actual)
     right = tensor_shape(expected)
     if left is None or right is None or left[0] != right[0]:
-        return ""
+        return ()
     have, want = tuple(left[1]), tuple(right[1])
     if have == want or len(have) != len(want):
-        return ""
+        return ()
     remaining = list(have)
     for dimension in want:
         if dimension not in remaining:
-            return ""
+            return ()
         remaining.remove(dimension)
     names = [f"x{position}" for position in range(len(want))]
     source = _permutation_source(have, want)
-    binders = ", ".join(
-        f"{name} : {axis_name(dimension)}"
-        for name, dimension in zip(names, want, strict=True)
-    )
+    binders: list[str | Mention] = []
+    for name, dimension in zip(names, want, strict=True):
+        binders.extend(
+            ((", " if binders else "") + f"{name} : ", mention_dimension(dimension))
+        )
     indices = ", ".join(names[position] for position in source)
     return (
         "; the axes are the same in another order, and a tensor's axes in "
         "order are its layout, so the types differ: write the transpose, "
-        f"as `for {binders}. t[{indices}]` for the tensor `t`"
+        "as `for ",
+        *binders,
+        f". t[{indices}]` for the tensor `t`",
     )
 
 
@@ -1879,30 +1920,6 @@ def _permutation_source(
         taken.add(target)
         placed.append(target)
     return tuple(placed)
-
-
-def axis_name(dimension: IndexTerm, spell: Callable[[str], str] = as_stored) -> str:
-    """The name of one dimension as data and targets spell it.
-
-    Parameters
-    ----------
-    dimension : IndexTerm
-        A tensor dimension.
-    spell : Callable[[str], str]
-        How a stored label, type or sort name in the dimension's rendering
-        is written (see `render_static`); the name as stored by default.
-
-    Returns
-    -------
-    str
-        The name a named axis is written with, else the rendering of its
-        type, or ``Fin n`` for a positional one.
-    """
-    if isinstance(dimension, AxisExtent | AbstractAxisExtent):
-        if dimension.label is not None:
-            return spell(dimension.label)
-        return render_axis(dimension.axis, spell)
-    return f"Fin {render_static(dimension, spell)}"
 
 
 def tensor_axes(
@@ -2268,7 +2285,6 @@ __all__ = [
     "axis_elements",
     "axis_extent",
     "axis_size",
-    "axis_name",
     "apart",
     "check_axes",
     "named_extent",

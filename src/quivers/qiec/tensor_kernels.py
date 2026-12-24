@@ -40,7 +40,7 @@ from quivers.qiec.axes import dimension_size, named_extent
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.kernel_functions import KernelFunction, StructureValue
 from quivers.qiec.kinds import NAT, UserIndexSort
-from quivers.qiec.phrases import Phrase
+from quivers.qiec.phrases import Phrase, mention_static, phrase
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import (
     COMPLEX,
@@ -574,15 +574,20 @@ def split_tensor(
     if split is None:
         raise KernelTypeError(
             f"kernel:{kernel}:operand",
-            f"{kernel} takes a tensor as {operand}, not "
-            f"{'nothing' if type_ is None else render_static(type_)}",
+            phrase(
+                f"{kernel} takes a tensor as {operand}, not ",
+                *("nothing",) if type_ is None else (mention_static(type_),),
+            ),
         )
     element, axes = split
     if len(axes) < rank:
         raise KernelTypeError(
             f"kernel:{kernel}:rank",
-            f"{kernel} takes {operand} with at least {rank} axes, not "
-            f"{render_static(element)} over {len(axes)}",
+            phrase(
+                f"{kernel} takes {operand} with at least {rank} axes, not ",
+                mention_static(element),
+                f" over {len(axes)}",
+            ),
         )
     return element, tuple(axes)
 
@@ -611,8 +616,11 @@ def field_of(kernel: str, operand: str, element: TypeExpr) -> TypeExpr:
         admitted = ", ".join(sorted(render_static(field) for field in SCALAR_FIELDS))
         raise KernelTypeError(
             f"kernel:{kernel}:field",
-            f"{kernel} takes {operand} with entries in a scalar field "
-            f"({admitted}), not {render_static(element)}",
+            phrase(
+                f"{kernel} takes {operand} with entries in a scalar field "
+                f"({admitted}), not ",
+                mention_static(element),
+            ),
         )
     return element
 
@@ -642,8 +650,12 @@ def same_field(kernel: str, *elements: TypeExpr) -> TypeExpr:
         if field_of(kernel, "its operands", element) != first:
             raise KernelTypeError(
                 f"kernel:{kernel}:field",
-                f"{kernel} takes operands of one scalar field, not "
-                f"{render_static(first)} and {render_static(element)}",
+                phrase(
+                    f"{kernel} takes operands of one scalar field, not ",
+                    mention_static(first),
+                    " and ",
+                    mention_static(element),
+                ),
             )
     return first
 
@@ -668,8 +680,12 @@ def require_axis(
     if actual != expected:
         raise KernelTypeError(
             f"kernel:{kernel}:axis",
-            f"{kernel} requires {what}: {render_static(actual)} is not "
-            f"{render_static(expected)}",
+            phrase(
+                f"{kernel} requires {what}: ",
+                mention_static(actual),
+                " is not ",
+                mention_static(expected),
+            ),
         )
 
 
@@ -814,8 +830,13 @@ def smaller_axis(kernel: str, first: IndexTerm, second: IndexTerm) -> IndexTerm:
     if left is None or right is None:
         raise KernelTypeError(
             f"kernel:{kernel}:rank-axis",
-            f"{kernel} needs the shorter of the axes {render_static(first)} and "
-            f"{render_static(second)}, and their order is not known statically",
+            phrase(
+                f"{kernel} needs the shorter of the axes ",
+                mention_static(first),
+                " and ",
+                mention_static(second),
+                ", and their order is not known statically",
+            ),
         )
     return first if left <= right else second
 
@@ -878,16 +899,24 @@ def dimension_type(
         if isinstance(axis, UserIndexSort):
             raise KernelTypeError(
                 f"kernel:{kernel}:{reason}",
-                f"{kernel} {use}, and {render_static(dimension)} ranges over the "
-                f"index sort {axis.name}: no type has the terms of an index sort "
-                "as its elements",
+                phrase(
+                    f"{kernel} {use}, and ",
+                    mention_static(dimension),
+                    " ranges over the "
+                    f"index sort {axis.name}: no type has the terms of an index sort "
+                    "as its elements",
+                ),
             )
         return axis
     if not _positional(dimension):
         raise KernelTypeError(
             f"kernel:{kernel}:{reason}",
-            f"{kernel} {use}, and {render_static(dimension)} is not a size: write "
-            "a literal, a static Nat binder, or a sum or product of them",
+            phrase(
+                f"{kernel} {use}, and ",
+                mention_static(dimension),
+                " is not a size: write "
+                "a literal, a static Nat binder, or a sum or product of them",
+            ),
         )
     return fin_type(dimension)
 

@@ -214,7 +214,7 @@ from quivers.qiec.family_shapes import match_family_shapes
 from quivers.qiec.kernel_application import kernel_result_type
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.tensor_kernels import KernelTypeError
-from quivers.qiec.phrases import Phrase
+from quivers.qiec.phrases import Mention, Phrase, mention_static, phrase
 from quivers.qiec.types import (
     IndexTerm,
     RowField,
@@ -296,6 +296,9 @@ class KernelError(TypeError):
     actual : TypeExpr or None
         For a rejected type, the type the position was given; None for
         any other rejection.
+    operand : TypeExpr or None
+        For a rejected operand, at a position that needs its values or
+        operations known, its type; None for any other rejection.
     """
 
     def __init__(
@@ -305,6 +308,7 @@ class KernelError(TypeError):
         *,
         expected: TypeExpr | None = None,
         actual: TypeExpr | None = None,
+        operand: TypeExpr | None = None,
     ) -> None:
         self.phrase = message if isinstance(message, Phrase) else None
         self.message = message if isinstance(message, str) else message.render()
@@ -312,6 +316,7 @@ class KernelError(TypeError):
         self.code = code
         self.expected = expected
         self.actual = actual
+        self.operand = operand
 
 
 def type_mismatch(
@@ -869,7 +874,10 @@ class KernelRegistry(QiecModel):
         try:
             check_axes(type_, self)
         except FiniteAxisError as error:
-            raise KernelError(error.message, error.code) from error
+            raise KernelError(
+                error.message if error.phrase is None else error.phrase,
+                error.code,
+            ) from error
 
     def validate_effect_row(self, row: EffectRow) -> None:
         """Validate all concrete interface applications in an effect row.
@@ -1183,9 +1191,13 @@ class KernelRegistry(QiecModel):
             ):
                 if not context.converts(parameter.type, declared):
                     raise type_mismatch(
-                        f"clause {operation.name!r} of handler "
-                        f"{handler.name!r} binds {parameter.name!r} at "
-                        f"{render_static(parameter.type)}, not the declared {render_static(declared)}",
+                        phrase(
+                            f"clause {operation.name!r} of handler "
+                            f"{handler.name!r} binds {parameter.name!r} at ",
+                            mention_static(parameter.type),
+                            ", not the declared ",
+                            mention_static(declared),
+                        ),
                         "qiec-handler-body",
                         expected=declared,
                         actual=parameter.type,
@@ -1985,7 +1997,9 @@ def check_static(
             # An abstract family's size is bound by no binder; whether the
             # family is an abstract alphabet here is the axis check's.
             if term.sort != NAT:
-                raise KernelError(f"the size {render_static(term)} is not a Nat")
+                raise KernelError(
+                    phrase("the size ", mention_static(term), " is not a Nat")
+                )
             return
         if scope is not None:
             if term.identity is not None:
@@ -2028,7 +2042,7 @@ def check_type(
     """
     check_static(type_, scope, registry=registry)
     if static_kind(type_) != TYPE:
-        raise KernelError(f"expected a type, got {render_static(type_)}")
+        raise KernelError(phrase("expected a type, got ", mention_static(type_)))
 
 
 def _check_binder_argument(
@@ -2178,11 +2192,17 @@ def _check_literal(value: object, type_: TypeExpr) -> None:
     extent = fin_extent(type_)
     if extent is not None:
         if not isinstance(value, int) or isinstance(value, bool):
-            raise KernelError(f"{render_static(type_)} literal has a non-integer value")
+            raise KernelError(
+                phrase(mention_static(type_), " literal has a non-integer value")
+            )
         if not 0 <= value < guaranteed_size(extent):
             raise KernelError(
-                f"{value} is not an element of {render_static(type_)} under every "
-                "value of its static variables; an element of Fin n is below n",
+                phrase(
+                    f"{value} is not an element of ",
+                    mention_static(type_),
+                    " under every "
+                    "value of its static variables; an element of Fin n is below n",
+                ),
                 "qiec-kind",
             )
         return
@@ -2671,7 +2691,10 @@ def _infer_tensor(
     split = tensor_shape(value.result_type)
     if split is None:
         raise KernelError(
-            f"tensor construction claims non-tensor type {render_static(value.result_type)}",
+            phrase(
+                "tensor construction claims non-tensor type ",
+                mention_static(value.result_type),
+            ),
             "qiec-primitive",
         )
     element, dimensions = split
@@ -2699,8 +2722,12 @@ def _infer_tensor(
         actual = infer_value(item, registry, context)
         if not context.converts(actual, slice_type):
             raise KernelError(
-                f"tensor entry {position} has type {render_static(actual)}, not the slice type "
-                f"{render_static(slice_type)}",
+                phrase(
+                    f"tensor entry {position} has type ",
+                    mention_static(actual),
+                    ", not the slice type ",
+                    mention_static(slice_type),
+                ),
                 "qiec-primitive",
             )
     registry.validate_type(value.result_type)
@@ -2752,7 +2779,12 @@ def _infer_gather(
         expected = tensor_type(element, (*index_shape[1], *rest))
     if not context.converts(value.result_type, expected):
         raise KernelError(
-            f"gather has type {render_static(expected)}, not the claimed {render_static(value.result_type)}",
+            phrase(
+                "gather has type ",
+                mention_static(expected),
+                ", not the claimed ",
+                mention_static(value.result_type),
+            ),
             "qiec-primitive",
         )
     registry.validate_type(expected)
@@ -2803,7 +2835,12 @@ def _infer_segment_sum(
     expected = tensor_type(LOG_WEIGHT, (value.groups,))
     if not context.converts(value.result_type, expected):
         raise KernelError(
-            f"segment sum has type {render_static(expected)}, not the claimed {render_static(value.result_type)}",
+            phrase(
+                "segment sum has type ",
+                mention_static(expected),
+                ", not the claimed ",
+                mention_static(value.result_type),
+            ),
             "qiec-distribution",
         )
     registry.validate_type(expected)
@@ -2862,8 +2899,12 @@ def _infer_table_map(
     )
     if not context.converts(value.result_type, expected):
         raise KernelError(
-            f"table map has type {render_static(expected)}, not the claimed "
-            f"{render_static(value.result_type)}",
+            phrase(
+                "table map has type ",
+                mention_static(expected),
+                ", not the claimed ",
+                mention_static(value.result_type),
+            ),
             "qiec-primitive",
         )
     return expected
@@ -2953,7 +2994,12 @@ def _infer_affine_map(
     )
     if not context.converts(value.result_type, expected):
         raise KernelError(
-            f"affine map has type {render_static(expected)}, not the claimed {render_static(value.result_type)}",
+            phrase(
+                "affine map has type ",
+                mention_static(expected),
+                ", not the claimed ",
+                mention_static(value.result_type),
+            ),
             "qiec-primitive",
         )
     return expected
@@ -3031,9 +3077,13 @@ def _infer_distribution(
         )
         if expectation is not None:
             raise KernelError(
-                f"parameter {name!r} of {value.name!r} has type {render_static(actual)}; it "
-                f"takes {expectation}",
+                phrase(
+                    f"parameter {name!r} of {value.name!r} has type ",
+                    mention_static(actual),
+                    f"; it takes {expectation}",
+                ),
                 "qiec-distribution",
+                operand=actual,
             )
         argument_types[name] = actual
     if not value.arguments:
@@ -3057,8 +3107,12 @@ def _infer_distribution(
         expected = reading
     if not context.converts(value.result_type, expected):
         raise KernelError(
-            f"family {value.name!r} produces {render_static(expected)}, not the claimed "
-            f"{render_static(value.result_type)}",
+            phrase(
+                f"family {value.name!r} produces ",
+                mention_static(expected),
+                ", not the claimed ",
+                mention_static(value.result_type),
+            ),
             "qiec-distribution",
         )
     registry.validate_type(expected)
@@ -3197,8 +3251,10 @@ def _pushed_element(
         chain = bijection_chain(actual)
         if chain is None:
             raise KernelError(
-                f"{name} takes a bijection for {parameter.name!r}, not "
-                f"{render_static(actual)}",
+                phrase(
+                    f"{name} takes a bijection for {parameter.name!r}, not ",
+                    mention_static(actual),
+                ),
                 "qiec-distribution",
             )
         mapped, domain, codomain = chain
@@ -3208,9 +3264,14 @@ def _pushed_element(
         )
         if scalar != mapped or shape != domain:
             raise KernelError(
-                f"{name} pushes a law sampling {render_static(element)} through "
-                f"a bijection taking {render_static(mapped)} values of shape "
-                f"{render_static(ShapeIndex(dimensions=domain))}",
+                phrase(
+                    f"{name} pushes a law sampling ",
+                    mention_static(element),
+                    " through a bijection taking ",
+                    mention_static(mapped),
+                    " values of shape ",
+                    mention_static(ShapeIndex(dimensions=domain)),
+                ),
                 "qiec-distribution",
             )
         element = tensor_type(scalar, codomain) if codomain else scalar
@@ -3274,10 +3335,13 @@ def _infer_bijector(
         )
         if not context.converts(element, wanted) or len(dimensions) < parameter.rank:
             raise KernelError(
-                f"parameter {name!r} of bijector {value.bijector!r} has type "
-                f"{render_static(actual)}; it takes a {wanted.constructor.name} of "
-                f"rank {parameter.rank}",
+                phrase(
+                    f"parameter {name!r} of bijector {value.bijector!r} has type ",
+                    mention_static(actual),
+                    f"; it takes a {wanted.constructor.name} of rank {parameter.rank}",
+                ),
                 "qiec-bijector",
+                operand=actual,
             )
         shapes[name] = dimensions[len(dimensions) - parameter.rank :]
         if (
@@ -3289,8 +3353,11 @@ def _infer_bijector(
     split = bijection_shapes(value.result_type)
     if split is None or not context.converts(split[0], REAL):
         raise KernelError(
-            f"bijector {value.bijector!r} claims {render_static(value.result_type)}, "
-            "not a Bijection of reals",
+            phrase(
+                f"bijector {value.bijector!r} claims ",
+                mention_static(value.result_type),
+                ", not a Bijection of reals",
+            ),
             "qiec-bijector",
         )
     _, domain, codomain = split
@@ -3299,16 +3366,23 @@ def _infer_bijector(
         image = entry.shape(source, shapes, static)
     except (ValueError, KeyError) as error:
         raise KernelError(
-            f"bijector {value.bijector!r} does not map values of shape "
-            f"{render_static(ShapeIndex(dimensions=source))}: {error}",
+            phrase(
+                f"bijector {value.bijector!r} does not map values of shape ",
+                mention_static(ShapeIndex(dimensions=source)),
+                f": {error}",
+            ),
             "qiec-bijector",
         ) from error
     if not context.converts_each(tuple(image), tuple(target)):
         raise KernelError(
-            f"bijector {value.bijector!r} maps values of shape "
-            f"{render_static(ShapeIndex(dimensions=source))} to shape "
-            f"{render_static(ShapeIndex(dimensions=tuple(image)))}, not the "
-            f"claimed {render_static(ShapeIndex(dimensions=target))}",
+            phrase(
+                f"bijector {value.bijector!r} maps values of shape ",
+                mention_static(ShapeIndex(dimensions=source)),
+                " to shape ",
+                mention_static(ShapeIndex(dimensions=tuple(image))),
+                ", not the claimed ",
+                mention_static(ShapeIndex(dimensions=target)),
+            ),
             "qiec-bijector",
         )
     registry.validate_type(value.result_type)
@@ -3447,7 +3521,11 @@ def infer_value(
             and len(value.result_type.arguments) == 1
         ):
             raise KernelError(
-                f"site {value.label!r} claims {render_static(value.result_type)}, not a Site",
+                phrase(
+                    f"site {value.label!r} claims ",
+                    mention_static(value.result_type),
+                    ", not a Site",
+                ),
                 "qiec-distribution",
             )
         registry.validate_type(value.result_type)
@@ -3469,8 +3547,12 @@ def infer_value(
         )
         if not context.converts(actual, element):
             raise KernelError(
-                f"log_prob evaluates a distribution over {render_static(element)} at a value "
-                f"of type {render_static(actual)}",
+                phrase(
+                    "log_prob evaluates a distribution over ",
+                    mention_static(element),
+                    " at a value of type ",
+                    mention_static(actual),
+                ),
                 "qiec-distribution",
             )
         if not value.batch:
@@ -3542,8 +3624,12 @@ def infer_value(
         expected = tensor_type(REAL, (shape[1][0], shape[1][0]))
         if not context.converts(value.result_type, expected):
             raise KernelError(
-                f"kernel matrix has type {render_static(expected)}, not the claimed "
-                f"{render_static(value.result_type)}",
+                phrase(
+                    "kernel matrix has type ",
+                    mention_static(expected),
+                    ", not the claimed ",
+                    mention_static(value.result_type),
+                ),
                 "qiec-distribution",
             )
         return expected
@@ -3608,10 +3694,13 @@ def infer_value(
             and not (additive and context.converts(element, COMPLEX))
         ):
             raise KernelError(
-                f"a {value.operator} reduction takes a Real tensor"
-                + (" or an Int tensor" if integral else "")
-                + (" or a Complex tensor" if additive else "")
-                + f", not one of {render_static(element)}",
+                phrase(
+                    f"a {value.operator} reduction takes a Real tensor"
+                    + (" or an Int tensor" if integral else "")
+                    + (" or a Complex tensor" if additive else ""),
+                    ", not one of ",
+                    mention_static(element),
+                ),
                 "qiec-primitive",
             )
         if value.operator == "projective_tree_partition" and (
@@ -3626,8 +3715,12 @@ def infer_value(
             )
         if not context.converts(value.result_type, element):
             raise KernelError(
-                f"reduction has type {render_static(element)}, not the claimed "
-                f"{render_static(value.result_type)}",
+                phrase(
+                    "reduction has type ",
+                    mention_static(element),
+                    ", not the claimed ",
+                    mention_static(value.result_type),
+                ),
                 "qiec-primitive",
             )
         return element
@@ -3641,8 +3734,12 @@ def infer_value(
             )
         if not context.converts(value.result_type, actual):
             raise KernelError(
-                f"{value.operator} keeps its argument's type {render_static(actual)}, not the "
-                f"claimed {render_static(value.result_type)}",
+                phrase(
+                    f"{value.operator} keeps its argument's type ",
+                    mention_static(actual),
+                    ", not the claimed ",
+                    mention_static(value.result_type),
+                ),
                 "qiec-primitive",
             )
         return actual
@@ -3675,8 +3772,12 @@ def infer_value(
             # fields in label order, which the machines then hold.
             return value.result_type
         raise KernelError(
-            f"{value.kernel} has type {render_static(actual)}, not the claimed "
-            f"{render_static(value.result_type)}",
+            phrase(
+                f"{value.kernel} has type ",
+                mention_static(actual),
+                ", not the claimed ",
+                mention_static(value.result_type),
+            ),
             f"kernel:{value.kernel}:result",
         )
     if isinstance(value, Comprehension):
@@ -3694,8 +3795,12 @@ def infer_value(
         )
         if not context.converts(value.result_type, expected):
             raise KernelError(
-                f"comprehension has type {render_static(expected)}, not the claimed "
-                f"{render_static(value.result_type)}",
+                phrase(
+                    "comprehension has type ",
+                    mention_static(expected),
+                    ", not the claimed ",
+                    mention_static(value.result_type),
+                ),
                 "qiec-primitive",
             )
         _check_static_variable_scope(expected, context, subject="comprehension type")
@@ -3716,8 +3821,12 @@ def infer_value(
         for part, found in (("initial value", initial), ("step", body)):
             if not context.converts(found, state.type):
                 raise type_mismatch(
-                    f"an {subject}'s {part} has type {render_static(found)}, and "
-                    f"its accumulator {render_static(state.type)}",
+                    phrase(
+                        f"an {subject}'s {part} has type ",
+                        mention_static(found),
+                        ", and its accumulator ",
+                        mention_static(state.type),
+                    ),
                     "qiec-primitive",
                     expected=state.type,
                     actual=found,
@@ -3729,8 +3838,12 @@ def infer_value(
         )
         if not context.converts(value.result_type, expected):
             raise KernelError(
-                f"an {subject} has type {render_static(expected)}, not the claimed "
-                f"{render_static(value.result_type)}",
+                phrase(
+                    f"an {subject} has type ",
+                    mention_static(expected),
+                    ", not the claimed ",
+                    mention_static(value.result_type),
+                ),
                 "qiec-primitive",
             )
         _check_static_variable_scope(expected, context, subject=f"{subject} type")
@@ -3743,9 +3856,12 @@ def infer_value(
             bound = infer_value(binding.value, registry, inner)
             if not inner.converts(bound, binding.binder.type):
                 raise type_mismatch(
-                    f"let binds {binding.binder.name!r} at "
-                    f"{render_static(binding.binder.type)} a value of type "
-                    f"{render_static(bound)}",
+                    phrase(
+                        f"let binds {binding.binder.name!r} at ",
+                        mention_static(binding.binder.type),
+                        " a value of type ",
+                        mention_static(bound),
+                    ),
                     "qiec-primitive",
                     expected=binding.binder.type,
                     actual=bound,
@@ -3754,8 +3870,12 @@ def infer_value(
         body = infer_value(value.body, registry, inner)
         if not context.converts(value.result_type, body):
             raise KernelError(
-                f"let has type {render_static(body)}, not the claimed "
-                f"{render_static(value.result_type)}",
+                phrase(
+                    "let has type ",
+                    mention_static(body),
+                    ", not the claimed ",
+                    mention_static(value.result_type),
+                ),
                 "qiec-primitive",
             )
         _check_static_variable_scope(body, context, subject="let type")
@@ -3765,7 +3885,12 @@ def infer_value(
         expected = product_type(*components)
         if not context.converts(value.result_type, expected):
             raise KernelError(
-                f"tuple has type {render_static(expected)}, not the claimed {render_static(value.result_type)}",
+                phrase(
+                    "tuple has type ",
+                    mention_static(expected),
+                    ", not the claimed ",
+                    mention_static(value.result_type),
+                ),
                 "qiec-primitive",
             )
         registry.validate_type(expected)
@@ -3777,7 +3902,10 @@ def infer_value(
         source = infer_value(value.value, registry, context)
         if not isinstance(source, TypeApplication):
             raise KernelError(
-                f"projection from a value of non-product type {render_static(source)}",
+                phrase(
+                    "projection from a value of non-product type ",
+                    mention_static(source),
+                ),
                 "qiec-primitive",
             )
         record = None
@@ -3792,7 +3920,10 @@ def infer_value(
             )
             if record is None:
                 raise KernelError(
-                    f"projection from a value of non-product type {render_static(source)}",
+                    phrase(
+                        "projection from a value of non-product type ",
+                        mention_static(source),
+                    ),
                     "qiec-primitive",
                 )
         width = len(source.arguments) if record is None else len(record.fields)
@@ -3809,8 +3940,12 @@ def infer_value(
         )
         if not context.converts(value.result_type, component):
             raise KernelError(
-                f"projection {value.position} has type {render_static(component)}, not the "
-                f"claimed {render_static(value.result_type)}",
+                phrase(
+                    f"projection {value.position} has type ",
+                    mention_static(component),
+                    ", not the claimed ",
+                    mention_static(value.result_type),
+                ),
                 "qiec-primitive",
             )
         return component  # type: ignore[return-value]
@@ -3867,7 +4002,9 @@ def _summands(type_: TypeExpr, subject: str) -> tuple[TypeExpr, ...]:
     summands = sum_summands(type_)
     if summands is None or not all(is_type(summand) for summand in summands):
         raise KernelError(
-            f"{subject} has type {render_static(type_)}, not a sum `A + B`",
+            phrase(
+                f"{subject} has type ", mention_static(type_), ", not a sum `A + B`"
+            ),
             "qiec-kind",
         )
     return tuple(cast(TypeExpr, summand) for summand in summands)
@@ -3902,16 +4039,25 @@ def _infer_sum_injection(
     summands = _summands(value.result_type, "an injection")
     if not 0 <= value.position < len(summands):
         raise KernelError(
-            f"{render_static(value.result_type)} has summands at positions 0 to "
-            f"{len(summands) - 1}, not {value.position}",
+            phrase(
+                mention_static(value.result_type),
+                " has summands at positions 0 to "
+                f"{len(summands) - 1}, not {value.position}",
+            ),
             "qiec-kind",
         )
     payload = infer_value(value.payload, registry, context)
     summand = summands[value.position]
     if not context.converts(payload, summand):
         raise type_mismatch(
-            f"summand {value.position} of {render_static(value.result_type)} is "
-            f"{render_static(summand)}, not {render_static(payload)}",
+            phrase(
+                f"summand {value.position} of ",
+                mention_static(value.result_type),
+                " is ",
+                mention_static(summand),
+                ", not ",
+                mention_static(payload),
+            ),
             "qiec-kind",
             expected=summand,
             actual=payload,
@@ -3949,8 +4095,12 @@ def _infer_sum_case(
     summands = _summands(scrutinee, "a case scrutinee")
     if len(computation.branches) != len(summands):
         raise KernelError(
-            f"a case on {render_static(scrutinee)} has one branch per summand, "
-            f"{len(summands)}, not {len(computation.branches)}",
+            phrase(
+                "a case on ",
+                mention_static(scrutinee),
+                " has one branch per summand, "
+                f"{len(summands)}, not {len(computation.branches)}",
+            ),
             "qiec-coverage",
         )
     registry.validate_type(computation.result_type)
@@ -3960,8 +4110,14 @@ def _infer_sum_case(
     ):
         if not context.converts(branch.binder.type, summand):
             raise type_mismatch(
-                f"summand {position} of {render_static(scrutinee)} is "
-                f"{render_static(summand)}, not {render_static(branch.binder.type)}",
+                phrase(
+                    f"summand {position} of ",
+                    mention_static(scrutinee),
+                    " is ",
+                    mention_static(summand),
+                    ", not ",
+                    mention_static(branch.binder.type),
+                ),
                 "qiec-kind",
                 expected=branch.binder.type,
                 actual=summand,
@@ -3969,9 +4125,12 @@ def _infer_sum_case(
         body = _infer_computation(branch.body, registry, context.extend(branch.binder))
         if not context.converts(body.result, computation.result_type):
             raise type_mismatch(
-                f"the branch of summand {position} returns "
-                f"{render_static(body.result)}, not "
-                f"{render_static(computation.result_type)}",
+                phrase(
+                    f"the branch of summand {position} returns ",
+                    mention_static(body.result),
+                    ", not ",
+                    mention_static(computation.result_type),
+                ),
                 "qiec-kind",
                 expected=computation.result_type,
                 actual=body.result,
@@ -4026,8 +4185,11 @@ def _finite_element(type_: TypeExpr, registry: KernelRegistry, role: str) -> Non
         axis_size(type_, registry)
     except FiniteAxisError as error:
         raise KernelError(
-            f"{role} takes an element of a finite type, and "
-            f"{render_static(type_)} is not one: {error.message}",
+            phrase(
+                f"{role} takes an element of a finite type, and ",
+                mention_static(type_),
+                f" is not one: {error.message}",
+            ),
             "qiec-kind",
         ) from error
 
@@ -4064,8 +4226,12 @@ def _infer_ordinal(
     element, dimensions = _entrywise(infer_value(value.value, registry, context))
     if not context.converts(element, value.axis):
         raise type_mismatch(
-            f"the ordinal of a {render_static(value.axis)} is taken of a "
-            f"{render_static(element)}",
+            phrase(
+                "the ordinal of a ",
+                mention_static(value.axis),
+                " is taken of a ",
+                mention_static(element),
+            ),
             expected=value.axis,
             actual=element,
         )
@@ -4073,9 +4239,14 @@ def _infer_ordinal(
     expected = INT if dimensions is None else tensor_type(INT, dimensions)
     if not context.converts(value.result_type, expected):
         raise type_mismatch(
-            f"the ordinal of a {render_static(value.axis)} states the type "
-            f"{render_static(value.result_type)}, and its positions are a "
-            f"{render_static(expected)}",
+            phrase(
+                "the ordinal of a ",
+                mention_static(value.axis),
+                " states the type ",
+                mention_static(value.result_type),
+                ", and its positions are a ",
+                mention_static(expected),
+            ),
             expected=expected,
             actual=value.result_type,
         )
@@ -4132,10 +4303,17 @@ def _infer_from_ordinal(
     expected = INT if dimensions is None else tensor_type(INT, dimensions)
     if not context.converts(as_int, expected):
         raise type_mismatch(
-            f"the position projected onto {render_static(element)} is a "
-            f"{render_static(actual)}, not a {render_static(expected)} or the "
-            f"element of Fin {render_static(axis_size(element, registry))} "
-            "of that shape",
+            phrase(
+                "the position projected onto ",
+                mention_static(element),
+                " is a ",
+                mention_static(actual),
+                ", not a ",
+                mention_static(expected),
+                " or the element of Fin ",
+                mention_static(axis_size(element, registry)),
+                " of that shape",
+            ),
             expected=expected,
             actual=actual,
         )
@@ -4186,8 +4364,11 @@ def validate_outcome_key(
         )
         if family is None or not family.closed or family.parameters or family.indices:
             raise KernelError(
-                f"{requirement}; "
-                f"{render_static(current)} is outside the supported key types"
+                phrase(
+                    f"{requirement}; ",
+                    mention_static(current),
+                    " is outside the supported key types",
+                )
             )
         for identity in family.constructors:
             constructor = registry.constructors.get(identity)
@@ -4292,8 +4473,12 @@ def _infer_primitive_application(
     )
     if not context.converts(value.result_type, expected_result):
         raise KernelError(
-            f"primitive {value.name!r} produces {render_static(expected_result)}, not "
-            f"the claimed {render_static(value.result_type)}",
+            phrase(
+                f"primitive {value.name!r} produces ",
+                mention_static(expected_result),
+                ", not the claimed ",
+                mention_static(value.result_type),
+            ),
             "qiec-primitive",
         )
     return expected_result
@@ -4368,7 +4553,12 @@ def _constructor_check(
         expected = substitute_type(field.type, substitution)
         if not context.converts(actual, expected):
             raise type_mismatch(
-                f"field {field.name!r} has type {render_static(actual)}, expected {render_static(expected)}",
+                phrase(
+                    f"field {field.name!r} has type ",
+                    mention_static(actual),
+                    ", expected ",
+                    mention_static(expected),
+                ),
                 expected=expected,
                 actual=actual,
             )
@@ -4382,7 +4572,12 @@ def _constructor_check(
     )
     if not context.converts(value.result_type, expected_result):
         raise type_mismatch(
-            f"constructor result is {render_static(value.result_type)}, expected {render_static(expected_result)}",
+            phrase(
+                "constructor result is ",
+                mention_static(value.result_type),
+                ", expected ",
+                mention_static(expected_result),
+            ),
             expected=expected_result,
             actual=value.result_type,
         )
@@ -4502,13 +4697,23 @@ def check_request(
         actual = infer_value(argument, registry, context)
         if not context.converts(actual, expected):
             raise type_mismatch(
-                f"operation argument has type {render_static(actual)}, expected {render_static(expected)}",
+                phrase(
+                    "operation argument has type ",
+                    mention_static(actual),
+                    ", expected ",
+                    mention_static(expected),
+                ),
                 expected=expected,
                 actual=actual,
             )
     if not context.converts(request.result_type, result_type):
         raise type_mismatch(
-            f"request result is {render_static(request.result_type)}, expected {render_static(result_type)}",
+            phrase(
+                "request result is ",
+                mention_static(request.result_type),
+                ", expected ",
+                mention_static(result_type),
+            ),
             expected=result_type,
             actual=request.result_type,
         )
@@ -4731,7 +4936,12 @@ def _infer_computation(
             )
             if not chain_context.converts(first.result, current.binder.type):
                 raise type_mismatch(
-                    f"bind expects {render_static(current.binder.type)}, got {render_static(first.result)}",
+                    phrase(
+                        "bind expects ",
+                        mention_static(current.binder.type),
+                        ", got ",
+                        mention_static(first.result),
+                    ),
                     expected=current.binder.type,
                     actual=first.result,
                 )
@@ -4749,15 +4959,22 @@ def _infer_computation(
         condition = infer_value(computation.condition, registry, context)
         if not context.converts(condition, BOOL):
             raise KernelError(
-                f"if condition has type {render_static(condition)}, not Bool",
+                phrase(
+                    "if condition has type ", mention_static(condition), ", not Bool"
+                ),
                 "qiec-primitive",
             )
         then = _infer_computation(computation.then, registry, context)
         otherwise = _infer_computation(computation.otherwise, registry, context)
         if not context.converts(otherwise.result, then.result):
             raise type_mismatch(
-                f"if branches return {render_static(then.result)} and {render_static(otherwise.result)}; "
-                "both must agree",
+                phrase(
+                    "if branches return ",
+                    mention_static(then.result),
+                    " and ",
+                    mention_static(otherwise.result),
+                    "; both must agree",
+                ),
                 "qiec-primitive",
                 expected=then.result,
                 actual=otherwise.result,
@@ -4893,8 +5110,12 @@ def _infer_computation(
                 expected = substitute_type(field.type, substitution)
                 if not branch_context.converts(local.type, expected):
                     raise type_mismatch(
-                        f"branch field {local.name!r} has type {render_static(local.type)}, "
-                        f"expected {render_static(expected)}",
+                        phrase(
+                            f"branch field {local.name!r} has type ",
+                            mention_static(local.type),
+                            ", expected ",
+                            mention_static(expected),
+                        ),
                         expected=expected,
                         actual=local.type,
                     )
@@ -4920,8 +5141,11 @@ def _infer_computation(
             )
             if not branch_context.converts(body.result, expected_result):
                 raise type_mismatch(
-                    f"branch {constructor.name!r} returns {render_static(body.result)}, "
-                    f"expected {expected_result!r}",
+                    phrase(
+                        f"branch {constructor.name!r} returns ",
+                        mention_static(body.result),
+                        f", expected {expected_result!r}",
+                    ),
                     expected=expected_result,
                     actual=body.result,
                 )
@@ -4972,7 +5196,12 @@ def _infer_computation(
         inner = _infer_computation(computation.computation, registry, context)
         if not context.converts(inner.result, input_type):
             raise type_mismatch(
-                f"handler {handler.name!r} expects {render_static(input_type)}, got {render_static(inner.result)}",
+                phrase(
+                    f"handler {handler.name!r} expects ",
+                    mention_static(input_type),
+                    ", got ",
+                    mention_static(inner.result),
+                ),
                 expected=input_type,
                 actual=inner.result,
             )
@@ -5086,7 +5315,7 @@ def _infer_loop(
         count = infer_value(computation.count, registry, context)
         if not context.converts(count, INT):
             raise KernelError(
-                f"a loop's count has type {render_static(count)}, not Int",
+                phrase("a loop's count has type ", mention_static(count), ", not Int"),
                 "qiec-primitive",
             )
         if computation.collect:
@@ -5100,8 +5329,12 @@ def _infer_loop(
     initial = infer_value(computation.initial, registry, context)
     if not context.converts(initial, state.type):
         raise type_mismatch(
-            f"a loop's initial value has type {render_static(initial)}, and its "
-            f"state {render_static(state.type)}",
+            phrase(
+                "a loop's initial value has type ",
+                mention_static(initial),
+                ", and its state ",
+                mention_static(state.type),
+            ),
             "qiec-primitive",
             expected=state.type,
             actual=initial,
@@ -5111,8 +5344,12 @@ def _infer_loop(
     )
     if not context.converts(body.result, state.type):
         raise type_mismatch(
-            f"a loop's step returns {render_static(body.result)}, and its state "
-            f"has type {render_static(state.type)}",
+            phrase(
+                "a loop's step returns ",
+                mention_static(body.result),
+                ", and its state has type ",
+                mention_static(state.type),
+            ),
             "qiec-primitive",
             expected=state.type,
             actual=body.result,
@@ -5124,8 +5361,12 @@ def _infer_loop(
     )
     if not context.converts(computation.result_type, expected):
         raise KernelError(
-            f"loop has type {render_static(expected)}, not the claimed "
-            f"{render_static(computation.result_type)}",
+            phrase(
+                "loop has type ",
+                mention_static(expected),
+                ", not the claimed ",
+                mention_static(computation.result_type),
+            ),
             "qiec-primitive",
         )
     _check_static_variable_scope(expected, context, subject="loop type")
@@ -5179,8 +5420,12 @@ def _infer_traverse(
     )
     if not context.converts(computation.result_type, expected):
         raise KernelError(
-            f"traversal has type {render_static(expected)}, not the claimed "
-            f"{render_static(computation.result_type)}",
+            phrase(
+                "traversal has type ",
+                mention_static(expected),
+                ", not the claimed ",
+                mention_static(computation.result_type),
+            ),
             "qiec-primitive",
         )
     _check_static_variable_scope(expected, context, subject="traversal type")
@@ -5226,8 +5471,12 @@ def _check_handler_arguments(
     for position, (given, declared) in enumerate(zip(actual, expected, strict=True)):
         if not context.converts(given, declared):
             raise type_mismatch(
-                f"{subject} with parameter {position} of type "
-                f"{render_static(given)}, not the declared {render_static(declared)}",
+                phrase(
+                    f"{subject} with parameter {position} of type ",
+                    mention_static(given),
+                    ", not the declared ",
+                    mention_static(declared),
+                ),
                 code,
                 expected=declared,
                 actual=given,
@@ -5296,7 +5545,7 @@ def _infer_resume(
     )
 
 
-def _unmapped_hint(expected: TypeExpr, actual: TypeExpr) -> str:
+def _unmapped_hint(expected: TypeExpr, actual: TypeExpr) -> tuple[str | Mention, ...]:
     """Advice for a tensor passed where its entries are expected.
 
     A computation's parameter keeps the type it declares: a call does
@@ -5311,15 +5560,15 @@ def _unmapped_hint(expected: TypeExpr, actual: TypeExpr) -> str:
 
     Returns
     -------
-    str
-        A clause saying to declare the parameter as the tensor and map
-        over it inside the computation, when ``actual`` is a tensor
-        whose entries (or trailing slices) have type ``expected``; else
-        empty.
+    tuple[str | Mention, ...]
+        The pieces of a clause saying to declare the parameter as the
+        tensor and map over it inside the computation, when ``actual`` is
+        a tensor whose entries (or trailing slices) have type
+        ``expected``; else empty.
     """
     split = tensor_shape(actual)
     if split is None:
-        return ""
+        return ()
     element, dimensions = split
     inner = tensor_shape(expected)
     if inner is None:
@@ -5330,11 +5579,12 @@ def _unmapped_hint(expected: TypeExpr, actual: TypeExpr) -> str:
             and dimensions[len(dimensions) - len(inner[1]) :] == inner[1]
         )
     if not matches:
-        return ""
+        return ()
     return (
-        f"; a call does not map a computation over a tensor's entries: "
-        f"declare the parameter as {render_static(actual)} and `map` over it "
-        f"inside the computation"
+        "; a call does not map a computation over a tensor's entries: "
+        "declare the parameter as ",
+        mention_static(actual),
+        " and `map` over it inside the computation",
     )
 
 
@@ -5478,10 +5728,14 @@ def _infer_call(
         expected = substitute_type(declared, substitution)
         if not context.converts(actual, expected):
             raise type_mismatch(
-                f"call to {signature.name!r} argument {position}: expected "
-                f"{render_static(expected)}, got {render_static(actual)}"
-                f"{_unmapped_hint(expected, actual)}"
-                f"{permuted_axes_note(actual, expected)}",
+                phrase(
+                    f"call to {signature.name!r} argument {position}: expected ",
+                    mention_static(expected),
+                    ", got ",
+                    mention_static(actual),
+                    *_unmapped_hint(expected, actual),
+                    *permuted_axes_note(actual, expected),
+                ),
                 "qiec-call",
                 expected=expected,
                 actual=actual,
@@ -5644,7 +5898,9 @@ def _record_row(type_: TypeExpr, subject: str) -> TypeRow:
     """
     if not isinstance(type_, RecordType):
         raise KernelError(
-            f"{subject} has type {render_static(type_)}, not a record type",
+            phrase(
+                f"{subject} has type ", mention_static(type_), ", not a record type"
+            ),
             "qiec-row",
         )
     return type_.row
@@ -5672,7 +5928,9 @@ def _variant_row(type_: TypeExpr, subject: str) -> TypeRow:
     """
     if not isinstance(type_, VariantType):
         raise KernelError(
-            f"{subject} has type {render_static(type_)}, not a variant type",
+            phrase(
+                f"{subject} has type ", mention_static(type_), ", not a variant type"
+            ),
             "qiec-row",
         )
     return type_.row
@@ -5781,15 +6039,22 @@ def _infer_lambda(
     type_ = function.result_type
     if not isinstance(type_, FunctionType):
         raise KernelError(
-            f"function {function.name!r} has non-function type {render_static(type_)}",
+            phrase(
+                f"function {function.name!r} has non-function type ",
+                mention_static(type_),
+            ),
             "qiec-function",
         )
     registry.validate_type(type_)
     _check_static_variable_scope(type_, context, subject="function type")
     if not context.converts(function.parameter.type, type_.parameter):
         raise type_mismatch(
-            f"function {function.name!r} binds {render_static(function.parameter.type)} "
-            f"where its type takes {render_static(type_.parameter)}",
+            phrase(
+                f"function {function.name!r} binds ",
+                mention_static(function.parameter.type),
+                " where its type takes ",
+                mention_static(type_.parameter),
+            ),
             "qiec-function",
             expected=type_.parameter,
             actual=function.parameter.type,
@@ -5800,8 +6065,12 @@ def _infer_lambda(
     body = _infer_computation(function.body, registry, inner)
     if not inner.converts(body.result, type_.result):
         raise type_mismatch(
-            f"function {function.name!r} returns {render_static(body.result)}, "
-            f"not {render_static(type_.result)}",
+            phrase(
+                f"function {function.name!r} returns ",
+                mention_static(body.result),
+                ", not ",
+                mention_static(type_.result),
+            ),
             "qiec-function",
             expected=type_.result,
             actual=body.result,
@@ -5863,8 +6132,11 @@ def _infer_row_or_function_value(
         row = _record_row(value.result_type, "a record value")
         if not row.closed or row.labels != tuple(field.label for field in value.fields):
             raise KernelError(
-                f"a record value with labels {[field.label for field in value.fields]} "
-                f"cannot have type {render_static(value.result_type)}",
+                phrase(
+                    f"a record value with labels {[field.label for field in value.fields]} "
+                    "cannot have type ",
+                    mention_static(value.result_type),
+                ),
                 "qiec-row",
             )
         for field in value.fields:
@@ -5872,8 +6144,12 @@ def _infer_row_or_function_value(
             declared = row.lookup(field.label)
             if declared is None or not context.converts(actual, declared):
                 raise type_mismatch(
-                    f"field {field.label!r} has type {render_static(actual)}, not "
-                    f"{render_static(cast(TypeExpr, row.lookup(field.label)))}",
+                    phrase(
+                        f"field {field.label!r} has type ",
+                        mention_static(actual),
+                        ", not ",
+                        mention_static(cast(TypeExpr, row.lookup(field.label))),
+                    ),
                     "qiec-row",
                     expected=cast(TypeExpr, declared),
                     actual=actual,
@@ -5886,8 +6162,11 @@ def _infer_row_or_function_value(
         wanted = TypeRow(fields=(RowField(label=value.label, type=value.result_type),))
         if source.lookup(value.label) is None and source.tail is None:
             raise KernelError(
-                f"a record of type {render_static(RecordType(row=source))} has no "
-                f"field {value.label!r}",
+                phrase(
+                    "a record of type ",
+                    mention_static(RecordType(row=source)),
+                    f" has no field {value.label!r}",
+                ),
                 "qiec-row",
             )
         _require_entailed(
@@ -5924,8 +6203,12 @@ def _infer_row_or_function_value(
             declared = result.lookup(field.label)
             if declared is None or not context.converts(field.type, declared):
                 raise KernelError(
-                    f"the default {field.label!r} : {render_static(field.type)} is "
-                    f"not a field of {render_static(value.result_type)}",
+                    phrase(
+                        f"the default {field.label!r} : ",
+                        mention_static(field.type),
+                        " is not a field of ",
+                        mention_static(value.result_type),
+                    ),
                     "qiec-row",
                 )
         required = TypeRow(
@@ -5963,8 +6246,11 @@ def _infer_row_or_function_value(
         payload = infer_value(value.payload, registry, context)
         if target.lookup(value.label) is None and target.tail is None:
             raise KernelError(
-                f"the variant type {render_static(value.result_type)} has no "
-                f"alternative {value.label!r}",
+                phrase(
+                    "the variant type ",
+                    mention_static(value.result_type),
+                    f" has no alternative {value.label!r}",
+                ),
                 "qiec-row",
             )
         _require_entailed(
@@ -6021,15 +6307,22 @@ def _infer_row_or_function_computation(
         function = infer_value(computation.function, registry, context)
         if not isinstance(function, FunctionType):
             raise KernelError(
-                f"application of a value of type {render_static(function)}, not a "
-                "function type",
+                phrase(
+                    "application of a value of type ",
+                    mention_static(function),
+                    ", not a function type",
+                ),
                 "qiec-function",
             )
         argument = infer_value(computation.argument, registry, context)
         if not context.converts(argument, function.parameter):
             raise type_mismatch(
-                f"function of type {render_static(function)} applied to a value of "
-                f"type {render_static(argument)}",
+                phrase(
+                    "function of type ",
+                    mention_static(function),
+                    " applied to a value of type ",
+                    mention_static(argument),
+                ),
                 "qiec-function",
                 expected=function.parameter,
                 actual=argument,
@@ -6052,9 +6345,12 @@ def _infer_row_or_function_computation(
         for binding in computation.bindings:
             if not context.converts(binding.binder.type, binding.function.result_type):
                 raise type_mismatch(
-                    f"local definition {binding.binder.name!r} is bound at "
-                    f"{render_static(binding.binder.type)} but has type "
-                    f"{render_static(binding.function.result_type)}",
+                    phrase(
+                        f"local definition {binding.binder.name!r} is bound at ",
+                        mention_static(binding.binder.type),
+                        " but has type ",
+                        mention_static(binding.function.result_type),
+                    ),
                     "qiec-function",
                     expected=binding.binder.type,
                     actual=binding.function.result_type,
@@ -6083,8 +6379,12 @@ def _infer_row_or_function_computation(
         for side in (first, second):
             if not context.converts(side.result, computation.result_type):
                 raise type_mismatch(
-                    f"split branch returns {render_static(side.result)}, not "
-                    f"{render_static(computation.result_type)}",
+                    phrase(
+                        "split branch returns ",
+                        mention_static(side.result),
+                        ", not ",
+                        mention_static(computation.result_type),
+                    ),
                     "qiec-row",
                     expected=computation.result_type,
                     actual=side.result,
@@ -6107,8 +6407,12 @@ def _infer_row_or_function_computation(
         )
     if row.tail is not None:
         raise KernelError(
-            f"variant case on {render_static(VariantType(row=row))} cannot name "
-            f"the alternatives of {row.tail.name}; split the row instead",
+            phrase(
+                "variant case on ",
+                mention_static(VariantType(row=row)),
+                " cannot name "
+                f"the alternatives of {row.tail.name}; split the row instead",
+            ),
             "qiec-coverage",
         )
     missing = [label for label in row.labels if label not in labels]
@@ -6123,14 +6427,21 @@ def _infer_row_or_function_computation(
         payload = row.lookup(branch.label)
         if payload is None:
             raise KernelError(
-                f"variant case names {branch.label!r}, which "
-                f"{render_static(VariantType(row=row))} does not have",
+                phrase(
+                    f"variant case names {branch.label!r}, which ",
+                    mention_static(VariantType(row=row)),
+                    " does not have",
+                ),
                 "qiec-coverage",
             )
         if not context.converts(branch.binder.type, payload):
             raise type_mismatch(
-                f"alternative {branch.label!r} carries {render_static(payload)}, "
-                f"not {render_static(branch.binder.type)}",
+                phrase(
+                    f"alternative {branch.label!r} carries ",
+                    mention_static(payload),
+                    ", not ",
+                    mention_static(branch.binder.type),
+                ),
                 "qiec-row",
                 expected=branch.binder.type,
                 actual=payload,
@@ -6138,9 +6449,12 @@ def _infer_row_or_function_computation(
         body = _infer_computation(branch.body, registry, context.extend(branch.binder))
         if not context.converts(body.result, computation.result_type):
             raise type_mismatch(
-                f"variant case branch {branch.label!r} returns "
-                f"{render_static(body.result)}, not "
-                f"{render_static(computation.result_type)}",
+                phrase(
+                    f"variant case branch {branch.label!r} returns ",
+                    mention_static(body.result),
+                    ", not ",
+                    mention_static(computation.result_type),
+                ),
                 "qiec-row",
                 expected=computation.result_type,
                 actual=body.result,

@@ -78,6 +78,7 @@ from quivers.qiec.types import (
     TypeExpr,
     render_static,
 )
+from quivers.qiec.phrases import Phrase, mention_static, phrase
 from quivers.stochastic.indexed import guard_holds
 
 META = "?"
@@ -852,7 +853,7 @@ def _structural_types(
     return frozenset(structural)
 
 
-def schematic_refusal(sorts: SchematicSorts) -> str | None:
+def schematic_refusal(sorts: SchematicSorts) -> Phrase | None:
     """Why a deduction's schematic variables are outside what search decides.
 
     Parameters
@@ -862,7 +863,7 @@ def schematic_refusal(sorts: SchematicSorts) -> str | None:
 
     Returns
     -------
-    str or None
+    Phrase or None
         The first refusal: a schematic variable whose sort has no ground
         term, so the rule stands for no instance; or, under structural
         laws, one whose sort the laws rewrite or contain, for which
@@ -875,21 +876,25 @@ def schematic_refusal(sorts: SchematicSorts) -> str | None:
         for name in schematic_variables(rule):
             type_ = types[name]
             if type_ not in sorts.least:
-                return (
+                return phrase(
                     f"rule {rule.name!r} concludes with {name!r}, which no premise "
-                    f"binds, at {render_static(type_)}, which has no closed term; "
+                    "binds, at ",
+                    mention_static(type_),
+                    ", which has no closed term; "
                     "a schematic variable stands for every term of its sort in "
-                    "its scope, and a closed term is in every scope"
+                    "its scope, and a closed term is in every scope",
                 )
             if type_ in sorts.structural:
                 views = ", ".join(map(repr, presentation.laws.views))
-                return (
+                return phrase(
                     f"rule {rule.name!r} concludes with {name!r}, which no premise "
-                    f"binds, at {render_static(type_)}, which the structural laws "
+                    "binds, at ",
+                    mention_static(type_),
+                    ", which the structural laws "
                     f"of {views} rewrite or contain; a schematic variable needs a "
                     "sort the laws leave untouched, so that unification modulo "
                     "the laws reduces to syntactic unification against the "
-                    "members of a class"
+                    "members of a class",
                 )
     return None
 

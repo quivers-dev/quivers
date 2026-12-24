@@ -67,8 +67,8 @@ from quivers.qiec.types import (
     STRING,
     TypeApplication,
     TypeExpr,
-    render_static,
 )
+from quivers.qiec.phrases import Mention, joined, mention_static, mention_type, phrase
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -190,8 +190,8 @@ def _types(
     )
 
 
-def _render(types: tuple[TypeExpr, ...]) -> str:
-    """Spell a parameter list for a diagnostic.
+def _parameter_pieces(types: tuple[TypeExpr, ...]) -> tuple[str | Mention, ...]:
+    """A parameter list as the pieces of a diagnostic phrase.
 
     Parameters
     ----------
@@ -200,10 +200,10 @@ def _render(types: tuple[TypeExpr, ...]) -> str:
 
     Returns
     -------
-    str
-        ``(A, B)``.
+    tuple[str | Mention, ...]
+        The pieces of ``(A, B)``.
     """
-    return f"({', '.join(map(render_static, types))})"
+    return ("(", *joined([mention_type(item) for item in types], ", "), ")")
 
 
 def lower_certificate_interpretation(
@@ -299,12 +299,18 @@ def lower_certificate_interpretation(
         for position, types in enumerate(offered):
             if operation.parameters == types:
                 return position
+        offers: list[str | Mention] = []
+        for types in dict.fromkeys(offered):
+            offers.extend((" or ",) if offers else ())
+            offers.extend(_parameter_pieces(types))
         elaborator._fail(
             clause,
-            f"operation {clause.operation!r} takes "
-            f"{_render(operation.parameters)}, and {clause.constructor_kind} "
-            f"{clause.constructor!r} offers "
-            f"{' or '.join(dict.fromkeys(map(_render, offered)))}",
+            phrase(
+                f"operation {clause.operation!r} takes ",
+                *_parameter_pieces(operation.parameters),
+                f", and {clause.constructor_kind} {clause.constructor!r} offers ",
+                *offers,
+            ),
             code=CODE,
         )
 
@@ -341,9 +347,12 @@ def lower_certificate_interpretation(
         if operation.result != carrier:
             elaborator._fail(
                 clause,
-                f"operation {clause.operation!r} returns "
-                f"{render_static(operation.result)}, and the interpretation's "
-                f"carrier is {render_static(carrier)}",
+                phrase(
+                    f"operation {clause.operation!r} returns ",
+                    mention_static(operation.result),
+                    ", and the interpretation's carrier is ",
+                    mention_static(carrier),
+                ),
                 code=CODE,
             )
         if law_slot:

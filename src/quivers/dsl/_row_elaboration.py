@@ -132,6 +132,7 @@ from quivers.qiec.types import (
     render_static,
     sum_summands,
 )
+from quivers.qiec.phrases import Mention, mention_static, phrase
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -224,8 +225,8 @@ def _branch_stem(branch: LetExprCaseBranch) -> str:
     return "".join((branch.label, *map(str, branch.positions)))
 
 
-def _render_argument(static: StaticArgument) -> str:
-    """A static argument in the surface spelling, a row in braces.
+def _render_argument(static: StaticArgument) -> tuple[str | Mention, ...]:
+    """A static argument as the pieces of a phrase, a row in braces.
 
     Parameters
     ----------
@@ -234,12 +235,12 @@ def _render_argument(static: StaticArgument) -> str:
 
     Returns
     -------
-    str
-        Its spelling.
+    tuple[str | Mention, ...]
+        A mention of it, or a row's text in braces.
     """
     if isinstance(static, TypeRow):
-        return "{" + render_type_row(static) + "}"
-    return render_static(static)
+        return ("{" + render_type_row(static) + "}",)
+    return (mention_static(static),)
 
 
 def _unknown_part(static: StaticArgument) -> str | None:
@@ -660,10 +661,13 @@ class _RowElaboration:
             if unknown is not None:
                 self._fail(
                     authored,
-                    f"`{signature.name}` iterates over the labels of its rows, which "
-                    "needs a closed row: every label is known only once each static "
-                    f"argument is, but here {binder.name!r} is "
-                    f"{_render_argument(static)}, {unknown}",
+                    phrase(
+                        f"`{signature.name}` iterates over the labels of its rows, which "
+                        "needs a closed row: every label is known only once each static "
+                        f"argument is, but here {binder.name!r} is ",
+                        *_render_argument(static),
+                        f", {unknown}",
+                    ),
                     code="qiec-row-open",
                 )
         key = (signature.name, tuple(render_static(static) for static in statics))
@@ -675,12 +679,18 @@ class _RowElaboration:
             name == signature.name and size >= depth
             for name, depth in self._instantiating
         ):
+            arguments: list[str | Mention] = []
+            for static in statics:
+                arguments.extend((", ",) if arguments else ())
+                arguments.extend(_render_argument(static))
             self._fail(
                 authored,
-                f"`{signature.name}` calls itself at "
-                f"[{', '.join(_render_argument(static) for static in statics)}] "
-                "while its instance at rows no larger is "
-                "being elaborated, so its instances would not end",
+                phrase(
+                    f"`{signature.name}` calls itself at [",
+                    *arguments,
+                    "] while its instance at rows no larger is being elaborated, "
+                    "so its instances would not end",
+                ),
                 code="qiec-row",
             )
         try:
@@ -895,9 +905,13 @@ class _RowElaboration:
             if actual != type_:
                 self._fail(
                     field,
-                    f"the default of field {field.label!r} of record type "
-                    f"{declaration.name!r} has type {render_static(actual)}, "
-                    f"expected {render_static(type_)}",
+                    phrase(
+                        f"the default of field {field.label!r} of record type "
+                        f"{declaration.name!r} has type ",
+                        mention_static(actual),
+                        ", expected ",
+                        mention_static(type_),
+                    ),
                     code="qiec-row",
                 )
             fields.append(RecordFieldValue(label=field.label, value=value))
@@ -962,9 +976,12 @@ class _RowElaboration:
         if len(found) > 1:
             self._fail(
                 authored,
-                f"record types {', '.join(sorted(name for _, name in found))} name "
-                f"{render_static(expected)} with different field defaults; "
-                "annotate the value with every field",
+                phrase(
+                    f"record types {', '.join(sorted(name for _, name in found))} name ",
+                    mention_static(expected),
+                    " with different field defaults; "
+                    "annotate the value with every field",
+                ),
                 code="qiec-row",
             )
         return found[0][0] if found else None
@@ -1739,9 +1756,13 @@ class _RowElaboration:
         if not isinstance(type_, RecordType):
             self._fail(
                 authored,
-                f"field {label!r} is read from a value of type {render_static(type_)}, "
-                "which is not a record",
+                phrase(
+                    f"field {label!r} is read from a value of type ",
+                    mention_static(type_),
+                    ", which is not a record",
+                ),
                 code="qiec-row",
+                operand=type_,
             )
         field = type_.row.lookup(label)
         if field is None:
@@ -1749,7 +1770,11 @@ class _RowElaboration:
         if field is None:
             self._fail(
                 authored,
-                f"a record of type {render_static(type_)} has no field {label!r}",
+                phrase(
+                    "a record of type ",
+                    mention_static(type_),
+                    f" has no field {label!r}",
+                ),
                 code="qiec-row",
             )
         return FieldProjection(record=value, label=label, result_type=field), field
@@ -2141,8 +2166,11 @@ class _RowElaboration:
             if parameter != UNIT:
                 self._fail(
                     authored,
-                    f"function of type {render_static(function_type)} is applied to "
-                    "no argument",
+                    phrase(
+                        "function of type ",
+                        mention_static(function_type),
+                        " is applied to no argument",
+                    ),
                     code="qiec-function",
                 )
         else:
@@ -2150,8 +2178,11 @@ class _RowElaboration:
             if components is None or len(components) != len(written):
                 self._fail(
                     authored,
-                    f"function of type {render_static(function_type)} is applied to "
-                    f"{len(written)} arguments",
+                    phrase(
+                        "function of type ",
+                        mention_static(function_type),
+                        f" is applied to {len(written)} arguments",
+                    ),
                     code="qiec-function",
                 )
             expectations = components
@@ -2478,9 +2509,13 @@ class _RowElaboration:
             if not match_static(declared, actual, binders, solved):
                 self._fail(
                     argument,
-                    f"argument {position + 1} of {signature.name!r} has type "
-                    f"{render_static(actual)}, which does not have the shape of "
-                    f"{render_static(declared)}{permuted_axes_note(actual, declared)}",
+                    phrase(
+                        f"argument {position + 1} of {signature.name!r} has type ",
+                        mention_static(actual),
+                        ", which does not have the shape of ",
+                        mention_static(declared),
+                        *permuted_axes_note(actual, declared),
+                    ),
                     code="qiec-call",
                 )
         for predicate in signature.predicates:
@@ -2875,7 +2910,10 @@ class _RowElaboration:
         if not isinstance(base_type, RecordType):
             self._fail(
                 authored.base,
-                f"`with` extends a record, not a value of type {render_static(base_type)}",
+                phrase(
+                    "`with` extends a record, not a value of type ",
+                    mention_static(base_type),
+                ),
                 code="qiec-row",
             )
         added = cast(RecordType, record.result_type).row
@@ -2944,8 +2982,11 @@ class _RowElaboration:
         if isinstance(expected, VariantType) and hint is None and expected.row.closed:
             self._fail(
                 authored,
-                f"the variant type {render_static(expected)} has no alternative "
-                f"{authored.label!r}",
+                phrase(
+                    "the variant type ",
+                    mention_static(expected),
+                    f" has no alternative {authored.label!r}",
+                ),
                 code="qiec-row",
             )
         payload = (
@@ -3042,8 +3083,12 @@ class _RowElaboration:
         if missing or not variant.row.closed:
             self._fail(
                 authored,
-                f"a `case` function on {render_static(variant)} misses "
-                f"{', '.join(missing) or 'the alternatives of its row variable'}",
+                phrase(
+                    "a `case` function on ",
+                    mention_static(variant),
+                    " misses "
+                    f"{', '.join(missing) or 'the alternatives of its row variable'}",
+                ),
                 code="qiec-coverage",
             )
         parameter = Local(name=self._fresh_anf_name("variant", context), type=variant)
@@ -3059,8 +3104,10 @@ class _RowElaboration:
                 if payload is None or branch.positions:
                     self._fail(
                         branch,
-                        f"{render_static(variant)} has no alternative "
-                        f"{_branch_name(branch)!r}",
+                        phrase(
+                            mention_static(variant),
+                            f" has no alternative {_branch_name(branch)!r}",
+                        ),
                         code="qiec-coverage",
                     )
                 binder, body = self._case_branch(
@@ -3218,17 +3265,24 @@ class _RowElaboration:
             if branch.label != "inj" or len(branch.positions) != 1:
                 self._fail(
                     branch,
-                    f"a `case` function on {render_static(sum_)} has a branch "
-                    f"`inj[k](x) => ...` for each summand k, 0 to "
-                    f"{len(summands) - 1}, not {_branch_name(branch)!r}",
+                    phrase(
+                        "a `case` function on ",
+                        mention_static(sum_),
+                        " has a branch "
+                        f"`inj[k](x) => ...` for each summand k, 0 to "
+                        f"{len(summands) - 1}, not {_branch_name(branch)!r}",
+                    ),
                     code="qiec-coverage",
                 )
             (position,) = branch.positions
             if not 0 <= position < len(summands):
                 self._fail(
                     branch,
-                    f"{render_static(sum_)} has summands at positions 0 to "
-                    f"{len(summands) - 1}, not {position}",
+                    phrase(
+                        mention_static(sum_),
+                        " has summands at positions 0 to "
+                        f"{len(summands) - 1}, not {position}",
+                    ),
                     code="qiec-coverage",
                 )
             if position in chosen:
@@ -3246,8 +3300,11 @@ class _RowElaboration:
         if missing:
             self._fail(
                 authored,
-                f"a `case` function on {render_static(sum_)} misses "
-                f"{', '.join(missing)}",
+                phrase(
+                    "a `case` function on ",
+                    mention_static(sum_),
+                    f" misses {', '.join(missing)}",
+                ),
                 code="qiec-coverage",
             )
         parameter = Local(name=self._fresh_anf_name("element", context), type=sum_)
@@ -3386,8 +3443,10 @@ class _RowElaboration:
             if not isinstance(left_type, RecordType):
                 self._fail(
                     authored.left,
-                    f"`\\` removes a field from a record, not from a value of type "
-                    f"{render_static(left_type)}",
+                    phrase(
+                        "`\\` removes a field from a record, not from a value of type ",
+                        mention_static(left_type),
+                    ),
                     code="qiec-row",
                 )
             label = authored.right.name
@@ -3395,7 +3454,11 @@ class _RowElaboration:
             if remaining is None:
                 self._fail(
                     authored,
-                    f"a record of type {render_static(left_type)} has no field {label!r}",
+                    phrase(
+                        "a record of type ",
+                        mention_static(left_type),
+                        f" has no field {label!r}",
+                    ),
                     code="qiec-row",
                 )
             return RecordRestriction(record=left, result_type=RecordType(row=remaining))
@@ -3407,8 +3470,10 @@ class _RowElaboration:
             if not isinstance(right_type, RecordType):
                 self._fail(
                     authored.right,
-                    f"`++` joins two records, but the right operand has type "
-                    f"{render_static(right_type)}",
+                    phrase(
+                        "`++` joins two records, but the right operand has type ",
+                        mention_static(right_type),
+                    ),
                     code="qiec-row",
                 )
             combined = self._combined(left_type.row, right_type.row, context, authored)
@@ -3454,15 +3519,22 @@ class _RowElaboration:
             ):
                 self._fail(
                     authored.right,
-                    f"`++` joins two case functions, but the right operand has type "
-                    f"{render_static(right_type)}",
+                    phrase(
+                        "`++` joins two case functions, but the right operand has type ",
+                        mention_static(right_type),
+                    ),
                     code="qiec-row",
                 )
             if not context.converts(right_type.result, left_type.result):
                 self._fail(
                     authored,
-                    f"`++` joins case functions returning {render_static(left_type.result)} "
-                    f"and {render_static(right_type.result)}; both must agree",
+                    phrase(
+                        "`++` joins case functions returning ",
+                        mention_static(left_type.result),
+                        " and ",
+                        mention_static(right_type.result),
+                        "; both must agree",
+                    ),
                     code="qiec-function",
                 )
             combined = self._combined(
@@ -3481,8 +3553,10 @@ class _RowElaboration:
             )
         self._fail(
             authored.left,
-            f"`++` joins records or case functions, not a value of type "
-            f"{render_static(left_type)}",
+            phrase(
+                "`++` joins records or case functions, not a value of type ",
+                mention_static(left_type),
+            ),
             code="qiec-row",
         )
 
@@ -4270,18 +4344,25 @@ class _NormalForm:
         if not isinstance(type_, kind):
             elaborator._fail(
                 argument,
-                f"{authored.func} iterates over the {what}, but its first argument "
-                f"has type {render_static(type_)}",
+                phrase(
+                    f"{authored.func} iterates over the {what}, but its first argument "
+                    "has type ",
+                    mention_static(type_),
+                ),
                 code="qiec-row",
             )
         row = type_.row
         if row.tail is not None:
             elaborator._fail(
                 argument,
-                f"{authored.func} needs a closed row, since it expands once per "
-                f"label, but its argument has type {render_static(type_)}, whose "
-                f"labels end in the row variable {row.tail.name!r}; iterate inside "
-                "a computation that binds the row, so that each call fixes it",
+                phrase(
+                    f"{authored.func} needs a closed row, since it expands once per "
+                    "label, but its argument has type ",
+                    mention_static(type_),
+                    ", whose "
+                    f"labels end in the row variable {row.tail.name!r}; iterate inside "
+                    "a computation that binds the row, so that each call fixes it",
+                ),
                 code="qiec-row-open",
             )
         if not isinstance(syntax, surface.LetExprVar):
@@ -4468,8 +4549,11 @@ class _NormalForm:
         if shape is None or not shape[1]:
             elaborator._fail(
                 authored,
-                f"{authored.func} applies its function over the leading axis of "
-                f"a tensor, but its source has type {render_static(source_type)}",
+                phrase(
+                    f"{authored.func} applies its function over the leading axis of "
+                    "a tensor, but its source has type ",
+                    mention_static(source_type),
+                ),
                 code="qiec-primitive",
             )
         statement = surface.QiecCallComputation(

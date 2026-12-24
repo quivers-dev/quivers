@@ -10,15 +10,16 @@ it with its own spelling, and tooling reads the names it mentions without
 parsing the text.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.axes import axis_name
 from quivers.qiec.types import (
+    axis_name,
     AxisType,
     IndexTerm,
+    StaticArgument,
     TypeExpr,
     as_stored,
     render_axis,
@@ -112,6 +113,42 @@ class AxisMention(QiecModel):
         return render_axis(self.axis, spell)
 
 
+class StaticMention(QiecModel):
+    """A static term, written as `render_static` writes it.
+
+    Parameters
+    ----------
+    term : StaticArgument
+        A type, an index or size, or an effect term.
+    blank_unsolved : bool
+        Whether an unsolved metavariable, whose stored name begins with
+        ``?``, is written ``_``: a term elaborated only in part names no
+        variable the source wrote.
+    """
+
+    term: StaticArgument = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    blank_unsolved: bool = False
+
+    def render(self, spell: Callable[[str], str]) -> str:
+        """The term as the message writes it.
+
+        Parameters
+        ----------
+        spell : Callable[[str], str]
+            How a stored name inside the term is written.
+
+        Returns
+        -------
+        str
+            The rendered term.
+        """
+        if not self.blank_unsolved:
+            return render_static(self.term, spell)
+        return render_static(
+            self.term, lambda name: "_" if name.startswith("?") else spell(name)
+        )
+
+
 class SizeMention(QiecModel):
     """A size term, written as `render_static` writes it.
 
@@ -169,7 +206,12 @@ class DimensionMention(QiecModel):
 
 
 type Mention = (
-    NameMention | TypeMention | AxisMention | SizeMention | DimensionMention
+    NameMention
+    | TypeMention
+    | StaticMention
+    | AxisMention
+    | SizeMention
+    | DimensionMention
 )
 """A name or a type a diagnostic message mentions."""
 
@@ -241,16 +283,18 @@ class Phrase(QiecModel):
         return tuple(written)
 
 
-def phrase(*pieces: str | Mention) -> Phrase:
+def phrase(*pieces: str | Mention | Phrase) -> Phrase:
     """A phrase from its text and its mentions in reading order.
 
-    Adjacent text pieces join, and a mention with no text between it and
-    the next is separated by empty text.
+    Adjacent text pieces join, a mention with no text between it and the
+    next is separated by empty text, and a phrase among the pieces is
+    spliced in with its own text and mentions.
 
     Parameters
     ----------
-    *pieces : str | Mention
-        The message's literal text and its mentions, in order.
+    *pieces : str | Mention | Phrase
+        The message's literal text, its mentions, and phrases it quotes,
+        in order.
 
     Returns
     -------
@@ -260,7 +304,12 @@ def phrase(*pieces: str | Mention) -> Phrase:
     texts: list[str] = [""]
     mentions: list[Mention] = []
     for piece in pieces:
-        if isinstance(piece, str):
+        if isinstance(piece, Phrase):
+            texts[-1] += piece.texts[0]
+            for mention, text in zip(piece.mentions, piece.texts[1:], strict=True):
+                mentions.append(mention)
+                texts.append(text)
+        elif isinstance(piece, str):
             texts[-1] += piece
         else:
             mentions.append(piece)
@@ -334,6 +383,50 @@ def mention_dimension(dimension: IndexTerm) -> DimensionMention:
     return DimensionMention(dimension=dimension)
 
 
+def mention_static(
+    term: StaticArgument, *, blank_unsolved: bool = False
+) -> StaticMention:
+    """A mention of a static term: a type, a size, or an effect term.
+
+    Parameters
+    ----------
+    term : StaticArgument
+        The term.
+    blank_unsolved : bool
+        Whether an unsolved metavariable is written ``_``.
+
+    Returns
+    -------
+    StaticMention
+        The mention.
+    """
+    return StaticMention(term=term, blank_unsolved=blank_unsolved)
+
+
+def joined(mentions: Iterable[Mention], separator: str) -> tuple[str | Mention, ...]:
+    """The pieces of a phrase naming several mentions, with text between them.
+
+    Parameters
+    ----------
+    mentions : Iterable[Mention]
+        The mentions, in the order the message names them.
+    separator : str
+        The text between two consecutive mentions.
+
+    Returns
+    -------
+    tuple[str | Mention, ...]
+        The mentions with the separator between each two, to be spread
+        into `phrase`.
+    """
+    pieces: list[str | Mention] = []
+    for mention in mentions:
+        if pieces:
+            pieces.append(separator)
+        pieces.append(mention)
+    return tuple(pieces)
+
+
 def mention_type(written: TypeExpr) -> TypeMention:
     """A mention of a type.
 
@@ -357,11 +450,14 @@ __all__ = [
     "NameMention",
     "Phrase",
     "SizeMention",
+    "StaticMention",
     "TypeMention",
     "mention_axis",
     "mention_dimension",
     "mention_name",
+    "joined",
     "mention_size",
+    "mention_static",
     "mention_type",
     "phrase",
 ]

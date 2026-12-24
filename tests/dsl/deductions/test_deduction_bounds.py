@@ -407,7 +407,7 @@ def test_a_bound_passes_its_deduction_on():
             "define bad(module K : Deduction extends Steps) : K.W !{} =\n"
             "    return true\n"
             '\ntest "x" =\n    expect bad(B)\n',
-            "computation body returns Bool, expected main.bad#K:W",
+            "computation body returns Bool, expected K.W",
         ),
     ],
     ids=[

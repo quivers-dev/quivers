@@ -42,6 +42,7 @@ from quivers.qiec.types import (
     index_sort,
     render_static,
 )
+from quivers.qiec.phrases import mention_static, phrase
 
 
 def _is_nat(term: IndexTerm) -> bool:
@@ -142,8 +143,11 @@ def _option_value(
     ):
         raise KernelTypeError(
             f"kernel:{spec.name}:option",
-            f"{spec.name}'s option {name!r} is an extent, a term of sort Nat, "
-            f"and {render_static(value)} is not a natural number",
+            phrase(
+                f"{spec.name}'s option {name!r} is an extent, a term of sort Nat, and ",
+                mention_static(value),
+                " is not a natural number",
+            ),
         )
     if kind == "str" and declared.choices and value not in declared.choices:
         raise KernelTypeError(
@@ -303,8 +307,12 @@ def kernel_result_type(
         ):
             raise KernelTypeError(
                 f"kernel:{name}:outputs",
-                f"{name}'s rule assigns {render_static(result)}, which is not the "
-                f"record of its outputs {', '.join(spec.outputs)}",
+                phrase(
+                    f"{name}'s rule assigns ",
+                    mention_static(result),
+                    ", which is not the "
+                    f"record of its outputs {', '.join(spec.outputs)}",
+                ),
             )
     return result
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from quivers.dsl.modules import interpret_source
 from quivers.dsl.tensor_sites import tensor_sites
-from quivers.qiec.axes import axis_name
+from quivers.qiec.types import axis_name
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "axes"
 

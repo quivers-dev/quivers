@@ -21,7 +21,6 @@ returns the selected branch and its bindings as a value, and one flat
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
 
@@ -72,7 +71,13 @@ from quivers.dsl.patterns.unification import (
     unify,
     unsolved,
 )
-from quivers.qiec.phrases import mention_name, mention_type, phrase
+from quivers.qiec.phrases import (
+    Mention,
+    mention_name,
+    mention_static,
+    mention_type,
+    phrase,
+)
 from quivers.qiec.checking import (
     CheckContext,
     ComputationSignature,
@@ -135,7 +140,6 @@ from quivers.qiec.types import (
     TypeExpr,
     TypeVariable,
     fin_extent,
-    render_static,
 )
 
 if TYPE_CHECKING:
@@ -831,9 +835,13 @@ class _PatternElaboration:
         if expected is not None and not unify(result_type, expected, solution):
             self._fail(
                 authored,
-                f"constructor {constructor.name!r} builds "
-                f"{_render_partial(apply(result_type, solution))}, but "
-                f"{render_static(expected)} is expected",
+                phrase(
+                    f"constructor {constructor.name!r} builds ",
+                    *_render_partial(apply(result_type, solution)),
+                    ", but ",
+                    mention_static(expected),
+                    " is expected",
+                ),
                 code="qiec-index",
             )
         for meta_name, value in explicit.items():
@@ -844,10 +852,15 @@ class _PatternElaboration:
                 binder = binders[[_name_of(m) for m in metas].index(meta_name)]
                 self._fail(
                     authored,
-                    f"static argument {binder.name!r} of constructor "
-                    f"{constructor.name!r} is given as {render_static(value)} but "
-                    f"inferred as {render_static(apply(inferred, solution))} from "
-                    f"the expected type {render_static(cast(TypeExpr, expected))}",
+                    phrase(
+                        f"static argument {binder.name!r} of constructor "
+                        f"{constructor.name!r} is given as ",
+                        mention_static(value),
+                        " but inferred as ",
+                        mention_static(apply(inferred, solution)),
+                        " from the expected type ",
+                        mention_static(cast(TypeExpr, expected)),
+                    ),
                     code="qiec-index",
                 )
             solution[meta_name] = value
@@ -882,9 +895,12 @@ class _PatternElaboration:
             if not unify(cast(TypeExpr, normal(current)), actual, solution):
                 self._fail(
                     field_source,
-                    f"field {position + 1} of {constructor.name!r} has type "
-                    f"{render_static(actual)}, expected "
-                    f"{render_static(cast(TypeExpr, apply(current, solution)))}",
+                    phrase(
+                        f"field {position + 1} of {constructor.name!r} has type ",
+                        mention_static(actual),
+                        ", expected ",
+                        mention_static(cast(TypeExpr, apply(current, solution))),
+                    ),
                     code="qiec-index",
                 )
             vocabulary = self.vocabulary_checks.get(constructor.id)
@@ -993,15 +1009,19 @@ class _PatternElaboration:
             f"{self._family_by_id(candidate.family).name}.{candidate.name}"
             for candidate in candidates
         )
-        where = (
-            "where no type is expected"
+        where_pieces = (
+            ("where no type is expected",)
             if expected is None
-            else f"against {render_static(expected)}"
+            else ("against ", mention_static(expected))
         )
         self._fail(
             authored,
-            f"constructor {name!r} is ambiguous {where}: it is declared as "
-            f"{listing}; qualify it or annotate the value as (e : T)",
+            phrase(
+                f"constructor {name!r} is ambiguous ",
+                *where_pieces,
+                ": it is declared as "
+                f"{listing}; qualify it or annotate the value as (e : T)",
+            ),
             code="qiec-ambiguous",
         )
 
@@ -1050,8 +1070,12 @@ class _PatternElaboration:
         if actual != annotated:
             self._fail(
                 authored,
-                f"the value has type {render_static(actual)}, but is annotated "
-                f"{render_static(annotated)}",
+                phrase(
+                    "the value has type ",
+                    mention_static(actual),
+                    ", but is annotated ",
+                    mention_static(annotated),
+                ),
                 code="qiec-index",
             )
         if (
@@ -1061,8 +1085,12 @@ class _PatternElaboration:
         ):
             self._fail(
                 authored,
-                f"the annotation {render_static(annotated)} differs from the "
-                f"expected type {render_static(expected)}",
+                phrase(
+                    "the annotation ",
+                    mention_static(annotated),
+                    " differs from the expected type ",
+                    mention_static(expected),
+                ),
                 code="qiec-index",
             )
         return value
@@ -1668,7 +1696,10 @@ class _PatternElaboration:
                 resolved.append(resolver.resolve(clause.pattern, scrutinee_type))
             except PatternError as error:
                 self._fail(
-                    error.node, error.message, code=error.code, operand=error.operand
+                    error.node,
+                    error.message if error.phrase is None else error.phrase,
+                    code=error.code,
+                    operand=error.operand,
                 )
             self._check_pattern_vocabularies(resolved[-1])
         # An instance of generic code is not judged again: the checking
@@ -1708,13 +1739,13 @@ class _PatternElaboration:
             if report.witnesses:
                 listing = ", ".join(report.witnesses)
                 if subject == "let":
-                    message = (
-                        "the pattern of this let does not match every value of "
-                        f"{render_static(scrutinee_type)}; it misses {listing}. Use a "
-                        "case with a branch for each"
+                    message = phrase(
+                        "the pattern of this let does not match every value of ",
+                        mention_static(scrutinee_type),
+                        f"; it misses {listing}. Use a case with a branch for each",
                     )
                 else:
-                    message = (
+                    message = phrase(
                         f"case is not exhaustive: no branch matches {listing}; add a "
                         "branch for it"
                     )
@@ -1816,8 +1847,11 @@ class _PatternElaboration:
         if alone.redundant:
             self._fail(
                 node,
-                f"the branch at line {line} is unreachable: the index equations "
-                f"its constructors establish contradict {render_static(scrutinee_type)}",
+                phrase(
+                    f"the branch at line {line} is unreachable: the index equations "
+                    "its constructors establish contradict ",
+                    mention_static(scrutinee_type),
+                ),
                 code="qiec-unreachable",
             )
         self._fail(
@@ -2174,7 +2208,9 @@ class _PatternElaboration:
         if not context.converts(guard_type, BOOL):
             self._fail(
                 guard_node,
-                f"a guard has type {render_static(guard_type)}; it must be Bool",
+                phrase(
+                    "a guard has type ", mention_static(guard_type), "; it must be Bool"
+                ),
                 code="qiec-primitive",
             )
         holds = Local(name=_fresh("__guard", env.context), type=BOOL)
@@ -2530,8 +2566,13 @@ class _PatternElaboration:
             elif env.expected is None and body_type != result:
                 self._fail(
                     match.clauses[arm_index].node,
-                    f"case branches produce {render_static(result)} and "
-                    f"{render_static(body_type)}; both must agree",
+                    phrase(
+                        "case branches produce ",
+                        mention_static(result),
+                        " and ",
+                        mention_static(body_type),
+                        "; both must agree",
+                    ),
                     code="qiec-primitive",
                 )
             branches.append(
@@ -2647,8 +2688,13 @@ class _PatternElaboration:
         if env.expected is None and left != right:
             self._fail(
                 match.node,
-                f"case branches produce {render_static(left)} and "
-                f"{render_static(right)}; both must agree",
+                phrase(
+                    "case branches produce ",
+                    mention_static(left),
+                    " and ",
+                    mention_static(right),
+                    "; both must agree",
+                ),
                 code="qiec-primitive",
             )
 
@@ -3377,8 +3423,8 @@ class _PatternElaboration:
         return tuple(names)
 
 
-def _render_partial(term: StaticArgument) -> str:
-    """Render a static term, writing ``_`` for each unsolved metavariable.
+def _render_partial(term: StaticArgument) -> tuple[str | Mention, ...]:
+    """A static term, writing ``_`` for each unsolved metavariable.
 
     Parameters
     ----------
@@ -3387,10 +3433,10 @@ def _render_partial(term: StaticArgument) -> str:
 
     Returns
     -------
-    str
-        Its surface spelling.
+    tuple[str | Mention, ...]
+        The one piece of a phrase that mentions it.
     """
-    return re.sub(r"\?[^,\[\]()\s]+", "_", render_static(term))
+    return (mention_static(term, blank_unsolved=True),)
 
 
 def _name_of(term: StaticArgument) -> str:

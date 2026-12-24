@@ -2241,6 +2241,30 @@ _TENSOR_ID = TypeId.derive("builtin", "Tensor")
 """The identity of the builtin tensor constructor, which renders as axes."""
 
 
+def axis_name(dimension: IndexTerm, spell: Callable[[str], str] = as_stored) -> str:
+    """The name of one dimension as data and targets spell it.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A tensor dimension.
+    spell : Callable[[str], str]
+        How a stored label, type or sort name in the dimension's rendering
+        is written (see `render_static`); the name as stored by default.
+
+    Returns
+    -------
+    str
+        The name a named axis is written with, else the rendering of its
+        type, or ``Fin n`` for a positional one.
+    """
+    if isinstance(dimension, AxisExtent | AbstractAxisExtent):
+        if dimension.label is not None:
+            return spell(dimension.label)
+        return render_axis(dimension.axis, spell)
+    return f"Fin {render_static(dimension, spell)}"
+
+
 def render_axis(axis: AxisType, spell: Callable[[str], str] = as_stored) -> str:
     """Render what a named axis ranges over, as a tensor type spells it.
 
@@ -2419,6 +2443,7 @@ __all__ = [
     "product_type",
     "bind_effect_rows",
     "render_row_entries",
+    "axis_name",
     "render_axis",
     "render_row_fields",
     "render_static",

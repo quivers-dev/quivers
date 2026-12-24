@@ -280,8 +280,8 @@ def test_a_body_that_needs_two_families_equal_is_refused() -> None:
     with pytest.raises(QiecDiagnosticError) as refused:
         loads(source)
     assert (
-        "call to 'diagonal' argument 0: expected Real[main.Diag#S:Rows, "
-        "main.Diag#S:Rows], got Real[main.Diag#S:Rows, main.Diag#S:Cols]"
+        "call to 'diagonal' argument 0: expected Real[S.Rows, S.Rows], got "
+        "Real[S.Rows, S.Cols]"
     ) in str(refused.value)
     loads(source.replace("Real[S.Rows, S.Cols]", "Real[S.Rows, S.Rows]"))
 
@@ -293,7 +293,10 @@ def test_a_body_that_needs_two_families_equal_is_refused() -> None:
 
 def _middle(banks: str, width: str, key: str) -> str:
     entries = [
-        [[float(2 * j + 1) if b == 0 and k == 0 else 0.0 for k in range(3)] for j in range(4)]
+        [
+            [float(2 * j + 1) if b == 0 and k == 0 else 0.0 for k in range(3)]
+            for j in range(4)
+        ]
         for b in range(2)
     ]
     return f"""define middle[g : Nat, d : Nat, k : Nat](x : Real[Fin g, Fin d, Fin k]) : Real[Fin d] !{{}} =
@@ -320,7 +323,9 @@ define run() : Real[Fin 4] !{{}} =
 """
 
 
-@pytest.mark.parametrize("names", list(itertools.permutations(("Banks", "Width", "Key"))))
+@pytest.mark.parametrize(
+    "names", list(itertools.permutations(("Banks", "Width", "Key")))
+)
 def test_three_abstract_axes_keep_their_written_order(names: tuple[str, ...]) -> None:
     program = loads(_middle(*names))
     _close(program.run("run").value, [1.0, 3.0, 5.0, 7.0])
@@ -333,10 +338,12 @@ def test_a_call_whose_axes_really_mismatch_is_refused_with_the_written_order() -
     )
     with pytest.raises(QiecDiagnosticError) as caught:
         loads(source)
-    assert "Real[main.Reader#S:Rows, main.Reader#S:Cols]" in str(caught.value)
+    assert "Real[S.Rows, S.Cols]" in str(caught.value)
 
 
-def test_returning_the_argument_with_its_axes_exchanged_is_refused_at_the_functor() -> None:
+def test_returning_the_argument_with_its_axes_exchanged_is_refused_at_the_functor() -> (
+    None
+):
     source = (
         "signature Shape\n    family Rows : Type\n    family Cols : Type\n\n"
         "module Swap(S : Shape)\n"
@@ -465,9 +472,7 @@ def test_an_int_may_not_pass_an_abstract_axis() -> None:
         "    export define bad(t : Real[S.Rows, Fin 3]) : Real !{} =\n"
         "        return sum over r : S.Rows. t[2]\n"
     )
-    with pytest.raises(
-        QiecDiagnosticError, match="an Int selects a positional axis"
-    ):
+    with pytest.raises(QiecDiagnosticError, match="an Int selects a positional axis"):
         loads(source)
 
 
@@ -569,7 +574,9 @@ def _computation_type(program_text: str, suffix: str) -> str:
         interpret_source(program_text), module_name="main", file_path="<source>"
     )
     assert checked.runtime is not None
-    (found,) = [item for item in checked.runtime.computations if item.name.endswith(suffix)]
+    (found,) = [
+        item for item in checked.runtime.computations if item.name.endswith(suffix)
+    ]
     return render_static(found.type.result)
 
 
@@ -581,15 +588,21 @@ def test_generic_acceptance_carries_to_every_realization_with_the_realized_type(
     values: dict[str, list[float]] = {}
     for name, (rows, cols, objects, (n, m)) in REALIZATIONS.items():
         source = _instance(text, rows, cols, objects, sealed=False)
-        assert _computation_type(source, "):body") == pattern.format(
-            R=rows, C=cols
-        ), name
+        assert _computation_type(source, "):body") == pattern.format(R=rows, C=cols), (
+            name
+        )
         entries = [[float(m * i + j + 1) for j in range(m)] for i in range(n)]
-        result = "Real[" + ", ".join(
-            {"Real[{R}]": [rows], "Real[{C}]": [cols], "Real[{R}, {C}]": [rows, cols]}[
-                pattern
-            ]
-        ) + "]"
+        result = (
+            "Real["
+            + ", ".join(
+                {
+                    "Real[{R}]": [rows],
+                    "Real[{C}]": [cols],
+                    "Real[{R}, {C}]": [rows, cols],
+                }[pattern]
+            )
+            + "]"
+        )
         program = loads(
             source + f"\ndefine run() : {result} !{{}} =\n    F.body({entries!r})\n"
         )
@@ -606,9 +619,7 @@ def test_generic_acceptance_carries_to_every_realization_with_the_realized_type(
 def test_a_sealed_argument_realizes_the_body_at_its_hidden_families(body: str) -> None:
     text, pattern = BODIES[body]
     source = _instance(text, "Fin 3", "Fin 2", "", sealed=True)
-    assert _computation_type(source, "):body") == pattern.format(
-        R="Fin 3", C="Fin 2"
-    )
+    assert _computation_type(source, "):body") == pattern.format(R="Fin 3", C="Fin 2")
 
 
 # ---------------------------------------------------------------------------
@@ -630,7 +641,11 @@ def test_labeled_data_is_laid_out_in_the_written_order(item_major: bool) -> None
     entries = [[0.0, 1.0], [2.0, 3.0], [4.0, 5.0]]
     coords = {"Subject": ["Ann", "Bo", "Cy"], "Item": ["Easy", "Hard"]}
     table = (
-        {"dims": ["Item", "Subject"], "coords": coords, "data": [list(c) for c in zip(*entries)]}
+        {
+            "dims": ["Item", "Subject"],
+            "coords": coords,
+            "data": [list(c) for c in zip(*entries)],
+        }
         if item_major
         else {"dims": ["Subject", "Item"], "coords": coords, "data": entries}
     )
@@ -672,7 +687,11 @@ PRODUCT_BODY = (
 
 def test_a_body_over_a_product_of_families_holds_at_named_realizations() -> None:
     source = _instance(
-        PRODUCT_BODY, "Ar", "Bc", "object Ar : {a0, a1, a2}\nobject Bc : {b0, b1}\n", False
+        PRODUCT_BODY,
+        "Ar",
+        "Bc",
+        "object Ar : {a0, a1, a2}\nobject Bc : {b0, b1}\n",
+        False,
     )
     assert _computation_type(source, "):body") == "Real[Ar, Bc]"
 

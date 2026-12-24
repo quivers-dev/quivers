@@ -80,8 +80,8 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
     TypeVariable,
-    render_static,
 )
+from quivers.qiec.phrases import mention_static, phrase
 
 _FAMILY = "ode"
 
@@ -130,8 +130,11 @@ def _require_state(kernel: str, type_: TypeExpr | None) -> TypeExpr:
         return type_
     raise KernelTypeError(
         f"kernel:{kernel}:state",
-        f"{kernel} integrates a state of real numbers (a tensor, record or "
-        f"product of them), not {render_static(type_)}",
+        phrase(
+            f"{kernel} integrates a state of real numbers (a tensor, record or "
+            "product of them), not ",
+            mention_static(type_),
+        ),
     )
 
 
@@ -217,11 +220,15 @@ def _require_function(
         If the types differ.
     """
     if actual != expected:
-        shown = "nothing" if actual is None else render_static(actual)
+        shown_pieces = ("nothing",) if actual is None else (mention_static(actual),)
         raise KernelTypeError(
             f"kernel:{kernel}:{operand}",
-            f"{kernel}'s {operand} is a pure function {render_static(expected)}, "
-            f"not {shown}",
+            phrase(
+                f"{kernel}'s {operand} is a pure function ",
+                mention_static(expected),
+                ", not ",
+                *shown_pieces,
+            ),
         )
 
 
@@ -249,8 +256,10 @@ def _times(kernel: str, type_: TypeExpr | None) -> IndexTerm:
     if element != REAL or len(axes) != 1:
         raise KernelTypeError(
             f"kernel:{kernel}:times",
-            f"{kernel}'s times are one axis of reals, not "
-            f"{'nothing' if type_ is None else render_static(type_)}",
+            phrase(
+                f"{kernel}'s times are one axis of reals, not ",
+                *("nothing",) if type_ is None else (mention_static(type_),),
+            ),
         )
     return axes[0]
 
@@ -300,7 +309,10 @@ def _ode_rule(typing: KernelTyping) -> TypeExpr:
         if element != REAL or len(axes) != 2 or axes[0] != axes[1]:
             raise KernelTypeError(
                 "kernel:odeint:delays",
-                f"odeint's delays are a square matrix of reals, not {render_static(delays)}",
+                phrase(
+                    "odeint's delays are a square matrix of reals, not ",
+                    mention_static(delays),
+                ),
             )
     _check_ode_options(typing.options)
     return _rows(state, count)
@@ -701,8 +713,12 @@ def _sde_rule(typing: KernelTyping) -> TypeExpr:
         shape = "steps x 2 x motions" if rank == 3 else "steps x motions"
         raise KernelTypeError(
             "kernel:sdeint:innovations",
-            f"{scheme.name}'s innovations are reals of shape {shape}, not "
-            f"{'nothing' if innovations is None else render_static(innovations)}",
+            phrase(
+                f"{scheme.name}'s innovations are reals of shape {shape}, not ",
+                *("nothing",)
+                if innovations is None
+                else (mention_static(innovations),),
+            ),
         )
     if rank == 3 and literal_extent(axes[1]) not in (2, None):
         raise KernelTypeError(
@@ -732,8 +748,12 @@ def _sde_rule(typing: KernelTyping) -> TypeExpr:
     ):
         raise KernelTypeError(
             "kernel:sdeint:noise",
-            f"{scheme.name} applies to {', '.join(sorted(scheme.noises))} noise, not "
-            f"{noise} noise with {render_static(axes[-1])} Brownian motions",
+            phrase(
+                f"{scheme.name} applies to {', '.join(sorted(scheme.noises))} noise, not "
+                f"{noise} noise with ",
+                mention_static(axes[-1]),
+                " Brownian motions",
+            ),
         )
     if scheme.additive_only and not typing.options["additive"]:
         raise KernelTypeError(

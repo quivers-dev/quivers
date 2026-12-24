@@ -105,10 +105,18 @@ from quivers.qiec.scoped_elaboration import (
     _elaborate_static_scope,
     _validate_static_scope_signature,
 )
-from quivers.qiec.types import IndexProduct, multiply_indices, render_static, sum_type
+from quivers.qiec.types import IndexProduct, is_type, multiply_indices, sum_type
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.abstract_families import concrete_use
-from quivers.qiec.phrases import Mention, Phrase, mention_type, phrase
+from quivers.qiec.phrases import (
+    Mention,
+    Phrase,
+    joined,
+    mention_size,
+    mention_static,
+    mention_type,
+    phrase,
+)
 from quivers.qiec.digests import NameRecord
 from quivers.qiec.module_names import renamed
 import quivers.dsl.meta.phase as meta_phase
@@ -4696,7 +4704,7 @@ class _Elaborator(
                     mention_type(actual.result),
                     ", expected ",
                     mention_type(computation.type.result),
-                    permuted_axes_note(actual.result, computation.type.result),
+                    *permuted_axes_note(actual.result, computation.type.result),
                 ),
                 code="qiec-kind",
                 expected=computation.type.result,
@@ -5714,8 +5722,16 @@ class _Elaborator(
                 if actual != arrow.tensor:
                     self._fail(
                         authored,
-                        f"Mor[{arrow.domain.name}, {arrow.codomain.name}] expects a row-by-column table of type {self._render(arrow.tensor)}, got {self._render(actual)}",
+                        phrase(
+                            f"Mor[{arrow.domain.name}, {arrow.codomain.name}] "
+                            "expects a row-by-column table of type ",
+                            mention_type(arrow.tensor),
+                            ", got ",
+                            mention_type(actual),
+                        ),
                         code="qiec-arrow",
+                        expected=arrow.tensor,
+                        actual=actual,
                     )
                 return value
             return self._lower_annotated_value(
@@ -5843,9 +5859,13 @@ class _Elaborator(
                 if element != BOOL:
                     self._fail(
                         authored,
-                        f"operand of `not` has type {self._render(operand_type)}; "
-                        "`not` takes Bool",
+                        phrase(
+                            "operand of `not` has type ",
+                            mention_type(operand_type),
+                            "; `not` takes Bool",
+                        ),
                         code="qiec-primitive",
+                        operand=operand_type,
                     )
                 name = "not"
             return self._primitive(name, (operand,), authored, path, shape)
@@ -5961,9 +5981,13 @@ class _Elaborator(
             ):
                 self._fail(
                     authored,
-                    "indexing in a QIEC value selects a tuple component or a "
-                    f"tensor slice, but the value has type {self._render(source_type)}",
+                    phrase(
+                        "indexing in a QIEC value selects a tuple component or a "
+                        "tensor slice, but the value has type ",
+                        mention_type(source_type),
+                    ),
                     code="qiec-primitive",
+                    operand=source_type,
                 )
             if len(authored.indices) != 1 or not (
                 isinstance(authored.indices[0], surface.LetExprLiteral)
@@ -6575,8 +6599,11 @@ class _Elaborator(
         if source_shape is None or not source_shape[1]:
             self._fail(
                 source_expr,
-                f"map expects a non-scalar tensor, got {self._render(source_type)}",
+                phrase(
+                    "map expects a non-scalar tensor, got ", mention_type(source_type)
+                ),
                 code="qiec-primitive",
+                operand=source_type,
             )
         function = self._collection_lambda(authored, 1)
         bindings: list[LetBinding] = []
@@ -6776,8 +6803,12 @@ class _Elaborator(
         if shape is None or not shape[1]:
             self._fail(
                 source_expr,
-                f"{name} expects a non-scalar tensor, got {self._render(source_type)}",
+                phrase(
+                    f"{name} expects a non-scalar tensor, got ",
+                    mention_type(source_type),
+                ),
                 code="qiec-primitive",
+                operand=source_type,
             )
         extent = shape[1][0]
         count = int(extent.value) if isinstance(extent, IndexLiteral) else None
@@ -6889,16 +6920,19 @@ class _Elaborator(
             if collect or count is None or peeled == count:
                 self._fail(
                     authored,
-                    f"{name}{' over a symbolic extent' if count is None else ''} "
-                    "keeps one accumulator type; the initial value is "
-                    f"{self._render(state_type)} and a step gives "
-                    f"{self._render(body_type)}"
-                    + (
+                    phrase(
+                        f"{name}{' over a symbolic extent' if count is None else ''} "
+                        "keeps one accumulator type; the initial value is ",
+                        mention_type(state_type),
+                        " and a step gives ",
+                        mention_type(body_type),
                         "; write the initial value at the step's type"
                         if collect
-                        else ""
+                        else "",
                     ),
                     code="qiec-primitive",
+                    expected=state_type,
+                    actual=body_type,
                 )
             if not isinstance(current, Var | LiteralValue):
                 current = share(current, state_type)
@@ -7057,9 +7091,12 @@ class _Elaborator(
             if shape is None or not shape[1]:
                 self._fail(
                     authored.args[0],
-                    f"length expects a non-scalar tensor, got "
-                    f"{self._render(source_type)}",
+                    phrase(
+                        "length expects a non-scalar tensor, got ",
+                        mention_type(source_type),
+                    ),
                     code="qiec-primitive",
+                    operand=source_type,
                 )
             return self._extent_value(shape[1][0], context, (*path, "length"))
         if authored.func in ("fold", "scan"):
@@ -7139,9 +7176,12 @@ class _Elaborator(
         if shape is None or shape[0] not in (REAL, INT) or len(shape[1]) != 2:
             self._fail(
                 authored,
-                f"tensor trace() requires a rank-two Int or Real tensor, "
-                f"got {self._render(matrix_type)}",
+                phrase(
+                    "tensor trace() requires a rank-two Int or Real tensor, got ",
+                    mention_type(matrix_type),
+                ),
                 code="qiec-primitive",
+                operand=matrix_type,
             )
 
         element, (rows, columns) = shape
@@ -7311,9 +7351,13 @@ class _Elaborator(
         if expected is not None and expected_split is None:
             self._fail(
                 authored,
-                f"a list literal is a Tensor, but {self._render(expected)} is "
-                "expected here",
+                phrase(
+                    "a list literal is a Tensor, but ",
+                    mention_type(expected),
+                    " is expected here",
+                ),
                 code="qiec-primitive",
+                operand=expected,
             )
         if expected_split is not None:
             element, dimensions = expected_split
@@ -7323,8 +7367,11 @@ class _Elaborator(
             ):
                 self._fail(
                     authored,
-                    f"list literal has {len(authored.items)} entries where "
-                    f"{self._render(expected)} is expected",
+                    phrase(
+                        f"list literal has {len(authored.items)} entries where ",
+                        mention_type(expected),
+                        " is expected",
+                    ),
                     code="qiec-primitive",
                 )
             entry_hint: TypeExpr = (
@@ -7366,13 +7413,20 @@ class _Elaborator(
             self._value_type(item, context, source)
             for item, source in zip(items, authored.items, strict=True)
         )
-        if any(not context.converts(item_type, types[0]) for item_type in types[1:]):
+        differing = next(
+            (item for item in types[1:] if not context.converts(item, types[0])), None
+        )
+        if differing is not None:
             self._fail(
                 authored,
-                "list literal entries have types "
-                + ", ".join(self._render(item_type) for item_type in types)
-                + "; a Tensor's entries share one type",
+                phrase(
+                    "list literal entries have types ",
+                    *joined([mention_type(item) for item in types], ", "),
+                    "; a Tensor's entries share one type",
+                ),
                 code="qiec-primitive",
+                expected=types[0],
+                actual=differing,
             )
         entry_type = types[0] if types else entry_hint
         inner = tensor_shape(entry_type)
@@ -8049,20 +8103,14 @@ class _Elaborator(
         """
         name = table.get(type_)
         if name is None:
-            admitted: list[str | Mention] = []
-            for item in table:
-                admitted.extend(
-                    (", ", mention_type(item)) if admitted else (mention_type(item),)
-                )
-            position = _position_hint(operator, (type_,))
             self._fail(
                 authored,
                 phrase(
                     f"`{operator}` is not defined at ",
                     mention_type(type_),
                     "; it takes ",
-                    *admitted,
-                    *position,
+                    *joined([mention_type(item) for item in table], ", "),
+                    *_position_hint(operator, (type_,)),
                 ),
                 code="qiec-primitive",
                 operand=type_,
@@ -8111,11 +8159,15 @@ class _Elaborator(
             )
         name = overloads.get(types) or promoted_overload(overloads, types)
         if name is None:
-            rendered = ", ".join(self._render(item) for item in types)
             self._fail(
                 authored,
-                f"builtin {authored.func!r} is not defined at ({rendered})",
+                phrase(
+                    f"builtin {authored.func!r} is not defined at (",
+                    *joined([mention_type(item) for item in types], ", "),
+                    ")",
+                ),
                 code="qiec-primitive",
+                operand=product_type(*types),
             )
         return name
 
@@ -8282,16 +8334,26 @@ class _Elaborator(
                     code="qiec-primitive",
                 )
             shape = tuple(split[1])
-        if any(item != elements[0] for item in elements[1:]):
-            rendered = " and ".join(self._render(item) for item in types)
+        differing = next(
+            (
+                item
+                for item, element in zip(types[1:], elements[1:], strict=True)
+                if element != elements[0]
+            ),
+            None,
+        )
+        if differing is not None:
             self._fail(
                 authored,
                 phrase(
-                    f"operands of `{operator}` have types {rendered}; both sides "
-                    "must agree",
+                    f"operands of `{operator}` have types ",
+                    *joined([mention_type(item) for item in types], " and "),
+                    "; both sides must agree",
                     *_position_hint(operator, tuple(elements)),
                 ),
                 code="qiec-primitive",
+                expected=types[0],
+                actual=differing,
             )
         return elements[0], shape
 
@@ -8447,9 +8509,12 @@ class _Elaborator(
                 if index_shape is None or index_shape[0] != INT:
                     self._fail(
                         index,
-                        f"a tensor is indexed by an Int or an Int tensor, not "
-                        f"{self._render(index_type)}",
+                        phrase(
+                            "a tensor is indexed by an Int or an Int tensor, not ",
+                            mention_type(index_type),
+                        ),
                         code="qiec-primitive",
+                        operand=index_type,
                     )
                 result = tensor_type(element, (*index_shape[1], *rest))
             value = Gather(value=value, index=index_value, result_type=result)
@@ -8793,9 +8858,12 @@ class _Elaborator(
         if not isinstance(function_type, FunctionType):
             self._fail(
                 authored,
-                f"{authored.func}'s operand at {path[-1]} is a function, not "
-                f"{render_static(function_type)}",
+                phrase(
+                    f"{authored.func}'s operand at {path[-1]} is a function, not ",
+                    mention_type(function_type),
+                ),
                 code=f"kernel:{authored.func}:function",
+                operand=function_type,
             )
         parameter = self._shared_local(
             f"{stem}_argument", function_type.parameter, context
@@ -8951,9 +9019,14 @@ class _Elaborator(
                 )
                 self._fail(
                     source,
-                    f"{name} acts on the last axis of a tensor, but argument "
-                    f"{position + 1} is a {self._render(argument_type)}{hint}",
+                    phrase(
+                        f"{name} acts on the last axis of a tensor, but argument "
+                        f"{position + 1} is a ",
+                        mention_type(argument_type),
+                        hint,
+                    ),
                     code="qiec-primitive",
+                    operand=argument_type,
                 )
             element, dimensions = split
             final = dimensions[-1]
@@ -8965,9 +9038,12 @@ class _Elaborator(
             if last is None:
                 self._fail(
                     source,
-                    f"{name} reads the last axis of argument {position + 1} at "
-                    f"fixed positions, but its extent "
-                    f"{render_static(dimensions[-1])} is open",
+                    phrase(
+                        f"{name} reads the last axis of argument {position + 1} at "
+                        "fixed positions, but its extent ",
+                        mention_size(dimensions[-1]),
+                        " is open",
+                    ),
                     code="qiec-primitive",
                 )
             shapes.append((element, tuple(dimensions[:-1]), last))
@@ -8977,10 +9053,16 @@ class _Elaborator(
             if other != element:
                 self._fail(
                     authored,
-                    f"concat joins tensors of one element type; argument "
-                    f"{position} holds {self._render(other)}, not "
-                    f"{self._render(element)}",
+                    phrase(
+                        f"concat joins tensors of one element type; argument "
+                        f"{position} holds ",
+                        mention_type(other),
+                        ", not ",
+                        mention_type(element),
+                    ),
                     code="qiec-primitive",
+                    expected=element,
+                    actual=other,
                 )
             if other_leading != leading:
                 self._fail(
@@ -9171,9 +9253,13 @@ class _Elaborator(
         if split is None or split[0] != REAL:
             self._fail(
                 source,
-                f"{authored.func} takes a Real tensor at argument {position + 1}, "
-                f"not {self._render(argument_type)}",
+                phrase(
+                    f"{authored.func} takes a Real tensor at argument "
+                    f"{position + 1}, not ",
+                    mention_type(argument_type),
+                ),
                 code="qiec-primitive",
+                operand=argument_type,
             )
         dimensions = tuple(split[1])
         if ranks is not None and len(dimensions) not in ranks:
@@ -9322,9 +9408,13 @@ class _Elaborator(
         if left[-1] != contracted:
             self._fail(
                 authored,
-                f"matmul sums the last axis of its first argument, of extent "
-                f"{render_static(left[-1])}, against its second argument's "
-                f"contracted axis, of extent {render_static(contracted)}; they differ",
+                phrase(
+                    "matmul sums the last axis of its first argument, of extent ",
+                    mention_size(left[-1]),
+                    ", against its second argument's contracted axis, of extent ",
+                    mention_size(contracted),
+                    "; they differ",
+                ),
                 code="qiec-primitive",
             )
         try:
@@ -9360,8 +9450,15 @@ class _Elaborator(
             if actual != arrow.tensor:
                 self._fail(
                     operand,
-                    f"finite arrow has type {self._render(actual)}; its endpoints require {self._render(arrow.tensor)}",
+                    phrase(
+                        "finite arrow has type ",
+                        mention_type(actual),
+                        "; its endpoints require ",
+                        mention_type(arrow.tensor),
+                    ),
                     code="qiec-arrow",
+                    expected=arrow.tensor,
+                    actual=actual,
                 )
             operands.append((value, (arrow.domain.size, arrow.codomain.size)))
         if operation.kind == "compose":
@@ -10322,22 +10419,6 @@ class _Elaborator(
             (LetBinding(binder=shared, value=value),), body, context, authored
         )
 
-    @staticmethod
-    def _render(type_: TypeExpr) -> str:
-        """Render a type for a diagnostic.
-
-        Parameters
-        ----------
-        type_ : TypeExpr
-            The type.
-
-        Returns
-        -------
-        str
-            The surface spelling, as :func:`render_static` gives it.
-        """
-        return render_static(type_)
-
     def _lower_computation_head(
         self,
         authored: surface.QiecComputation,
@@ -10680,9 +10761,14 @@ class _Elaborator(
             if not context.converts(condition_type, BOOL):
                 self._fail(
                     authored.condition,
-                    f"if condition has type {self._render(condition_type)}; it "
-                    "must be Bool",
+                    phrase(
+                        "if condition has type ",
+                        mention_type(condition_type),
+                        "; it must be Bool",
+                    ),
                     code="qiec-primitive",
+                    expected=BOOL,
+                    actual=condition_type,
                 )
             then = self._lower_computation(
                 authored.then, scope, context, (*path, "then"), static_bindings
@@ -10702,10 +10788,16 @@ class _Elaborator(
             if not context.converts(otherwise_type.result, then_type.result):
                 self._fail(
                     authored,
-                    "if branches return "
-                    f"{self._render(then_type.result)} and "
-                    f"{self._render(otherwise_type.result)}; both must agree",
+                    phrase(
+                        "if branches return ",
+                        mention_type(then_type.result),
+                        " and ",
+                        mention_type(otherwise_type.result),
+                        "; both must agree",
+                    ),
                     code="qiec-primitive",
+                    expected=then_type.result,
+                    actual=otherwise_type.result,
                 )
             return If(condition=condition, then=then, otherwise=otherwise)
         if isinstance(authored, surface.QiecPureBinding):
@@ -10903,9 +10995,15 @@ class _Elaborator(
             if actual != type_:
                 self._fail(
                     authored,
-                    f"parameter {position} of {subject} has type "
-                    f"{self._render(type_)}, got {self._render(actual)}",
+                    phrase(
+                        f"parameter {position} of {subject} has type ",
+                        mention_type(type_),
+                        ", got ",
+                        mention_type(actual),
+                    ),
                     code=code,
+                    expected=type_,
+                    actual=actual,
                 )
             lowered.append(argument)
         return tuple(lowered)
@@ -11133,10 +11231,16 @@ class _Elaborator(
                 wanted = inference.instantiate(formal)
                 self._fail(
                     authored,
-                    f"{subject} gives incompatible static types "
-                    f"{render_static(wanted)} and {render_static(actual)}"
-                    f"{permuted_axes_note(actual, wanted)}",
+                    phrase(
+                        f"{subject} gives incompatible static types ",
+                        mention_static(wanted),
+                        " and ",
+                        mention_static(actual),
+                        *permuted_axes_note(actual, wanted),
+                    ),
                     code="qiec-kind",
+                    expected=wanted if is_type(wanted) and is_type(actual) else None,
+                    actual=actual if is_type(wanted) and is_type(actual) else None,
                 )
             pending = waiting
         resolved = inference.resolved()
@@ -11563,8 +11667,12 @@ class _Elaborator(
         if shape is None or not shape[1]:
             self._fail(
                 source_expr,
-                f"{name} expects a non-scalar tensor, got {self._render(source_type)}",
+                phrase(
+                    f"{name} expects a non-scalar tensor, got ",
+                    mention_type(source_type),
+                ),
                 code="qiec-primitive",
+                operand=source_type,
             )
         extent = shape[1][0]
         count = int(extent.value) if isinstance(extent, IndexLiteral) else None
@@ -11654,16 +11762,19 @@ class _Elaborator(
             if collect or count is None or peeled == count:
                 self._fail(
                     authored,
-                    f"{name}{' over a symbolic extent' if count is None else ''} "
-                    "keeps one accumulator type; the initial value is "
-                    f"{self._render(state_type)} and a step gives "
-                    f"{self._render(body_type)}"
-                    + (
+                    phrase(
+                        f"{name}{' over a symbolic extent' if count is None else ''} "
+                        "keeps one accumulator type; the initial value is ",
+                        mention_type(state_type),
+                        " and a step gives ",
+                        mention_type(body_type),
                         "; write the initial value at the step's type"
                         if collect
-                        else ""
+                        else "",
                     ),
                     code="qiec-primitive",
+                    expected=state_type,
+                    actual=body_type,
                 )
             peeled_state, peeled_body, _ = step(state_type, peeled)
             result_local = self._shared_local(f"{name}_acc", body_type, base)
@@ -11914,9 +12025,12 @@ class _Elaborator(
         if shape is None or not shape[1]:
             self._fail(
                 source_expr,
-                f"traverse expects a non-scalar tensor, got "
-                f"{self._render(source_type)}",
+                phrase(
+                    "traverse expects a non-scalar tensor, got ",
+                    mention_type(source_type),
+                ),
                 code="qiec-primitive",
+                operand=source_type,
             )
         extent = shape[1][0]
         symbolic = not isinstance(extent, IndexLiteral)
@@ -12482,10 +12596,15 @@ class _Elaborator(
         if actual.result != signature.result:
             self._fail(
                 node,
-                f"computation {signature.name!r} produces "
-                f"{render_static(actual.result)}, not "
-                f"{render_static(signature.result)}",
+                phrase(
+                    f"computation {signature.name!r} produces ",
+                    mention_type(actual.result),
+                    ", not ",
+                    mention_type(signature.result),
+                ),
                 code="qiec-program",
+                expected=signature.result,
+                actual=actual.result,
             )
         declared = {entry.instance for entry in signature.effects.entries}
         performed = {entry.instance for entry in actual.effects.entries}
@@ -12611,6 +12730,7 @@ class _Elaborator(
                 code=error.code,
                 expected=error.expected,
                 actual=error.actual,
+                operand=error.operand,
             )
         code = getattr(error, "code", None)
         self._fail(node, str(error), code=code if isinstance(code, str) else fallback)
