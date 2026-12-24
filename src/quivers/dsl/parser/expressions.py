@@ -62,7 +62,15 @@ from quivers.dsl.ast_nodes import (
     ObjectProduct,
     ObjectSlash,
 )
-from quivers.dsl.ast_nodes.qiec import QiecStaticArgument
+from quivers.dsl.ast_nodes.declarations import ObjectOfType
+from quivers.dsl.ast_nodes.qiec import (
+    QiecIndexLiteral,
+    QiecProductType,
+    QiecStaticArgument,
+    QiecSumType,
+    QiecTypeApplication,
+    QiecTypeName,
+)
 from quivers.dsl.parser._helpers import _required_field, _required_text
 from quivers.dsl.ast_nodes.objects import (
     ObjectFeatures,
@@ -207,6 +215,133 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
             col=col,
         )
     raise ParseError(f"unexpected type-expression kind: {k}")
+
+
+def _walk_object_position(t: _Tree, vid: str) -> ObjectExpr:
+    """Walk a domain or codomain, whose applied names are types.
+
+    ``P[R, 3]`` is an atom at features in a deduction's rules; where an
+    object stands it is the type ``P`` at its static arguments, naming the
+    object of that type's values.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The object expression.
+
+    Returns
+    -------
+    ObjectExpr
+        The expression, an `ObjectOfType` for each applied name.
+
+    Raises
+    ------
+    ParseError
+        If an argument is no type and no index.
+    """
+    return _objects_of_types(_walk_type(t, vid))
+
+
+def _objects_of_types(expr: ObjectExpr) -> ObjectExpr:
+    """Read the applied names of an object expression as types.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The expression.
+
+    Returns
+    -------
+    ObjectExpr
+        The expression with each applied name an `ObjectOfType`.
+
+    Raises
+    ------
+    ParseError
+        If an argument is no type and no index.
+    """
+    if isinstance(expr, ObjectProduct | ObjectCoproduct):
+        return expr.with_(
+            components=tuple(_objects_of_types(item) for item in expr.components)
+        )
+    if isinstance(expr, ObjectFeatures):
+        return ObjectOfType(
+            type_expr=_applied_type(expr), line=expr.line, col=expr.col
+        )
+    return expr
+
+
+def _applied_type(expr: ObjectFeatures) -> QiecTypeApplication:
+    """The type application an applied name writes.
+
+    Parameters
+    ----------
+    expr : ObjectFeatures
+        The name at its arguments.
+
+    Returns
+    -------
+    QiecTypeApplication
+        The application.
+
+    Raises
+    ------
+    ParseError
+        If an argument is no type and no index.
+    """
+    return QiecTypeApplication(
+        constructor=expr.atom,
+        static_arguments=tuple(_applied_argument(item) for item in expr.features),
+        line=expr.line,
+        col=expr.col,
+    )
+
+
+def _applied_argument(expr: ObjectExpr) -> QiecStaticArgument:
+    """The static argument an object expression writes in an applied type.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The argument.
+
+    Returns
+    -------
+    QiecStaticArgument
+        An index literal for a numeral, a type for a name, an applied
+        name, or a product or sum of types.
+
+    Raises
+    ------
+    ParseError
+        If the expression is another form, such as a constructor call.
+    """
+    if isinstance(expr, TypeName):
+        if expr.name.isdigit():
+            return QiecIndexLiteral(value=int(expr.name), line=expr.line, col=expr.col)
+        return QiecTypeName(name=expr.name, line=expr.line, col=expr.col)
+    if isinstance(expr, ObjectFeatures):
+        return _applied_type(expr)
+    if isinstance(expr, ObjectProduct):
+        return QiecProductType(
+            components=tuple(_applied_argument(item) for item in expr.components),
+            line=expr.line,
+            col=expr.col,
+        )
+    if isinstance(expr, ObjectCoproduct):
+        return QiecSumType(
+            summands=tuple(_applied_argument(item) for item in expr.components),
+            line=expr.line,
+            col=expr.col,
+        )
+    raise ParseError(
+        f"line {expr.line}, col {expr.col}: an argument of a type in a domain or "
+        "codomain is a type or an index: a name, a numeral, an applied type, or a "
+        "product or sum of these; for another argument, declare the type as "
+        "`family T : Type = ...` and name `T`"
+    )
 
 
 def _constructor_name(t: _Tree, vid: str) -> str:

@@ -16,6 +16,8 @@ import didactic.api as dx
 from quivers.dsl.ast_nodes import (
     ContinuousConstructor,
     DiscreteConstructor,
+    ObjectExpr,
+    ObjectOfType,
     QiecIndexLiteral,
     QiecTypeApplication,
     QiecTypeExpr,
@@ -67,6 +69,24 @@ def type_initializer(type_expr: QiecTypeExpr) -> TypeInitializer:
     return TypeOfValues(type_expr=type_expr)
 
 
+def type_object(expr: ObjectOfType) -> ObjectExpr | QiecTypeExpr:
+    """The object a type names where an object stands.
+
+    Parameters
+    ----------
+    expr : ObjectOfType
+        The type, its aliases expanded.
+
+    Returns
+    -------
+    ObjectExpr or QiecTypeExpr
+        The finite set or coordinate space an object expression writes
+        (`type_initializer`), or the type for any other type.
+    """
+    init = type_initializer(expr.type_expr)
+    return init.expr if isinstance(init, TypeFromExpr) else expr.type_expr
+
+
 def _literal_extent(argument: dx.Model) -> str | None:
     """The size of a positional type ``Fin n`` of a written size.
 
@@ -88,4 +108,4 @@ def _literal_extent(argument: dx.Model) -> str | None:
     return str(argument.extent.value)
 
 
-__all__ = ["type_initializer"]
+__all__ = ["type_initializer", "type_object"]

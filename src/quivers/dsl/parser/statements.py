@@ -80,7 +80,12 @@ from quivers.dsl.parser._helpers import (
     opened_names,
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
-from quivers.dsl.parser.expressions import _walk_expr, _walk_let_arith, _walk_type
+from quivers.dsl.parser.expressions import (
+    _walk_expr,
+    _walk_let_arith,
+    _walk_object_position,
+    _walk_type,
+)
 from quivers.dsl.parser.deduction_modules import (
     walk_deduction_body,
     walk_deduction_signature_decl,
@@ -453,8 +458,8 @@ def _walk_morphism_decl(t: _Tree, vid: str, line: int, col: int) -> MorphismDecl
             init_expr = _walk_expr(t, init_vid)
     return MorphismDecl(
         names=names,
-        domain=_walk_type(t, dom_vid),
-        codomain=_walk_type(t, cod_vid),
+        domain=_walk_object_position(t, dom_vid),
+        codomain=_walk_object_position(t, cod_vid),
         options=options,
         init_family=init_family,
         init_expr=init_expr,
@@ -1171,8 +1176,8 @@ def _walk_program_decl(t: _Tree, vid: str, line: int, col: int) -> ProgramDecl:
         type_params=type_params,
         binders=tuple(binders),
         value_parameters=tuple(values),
-        domain=_walk_type(t, dom_vid),
-        codomain=_walk_type(t, cod_vid),
+        domain=_walk_object_position(t, dom_vid),
+        codomain=_walk_object_position(t, cod_vid),
         options=options,
         draws=tuple(steps),
         return_vars=returned_vars,

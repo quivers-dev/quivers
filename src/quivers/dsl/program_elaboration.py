@@ -126,6 +126,7 @@ from quivers.dsl.ast_nodes import (
     TypeEnumSet,
     TypeFromExpr,
     TypeName,
+    ObjectOfType,
     TypeOfValues,
 )
 from quivers.qiec.axes import product_components
@@ -320,6 +321,7 @@ from quivers.dsl.latent_weights import (
     refuse_malformed_weight_options,
 )
 from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
+from quivers.dsl.modules.type_objects import type_object
 from quivers.dsl._bijections import (
     BijectionError,
     BijectorLink,
@@ -331,14 +333,17 @@ from quivers.dsl.program_templates import (
     TemplateError,
     TemplateBindings,
     draw_argument_expression,
+    instantiate_header,
     instantiate_program,
     instantiate_tied,
+    names_static_parameter,
     program_locals,
     reads_name,
     runtime_program_parameters,
     shared_sites,
     static_program_parameters,
     template_bindings,
+    written_statics,
 )
 from quivers.dsl._symbol_families import finite_element_type
 from quivers.dsl.emit import static_argument_to_source
@@ -605,6 +610,9 @@ class ObjectInfo(QiecModel):
         program's object parameter, the type of its elements as written.
         ``None`` for a finite set given by its size, whose elements are
         the positions ``Fin extent``.
+    in_header
+        Whether ``declared_type`` is written in a program's header, where
+        the program's static binders are in scope.
     """
 
     extent: int | IndexTerm | None = dx.field(
@@ -626,6 +634,8 @@ class ObjectInfo(QiecModel):
     elements: QiecTypeExpr | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
+
+    in_header: bool = False
 
     @property
     def real_width(self) -> int | IndexVariable | None:
@@ -6747,7 +6757,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             finally:
                 scope.barriers.remove(barrier)
             self._compare_instance_codomain(
-                template, binders, expected_objects, node, scope, state
+                template,
+                written_statics(bindings),
+                binders,
+                expected_objects,
+                node,
+                scope,
+                state,
             )
         finally:
             for name in introduced:
@@ -10592,7 +10608,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if value is None:
                 self._refuse_other_cardinality(declaration, paired, info)
                 continue
-            if _mentions_type_binders(paired.type_, declaration):
+            if _mentions_type_binders(
+                paired.type_, declaration
+            ) and not names_static_parameter(paired.factor, declaration):
                 # A value of a type the program is generic in is compared
                 # where its binders are fixed (`_compare_instance_codomain`).
                 continue
@@ -10888,7 +10906,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if info.coordinates is not None and info.width is not None:
             return tensor_type(info.coordinates, (_extent(info.width),))
         if info.declared_type is not None:
-            return self._declared_object_type(info.declared_type, node)
+            state = self._program_state if info.in_header else None
+            return self._declared_object_type(
+                info.declared_type,
+                node,
+                ()
+                if state is None
+                else (*state.static_binders, *state.extents.values()),
+            )
         return None
 
     def _object_element(
@@ -11097,6 +11122,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     def _compare_instance_codomain(
         self: _Elaborator,
         template: ProgramDecl,
+        statics: Mapping[str, QiecStaticArgument],
         binders: tuple[str, ...],
         objects: Mapping[str, ObjectInfo],
         node: SampleStep | CallStep,
@@ -11116,6 +11142,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         ----------
         template : ProgramDecl
             The program drawn from.
+        statics : Mapping[str, QiecStaticArgument]
+            The argument each static parameter of the program takes.
         binders : tuple[str, ...]
             The caller's names for the program's returned values.
         objects : Mapping[str, ObjectInfo]
@@ -11137,7 +11165,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if not any(isinstance(binder, QiecTypeBinder) for binder in template.binders):
             return
         for paired in self._returned_factors(
-            template, template.codomain, binders, objects, scope, node
+            template, instantiate_header(template.codomain, statics), binders, objects, scope, node
         ):
             info = _object_expr_info(paired.factor, objects)
             if info is None:
@@ -11167,15 +11195,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self: _Elaborator,
         written: QiecTypeExpr,
         node: ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl,
+        telescope: tuple[TelescopeBinder, ...] = (),
     ) -> TypeExpr:
         """The value type of an object declared by a declared type.
 
         Parameters
         ----------
         written : QiecTypeExpr
-            The type as the object declaration writes it.
+            The type as the object declaration or the header writes it.
         node : ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl
             The source node a diagnostic is located at.
+        telescope : tuple[TelescopeBinder, ...]
+            The static binders in scope where the type is written.
 
         Returns
         -------
@@ -11196,10 +11227,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 written.with_(
                     line=getattr(node, "line", 0), col=getattr(node, "col", 0)
                 ),
-                (),
+                telescope,
             )
         except QiecDiagnosticError as error:
             shown = static_argument_to_source(written)
+            if not isinstance(written, QiecTypeName):
+                self._fail(
+                    node,
+                    f"`{shown}` names no type: {error.message}",
+                    code="qiec-program",
+                )
             self._fail(
                 node,
                 f"an object declared by {shown!r} denotes the values of a "
@@ -18210,10 +18247,15 @@ def _codomain_text(expr: ObjectExpr, value: TypeExpr) -> tuple[str | Mention, ..
     -------
     tuple[str | Mention, ...]
         The pieces of ```D` (`T`)`` for a named object with value type
-        ``T``, of ```T``` otherwise.
+        ``T`` and for an applied type that stands for another, of ```T```
+        otherwise.
     """
     if isinstance(expr, TypeName):
         return ("`", mention_name(expr.name), "` (`", mention_type(value), "`)")
+    if isinstance(expr, ObjectOfType):
+        written = static_argument_to_source(expr.type_expr)
+        if written != render_static(value):
+            return (f"`{written}` (`", mention_type(value), "`)")
     return ("`", mention_type(value), "`")
 
 
@@ -18296,6 +18338,8 @@ def _axis_name(expr: ObjectExpr) -> str:
         return "x".join(_axis_name(item) for item in expr.components)
     if isinstance(expr, DiscreteConstructor | ContinuousConstructor):
         return f"{expr.constructor}{''.join(expr.args)}"
+    if isinstance(expr, ObjectOfType):
+        return static_argument_to_source(expr.type_expr)
     return expr.kind
 
 
@@ -18561,6 +18605,11 @@ def _object_expr_info(
         if expr.name.isdigit():
             return ObjectInfo(extent=int(expr.name), finite=True)
         return table.get(expr.name)
+    if isinstance(expr, ObjectOfType):
+        named = type_object(expr)
+        if isinstance(named, ObjectExpr):
+            return _object_expr_info(named, table)
+        return ObjectInfo(declared_type=named, in_header=True)
     if isinstance(expr, DiscreteConstructor):
         if not expr.args:
             return None

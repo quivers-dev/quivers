@@ -91,9 +91,36 @@ export program proof_rows : Token -> Proofs
     return proofs
 ```
 
-A program's domain and codomain name objects only, so the type `Meaning.Proofs` is not written
-there; [Types and spaces §2.1](../../semantics/types-and-spaces.md#21-object-declarations) says what
-the object and the type may each be used for.
+The type `Meaning.Proofs` may be written in place of `Proofs` there;
+[Types and spaces §2.1](../../semantics/types-and-spaces.md#21-object-declarations) says what the
+object and the type may each be used for.
+
+A type with parameters is written at its arguments, in square brackets: a size, a type, or a static
+parameter of the program. The program below returns a table with one row per element of `Fin R` and
+three columns, and each program that draws from it reads `R` as the size it draws at:
+
+<!-- compile: qiec -->
+```qvr
+object Line : Real 1
+record Weights[r : Nat, n : Nat] {w : Real[Fin r, Fin n]}
+
+program constant[R : Nat](x : Real) : Line -> Weights[R, 3]
+    let table = for i : Fin R. for j : Fin 3. x
+    let out : Weights[R, 3] = {w = table}
+    return out
+
+program two_rows(x : Real) : Line -> Weights[2, 3]
+    let weights <- program constant[2](x)
+    return weights
+
+export two_rows
+```
+
+A codomain that names a static parameter is compared with the returned value where the program is
+declared, for every value of the parameter. The program's options follow the codomain in a bracket
+of their own, `Weights[R, 3] [effects=[Pure]]`: a bracket that holds `key=value` entries holds
+options, and any other holds arguments. A morphism's header takes bare options, so the bracket
+after its codomain holds options in either case, and its codomain is an object without arguments.
 
 ## Step reference
 

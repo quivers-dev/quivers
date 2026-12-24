@@ -72,6 +72,7 @@ from quivers.dsl.ast_nodes import (
     LetStep,
     MarginalizeStep,
     ObjectExpr,
+    ObjectOfType,
     ObjectCoproduct,
     ObjectSlash,
     ObjectEffectApply,
@@ -1344,6 +1345,119 @@ def _draw_argument(value: LetExprNode, argument: DrawArgName) -> DrawArg:
     )
 
 
+def instantiate_header(
+    expression: ObjectExpr, statics: Mapping[str, QiecStaticArgument]
+) -> ObjectExpr:
+    """A domain or codomain whose applied types are at a draw's arguments.
+
+    Parameters
+    ----------
+    expression : ObjectExpr
+        The domain or codomain as the program writes it.
+    statics : Mapping[str, QiecStaticArgument]
+        The argument each static parameter takes (`written_statics`).
+
+    Returns
+    -------
+    ObjectExpr
+        The expression, each `ObjectOfType` over the arguments.
+
+    Raises
+    ------
+    StaticIndexError
+        If a parameter in an index position takes an argument that is no
+        size, or one in a type position takes a size.
+    """
+    if isinstance(expression, ObjectProduct | ObjectCoproduct):
+        return expression.with_(
+            components=tuple(
+                instantiate_header(item, statics) for item in expression.components
+            )
+        )
+    if not isinstance(expression, ObjectOfType):
+        return expression
+    replaced = rename_static_argument(expression.type_expr, statics)
+    assert isinstance(replaced, QiecTypeExpr)
+    return expression.with_(type_expr=replaced)
+
+
+def _substitute_type_names(
+    type_expr: QiecTypeExpr, substitutions: Mapping[str, ObjectExpr]
+) -> QiecTypeExpr:
+    """Substitute static objects in a type a program's header applies.
+
+    Parameters
+    ----------
+    type_expr : QiecTypeExpr
+        The type.
+    substitutions : Mapping[str, ObjectExpr]
+        The object each parameter takes.
+
+    Returns
+    -------
+    QiecTypeExpr
+        The type, each parameter replaced by the name, size, or type its
+        object writes.
+
+    Raises
+    ------
+    TemplateError
+        If a parameter the type names takes an object expression that is no
+        name, size, or applied type.
+    """
+    names: dict[str, QiecStaticArgument] = {}
+    for name, actual in substitutions.items():
+        if isinstance(actual, TypeName):
+            names[name] = (
+                QiecIndexLiteral(value=int(actual.name))
+                if actual.name.isdigit()
+                else QiecTypeName(name=actual.name)
+            )
+        elif isinstance(actual, ObjectOfType):
+            names[name] = actual.type_expr
+        elif isinstance(actual, DiscreteConstructor) and len(actual.args) == 1:
+            size = actual.args[0]
+            names[name] = (
+                QiecIndexLiteral(value=int(size))
+                if size.isdigit()
+                else QiecTypeName(name=size)
+            )
+    for name in substitutions.keys() - names.keys():
+        if rename_static_argument(type_expr, {name: QiecTypeName(name="")}) == (
+            type_expr
+        ):
+            continue
+        raise TemplateError(
+            f"object parameter {name!r} is an argument of a type in the "
+            "program's header, so it takes a named object or a size"
+        )
+    replaced = rename_static_argument(type_expr, names)
+    assert isinstance(replaced, QiecTypeExpr)
+    return replaced
+
+
+def names_static_parameter(expression: ObjectExpr, program: ProgramDecl) -> bool:
+    """Whether a header's object expression applies a type at a static parameter.
+
+    Parameters
+    ----------
+    expression : ObjectExpr
+        A factor of the program's domain or codomain.
+    program : ProgramDecl
+        The program.
+
+    Returns
+    -------
+    bool
+        True for ``Weights[R, 3]`` in a program with the parameter ``R``.
+    """
+    names = {
+        parameter.name for parameter in (*program.binders, *(program.type_params or ()))
+    }
+    marker = {name: QiecTypeName(name="") for name in names}
+    return instantiate_header(expression, marker) != expression
+
+
 def substitute_program_object(
     expression: ObjectExpr, substitutions: Mapping[str, ObjectExpr]
 ) -> ObjectExpr:
@@ -1361,6 +1475,10 @@ def substitute_program_object(
             expression
             if replacement is None
             else replacement.with_(line=expression.line, col=expression.col)
+        )
+    if isinstance(expression, ObjectOfType):
+        return expression.with_(
+            type_expr=_substitute_type_names(expression.type_expr, substitutions)
         )
     if isinstance(expression, ObjectProduct | ObjectCoproduct):
         return expression.with_(

@@ -36,10 +36,12 @@ from quivers.dsl.ast_nodes import (
     QiecRecordDecl,
     QiecTypeExpr,
     QiecTypeName,
+    ObjectOfType,
     TypeOfValues,
 )
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.emit import static_argument_to_source
+from quivers.dsl.modules.type_objects import type_object
 from quivers.dsl.spaces import SPACES, VALUE_TYPES, SpaceSpec, space_spec
 from quivers.dsl.term_elaboration import checked_elaborator
 from quivers.qiec.axes import FiniteAxisError, axis_elements, axis_size
@@ -163,6 +165,13 @@ class _ResolutionMixin:
         """
         if isinstance(texpr, TypeName):
             return self._resolve_type_name(texpr)
+        if isinstance(texpr, ObjectOfType):
+            named = type_object(texpr)
+            if isinstance(named, ObjectExpr):
+                return self._resolve_any_space(named)
+            return self._object_of_values(
+                static_argument_to_source(named), self._lowered_type(named), texpr
+            )
         if isinstance(texpr, DiscreteConstructor):
             return self._resolve_discrete_constructor(texpr)
         if isinstance(texpr, ContinuousConstructor):
@@ -220,7 +229,7 @@ class _ResolutionMixin:
         )
 
     def _object_of_values(
-        self, name: str, type_: TypeExpr, node: TypeName | ObjectDecl
+        self, name: str, type_: TypeExpr, node: TypeName | ObjectOfType | ObjectDecl
     ) -> SetObject | ContinuousSpace:
         """The object whose elements are a type's values.
 
@@ -233,7 +242,7 @@ class _ResolutionMixin:
             occurrence of one finite type names one object.
         type_ : TypeExpr
             The type.
-        node : TypeName | ObjectDecl
+        node : TypeName | ObjectOfType | ObjectDecl
             Where the object is named, which the object's text is read
             from.
 
@@ -252,6 +261,8 @@ class _ResolutionMixin:
         shown = (
             node.name
             if isinstance(node, TypeName)
+            else name
+            if isinstance(node, ObjectOfType)
             else static_argument_to_source(node.init.type_expr)
             if isinstance(node.init, TypeOfValues)
             else name

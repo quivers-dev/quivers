@@ -153,6 +153,7 @@ from quivers.dsl.ast_nodes.declarations import (
     TypeFreeMonoid,
     TypeFreeResiduated,
     TypeFromExpr,
+    ObjectOfType,
     TypeOfValues,
     TypeInitializer,
 )
@@ -908,6 +909,8 @@ def _emit_object_expr(t: ObjectExpr) -> str:
         return f"{head} |{t.slash} {t.argument} ... {t.length}"
     if isinstance(t, ObjectSequence):
         return f"{t.argument} ... {t.length}"
+    if isinstance(t, ObjectOfType):
+        return static_argument_to_source(t.type_expr)
     if isinstance(t, ObjectFeatures):
         features = ", ".join(_emit_object_expr(f) for f in t.features)
         return f"{t.atom}[{features}]"

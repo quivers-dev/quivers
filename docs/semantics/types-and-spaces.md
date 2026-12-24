@@ -128,8 +128,10 @@ returns at `Proofs` does, over its plates, and one that returns at `Bool` or at
 `object Flags : Bool` returns booleans. The converse fails: `x : Proofs` is refused, since `Proofs`
 is not a type. A name for a type, `family T : Type = U`, denotes the object that `U` does: the
 finite set of $n$ elements for `Fin n`, the space `Real n` for `Real[Fin n]`, and the set of its
-values for any other type. An object whose type
-has unboundedly many values is never an axis: it has no cardinality, so a plate over it is refused.
+values for any other type. A family with parameters denotes an object at each choice of arguments,
+so `Weights[2, 3]` is the object of the values of that type, and in the header of
+`program p[R : Nat]` the object `Weights[R, 3]` varies with the program's own parameter. An object
+whose type has unboundedly many values is never an axis: it has no cardinality, so a plate over it is refused.
 
 The kind $\mathrm{FinSet}$ classifies the types with finitely many values. One judgement decides it
 for a tensor axis, a plate, the argument of a program's binder `[K : FinSet]`, and the type that

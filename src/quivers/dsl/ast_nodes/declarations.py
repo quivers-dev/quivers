@@ -279,6 +279,31 @@ class TypeOfValues(TypeInitializer):
     kind: Literal["type_of_values"] = "type_of_values"
 
 
+class ObjectOfType(ObjectExpr):
+    """A type applied to static arguments, naming the object of its values.
+
+    A program's or morphism's domain or codomain writes a type of the
+    module at its arguments, ``program p : Scan[Region] -> Weights[Region, 3]``,
+    where a type without arguments is written by its name alone.
+
+    Parameters
+    ----------
+    type_expr
+        The applied type.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"object_of_type"``.
+    """
+
+    type_expr: QiecTypeExpr
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_of_type"] = "object_of_type"
+
+
 class ObjectDecl(Statement):
     """``object NAME, ... : VALUE`` declaration.
 

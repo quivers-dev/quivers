@@ -301,7 +301,6 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("category_binder", "set"),
         ("deduction_category_set", "name"),
         ("deduction_template", "name"),
-        ("object_features", "atom"),
         # The names a scope binds in a rule's pattern, and the variable that
         # scopes a schematic binder's sort, are the deduction's private
         # language, as its pattern variables are.
@@ -460,6 +459,9 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("named_draw_arg", "value"),
         ("object_atom", "<child>"),
         ("object_effect_apply", "effect"),
+        # In a domain or codomain this is a type at its arguments; in a rule,
+        # whose patterns are the deduction's own, an atom at its features.
+        ("object_features", "atom"),
         ("object_term_abstraction", "body"),
         ("object_term_application", "arguments"),
         ("object_term_application", "head"),
