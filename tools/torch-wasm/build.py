@@ -360,10 +360,11 @@ def _compact_cpu_library(image: bytes, work: Path) -> bytes:
     print("LibTorch CPU image", len(image), "bytes before,", len(result), "after")
     if len(result) >= len(image):
         return image
+    subprocess.run([work / "worker-stack", "--table", compact], check=True)
     subprocess.run(
         ["node", HERE / "check-side-module.mjs", original, compact], check=True
     )
-    return result
+    return compact.read_bytes()
 
 
 def runtime_package(source: Path, dest: Path, work: Path, modules: WorkerFiles) -> None:
@@ -507,6 +508,7 @@ def main() -> None:
             args.panproto, Path(work), args.cache.resolve() / "target", args.offline
         )
         shutil.copyfile(artifact, Path(work) / "_native.wasm")
+        shutil.copy(args.cache.resolve() / "worker-target/debug/worker-stack", work)
         build(args.output, Path(work), files)
 
 

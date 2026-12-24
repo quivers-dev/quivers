@@ -62,7 +62,9 @@ def adapt_linker(glue: Path) -> None:
     # Quivers worker owns its interpreter and has no pthreads. Once the sync
     # loader returns, no other thread can use these bytes (dynlink.c, 7.0.2).
     load = "return dlopenInternal(handle,{loadAsync:false})"
-    if any(source.count(part) != 1 for part in (read, copy, load)):
+    table = "updateTableMap(tableBase,metadata.tableSize);"
+    lookup = "wasmTableMirror[funcPtr]=func=wasmTable.get(funcPtr)"
+    if any(source.count(part) != 1 for part in (read, copy, load, table, lookup)):
         raise ValueError("Unexpected pyjs dynamic linker")
     # dlopen by path may have read the file into linear memory already.
     # Synchronous compilation consumes the view before a dependency can grow
@@ -90,6 +92,33 @@ def adapt_linker(glue: Path) -> None:
           }
         }""",
         )
+    )
+    # Only the exact precompiled module carries an index. Keep the SDK
+    # fallback for all other layouts. Emscripten's reverse lookup must
+    # still see private function pointers handed to JS as callbacks.
+    source = source.replace(
+        table,
+        """const slots=FS.qvrTableSlots?.(module);
+        if (slots && slots[0]===metadata.tableSize && functionsInTableMap) {
+          for(let i=1;i<slots.length;i++) {
+            const slot=tableBase+slots[i];
+            const fn=getWasmTableEntry(slot);
+            if(fn) functionsInTableMap.set(fn,slot);
+          }
+        } else { updateTableMap(tableBase,metadata.tableSize); }""",
+    ).replace(
+        lookup,
+        lookup
+        + ";if(func && functionsInTableMap && !functionsInTableMap.has(func))functionsInTableMap.set(func,funcPtr)",
+    )
+    # Every dlopen checks the entire global offset table. Iterate the
+    # same own keys without allocating one key/value array per symbol.
+    entries = "for(var[symName,entry]of Object.entries(GOT)){"
+    if source.count(entries) != 1:
+        raise ValueError("Review the SDK undefined-symbol check")
+    source = source.replace(
+        entries,
+        "for(var symName in GOT){if(!Object.hasOwn(GOT,symName))continue;var entry=GOT[symName];",
     )
     glue.write_text(source)
 

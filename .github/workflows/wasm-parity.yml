@@ -57,6 +57,8 @@ jobs:
         run: |
           npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cargo test --locked --manifest-path tools/torch-wasm/assembler/Cargo.toml \
+            --target-dir .venv/torch-wasm-cache/worker-target --bin worker-stack
           python tools/torch-wasm/build.py "$RUNNER_TEMP/bundle/runtime" --panproto "$RUNNER_TEMP/panproto"
           python tools/torch-wasm/suite.py "$RUNNER_TEMP/bundle/suite" --gallery docs/examples/source
       - name: Verify offline training, gradients and inference

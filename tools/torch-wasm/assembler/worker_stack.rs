@@ -7,6 +7,8 @@
 //! CPython already queues GC objects and drains them as callers unwind.
 //! This only tightens the guard. The normal VM stack bounds remain intact.
 
+mod worker_table;
+
 use std::{env, error::Error, fs};
 use wasm_encoder::{
     CodeSection, ConstExpr, Function, GlobalSection, GlobalType, Instruction as I, Module,
@@ -125,7 +127,13 @@ fn instrument(image: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let path = env::args_os().nth(1).ok_or("expected pyjs worker image")?;
+    let mut args = env::args_os().skip(1);
+    let path = args.next().ok_or("expected pyjs worker image")?;
+    if path == "--table" {
+        return worker_table::annotate(std::path::Path::new(
+            &args.next().ok_or("expected side module")?,
+        ));
+    }
     let output = instrument(&fs::read(&path)?)?;
     fs::write(path, output)?;
     Ok(())

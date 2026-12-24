@@ -44,6 +44,8 @@ export async function startInterpreter({urls, archives, sources, libraries, ...o
                  new FileRange(sources.blob, start, end));
   }
   const modules = new WeakMap();
+  const tableSlots = new WeakMap();
+  fs.qvrTableSlots = module => tableSlots.get(module);
   fs.qvrModuleFor = path => {
     try {
       return modules.get(fs.lookupPath(path, {follow: true}).node.contents);
@@ -52,7 +54,11 @@ export async function startInterpreter({urls, archives, sources, libraries, ...o
     }
   };
   for (const {name, data, module} of libraries) {
-    if (module) modules.set(data, module);
+    if (module) {
+      modules.set(data, module);
+      const [index] = WebAssembly.Module.customSections(module, "quivers.table.v1");
+      if (index) tableSlots.set(module, new Uint32Array(index));
+    }
     const path = "/" + name;
     fs.mkdirTree(path.slice(0, path.lastIndexOf("/")));
     fs.symlink(root + path, path);
