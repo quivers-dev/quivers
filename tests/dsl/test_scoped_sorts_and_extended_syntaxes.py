@@ -154,3 +154,40 @@ def test_a_bare_name_of_an_extended_syntaxs_sort_is_that_sort():
     assert _argument_roles(chained) == {"Term": "label", "Type": "label"}
     apart = EXTENDS.replace("extends A, B", "extends A")
     assert _argument_roles(apart) == {"Term": "label", "Type": "reference"}
+
+
+def test_an_extension_in_an_unmatched_signature_is_refused():
+    """A signature's items are never elaborated, so a syntax only a
+    signature declares reaches no other refusal."""
+    before, _, extension = EXTENDS.partition("syntax C")
+    item = "".join(
+        f"    {line}\n" if line else "\n"
+        for line in f"syntax C{extension}".splitlines()
+    )
+    source = f"{before}signature S\n{item}"
+    with pytest.raises(QiecDiagnosticError) as raised:
+        loads(source)
+    error = raised.value
+    assert error.code == "qvr-unfinished-form"
+    assert error.message == (
+        "`syntax C extends A, B` is read by the grammar and has no meaning yet"
+    )
+    assert (error.line, error.column) == (14, 4)
+    loads(source.replace(" extends A, B", "").replace("Term, Type -> J", "J -> J"))
+
+
+def test_two_bounds_in_an_unmatched_signature_are_refused():
+    """A deduction a signature states keeps its rules unread until a module
+    matches it."""
+    before, _, deduction = BOUNDS.partition("deduction G[W = std.semiring.Boolean]")
+    item = "".join(f"    {line}\n" for line in f"deduction G{deduction}".splitlines())
+    source = f"{before}signature S\n{item}"
+    with pytest.raises(QiecDiagnosticError) as raised:
+        loads(source)
+    error = raised.value
+    assert error.code == "qvr-unfinished-form"
+    assert error.message == (
+        "`L.Term[N, H]` is read by the grammar and has no meaning yet"
+    )
+    assert (error.line, error.column) == (16, 22)
+    loads(source.replace("[N, H]] : start(N, H)", "[N]] : start(N, H)"))

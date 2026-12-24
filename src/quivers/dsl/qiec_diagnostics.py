@@ -13,7 +13,9 @@ UNFINISHED_FORM = "qvr-unfinished-form"
 """The code of a form the grammar reads and no construct gives a meaning."""
 
 
-def unfinished_form(form: str, line: int, column: int) -> QiecDiagnosticError:
+def unfinished_form(
+    form: str, line: int, column: int, file: str = "<source>"
+) -> QiecDiagnosticError:
     """The refusal of a form the grammar reads and no construct gives a meaning.
 
     Parameters
@@ -24,6 +26,8 @@ def unfinished_form(form: str, line: int, column: int) -> QiecDiagnosticError:
         Its one-based line.
     column : int
         Its zero-based column.
+    file : str
+        The file it is written in.
 
     Returns
     -------
@@ -33,7 +37,7 @@ def unfinished_form(form: str, line: int, column: int) -> QiecDiagnosticError:
     return QiecDiagnosticError(
         f"`{form}` is read by the grammar and has no meaning yet",
         code=UNFINISHED_FORM,
-        file="<source>",
+        file=file,
         line=line,
         column=column,
     )

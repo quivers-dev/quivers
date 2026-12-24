@@ -165,7 +165,7 @@ from quivers.dsl.parser.core import walk_statements
 from quivers.dsl.parser.object_terms import walk_syntax_equations
 from quivers.dsl.ast_nodes.notation import NotationDecl, OpenNotationDecl
 from quivers.dsl.notation.scoping import ModuleNotations, scope_statement, scope_test
-from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError, unfinished_form
 from quivers.dsl.parser.qiec import _walk_type
 from quivers.dsl.parser.scopes import FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
@@ -3297,6 +3297,8 @@ class ModuleSystem:
         ModuleError
             If an item is not a form a signature can state, or two items
             of one name are neither the same item nor a refinement.
+        QiecDiagnosticError
+            If an item is written with a form no construct gives a meaning.
         """
         info = self.info(context.region)
         assert info is not None
@@ -3344,6 +3346,7 @@ class ModuleSystem:
                     "are plain declarations, all of which a matching module exports",
                     location,
                 )
+            _refuse_unfinished_forms(tree, vid, location.file)
             form = self._item_form(tree, vid, declared.kind, declared.name, location)
             self._merge_item(
                 items,
@@ -9629,6 +9632,48 @@ def _render_goal(
         for name in sorted(goal)
     )
     return base + constraints
+
+
+def _refuse_unfinished_forms(tree: _Tree, vid: str, file: str) -> None:
+    """Refuse a signature item written with a form that has no meaning.
+
+    A signature's item is compared with a module's declaration and never
+    elaborated itself, so the refusals of elaboration do not reach it.
+
+    Parameters
+    ----------
+    tree : _Tree
+        The signature's tree.
+    vid : str
+        The item's statement.
+    file : str
+        The file it is written in.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a syntax of the item extends another, or a scoped sort in it
+        carries more than one bound.
+    """
+    pending = [vid]
+    while pending:
+        node = pending.pop()
+        pending.extend(edge.tgt for edge in tree.children.get(node, ()))
+        kind = tree.kind(node)
+        extended = tree.fields(node, "extends") if kind == "syntax_decl" else []
+        bounds = tree.fields(node, "scope") if kind == "qiec_user_index_sort" else []
+        if not extended and len(bounds) < 2:
+            continue
+        name = tree.field(node, "name")
+        assert name is not None
+        parts = ", ".join(tree.text(part) for part in extended or bounds)
+        raise unfinished_form(
+            f"syntax {tree.text(name)} extends {parts}"
+            if extended
+            else f"{tree.text(name)}[{parts}]",
+            *tree.line_col(node),
+            file=file,
+        )
 
 
 def _sharing_keyword(item: SignatureItem | None) -> SharingForm:
