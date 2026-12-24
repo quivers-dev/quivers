@@ -19,6 +19,18 @@ def check():
         # A range must end at EOF even when its neighbor starts mid-page.
         import quivers
 
+        # Loading a current package needs no historical grammar checkout.
+        from quivers.packages import load_package_file
+        from quivers.cli.migrations import _vcs
+
+        assert callable(load_package_file)
+        try:
+            _vcs._open_repo()
+        except FileNotFoundError as error:
+            assert "migration schema history is unavailable" in str(error)
+        else:
+            raise AssertionError("The default worker included migration history")
+
         with Path(quivers.__file__).open("rb") as stream:
             stream.seek(-1, 2)
             assert stream.read(8192) == b"\n"

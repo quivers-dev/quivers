@@ -27,21 +27,13 @@ from quivers.cli.migrations._assets import vcs_root
 from quivers._grammar_manifest import SCHEMA_COMMITS
 
 
-_VCS_ROOT = vcs_root()
-
-
 def _open_repo() -> panproto.Repository:
-    """Open the qvr-grammar VCS. Raises a ``FileNotFoundError`` if
-    ``.panproto/`` has never been built; users see a clear message
-    pointing at ``build_schemas.py``."""
-    panproto_dir = _VCS_ROOT / ".panproto"
-    if not panproto_dir.is_dir():
-        raise FileNotFoundError(
-            f"no panproto VCS at {panproto_dir}; run "
-            "``python grammars/qvr/vcs/build_schemas.py --reset`` "
-            "to build the grammar-evolution chain first",
-        )
-    return panproto.Repository.open(str(_VCS_ROOT))
+    """Locate the grammar history when a migration first needs it.
+
+    Importing the package loader also imports the migration registry.
+    Workers that only load current programs can omit the history archive.
+    """
+    return panproto.Repository.open(str(vcs_root()))
 
 
 # ---------------------------------------------------------------------------
