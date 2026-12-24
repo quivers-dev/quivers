@@ -10322,7 +10322,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     for item in elements
                 ),
                 element_tree=tuple(
-                    node for item in elements for node in self._element_tree(item)
+                    node
+                    for item in elements
+                    for node in self._codomain_element_nodes(item)
                 ),
                 coordinate=(
                     None
@@ -10334,7 +10336,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         )
 
-    def _element_tree(
+    def _codomain_element_nodes(
         self: _Elaborator, type_: TypeExpr
     ) -> tuple[CodomainElement, ...]:
         """An element type's nodes in pre-order.
@@ -10358,7 +10360,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 *(
                     node
                     for component in components
-                    for node in self._element_tree(_element_type(component))
+                    for node in self._codomain_element_nodes(_element_type(component))
                 ),
             )
         if isinstance(type_, TypeApplication) and _is_builtin_type(type_):
