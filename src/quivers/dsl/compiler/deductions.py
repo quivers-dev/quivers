@@ -50,6 +50,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes._shared import OptionName as _OptionName
 from quivers.dsl.deduction_schemata import (
     SHARED_OPTION,
+    USES_OPTION,
     family_parameter_key,
     shared_weight_key,
 )
@@ -212,7 +213,7 @@ _DEDUCTION_OPTION_KEYS: frozenset[str] = frozenset(
     }
 )
 _SEQUENT_RULE_OPTION_KEYS: frozenset[str] = frozenset(
-    {"learnable", "parent", "bounded", "weight", "guard", SHARED_OPTION}
+    {"learnable", "parent", "bounded", "weight", "guard", SHARED_OPTION, USES_OPTION}
 )
 _LEXICON_ENTRY_OPTION_KEYS: frozenset[str] = frozenset({"entry", "learnable"})
 
@@ -1876,6 +1877,12 @@ class _DeductionsMixin:
             ),
             None,
         )
+        budget_reason = presented.budget_reason()
+        if run_refusal is None and budget_reason is not None:
+            run_refusal = (
+                f"{budget_reason}; a chart run supplies no budget, so only its "
+                "certificate queries, which take one, run it"
+            )
         for presented_rule in (
             () if is_schematic(presented.presentation) else presented.rules
         ):

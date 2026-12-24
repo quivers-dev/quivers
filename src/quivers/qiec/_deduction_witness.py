@@ -17,6 +17,13 @@ from quivers.qiec._boolean_chart import (
     chart_depth,
 )
 from quivers.qiec._deduction_terms import DeductionTerms
+from quivers.qiec._graded_chart import (
+    Grade,
+    GradedClosure,
+    GradedInference,
+    dominates,
+    rule_grade,
+)
 from quivers.qiec._ground_values import MalformedTerm, ground_application
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_type
@@ -359,7 +366,9 @@ class WitnessLayout(QiecModel):
         Returns
         -------
         tuple[TypeExpr, ...]
-            Input types in the operation's argument order.
+            Input types in the operation's argument order: after the
+            search limits or the certificate, one ``Int`` per budget of
+            ``adapter.budget_names``.
         """
         goal = adapter.item_type
         if adapter.mode == "check_step":
@@ -369,9 +378,10 @@ class WitnessLayout(QiecModel):
             self.facts,
             goal,
         )
+        budgets = (INT,) * len(adapter.budget_names)
         if adapter.mode == "check_certificate":
-            return (*inputs, self.certificate)
-        return (*inputs, INT, INT)
+            return (*inputs, self.certificate, *budgets)
+        return (*inputs, INT, INT, *budgets)
 
 
 def witness_layout(
@@ -846,6 +856,9 @@ def validate_witness(
     """
     layout = witness_layout(adapter, module, registry.constructors, registry.families)
     presentation = _presentation(adapter)
+    refusal = budget_refusal(adapter)
+    if refusal is not None:
+        raise KernelError(f"invalid finite witness budgets: {refusal}")
     owner = presentation.name
     item = registry.families.get(
         FamilyId.derive(module, "family", member_name(owner, "Item"))
@@ -920,6 +933,38 @@ def validate_witness(
     ):
         raise KernelError("invalid finite witness operation signature")
     return presentation
+
+
+def budget_refusal(adapter: DeductionWitness) -> str | None:
+    """Say why a query's bounds on rule uses do not fit its presentation.
+
+    Parameters
+    ----------
+    adapter : DeductionWitness
+        The query, with its rules' budgets.
+
+    Returns
+    -------
+    str or None
+        None when every bounded rule is a rule of the presentation that
+        counts toward named budgets, each once, and the rules are ground;
+        otherwise the first property that fails.
+    """
+    if not adapter.budgets:
+        return None
+    presentation = cast(RulePresentation, adapter.presentation)
+    names = {rule.name for rule in presentation.rules}
+    for rule, counted in adapter.budgets:
+        if rule not in names:
+            return f"{rule!r} is not a rule of the deduction"
+        if not counted or len(set(counted)) != len(counted):
+            return f"rule {rule!r} names each budget it counts toward once"
+    if is_schematic(presentation):
+        return (
+            "the search over schematic rules, which conclude variables no "
+            "premise binds, does not count the uses of a rule"
+        )
+    return None
 
 
 def within_depth(adapter: DeductionWitness, term: Ground) -> bool:
@@ -1536,7 +1581,24 @@ class _WitnessQuery:
                 self.fact_inputs[index] = item
             index += 1
 
-    def witness(self, goal: Item, item_limit: int, work_limit: int) -> TailResume:
+    def spent(self) -> dict[str, Grade]:
+        """The units of each budget one application of each bounded rule spends.
+
+        Returns
+        -------
+        dict[str, Grade]
+            By presentation rule name, one unit of each budget the rule
+            counts toward, in the order of ``budget_names``.
+        """
+        names = self.adapter.budget_names
+        return {
+            rule: tuple(int(name in counted) for name in names)
+            for rule, counted in self.adapter.budgets
+        }
+
+    def witness(
+        self, goal: Item, item_limit: int, work_limit: int, budget: Grade = ()
+    ) -> TailResume:
         """Search for a finite derivation of one ground goal.
 
         Parameters
@@ -1547,13 +1609,20 @@ class _WitnessQuery:
             The maximum number of items to record.
         work_limit : int
             The maximum counted work in the indexed search.
+        budget : Grade
+            The value of each budget of ``budget_names``; empty when no rule
+            counts toward a bound.
 
         Returns
         -------
         TailResume
             A proof, a refutation once the closure under the declared depth
             bound is complete without the goal, or an incomplete result when
-            an item or work limit cuts the closure off.
+            an item or work limit cuts the closure off. Under budgets, the
+            proof uses each bounded rule within its budget on every branch,
+            a refutation needs a closure the budget cut nothing new from
+            (`quivers.qiec._graded_chart`), and otherwise the result is
+            incomplete at the budgets it states.
 
         Raises
         ------
@@ -1596,6 +1665,8 @@ class _WitnessQuery:
 
         if self.bridge.sorts is not None:
             return self.schematic_witness(goal, item_limit, charge, inputs())
+        if self.adapter.budgets:
+            return self.graded_witness(goal, item_limit, charge, inputs(), budget)
         try:
             chart = IndexedChart(self.bridge.presentation, spend=charge)
             for item, source in boolean_discoveries(
@@ -1612,6 +1683,87 @@ class _WitnessQuery:
                     return self.verdict(PROVED, self.materialize(item, evidence))
         except _Cutoff as error:
             return self.verdict(INCOMPLETE, str(error))
+        return self.verdict(REFUTED)
+
+    def graded_witness(
+        self,
+        goal: Item,
+        item_limit: int,
+        charge: Callable[[], None],
+        inputs: Iterator[tuple[Item, _InputEvidence]],
+        budget: Grade,
+    ) -> TailResume:
+        """Search for a derivation that uses each bounded rule within its budget.
+
+        Parameters
+        ----------
+        goal : Item
+            The requested judgment.
+        item_limit : int
+            The most graded items to admit.
+        charge : Callable[[], None]
+            Spend one unit of work; raises `_Cutoff` at the work limit.
+        inputs : Iterator of tuple of Item and _InputEvidence
+            The ground inputs with their occurrences.
+        budget : Grade
+            The value of each budget of ``budget_names``.
+
+        Returns
+        -------
+        TailResume
+            A proof whose certificate counts within the budget on every
+            branch; a refutation when the closure is complete and the
+            budget cut nothing new; otherwise an incomplete result naming
+            the budgets at which the search stopped.
+        """
+        closure = GradedClosure(
+            IndexedChart(self.bridge.presentation, spend=charge),
+            self.spent(),
+            budget,
+            lambda item: within_depth(self.adapter, self.bridge.term_of(item)),
+            charge,
+            spend_trigger=charge,
+        )
+        sources: dict[tuple[Item, Grade], _InputEvidence | GradedInference] = {}
+
+        def source_of(node: tuple[Item, Grade]) -> _Evidence:
+            """The evidence of one graded node, read without its counts."""
+            found = sources[node]
+            return found.inference if isinstance(found, GradedInference) else found
+
+        def children_of(
+            node: tuple[Item, Grade], inference: BooleanInference
+        ) -> tuple[tuple[Item, Grade], ...]:
+            """The graded premises a rule instance used, in premise order."""
+            found = sources[node]
+            assert isinstance(found, GradedInference)
+            return tuple(zip(inference.premises, found.grades, strict=True))
+
+        try:
+            for item, grade, source in closure.discoveries(inputs):
+                if len(sources) >= item_limit:
+                    raise _Cutoff("item limit")
+                sources[(item, grade)] = source
+                if item == goal:
+                    return self.verdict(
+                        PROVED,
+                        self.reify(
+                            (item, grade), lambda node: node[0], source_of, children_of
+                        ),
+                    )
+        except _Cutoff as error:
+            return self.verdict(INCOMPLETE, str(error))
+        if closure.new_cut() is not None:
+            stated = ", ".join(
+                f"{name} = {value}"
+                for name, value in zip(self.adapter.budget_names, budget, strict=True)
+            )
+            return self.verdict(
+                INCOMPLETE,
+                f"the search stopped at the budget {stated}: the bound on the uses "
+                "of a rule cut a derivation of an item the closure does not "
+                "otherwise reach, so a larger budget may decide the goal",
+            )
         return self.verdict(REFUTED)
 
     def schematic_witness(
@@ -1691,19 +1843,51 @@ class _WitnessQuery:
         RuntimeConstructor
             The certificate for the goal with ordered child certificates.
         """
-        complete: dict[Item, RuntimeConstructor] = {}
+        return self.reify(
+            goal,
+            lambda item: item,
+            evidence.__getitem__,
+            lambda _, inference: inference.premises,
+        )
+
+    def reify[K](
+        self,
+        goal: K,
+        item_of: Callable[[K], Item],
+        source_of: Callable[[K], _Evidence],
+        children_of: Callable[[K, BooleanInference], Sequence[K]],
+    ) -> RuntimeConstructor:
+        """Reify the reachable part of a proof DAG over nodes of any key.
+
+        Parameters
+        ----------
+        goal : K
+            The node to reify.
+        item_of : Callable
+            The item a node proves.
+        source_of : Callable
+            The evidence of a node: an input occurrence or a rule instance.
+        children_of : Callable
+            The nodes of a rule instance's premises, in premise order.
+
+        Returns
+        -------
+        RuntimeConstructor
+            The certificate for the goal with ordered child certificates.
+        """
+        complete: dict[K, RuntimeConstructor] = {}
         pending = [(goal, False)]
         while pending:
-            item, ready = pending.pop()
-            if item in complete:
+            node, ready = pending.pop()
+            if node in complete:
                 continue
-            source = evidence[item]
+            item = item_of(node)
+            source = source_of(node)
             if isinstance(source, BooleanInference):
+                children = children_of(node, source)
                 if not ready:
-                    pending.append((item, True))
-                    pending.extend(
-                        (child, False) for child in reversed(source.premises)
-                    )
+                    pending.append((node, True))
+                    pending.extend((child, False) for child in reversed(children))
                     continue
                 label = rule_member(source.rule)
                 types = self.bridge.bindings[source.rule.name]
@@ -1725,13 +1909,13 @@ class _WitnessQuery:
                         if self.quotient is not None
                         else ()
                     ),
-                    *(complete[premise] for premise in source.premises),
+                    *(complete[child] for child in children),
                 )
             else:
                 label, occurrence = source
                 fields = tuple(map(self.integer, occurrence))
             self.context.spend_step()
-            complete[item] = self.make(
+            complete[node] = self.make(
                 label,
                 self.layout.certificate,
                 self.bridge.write(self.bridge.term_of(item), self.numbers),
@@ -1739,7 +1923,9 @@ class _WitnessQuery:
             )
         return complete[goal]
 
-    def check(self, goal: Item, certificate: HeldValue) -> TailResume:
+    def check(
+        self, goal: Item, certificate: HeldValue, budget: Grade = ()
+    ) -> TailResume:
         """Validate an offered proof and its leaves against this query.
 
         Parameters
@@ -1748,11 +1934,18 @@ class _WitnessQuery:
             The expected root judgment.
         certificate : HeldValue
             The offered runtime value to replay.
+        budget : Grade
+            The value of each budget of ``budget_names``; empty when no rule
+            counts toward a bound.
 
         Returns
         -------
         TailResume
-            A validity result or a failure path with a diagnostic.
+            A validity result or a failure path with a diagnostic. Under
+            budgets, each node's count is recomputed from its children, as
+            the maximum of theirs plus the units its rule spends, and the
+            first node, from the leaves up, whose count exceeds the budget
+            is the failure.
 
         Raises
         ------
@@ -1767,6 +1960,10 @@ class _WitnessQuery:
         checked: set[int] = set()
         active: set[int] = set()
         pending: list[tuple[HeldValue, _Path, bool]] = [(certificate, None, False)]
+        spent = self.spent()
+        width = len(budget)
+        grades: dict[int, Grade] = {}
+        spans: dict[int, tuple[Grade, tuple[int, ...]]] = {}
 
         def invalid(path: _Path, error: Exception) -> TailResume:
             """Reify the path of an invalid edge or occurrence.
@@ -1830,6 +2027,33 @@ class _WitnessQuery:
             if exiting:
                 checked.add(identity)
                 active.remove(identity)
+                if width:
+                    units, children_ids = spans.pop(identity)
+                    grade = rule_grade(
+                        units, tuple(grades[child] for child in children_ids), width
+                    )
+                    grades[identity] = grade
+                    if not dominates(grade, budget):
+                        stated = ", ".join(
+                            f"{name} = {limit}"
+                            for name, limit in zip(
+                                self.adapter.budget_names, budget, strict=True
+                            )
+                        )
+                        counted = ", ".join(
+                            f"{name} = {used}"
+                            for name, used in zip(
+                                self.adapter.budget_names, grade, strict=True
+                            )
+                        )
+                        return invalid(
+                            path,
+                            _Malformed(
+                                f"the derivation below this node counts the uses "
+                                f"of its bounded rules as {counted} on one branch, "
+                                f"beyond the budget {stated}"
+                            ),
+                        )
                 continue
             try:
                 if identity in checked:
@@ -1895,11 +2119,17 @@ class _WitnessQuery:
                                 f"{rule.name!r} changes binding {binder.name!r}"
                             )
                     active.add(identity)
+                    spans[identity] = (
+                        spent.get(rule.name, (0,) * width),
+                        tuple(map(id, children)),
+                    )
                     pending.append((value, path, True))
                     pending.extend(
                         (children[i], (path, i), False)
                         for i in reversed(range(len(children)))
                     )
+                    continue
+                grades[identity] = (0,) * width
             except (ValueError, TypeError) as error:
                 return invalid(path, error)
         return self.verdict(VALID)
@@ -2023,14 +2253,24 @@ def witness_handler(
             if adapter.lexicon:
                 tokens, arguments = arguments[0], arguments[1:]
             facts, raw_goal, *rest = arguments
+            names = adapter.budget_names
+            supplied = rest[len(rest) - len(names) :] if names else []
+            rest = rest[: len(rest) - len(names)]
+            budget = tuple(host_index(value, "use budget") for value in supplied)
+            for name, value in zip(names, budget, strict=True):
+                if value < 0:
+                    raise _Malformed(
+                        f"the budget {name} = {value} is negative, and a bound on "
+                        "the uses of a rule is a number of uses"
+                    )
             goal = query.canonical(bridge.read_item(raw_goal))
             query.read_inputs(tokens, facts)
             if adapter.mode == "check_certificate":
-                return query.check(goal, rest[0])
+                return query.check(goal, rest[0], budget)
             item_limit, work_limit = (
                 host_index(arg, "witness query limit") for arg in rest
             )
-            return query.witness(goal, item_limit, work_limit)
+            return query.witness(goal, item_limit, work_limit, budget)
         except (ValueError, TypeError) as error:
             if adapter.mode == "check_step":
                 return query.verdict(

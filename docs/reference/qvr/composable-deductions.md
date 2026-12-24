@@ -570,8 +570,8 @@ goals.
 
 | Computation | Argument order |
 | --- | --- |
-| `D.Certificate.search` | Facts, goal, positive item limit, positive work limit |
-| `D.Certificate.check` | Facts, goal, certificate |
+| `D.Certificate.search` | Facts, goal, positive item limit, positive work limit, then one `Int` per budget |
+| `D.Certificate.check` | Facts, goal, certificate, then one `Int` per budget |
 | `D.Certificate.check_step` | Goal, rule name as `String`, ordered premises as `D.Item[Fin n]` |
 
 On a lexical deduction, pass the sentence tensor first to `D.Certificate.search`
@@ -700,6 +700,68 @@ when its sort is neither rewritten by the laws nor contains a sort they
 rewrite. Unification modulo the laws then reduces to enumerating the members
 of the class of the item with the schematic subterms cut out, as matching
 does, and unifying what remains syntactically, which finds every unifier.
+
+### Bounded uses of a rule
+
+The pragma `#[uses = b]` bounds the number of times a rule is applied on each
+branch of a derivation by the value of the budget `b`, which the query
+supplies. The count of a derivation is read per branch: an input counts zero,
+and a rule application counts the maximum of its premises' counts plus one
+for each budget its rule names. A derivation is admitted when its count is
+within the budget. In the calculus below, contraction copies a structure
+once per use, so `a ⊢ a • a` needs one use of `copy`.
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+family Formula : Type deriving (Eq, Show)
+    constructor Atom : String -> Formula
+    constructor Times : Formula, Formula -> Formula
+
+deduction C[W = std.semiring.Boolean] : Domain -> Domain
+    atoms need, sub, done
+    constructor hyp : Formula -> Item
+    constructor node : Item, Item -> Item
+    constructor alt : Item, Item -> Item
+    rule demand : need(G, X) |- sub(G)
+    rule axiom : sub(hyp(A)) |- done(hyp(A), A)
+    rule times_open_left : need(node(X, Y), Times(A, B)) |- need(X, A)
+    rule times_open_right : need(node(X, Y), Times(A, B)) |- need(Y, B)
+    rule times_intro : need(node(X, Y), Times(A, B)), done(X, A), done(Y, B) |- done(node(X, Y), Times(A, B))
+    rule alt_goal : need(G, X), alt(G, Z) |- need(Z, X)
+    rule alt_done : alt(G, Z), done(Z, X) |- done(G, X)
+    rule copy : sub(X) |- alt(X, node(X, X)) #[uses = copies]
+
+define copied(copies : Int) : C.WitnessResult !{} =
+    let a = Atom("a")
+    let facts = C.weighted_cons(C.need(C.hyp(a), Times(a, a)), true, C.weighted_nil)
+    C.Certificate.search(facts, C.done(C.hyp(a), Times(a, a)), 1000, 100000, copies)
+```
+
+`D.Certificate.search` and `D.Certificate.check` take one `Int` after their
+other arguments for each budget the deduction's rules name, in the order of
+the budgets' names. A negative budget gives `Invalid_query`. Search returns
+`Proved(certificate)` when the goal has a derivation within the budget. It
+returns `Refuted` only when the closure within the budget is complete and the
+bound cut no derivation of an item the closure does not otherwise reach: a
+larger budget then derives no new item, so the goal has no derivation at any
+budget. Otherwise it returns `Incomplete(reason)`, and the reason states the
+budget at which the search stopped. Above, `copied(0)` is incomplete at
+`copies = 0` and `copied(1)` is proved. A goal with no derivation at any
+budget, such as `a ⊢ b` in a calculus whose contraction copies every
+demanded structure, is incomplete at every budget rather than refuted,
+since each budget cuts items that a larger one would reach.
+
+`D.Certificate.check` recomputes each node's count from its children and
+returns `Invalid_certificate` at the first node, from the leaves up, whose
+count exceeds the budget. The chart queries (`D.goals`, `D.closure`, a
+parse) supply no budget, so a deduction with a bounded rule refuses them at
+the first reference, and its finite witnesses, as every deduction's, need the
+Boolean semiring. Code over a deduction bound refuses an instance with a
+bounded rule, since the bound's queries take no budget. The search over
+schematic rules does not count uses and refuses a bound.
 
 ## Interpreting certificates
 

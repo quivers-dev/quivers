@@ -98,6 +98,7 @@ from quivers.dsl.compiler._options import find_option, get_option_flag
 from quivers.dsl.deduction_structure import merge_structures
 from quivers.dsl.deduction_schemata import (
     SHARED_OPTION,
+    USES_OPTION,
     SchemaError,
     scoped_binders,
     shared_weight_key,
@@ -240,6 +241,10 @@ class DeductionRule(QiecModel):
         The weight family and index the rule's ``shared`` pragma reads
         (`quivers.dsl.deduction_schemata.shared_weight_key`), whose one
         weight every rule naming it reads, whatever its bindings.
+    budgets : tuple of str
+        The budgets the rule's ``uses`` pragmas name: each application of
+        the rule spends one unit of each, counted per derivation branch,
+        and a query supplies each budget's value (`rule_budgets`).
     """
 
     rule: Rule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -249,6 +254,7 @@ class DeductionRule(QiecModel):
     bounded: bool
     parent: str | None
     shared: str | None = None
+    budgets: tuple[str, ...] = ()
 
     @property
     def weighted(self) -> bool:
@@ -298,6 +304,38 @@ class DeductionPresentation(QiecModel):
     binders: frozenset[str] = dx.field(
         default=frozenset(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+
+    @property
+    def budgets(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """The presentation rules that count toward budgets, with the budgets.
+
+        Returns
+        -------
+        tuple of tuple of str and tuple of str
+            Each rule whose declaration has a ``uses`` pragma, by its
+            presentation name, with the budgets it names, in rule order.
+        """
+        return tuple(
+            (item.rule.name, item.budgets) for item in self.rules if item.budgets
+        )
+
+    def budget_reason(self) -> str | None:
+        """Why the deduction runs only through queries that take budgets.
+
+        Returns
+        -------
+        str or None
+            None when no rule counts toward a budget; otherwise the first
+            such rule and its budgets, in words.
+        """
+        bounded = next((item for item in self.rules if item.budgets), None)
+        if bounded is None:
+            return None
+        names = ", ".join(map(repr, bounded.budgets))
+        return (
+            f"rule {bounded.source.name!r} bounds its uses per derivation branch "
+            f"by the budget {names}, whose value a query supplies"
+        )
 
     @property
     def families(self) -> Mapping[FamilyId, JudgmentDecl]:
@@ -1560,6 +1598,53 @@ def _instantiated(
     return form, tuple(fresh)
 
 
+def rule_budgets(rule: SequentRule) -> tuple[str, ...]:
+    """The budgets a rule's ``uses`` pragmas name.
+
+    ``#[uses = budget]`` bounds the number of applications of the rule on
+    each branch of a derivation by the value a query supplies for
+    ``budget``; a rule may count toward several budgets, each named once.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The declaration.
+
+    Returns
+    -------
+    tuple of str
+        The budget names, in pragma order.
+
+    Raises
+    ------
+    DeductionPresentationError
+        If a ``uses`` entry does not name a budget, or names one twice.
+    """
+    names: list[str] = []
+    for option in rule.options:
+        if option.key != USES_OPTION:
+            continue
+        line, col = (option.line, option.col) if option.line else (rule.line, rule.col)
+        if not isinstance(option.value, OptionName):
+            raise DeductionPresentationError(
+                f"rule {rule.name!r}: `uses` names the budget that bounds the "
+                "rule's uses per derivation branch, as `#[uses = budget]`, and a "
+                "query supplies its value",
+                line,
+                col,
+            )
+        if option.value.value in names:
+            raise DeductionPresentationError(
+                f"rule {rule.name!r} counts toward the budget "
+                f"{option.value.value!r} twice; one application spends one unit "
+                "of each budget it names",
+                line,
+                col,
+            )
+        names.append(option.value.value)
+    return tuple(names)
+
+
 def deduction_guard_names(decl: DeductionDecl) -> frozenset[str]:
     """Read the names used by a deduction's authored rule guards."""
     return frozenset(
@@ -1809,6 +1894,7 @@ def deduction_presentation(
                 str(error), error.line, error.col
             ) from error
         learnable = get_option_flag(rule.options, "learnable") or shared is not None
+        budgets = rule_budgets(rule)
         parent = find_option(rule.options, "parent")
         parent_name = (
             parent.value.value
@@ -1890,6 +1976,7 @@ def deduction_presentation(
                     bounded=get_option_flag(rule.options, "bounded"),
                     parent=parent_name,
                     shared=shared,
+                    budgets=budgets,
                 )
             )
     axioms: list[AxiomSlot] = []

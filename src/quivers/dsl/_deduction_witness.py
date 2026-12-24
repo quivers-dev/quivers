@@ -29,6 +29,7 @@ from quivers.qiec._deduction_witness import (
     QUERY_MEMBERS,
     WITNESS_FAMILIES,
     WITNESS_MODES,
+    budget_refusal,
     weighted_items_family,
     witness_layout,
     witness_refusal,
@@ -319,7 +320,11 @@ def witness_queries(
         item_type=system.item,
         item_constructors=system.term_labels,
         data_types=system.data_label_types,
+        budgets=presented.budgets,
     )
+    budgets = budget_refusal(adapter)
+    if budgets is not None:
+        refuse(budgets)
     try:
         layout = witness_layout(
             adapter,
@@ -402,6 +407,7 @@ def witness_queries(
                     if mode == "check_certificate"
                     else ("item_limit", "work_limit")
                 ),
+                *(f"uses_{name}" for name in adapter.budget_names),
             )
         )
         operation = OperationDef(

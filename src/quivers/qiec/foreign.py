@@ -1065,6 +1065,10 @@ class DeductionWitness(QiecModel):
     data_types : tuple[tuple[str, TypeApplication], ...]
         The applied family each data label builds; a label not listed
         builds items.
+    budgets : tuple[tuple[str, tuple[str, ...]], ...]
+        Each rule that counts toward a bound on its uses per derivation
+        branch, by presentation name, with the names of the budgets it
+        spends one unit of. A query supplies one value per budget name.
     """
 
     mode: Literal["witness", "check_certificate", "check_step"]
@@ -1080,7 +1084,21 @@ class DeductionWitness(QiecModel):
     data_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    budgets: tuple[tuple[str, tuple[str, ...]], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     tag: Literal["deduction-witness"] = "deduction-witness"
+
+    @property
+    def budget_names(self) -> tuple[str, ...]:
+        """The budgets a query supplies, in the order of its arguments.
+
+        Returns
+        -------
+        tuple of str
+            Every budget a bounded rule spends, sorted by name.
+        """
+        return tuple(sorted({name for _, names in self.budgets for name in names}))
 
 
 class DeductionQuotient(QiecModel):

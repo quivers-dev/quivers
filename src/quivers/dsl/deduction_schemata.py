@@ -77,6 +77,10 @@ type SchemaValue = int | bool | str
 SHARED_OPTION = "shared"
 """The option key naming a rule's shared weight family."""
 
+USES_OPTION = "uses"
+"""The rule pragma naming a budget that bounds the rule's uses per derivation
+branch; a query supplies the budget's value."""
+
 
 class SchemaError(ValueError):
     """A rule schema or instantiation that does not denote a finite rule set.
@@ -953,6 +957,7 @@ def canonical_rule(rule: SequentRule, atoms: frozenset[str]) -> str:
 
 __all__ = [
     "SHARED_OPTION",
+    "USES_OPTION",
     "SchemaError",
     "SchemaValue",
     "assignments",

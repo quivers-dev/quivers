@@ -37,6 +37,7 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     MODULE_STATEMENT_TYPES,
+    OptionName,
     QiecBinder,
     QiecEffectBinder,
     QiecEffectDecl,
@@ -111,6 +112,7 @@ from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
+from quivers.dsl.deduction_schemata import USES_OPTION
 from quivers.dsl.deduction_reification import (
     is_fixed_sort,
     open_atoms,
@@ -4220,7 +4222,28 @@ class ModuleSystem:
                 f"{deduction.name} runs in the algebra {_semiring_display(kernel)}",
                 location,
             )
-        sorts = slot_sorts(self._composed(deduction))
+        composed = self._composed(deduction)
+        bounded = next(
+            (
+                (rule.name, option.value.value)
+                for rule in composed.rules
+                for option in rule.options
+                if option.key == USES_OPTION and isinstance(option.value, OptionName)
+            ),
+            None,
+        )
+        if bounded is not None:
+            rule_name, budget = bounded
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: rule {rule_name!r} of deduction {deduction.name} bounds "
+                f"its uses per derivation branch by the budget {budget!r}, so only "
+                "its certificate queries run it, each taking the budget's value, "
+                "and code over "
+                f"{signature.display} supplies none",
+                location,
+            )
+        sorts = slot_sorts(composed)
         fixed: dict[str, str] = {}
         for symbol in signature.deduction or ():
             if symbol.open:

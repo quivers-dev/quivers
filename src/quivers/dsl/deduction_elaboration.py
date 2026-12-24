@@ -1163,7 +1163,7 @@ class _System(QiecModel):
         return (
             bool(self.entries)
             and self.unsearchable_cell[0] is None
-            and not self.schematic
+            and self.chart_refusal() is None
         )
 
     @property
@@ -1178,6 +1178,35 @@ class _System(QiecModel):
         """
         presented = self.presentation_cell[0]
         return presented is not None and is_schematic(presented.presentation)
+
+    def chart_refusal(self) -> str | None:
+        """Why no chart runs the deduction, when none does.
+
+        Returns
+        -------
+        str or None
+            None when a chart or a search runs the deduction. A schematic
+            rule concludes items that stand for infinitely many ground ones,
+            and a rule that bounds its uses per derivation branch needs the
+            budget a query supplies; either way only the certificate queries
+            run the deduction, and the reason says which rule decides it.
+        """
+        presented = self.presentation_cell[0]
+        if presented is None:
+            return None
+        if is_schematic(presented.presentation):
+            return (
+                f"{self.schematic_reason()}; a chart holds ground items, and a "
+                "schematic rule concludes items that stand for infinitely many, "
+                "so only its certificate queries and interpretations run it"
+            )
+        bounded = presented.budget_reason()
+        if bounded is not None:
+            return (
+                f"{bounded}; a chart run supplies no budget, so only its "
+                "certificate queries, which take one, run it"
+            )
+        return None
 
     def schematic_reason(self) -> str:
         """The first rule that makes the deduction schematic, in words.
@@ -1209,7 +1238,7 @@ class _System(QiecModel):
             and self.unsearchable_cell[0] is None
             and not self.schema_categories_cell[0]
             and bool(self.closure)
-            and not self.schematic
+            and self.chart_refusal() is None
         )
 
     @property
@@ -2268,7 +2297,8 @@ class _DeductionElaboration:
                 )
                 if refusal is not None:
                     self._fail(system.decl, refusal, code="qiec-program")
-                self._refuse_schematic_charts(
+            if system.chart_refusal() is not None:
+                self._refuse_charts(
                     system,
                     tuple(
                         call
@@ -4454,7 +4484,7 @@ class _DeductionElaboration:
             entry = declare(
                 system.name("run"), (extent,), (tokens_type,), carrier, outer
             )
-        elif not system.schematic:
+        elif system.chart_refusal() is None:
             # A chart takes its axioms and their weights, or, for a system
             # with a lexicon, the sentence its lexicon reads them off.
             inputs: tuple[TypeExpr, ...] = (
@@ -4732,19 +4762,19 @@ class _DeductionElaboration:
         if system.searched:
             assert entry is not None
             computations.append(context.entry(entry, handlers))
-        elif not system.schematic:
+        elif system.chart_refusal() is None:
             computations.extend(elaborate_chart(context))
         return computations
 
-    def _refuse_schematic_charts(
+    def _refuse_charts(
         self: _Elaborator, system: _System, calls: tuple[LetExprCall, ...]
     ) -> None:
-        """Refuse every chart query a program asks of a schematic deduction.
+        """Refuse every chart query a program asks of a deduction no chart runs.
 
         Parameters
         ----------
         system : _System
-            The deduction, whose rules conclude variables no premise binds.
+            The deduction, which `_System.chart_refusal` refuses a chart.
         calls : tuple of LetExprCall
             The program's parse, outcome and proof queries of it.
 
@@ -4753,11 +4783,8 @@ class _DeductionElaboration:
         QiecDiagnosticError
             If the program calls a chart query or names a chart member.
         """
-        reason = (
-            f"{system.schematic_reason()}; a chart holds ground items, and a "
-            "schematic rule concludes items that stand for infinitely many, so "
-            "only its certificate queries and interpretations run it"
-        )
+        reason = system.chart_refusal()
+        assert reason is not None
         for call in calls:
             self._fail(
                 call,
