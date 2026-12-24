@@ -1927,6 +1927,41 @@ def _may_cycle(system: _System) -> bool:
     return any(reaches_cycle(node) for node in follows)
 
 
+def _heads_cycle(follows: Mapping[str, set[str]]) -> bool:
+    """Whether a graph over head symbols has a cycle.
+
+    Parameters
+    ----------
+    follows : Mapping[str, set[str]]
+        Each head's successors.
+
+    Returns
+    -------
+    bool
+        ``True`` when a walk from some head meets a head on its path.
+    """
+    finished: set[str] = set()
+    for root in follows:
+        if root in finished:
+            continue
+        on_path: set[str] = {root}
+        stack: list[tuple[str, list[str]]] = [(root, sorted(follows.get(root, ())))]
+        while stack:
+            node, pending = stack[-1]
+            if not pending:
+                stack.pop()
+                on_path.discard(node)
+                finished.add(node)
+                continue
+            target = pending.pop()
+            if target in on_path:
+                return True
+            if target not in finished:
+                on_path.add(target)
+                stack.append((target, sorted(follows.get(target, ()))))
+    return False
+
+
 def _weighted_deductions(statements: tuple[object, ...]) -> frozenset[str]:
     """The deductions a program parses with production probabilities.
 
@@ -3075,6 +3110,16 @@ class _DeductionElaboration:
         rule, and then it is refused, since its premise could rest on its
         own conclusion.
 
+        The search derives an item from its head and frame alone, and
+        matches the derived item against a premise's pattern only after
+        deriving it. A unary rule with positions derives its premise over
+        the conclusion's yield, so the recursion is bounded exactly when
+        the heads of these rules, each conclusion's head followed by its
+        premise's, form no cycle; a cycle the rules' other arguments would
+        break, such as ``span(I, J, np) |- cat(I, J)`` beside
+        ``cat(I, J) |- span(I, J, S)``, still recurses, since the search
+        does not see those arguments.
+
         Parameters
         ----------
         system : _System
@@ -3089,14 +3134,15 @@ class _DeductionElaboration:
             in the multiple context-free sense,
             a positional rule with a premise without positions that an
             erasing rule could derive, rules among items without positions
-            that may form a cycle, or unary rules that may form a cycle.
-            The chart computes such a system.
+            that may form a cycle, or unary rules with positions whose
+            heads form a cycle. The chart computes such a system.
         """
         heads: list[str] = [SPAN]
         erasing = any(
             not _has_positions(system, rule.conclusion) for rule in system.rules
         )
         unpositioned: dict[str, set[str]] = {}
+        preserving: dict[str, set[str]] = {}
         for index, rule in enumerate(system.rules):
             for pattern in (*rule.premises, rule.conclusion):
                 if not isinstance(pattern, (_Atom, _App)):
@@ -3143,6 +3189,12 @@ class _DeductionElaboration:
                         "yields, which needs every rule to concatenate its "
                         "premises' position pairs into its conclusion's"
                     )
+                if len(rule.premises) == 1:
+                    # Every live premise covers a token, so only a unary
+                    # rule derives its premise over the conclusion's yield.
+                    preserving.setdefault(_head(rule.conclusion), set()).add(
+                        _head(rule.premises[0])
+                    )
             else:
                 unpositioned.setdefault(_head(rule.conclusion), set()).update(
                     _head(premise) for premise in free
@@ -3151,44 +3203,18 @@ class _DeductionElaboration:
             for pattern in (*rule.premises, rule.conclusion):
                 if _head(pattern) not in heads:
                     heads.append(_head(pattern))
-        finished: set[str] = set()
-        active: set[str] = set()
-
-        def cycles(node: str) -> bool:
-            """Whether a cycle among heads without positions is reachable.
-
-            Parameters
-            ----------
-            node : str
-                A head without positions.
-
-            Returns
-            -------
-            bool
-                ``True`` when the walk meets a head on its path.
-            """
-            if node in active:
-                return True
-            if node in finished:
-                return False
-            active.add(node)
-            found = any(cycles(target) for target in unpositioned.get(node, ()))
-            active.discard(node)
-            finished.add(node)
-            return found
-
-        if any(cycles(node) for node in list(unpositioned)):
+        if _heads_cycle(unpositioned):
             return (
                 f"deduction {system.decl.name!r} has rules among items without "
                 "positions that may form a cycle, which the search by yields "
                 "cannot bound"
             )
-        if system.cyclic_cell[0]:
+        if _heads_cycle(preserving):
             return (
-                f"deduction {system.decl.name!r} has unary rules that may form a "
-                "cycle; a lexical deduction whose items are not all spans "
-                "derives items by their yields, which a cycle of unary rules "
-                "does not shrink"
+                f"deduction {system.decl.name!r} has unary rules whose heads form "
+                "a cycle; a lexical deduction whose items are not all spans "
+                "derives an item from its head and yield, which a cycle of "
+                "unary rules does not shrink"
             )
         system.heads[:] = heads
         return None
