@@ -10,11 +10,13 @@ it with its own spelling, and tooling reads the names it mentions without
 parsing the text.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers.qiec.effects import EffectRow, render_row
+from quivers.qiec.identifiers import EffectInstanceId, RowVariableId
 from quivers.qiec.types import (
     axis_name,
     AxisType,
@@ -205,6 +207,46 @@ class DimensionMention(QiecModel):
         return axis_name(self.dimension, spell)
 
 
+class RowMention(QiecModel):
+    """An effect row, written as `render_row` writes it.
+
+    Parameters
+    ----------
+    row : EffectRow
+        The row.
+    instances : tuple[tuple[EffectInstanceId, str], ...]
+        The stored name of each named instance the row mentions, among its
+        entries or the instances its tail lacks.
+    tails : tuple[tuple[RowVariableId, str], ...]
+        The spelling of each row variable, when it differs from its name
+        (`render_rows`).
+    """
+
+    row: EffectRow = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    instances: tuple[tuple[EffectInstanceId, str], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    tails: tuple[tuple[RowVariableId, str], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    def render(self, spell: Callable[[str], str]) -> str:
+        """The row as the message writes it.
+
+        Parameters
+        ----------
+        spell : Callable[[str], str]
+            How a stored name is written: each instance's name and each
+            name inside an entry's effect.
+
+        Returns
+        -------
+        str
+            The rendered row.
+        """
+        return render_row(self.row, dict(self.instances), dict(self.tails), spell)
+
+
 type Mention = (
     NameMention
     | TypeMention
@@ -212,6 +254,7 @@ type Mention = (
     | AxisMention
     | SizeMention
     | DimensionMention
+    | RowMention
 )
 """A name or a type a diagnostic message mentions."""
 
@@ -427,6 +470,41 @@ def joined(mentions: Iterable[Mention], separator: str) -> tuple[str | Mention, 
     return tuple(pieces)
 
 
+def mention_row(
+    row: EffectRow,
+    names: Mapping[EffectInstanceId, str],
+    tails: Mapping[RowVariableId, str] | None = None,
+) -> RowMention:
+    """A mention of an effect row.
+
+    Parameters
+    ----------
+    row : EffectRow
+        The row.
+    names : Mapping[EffectInstanceId, str]
+        The stored name of each lexical instance, such as a registry's
+        ``instance_names``; the mention keeps those the row names.
+    tails : Mapping[RowVariableId, str] | None
+        The spelling of each row variable, when it differs from its name.
+
+    Returns
+    -------
+    RowMention
+        The mention.
+    """
+    mentioned = (
+        *(entry.instance for entry in row.entries),
+        *(row.tail.lacks if row.tail is not None else ()),
+    )
+    return RowMention(
+        row=row,
+        instances=tuple(
+            (identity, names[identity]) for identity in mentioned if identity in names
+        ),
+        tails=tuple((tails or {}).items()),
+    )
+
+
 def mention_type(written: TypeExpr) -> TypeMention:
     """A mention of a type.
 
@@ -449,6 +527,7 @@ __all__ = [
     "Mention",
     "NameMention",
     "Phrase",
+    "RowMention",
     "SizeMention",
     "StaticMention",
     "TypeMention",
@@ -456,6 +535,7 @@ __all__ = [
     "mention_dimension",
     "mention_name",
     "joined",
+    "mention_row",
     "mention_size",
     "mention_static",
     "mention_type",

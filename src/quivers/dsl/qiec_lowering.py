@@ -98,7 +98,7 @@ from quivers.qiec._proof_interpretation import bind_operands
 from quivers.qiec.axes import permuted_axes_note, registration_order
 from quivers.qiec.checking import _plated_sample_type
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.effects import EMPTY_ROW, render_row
+from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.scoped_elaboration import (
     ScopedHandlerElaboration,
     ScopedOperation,
@@ -112,6 +112,7 @@ from quivers.qiec.phrases import (
     Mention,
     Phrase,
     joined,
+    mention_row,
     mention_size,
     mention_static,
     mention_type,
@@ -4755,10 +4756,12 @@ class _Elaborator(
         ) and not self._elaborated_later(actual, computation.type):
             self._fail(
                 declaration,
-                f"computation body has effect row "
-                f"{render_row(actual.effects, self.registry.instance_names)}, "
-                f"not declared row "
-                f"{render_row(computation.type.effects, self.registry.instance_names)}",
+                phrase(
+                    "computation body has effect row ",
+                    mention_row(actual.effects, self.registry.instance_names),
+                    ", not declared row ",
+                    mention_row(computation.type.effects, self.registry.instance_names),
+                ),
                 code="qiec-row",
             )
         return computation

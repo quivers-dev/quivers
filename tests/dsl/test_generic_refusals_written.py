@@ -203,8 +203,8 @@ ELABORATORS = (
 )
 """The elaborator families' modules."""
 
-RENDERERS = frozenset({"render_static", "render_axis", "axis_name"})
-"""The functions that write a type or an axis as text."""
+RENDERERS = frozenset({"render_static", "render_axis", "axis_name", "render_row"})
+"""The functions that write a type, an axis or an effect row as text."""
 
 TEXT_USES = frozenset(
     {
@@ -277,8 +277,9 @@ def _text_renders(module: str) -> set[tuple[str, str]]:
 def test_an_elaborator_renders_no_type_as_text_for_a_refusal(module: str) -> None:
     unlisted = _text_renders(module) - TEXT_USES
     assert not unlisted, (
-        "a refusal mentions a type through a phrase (mention_static, "
-        f"mention_type, mention_axis, mention_dimension); text renders in {unlisted}"
+        "a refusal mentions a type or a row through a phrase (mention_static, "
+        "mention_type, mention_axis, mention_dimension, mention_row); text "
+        f"renders in {unlisted}"
     )
 
 

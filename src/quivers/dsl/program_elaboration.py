@@ -168,7 +168,6 @@ from quivers.qiec.effects import (
     RowEntry,
     instantiate_effect,
     render_instance,
-    render_row,
 )
 from quivers.qiec.discharge import clause_requests
 from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
@@ -382,6 +381,7 @@ from quivers.qiec.phrases import (
     Mention,
     Phrase,
     joined,
+    mention_row,
     mention_size,
     mention_static,
     mention_type,
@@ -9559,11 +9559,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             assert isinstance(candidate, LetExprCall)
             signature = self.computation_signatures[candidate.func]
             if signature.effects.entries or signature.effects.tail is not None:
-                row = render_row(signature.effects, self.registry.instance_names)
                 self._fail(
                     candidate,
-                    f"`{candidate.func}` performs effects ({row}); bind its result "
-                    "with `<-` in a statement of its own",
+                    phrase(
+                        f"`{candidate.func}` performs effects (",
+                        mention_row(signature.effects, self.registry.instance_names),
+                        "); bind its result with `<-` in a statement of its own",
+                    ),
                     code="qiec-program",
                 )
             serial = state.function_calls_cell[0]

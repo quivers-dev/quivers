@@ -38,7 +38,6 @@ from quivers.qiec.effects import (
     RowEntry,
     render_instance,
     elaborated_row,
-    render_row,
     render_rows,
     restore_tunneled,
     tunneled_instance,
@@ -214,7 +213,14 @@ from quivers.qiec.family_shapes import match_family_shapes
 from quivers.qiec.kernel_application import kernel_result_type
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.tensor_kernels import KernelTypeError
-from quivers.qiec.phrases import Mention, Phrase, mention_static, phrase
+from quivers.qiec.phrases import (
+    Mention,
+    Phrase,
+    mention_name,
+    mention_row,
+    mention_static,
+    phrase,
+)
 from quivers.qiec.types import (
     IndexTerm,
     RowField,
@@ -1267,10 +1273,14 @@ class KernelRegistry(QiecModel):
             effects.tail is not None and handler.introduced.tail is None
         ):
             raise KernelError(
-                f"{subject} of handler {handler.name!r} performs "
-                f"{render_row(effects, self.instance_names)}, and the handler "
-                f"introduces "
-                f"{render_row(handler.introduced, self.instance_names)}",
+                phrase(
+                    f"{subject} of handler ",
+                    mention_name(handler.name, quoted=True),
+                    " performs ",
+                    mention_row(effects, self.instance_names),
+                    ", and the handler introduces ",
+                    mention_row(handler.introduced, self.instance_names),
+                ),
                 "qiec-handler-body",
             )
 
@@ -5793,8 +5803,12 @@ def _infer_call(
         )
     if not context.row_converts(call.effects, effects):
         raise KernelError(
-            f"call to {signature.name!r} records row {render_row(call.effects, registry.instance_names)} "
-            f"but the instantiated signature gives {render_row(effects, registry.instance_names)}",
+            phrase(
+                f"call to {signature.name!r} records row ",
+                mention_row(call.effects, registry.instance_names),
+                " but the instantiated signature gives ",
+                mention_row(effects, registry.instance_names),
+            ),
             "qiec-call",
         )
     return _checked_computation_type(effects, result, registry, context)

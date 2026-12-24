@@ -133,7 +133,7 @@ from quivers.qiec.types import (
     render_static,
 )
 from quivers.qiec.names import member_name
-from quivers.qiec.phrases import joined, mention_static, phrase
+from quivers.qiec.phrases import joined, mention_row, mention_static, phrase
 
 if TYPE_CHECKING:
     from quivers.qiec.rules import RulePresentation
@@ -1567,10 +1567,12 @@ def _recheck_bodies(
                 phrase(
                     f"computation {computation.name!r} has type ",
                     mention_static(actual.result),
-                    f" {render_row(actual.effects, registry.instance_names)}, "
-                    f"not declared {description} ",
+                    " ",
+                    mention_row(actual.effects, registry.instance_names),
+                    f", not declared {description} ",
                     mention_static(expected.result),
-                    f" {render_row(expected.effects, registry.instance_names)}",
+                    " ",
+                    mention_row(expected.effects, registry.instance_names),
                 ),
                 expected=expected.result,
                 actual=actual.result,

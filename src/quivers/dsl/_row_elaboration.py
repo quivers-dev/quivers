@@ -49,7 +49,7 @@ from quivers.qiec.checking import (
     infer_value,
 )
 from quivers.qiec._models import QiecModel
-from quivers.qiec.effects import EMPTY_ROW, render_row
+from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.identifiers import (
     ComputationId,
     EffectInstanceId,
@@ -132,7 +132,7 @@ from quivers.qiec.types import (
     render_static,
     sum_summands,
 )
-from quivers.qiec.phrases import Mention, mention_static, phrase
+from quivers.qiec.phrases import Mention, joined, mention_row, mention_static, phrase
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -466,8 +466,10 @@ def _match_index(
     return pattern == actual
 
 
-def _arrow_rows(type_: TypeExpr, names: Mapping[EffectInstanceId, str]) -> str:
-    """The effect rows of a type's arrows, in the surface spelling.
+def _arrow_rows(
+    type_: TypeExpr, names: Mapping[EffectInstanceId, str]
+) -> tuple[str | Mention, ...]:
+    """The effect rows of a type's arrows, as pieces of a phrase.
 
     Parameters
     ----------
@@ -478,18 +480,19 @@ def _arrow_rows(type_: TypeExpr, names: Mapping[EffectInstanceId, str]) -> str:
 
     Returns
     -------
-    str
-        The row of each arrow in the type, outermost first, separated by
-        commas; ``!{}`` for a type with no arrow.
+    tuple[str | Mention, ...]
+        A mention of the row of each arrow in the type, outermost first,
+        separated by commas, to be spread into `phrase`; ``!{}`` for a
+        type with no arrow.
     """
-    rows: list[str] = []
+    rows: list[Mention] = []
     pending: list[TypeExpr] = [type_]
     while pending:
         current = pending.pop(0)
         if isinstance(current, FunctionType):
-            rows.append(render_row(current.effects, names))
+            rows.append(mention_row(current.effects, names))
             pending.extend((current.parameter, current.result))
-    return ", ".join(rows) if rows else "!{}"
+    return joined(rows, ", ") if rows else ("!{}",)
 
 
 class _RowElaboration:
@@ -2313,10 +2316,14 @@ class _RowElaboration:
                 names = self.registry.instance_names
                 self._fail(
                     authored.arguments[position],
-                    f"argument {position + 1} of {signature.name!r} is a "
-                    f"function with effects {_arrow_rows(found, names)}, which "
-                    f"the parameter's {_arrow_rows(expected, names)} does not "
-                    "allow: an open row cannot take an instance it lacks",
+                    phrase(
+                        f"argument {position + 1} of {signature.name!r} is a "
+                        "function with effects ",
+                        *_arrow_rows(found, names),
+                        ", which the parameter's ",
+                        *_arrow_rows(expected, names),
+                        " does not allow: an open row cannot take an instance it lacks",
+                    ),
                     code="qiec-row",
                 )
         try:
@@ -3918,11 +3925,13 @@ class _NormalForm:
         except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
             elaborator._fail_kernel(authored, error)
         if inferred.effects.entries or inferred.effects.tail is not None:
-            row = render_row(inferred.effects, elaborator.registry.instance_names)
             elaborator._fail(
                 authored,
-                f"`{call.callee}` performs effects ({row}); bind its result "
-                "with `<-` in a statement of its own",
+                phrase(
+                    f"`{call.callee}` performs effects (",
+                    mention_row(inferred.effects, elaborator.registry.instance_names),
+                    "); bind its result with `<-` in a statement of its own",
+                ),
                 code="qiec-function",
             )
         return self._bind("apply", call, inferred.result, authored)
@@ -4570,11 +4579,13 @@ class _NormalForm:
         except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
             elaborator._fail_kernel(authored, error)
         if inferred.effects.entries or inferred.effects.tail is not None:
-            row = render_row(inferred.effects, elaborator.registry.instance_names)
             elaborator._fail(
                 authored,
-                f"{authored.func} applies a function that performs effects "
-                f"({row}); bind the applications with `let ys <- traverse(xs, f)`",
+                phrase(
+                    f"{authored.func} applies a function that performs effects (",
+                    mention_row(inferred.effects, elaborator.registry.instance_names),
+                    "); bind the applications with `let ys <- traverse(xs, f)`",
+                ),
                 code="qiec-primitive",
             )
         applied = self._bind(authored.func, statement, inferred.result, authored)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 import didactic.api as dx
@@ -25,6 +25,7 @@ from quivers.qiec.types import (
     EffectRef,
     StaticArgument,
     TypeExpr,
+    as_stored,
     check_static_arguments,
     render_static,
 )
@@ -1268,6 +1269,7 @@ def render_row(
     row: EffectRow,
     names: Mapping[EffectInstanceId, str] | None = None,
     tails: Mapping[RowVariableId, str] | None = None,
+    spell: Callable[[str], str] = as_stored,
 ) -> str:
     """Render an effect row in the surface spelling.
 
@@ -1281,17 +1283,22 @@ def render_row(
     tails : Mapping[RowVariableId, str] | None
         The spelling of each row variable, when it differs from its name
         (`render_rows`).
+    spell : Callable[[str], str]
+        How a stored name is written: each named instance's name and each
+        name inside an entry's effect. The name as stored by default.
 
     Returns
     -------
     str
         ``!{a : Effect, b : Other[Int] | rho}``: each entry as its
-        instance's name and interface, in name order, and an open row's
-        tail after a bar, with the instances it lacks after a backslash.
+        instance's name and interface, sorted as written, and an open
+        row's tail after a bar, with the instances it lacks after a
+        backslash.
     """
     entries = ", ".join(
         sorted(
-            f"{render_instance(entry.instance, names)} : {render_static(entry.effect)}"
+            f"{_spelled_instance(entry.instance, names, spell)} : "
+            f"{render_static(entry.effect, spell)}"
             for entry in row.entries
         )
     )
@@ -1300,9 +1307,35 @@ def render_row(
     tail = (tails or {}).get(row.tail.identity, row.tail.name)
     if row.tail.lacks:
         tail += " \\ " + ", ".join(
-            render_instance(item, names) for item in row.tail.lacks
+            _spelled_instance(item, names, spell) for item in row.tail.lacks
         )
     return "!{" + (entries + " | " if entries else "") + tail + "}"
+
+
+def _spelled_instance(
+    identity: EffectInstanceId,
+    names: Mapping[EffectInstanceId, str] | None,
+    spell: Callable[[str], str],
+) -> str:
+    """One effect instance, its source name written by a spelling.
+
+    Parameters
+    ----------
+    identity : EffectInstanceId
+        The instance.
+    names : Mapping[EffectInstanceId, str] | None
+        The source name of each lexical instance.
+    spell : Callable[[str], str]
+        How a stored name is written.
+
+    Returns
+    -------
+    str
+        The spelled source name, or `render_instance`'s digest form for an
+        instance with no name, which no spelling applies to.
+    """
+    name = (names or {}).get(identity)
+    return render_instance(identity, names) if name is None else spell(name)
 
 
 def render_rows(
