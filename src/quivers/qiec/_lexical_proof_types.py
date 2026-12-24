@@ -20,8 +20,9 @@ def export_lexical_proofs(
     transported along the same sort renaming.
 
     The exported constructors describe structural derivations. Rule
-    conditions remain on the search presentation, where they decide
-    which matched rule occurrences can produce one of these values.
+    conditions, with the recursive computations they carry, remain on the
+    search presentation, where they decide which matched rule occurrences
+    can produce one of these values.
 
     Parameters
     ----------
@@ -152,4 +153,5 @@ def export_lexical_proofs(
             for rule in presentation.rules
         ),
         conditions=(),
+        total=(),
     )

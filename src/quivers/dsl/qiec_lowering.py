@@ -70,7 +70,9 @@ from quivers.dsl.compiler._deduction_presentation import deduction_guard_names
 from quivers.qiec._deduction_guards import (
     GuardCarriers,
     _check_guard_body,
+    check_total_callees,
     inline_guard_calls,
+    reached_callees,
 )
 from quivers.qiec.rules import RuleError
 from quivers.qiec.canonical import (
@@ -4441,8 +4443,10 @@ class _Elaborator(
     def _declare_deduction_guard_operations(self) -> None:
         """Prepare the closed guard bodies before declaring guarded rules.
 
-        Each guard's calls are inlined (`inline_guard_calls`), so the body a
-        presentation carries is closed, and the result is checked as a guard
+        Each guard's calls of non-recursive computations are inlined
+        (`inline_guard_calls`), a call of a recursive computation stays when
+        the size-change check proves it total, and the presentation carries
+        the computations such a call reaches; the result is checked as a guard
         against the families declared so far, which include every
         deduction's item family when a guard reads one or calls a
         computation. In a checking program, a call of an abstract
@@ -4470,7 +4474,16 @@ class _Elaborator(
                 continue
             try:
                 guard = inline_guard_calls(body, by_id, self._abstract_guard_callees)
-                _check_guard_body(guard, carriers, self._abstract_guard_callees)
+                total = {
+                    item.id: item
+                    for item in reached_callees(
+                        guard, by_id, self._abstract_guard_callees
+                    )
+                }
+                _check_guard_body(guard, carriers, self._abstract_guard_callees, total)
+                check_total_callees(
+                    guard, total, carriers, self._abstract_guard_callees
+                )
             except RuleError as error:
                 self._fail(
                     closure.declarations[body.name],

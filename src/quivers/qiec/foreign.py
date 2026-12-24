@@ -701,6 +701,7 @@ class DeductionOutcomes(QiecModel):
                 _TermGuard,
                 _check_guard_body,
                 _matched_arguments,
+                check_total_callees,
             )
 
             used = set()
@@ -726,10 +727,10 @@ class DeductionOutcomes(QiecModel):
                             "deduction outcome guard must read the checked item family"
                         )
                 else:
-                    _check_guard_body(
-                        guard,
-                        abstract={item.id: item for item in presentation.abstract},
-                    )
+                    abstract = {item.id: item for item in presentation.abstract}
+                    total = {item.id: item for item in presentation.total}
+                    _check_guard_body(guard, abstract=abstract, total=total)
+                    check_total_callees(guard, total, abstract=abstract)
         if len(presentation.judgments) != 1 or len(presentation.axioms) != 1:
             raise ValueError("deduction outcomes require one lexical span judgment")
         (form,) = presentation.judgments

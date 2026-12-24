@@ -1901,6 +1901,11 @@ class RulePresentation(QiecModel):
         program: members of module parameters, stated and not defined
         (`QiecModule.abstract`). The presentation of a deduction that is
         run has none, since its conditions are closed.
+    total : tuple of NamedComputation
+        The recursive computations its conditions call, with every
+        computation they reach, each proved total by the size-change
+        check (`quivers.qiec.totality`); every reader decides a condition
+        with them (`guard_evaluator`).
 
     Raises
     ------
@@ -1938,6 +1943,9 @@ class RulePresentation(QiecModel):
         default=StructuralLaws(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     abstract: tuple[NamedComputation, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    total: tuple[NamedComputation, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
@@ -2052,8 +2060,9 @@ class RulePresentation(QiecModel):
         -------
         QiecModule
             Its index sorts, families, constructors and conditions, with
-            the abstract computations the conditions call, which make it a
-            checking program.
+            the recursive computations the conditions carry and the
+            abstract computations they call, which make it a checking
+            program.
 
         Raises
         ------
@@ -2103,10 +2112,38 @@ class RulePresentation(QiecModel):
             index_sorts=self.index_sorts,
             families=families,
             constructors=constructors,
-            computations=(*self.conditions, *self.abstract),
+            computations=(*self.conditions, *self.total, *self.abstract),
             checking=bool(self.abstract),
             abstract=tuple(item.id for item in self.abstract),
         )
+
+    def guard_evaluator(self) -> Evaluator:
+        """An evaluator that decides the presentation's conditions.
+
+        A condition that calls a recursive computation the presentation
+        carries resolves the call in the presentation's module; a
+        condition that calls nothing needs no module.
+
+        Returns
+        -------
+        Evaluator
+            A fresh evaluator over the presentation's module when it
+            carries recursive computations, and over none otherwise.
+        """
+        if not self.total:
+            return Evaluator()
+        return Evaluator(module=self._guard_module)
+
+    @cached_property
+    def _guard_module(self) -> QiecModule:
+        """The module whose computations a condition's calls resolve to.
+
+        Returns
+        -------
+        QiecModule
+            The presentation's module (`to_module`), built once.
+        """
+        return self.to_module()
 
     @cached_property
     def registry(self) -> KernelRegistry:
@@ -5094,7 +5131,9 @@ class ReferenceInterpretation:
             environment[parameter] = _matched_value(
                 computation, rule, name, parameter, binding[name]
             )
-        return bool(Evaluator().evaluate(computation.body, environment))
+        return bool(
+            self.presentation.guard_evaluator().evaluate(computation.body, environment)
+        )
 
     def item(self, family: FamilyId, arguments: tuple[Ground, ...]) -> Item:
         """The interned item of a family with arguments.

@@ -244,7 +244,10 @@ def test_term_guard_schema_keeps_the_ordered_argument_and_body_requirements(chec
 
 def test_term_guard_may_not_recurse_through_a_named_call():
     source = SOURCE.replace("return k == 1", "select(i, k, f, j)", 1)
-    with pytest.raises(QiecDiagnosticError, match="guard 'select' calls 'select'"):
+    with pytest.raises(
+        QiecDiagnosticError,
+        match=r"calls 'select' in a cycle with no decrease \(select -> select\)",
+    ):
         load_source(source + "\nexport scalar\n")
 
 

@@ -971,8 +971,8 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
     QiecModule: frozenset(
         {"declared_families", "declared_bijectors", "checking", "abstract"}
     ),
-    RulePresentation: frozenset({"laws", "abstract"}),
-    _TermGuard: frozenset({"abstract"}),
+    RulePresentation: frozenset({"laws", "abstract", "total"}),
+    _TermGuard: frozenset({"abstract", "total"}),
     Rule: frozenset({"scopes"}),
     IndexVariable: frozenset({"size_of"}),
 }

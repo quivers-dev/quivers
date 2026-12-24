@@ -624,6 +624,71 @@ def _components(
     return components
 
 
+def _called(computation: NamedComputation) -> frozenset[ComputationId]:
+    """The computations a body calls, without judging its forms.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The computation.
+
+    Returns
+    -------
+    frozenset of ComputationId
+        The callee of every call in its body.
+    """
+    found: set[ComputationId] = set()
+    pending: list[HeldValue] = [computation.body]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, Call | ApplyPure):
+            found.add(node.callee)
+        if isinstance(node, tuple):
+            pending.extend(node)
+        elif isinstance(node, dx.Model):
+            pending.extend(getattr(node, name) for name in type(node).__field_specs__)
+    return frozenset(found)
+
+
+def recursive_computations(
+    roots: Iterable[NamedComputation],
+    computations: Mapping[ComputationId, NamedComputation],
+) -> frozenset[ComputationId]:
+    """The computations on a cycle of calls that the roots reach.
+
+    Calls are followed through every body in ``computations``; a callee
+    with no body there (an abstract computation, or one the caller does
+    not see) ends the path.
+
+    Parameters
+    ----------
+    roots : Iterable[NamedComputation]
+        The computations whose calls are followed.
+    computations : Mapping[ComputationId, NamedComputation]
+        Every computation whose body may be followed, by identity.
+
+    Returns
+    -------
+    frozenset of ComputationId
+        Each reached computation that reaches itself, the roots included.
+    """
+    known = {**computations, **{root.id: root for root in roots}}
+    graph: dict[ComputationId, frozenset[ComputationId]] = {}
+    pending = [root.id for root in roots]
+    while pending:
+        identity = pending.pop()
+        if identity in graph or identity not in known:
+            continue
+        graph[identity] = _called(known[identity])
+        pending.extend(graph[identity])
+    return frozenset(
+        member
+        for component in _components(graph)
+        for member in component
+        if len(component) > 1 or member in graph[member]
+    )
+
+
 def _graph(
     caller: NamedComputation,
     call: Call | ApplyPure,

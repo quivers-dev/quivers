@@ -755,6 +755,7 @@ nav:
       - Module: api/qiec/module.md
       - Serialization: api/qiec/serialization.md
       - Evaluator: api/qiec/evaluator.md
+      - Totality: api/qiec/totality.md
       - Execution: api/qiec/execution.md
       - Programs: api/qiec/programs.md
       - Program runtime: api/qiec/program_runtime.md

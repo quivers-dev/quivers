@@ -890,18 +890,53 @@ Every value a deduction holds has decidable equality, since an item's slot holds
 `String` or a closed family of such values (a `Real` field is refused where the item is
 declared), so a guard may read any of them. Its body may use `==` and `!=` on any of these
 types, the total `Int`, `Bool` and `String` primitives, literals, constructors of the
-deduction and of the families it reads, `if`, and `case` with or without a motive. It may
+deduction and of the families it reads, tuples of these values and their projections,
+`if`, and `case` with or without a motive. It may
 not perform an effect or apply a primitive outside whose domain some arguments fall, such
 as integer division. A guard that does is refused with the construct it uses and this list.
 
-A guard may call a computation of its module, including a member of a module parameter
-(`P.permitted(...)`), when the computation is pure and does not reach itself through its
-calls. The call is inlined: the guard a deduction carries is closed, so the chart, the
-certificate check and every target decide it from its own body, and the inlined body is
-checked as one guard. Quivers proves no recursive computation terminates, and a guard must
-terminate, so a callee that reaches itself is refused, naming the cycle; a structurally
-recursive computation such as one that walks to the result of a category is refused even
-though it terminates.
+A guard may call a pure computation of its module, including a member of a module
+parameter (`P.permitted(...)`). A call of a computation that reaches no cycle of calls is
+inlined, and the inlined body is checked as one guard. A call of a recursive computation
+stays a call when the [size-change check](computations.md#totality) proves the computation
+total, as it does for a computation that recurs on the fields of the value it was given.
+The deduction then carries the recursive computations its guards reach, each checked in
+the same fragment as a guard but free to return any carrier, and the chart and the
+certificate search and check decide the guard by running them. The kernel derives the
+carried computations from the module again and proves them total again, so a
+presentation cannot carry a body the module does not define. A cycle of calls along
+which no argument decreases is refused, naming the call and the cycle.
+
+Below, `target` walks to the category that remains after a functor's arguments are taken,
+recurring on a field of the category it was given, and crossed composition is licensed
+only when both functors share a target:
+
+```qvr
+import std.semiring
+
+object Token : FinSet 2
+
+deduction Same[W = std.semiring.Boolean] : Token -> Token [start=S]
+    atoms S, x, y, z, Fwd, Bwd, span, w
+    rule backward_same : span(I, K, Fwd(Y, Z)), span(K, J, Bwd(X, Y)) |- span(I, J, Fwd(X, Z)) when target(X) == target(Y)
+    lexicon
+        "g" : Fwd(Fwd(x, y), z) = w
+        "f" : Bwd(Bwd(x, y), Fwd(x, y)) = w
+
+define target(t : Same.Item) : Same.Item !{} =
+    case t
+        Same.Fwd(a, _) =>
+            target(a)
+        Same.Bwd(a, _) =>
+            target(a)
+        _ =>
+            return t
+```
+
+The check is sound and incomplete: a guard that calls a recursive computation the check
+does not prove total is refused even when the computation terminates. A recursive
+computation with static parameters is refused too, since a guard calls it at one closed
+type.
 
 A signature states a member's type and not that it terminates, so a functor's body cannot
 prove its guard total on its own. The [checking program](../../semantics/functors.md), which
@@ -909,9 +944,10 @@ checks the body once at its parameters' signatures, holds each member of a modul
 as an *abstract computation*: declared at its specified type, with no body to run. There a
 guard's call of `P.permitted` stays a call, and the guard is checked relative to it, as a
 pure computation from carriers to a carrier. Each application then fixes the module
-parameter, so each instance's guard is the argument's member inlined and checked as above.
-An instance whose member reaches itself or applies a primitive that is not total is refused
-at that instance, naming the member:
+parameter, so each instance's guard calls the argument's member, inlined or kept as a call
+as above, and is checked as above.
+An instance whose member is recursive without a decrease the size-change check finds, or
+applies a primitive that is not total, is refused at that instance, naming the member:
 
 ```qvr
 import std.semiring

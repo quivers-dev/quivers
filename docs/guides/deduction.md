@@ -817,7 +817,8 @@ probabilities of a locally normalized grammar still use their original groups.
 For a successful packed outcome query, `deduction.outcomes.plan` records
 the count from construction, including rejected matches. Its `guard_bindings`
 payload contains the checked rule identities, their side conditions and
-ordered binders, and the checked bodies referenced by those conditions.
+ordered binders, and the checked bodies referenced by those conditions,
+followed by the recursive computations those bodies call.
 Two rules referring to one condition share its body in the payload. The
 plan describes the built-in item, category, or form projection and states
 whether the positive rows share a common normalizer.

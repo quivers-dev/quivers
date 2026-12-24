@@ -24,7 +24,6 @@ from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._deduction_guards import _matched_value
 from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
 from quivers.stochastic.tries import Trie, TrieCounter, descend, insert, intersect
-from quivers.qiec.evaluator import Evaluator
 from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.rules import (
     canonical_arguments,
@@ -413,7 +412,7 @@ def guard_holds(presentation: RulePresentation, rule: Rule, binding: Binding) ->
         environment[parameter] = _matched_value(
             computation, rule, name, parameter, binding[name]
         )
-    return bool(Evaluator().evaluate(computation.body, environment))
+    return bool(presentation.guard_evaluator().evaluate(computation.body, environment))
 
 
 def side_condition_holds(

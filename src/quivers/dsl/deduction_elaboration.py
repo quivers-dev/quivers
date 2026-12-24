@@ -1541,6 +1541,7 @@ def _attach_deduction_guards(elaborator: _Elaborator, system: _System) -> None:
                 constructors=tuple(elaborator.registry.constructors.values()),
             ),
             elaborator._abstract_guard_callees,
+            {body.id: body for body in elaborator._guard_callee_bodies.values()},
         )
     except DeductionPresentationError as refusal:
         elaborator._fail(refusal, str(refusal), code="qiec-program")
@@ -3000,6 +3001,7 @@ class _DeductionElaboration:
                 declaration,
                 self._deduction_guard_bodies,
                 abstract=self._abstract_guard_callees,
+                callees={body.id: body for body in self._guard_callee_bodies.values()},
                 defer_guards=defer_guards,
             )
         except DeductionPresentationError as refusal:

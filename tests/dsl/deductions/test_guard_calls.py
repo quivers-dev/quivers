@@ -1,13 +1,13 @@
 """Rule guards that call computations.
 
-A guard may call a computation of its module that is pure and does not
-reach itself. The call is inlined, so the guard a deduction carries is
-closed, and the inlined body is checked as one guard: a callee that
-applies a primitive that is not total or reaches itself through its calls
+A guard may call a pure computation of its module. A call of a
+computation that reaches no cycle is inlined, and the inlined body is
+checked as one guard: a callee that applies a primitive that is not total
 is refused, naming what it does, and a callee that performs effects is
-refused by the row check, since a guard's row is empty. Quivers proves no
-recursive computation terminates, so a structurally recursive callee is
-refused too.
+refused by the row check, since a guard's row is empty. A call of a
+recursive computation stays when the size-change check proves it total,
+as it does for structural recursion; a cycle of calls that does not
+decrease is refused, naming the call along it.
 
 A guard may call a member of a module parameter. In the checking program,
 which checks a functor's body once at its parameters' signatures, the
@@ -107,6 +107,29 @@ ADMITTED = {
     ),
 }
 
+TARGET = """
+family Category : Type deriving (Eq)
+    constructor Atom : String -> Category
+    constructor Back : Category, Category -> Category
+
+define target(c : Category) : Category !{} =
+    case c
+        Atom(_) =>
+            return c
+        Back(x, _) =>
+            target(x)
+
+define permitted(rule : String) : Bool !{} =
+    let t <- target(Back(Atom(rule), Atom("kim")))
+    return t == Atom("forward")
+"""
+
+ADMITTED["structural-recursion"] = (
+    TARGET,
+    'permitted("forward")',
+    'permitted("backward")',
+)
+
 
 def _source(definitions: str, forward: str, backward: str) -> str:
     """A module whose two rules are guarded by the given conditions.
@@ -157,20 +180,16 @@ def test_a_guard_calls_a_pure_computation(
     assert len(outcomes) == 2
 
 
-TARGET = """
+SPIN = """
 family Category : Type deriving (Eq)
     constructor Atom : String -> Category
     constructor Back : Category, Category -> Category
 
-define target(c : Category) : Category !{} =
-    case c
-        Atom(_) =>
-            return c
-        Back(x, _) =>
-            target(x)
+define spin(c : Category) : Category !{} =
+    spin(c)
 
 define permitted(rule : String) : Bool !{} =
-    let t <- target(Atom(rule))
+    let t <- spin(Atom(rule))
     return t == Atom("forward")
 """
 
@@ -208,13 +227,16 @@ define permitted(rule : String) : Bool !{} =
 """
 
 REFUSED = {
-    "structural-recursion": (
-        TARGET,
-        "calls 'target', which reaches itself (Licensed.when_forward -> permitted "
-        "-> target -> target); Quivers proves no recursive computation terminates, "
-        "and a guard must terminate",
+    "no-decrease": (
+        SPIN,
+        "guard 'Licensed.when_forward' reaches a recursive computation that "
+        "Quivers does not prove total by the size-change check: calls 'spin' in "
+        "a cycle with no decrease (spin -> spin)",
     ),
-    "mutual-recursion": (MUTUAL, "-> even -> odd -> even); Quivers proves no"),
+    "mutual-recursion-on-integers": (
+        MUTUAL,
+        "calls 'odd' in a cycle with no decrease (even -> odd -> even)",
+    ),
     "partial-primitive": (PARTIAL, "which is not total"),
 }
 
@@ -393,7 +415,8 @@ module Looping
     export define permission() : Crossing !{} =
         permission()
 """,
-        "calls 'main.Looping:permission', which reaches itself",
+        "calls 'main.Looping:permission' in a cycle with no decrease "
+        "(main.Looping:permission -> main.Looping:permission)",
     ),
     "not-total": (
         """

@@ -365,7 +365,7 @@ def test_guard_binding_refuses_a_different_body_with_the_same_identity(
         (
             "return i > j",
             "never(i, k, j)",
-            "calls 'never', which reaches itself \\(never -> never\\)",
+            "calls 'never' in a cycle with no decrease \\(never -> never\\)",
         ),
         ("return i > j", "return log(-1.0) < 0.0", "of type Real, whose equality"),
         ("return i > j", "return i % 2 == 0", "which is not total"),

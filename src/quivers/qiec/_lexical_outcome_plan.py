@@ -275,7 +275,8 @@ def _guard_trace(presentation: RulePresentation, decisions: int) -> dict[str, ob
     Returns
     -------
     dict of str to object
-        The count and a portable pair of ordered rule bindings and shared bodies.
+        The count and a portable pair of ordered rule bindings and shared
+        bodies: the conditions, then the recursive computations they call.
     """
     from quivers.qiec.serialization import dumps
 
@@ -292,7 +293,9 @@ def _guard_trace(presentation: RulePresentation, decisions: int) -> dict[str, ob
     )
     return {
         "checked_rule_guards": decisions,
-        "guard_bindings": dumps((bindings, presentation.conditions)),
+        "guard_bindings": dumps(
+            (bindings, (*presentation.conditions, *presentation.total))
+        ),
     }
 
 

@@ -1613,6 +1613,11 @@ class _DeductionsMixin:
                     if module is not None
                     else MappingProxyType({})
                 ),
+                callees=(
+                    {item.id: item for item in module.computations}
+                    if module is not None
+                    else MappingProxyType({})
+                ),
             )
         except DeductionPresentationError as refusal:
             raise CompileError(str(refusal), refusal.line, refusal.col) from refusal

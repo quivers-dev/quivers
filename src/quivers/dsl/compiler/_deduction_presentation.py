@@ -107,6 +107,7 @@ from quivers.qiec._deduction_guards import (
     GuardScope,
     _matched_arguments,
     abstract_callees,
+    total_callees,
     matched_type,
     scoped_guard,
 )
@@ -1661,6 +1662,7 @@ def deduction_presentation(
     *,
     guard_scope: GuardScope | None = None,
     abstract: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
+    callees: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
     defer_guards: bool = False,
 ) -> DeductionPresentation:
     """Read a deduction into its rule presentation.
@@ -1677,6 +1679,9 @@ def deduction_presentation(
     abstract
         The abstract computations of the checking program the deduction is
         read in, by identity; empty for every program that is run.
+    callees
+        The checked computations of the owning module, by identity, from
+        which the recursive computations the guards call are carried.
     defer_guards
         Read the matched patterns while their item declarations are being prepared.
 
@@ -2060,7 +2065,9 @@ def deduction_presentation(
     return (
         prepared
         if defer_guards
-        else bind_deduction_guards(prepared, guards or {}, guard_scope, abstract)
+        else bind_deduction_guards(
+            prepared, guards or {}, guard_scope, abstract, callees
+        )
     )
 
 
@@ -2069,6 +2076,7 @@ def bind_deduction_guards(
     guards: Mapping[str, NamedComputation],
     scope: GuardScope | None,
     abstract: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
+    callees: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
 ) -> DeductionPresentation:
     """Attach checked guards to the rule telescopes that already bind their fields.
 
@@ -2085,12 +2093,16 @@ def bind_deduction_guards(
     abstract
         The abstract computations of the checking program the deduction is
         checked in, by identity; empty for every program that is run.
+    callees
+        The checked computations of the owning module, by identity, from
+        which the recursive computations the guards call are carried.
 
     Returns
     -------
     DeductionPresentation
         The same rule patterns and identities carrying their checked guards,
-        with the abstract computations the guards call.
+        with the abstract computations the guards call and the recursive
+        computations they carry.
 
     Raises
     ------
@@ -2124,7 +2136,7 @@ def bind_deduction_guards(
         checked = used.get(body.name)
         if checked is None:
             try:
-                checked = scoped_guard(body, owner, scope, abstract)
+                checked = scoped_guard(body, owner, scope, abstract, callees)
             except (RuleError, dx.ValidationError) as error:
                 raise DeductionPresentationError(
                     str(error), source.line, source.col
@@ -2189,15 +2201,23 @@ def bind_deduction_guards(
     if not used:
         return prepared
     try:
+        carried = {
+            callee.id: callee
+            for guard in used.values()
+            for callee in total_callees(guard, callees, abstract, owner)
+        }
         called = {
             callee.id: callee
             for guard in used.values()
-            for callee in abstract_callees(guard, abstract, owner)
+            for callee in abstract_callees(
+                guard, abstract, owner, tuple(carried.values())
+            )
         }
         presentation = prepared.presentation.with_(
             rules=tuple(item.rule for item in rules),
             conditions=tuple(used.values()),
             abstract=tuple(called[identity] for identity in sorted(called, key=str)),
+            total=tuple(carried[identity] for identity in sorted(carried, key=str)),
         )
     except dx.ValidationError as error:
         # A guard the rule set cannot decide, such as one reading a term a

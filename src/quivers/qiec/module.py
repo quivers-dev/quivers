@@ -1361,8 +1361,11 @@ def _check_deduction_guard_scope(
     ------
     KernelError
         If a guard or its captured declarations disagree with the containing
-        module, or the guards call abstractly a computation that is not one
-        of the module's abstract computations.
+        module, the guards call abstractly a computation that is not one
+        of the module's abstract computations, the recursive computations
+        the presentation carries are not exactly those the guards' calls
+        reach in the module, or the size-change check does not prove them
+        total.
     """
     if guard_bodies is None:
         guard_bodies = {body.id: body for body in module.computations}
@@ -1378,6 +1381,7 @@ def _check_deduction_guard_scope(
                 "is not an abstract computation of the containing module; only "
                 "a checking program states abstract computations"
             )
+    carried: dict[ComputationId, NamedComputation] = {}
     for guard in presentation.conditions:
         outer = guard_bodies.get(guard.id)
         scoped = None
@@ -1399,19 +1403,23 @@ def _check_deduction_guard_scope(
                         f"deduction term guard {guard.name!r} must capture "
                         "its exact outer declarations"
                     )
-                scoped = _deduction_guards._term_guard_in_scope(
-                    outer,
-                    presentation.name,
-                    _deduction_guards.GuardScope(
-                        item_family=guard.item_family,
-                        item_constructors=guard.item_constructors,
-                        term_labels=guard.term_labels,
-                        data_label_types=guard.data_label_types,
-                        families=tuple(registry.families.values()),
-                        constructors=tuple(registry.constructors.values()),
-                    ),
-                    module.abstract_computations,
-                )
+                try:
+                    scoped = _deduction_guards._term_guard_in_scope(
+                        outer,
+                        presentation.name,
+                        _deduction_guards.GuardScope(
+                            item_family=guard.item_family,
+                            item_constructors=guard.item_constructors,
+                            term_labels=guard.term_labels,
+                            data_label_types=guard.data_label_types,
+                            families=tuple(registry.families.values()),
+                            constructors=tuple(registry.constructors.values()),
+                        ),
+                        module.abstract_computations,
+                        guard_bodies,
+                    )
+                except (_deduction_guards.RuleError, dx.ValidationError) as error:
+                    raise KernelError(str(error)) from error
             else:
                 scoped = _deduction_guards._guard_in_scope(outer, presentation.name)
         if scoped != guard:
@@ -1419,6 +1427,29 @@ def _check_deduction_guard_scope(
                 f"deduction rule guard {guard.name!r} must match "
                 "the outer module's checked computation"
             )
+        try:
+            reached = _deduction_guards.total_callees(
+                guard, guard_bodies, abstract, presentation.name
+            )
+            if not isinstance(guard, _deduction_guards._TermGuard):
+                _deduction_guards.check_total_callees(
+                    guard,
+                    {item.id: item for item in reached},
+                    _deduction_guards.GuardCarriers.of(
+                        registry.families.values(), registry.constructors.values()
+                    ),
+                    abstract,
+                )
+        except _deduction_guards.RuleError as error:
+            raise KernelError(str(error)) from error
+        carried.update((item.id, item) for item in reached)
+    if tuple(carried[identity] for identity in sorted(carried, key=str)) != (
+        presentation.total
+    ):
+        raise KernelError(
+            "deduction rule guards must carry exactly the outer module's "
+            "checked computations their recursive calls reach"
+        )
     return guard_bodies
 
 
@@ -1505,7 +1536,13 @@ def _recheck_bodies(
             source_protocol=module.source_protocol,
         )
     for computation in module.computations:
-        _validate_named_static_scope(computation, computation.telescope)
+        # A term guard's captured families are checked as families of the
+        # module, each under its own telescope; the computation's own scope
+        # covers its signature and body.
+        _validate_named_static_scope(
+            (computation.parameters, computation.type, computation.body),
+            computation.telescope,
+        )
         registry.validate_computation_type(computation.type)
         _validate_effect_instances(
             computation.type.effects,
