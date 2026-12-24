@@ -37,7 +37,7 @@ from tests.oracles.relation_paths import (
 _SOURCE = """
 object Sigma : {a, b}
 object Item : FinSet 1
-object Out : Real 1
+object Strings : String
 
 relation edit [algebra=ALGEBRA, states=1]
     input Sigma
@@ -210,7 +210,7 @@ def _wrappers(name: str, relation: Relation, algebra: str) -> str:
         + prelude
         + f"    let p <- {name}.sample{call}\n"
         + f"    {name}.text{tapes - 1}(p.tape{tapes - 1})\n"
-        + f"\nexport program {name}__sample({parameters}) : Item -> Out\n"
+        + f"\nexport program {name}__sample({parameters}) : Item -> Strings\n"
         + f"    let words <- traverse({list(range(_BATCH))}, i -> {name}__draw("
         + ", ".join(
             [f"t{tape}, s{tape}" for tape in range(tapes)]
