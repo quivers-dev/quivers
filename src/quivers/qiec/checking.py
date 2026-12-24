@@ -661,6 +661,37 @@ class KernelRegistry(QiecModel):
         return _record_layouts(self.families.values(), self.constructors)
 
     @cached_property
+    def _families_by_type(self) -> dict[TypeId, FamilyDecl]:
+        """Index the registered families by the identity of their type constructor.
+
+        `register_family` keeps the index current as families are added.
+
+        Returns
+        -------
+        dict of TypeId to FamilyDecl
+            Each registered family under its type constructor's identity.
+        """
+        return {
+            family.type_constructor.id: family for family in self.families.values()
+        }
+
+    def family_by_type_id(self, type_id: TypeId) -> FamilyDecl | None:
+        """The registered family whose type constructor has an identity.
+
+        Parameters
+        ----------
+        type_id : TypeId
+            A type constructor's identity.
+
+        Returns
+        -------
+        FamilyDecl or None
+            The family introducing that constructor, or ``None`` when no
+            registered family does (a built-in type constructor, say).
+        """
+        return self._families_by_type.get(type_id)
+
+    @cached_property
     def _inert_bodies(self) -> dict[ComputationId, Computation]:
         """Remember proofs for the actual immutable bodies checked here.
 
@@ -943,6 +974,7 @@ class KernelRegistry(QiecModel):
         )
         self._record_type_constructor(family.type_constructor)
         self.families[family.id] = family
+        self._families_by_type[family.type_constructor.id] = family
         self._pure_records.update(_record_layouts((family,), self.constructors))
 
     def register_constructor(self, constructor: ConstructorDecl) -> None:
@@ -1441,9 +1473,9 @@ class KernelRegistry(QiecModel):
             a non-family type is rejected.
         """
         self.validate_static(type_)
-        for family in self.families.values():
-            if family.type_constructor == type_.constructor:
-                return family
+        family = self.family_by_type_id(type_.constructor.id)
+        if family is not None and family.type_constructor == type_.constructor:
+            return family
         raise KernelError(f"unknown indexed family type {type_.constructor.name!r}")
 
 

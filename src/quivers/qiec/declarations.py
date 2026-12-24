@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import cached_property
+
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 import didactic.api as dx
@@ -83,9 +85,9 @@ class FamilyDecl(QiecModel):
         if len(set(self.constructors)) != len(self.constructors):
             raise ValueError(f"duplicate constructor in family {self.name!r}")
 
-    @property
+    @cached_property
     def type_constructor(self) -> TypeConstructorRef:
-        """The type constructor this family introduces.
+        """The type constructor this family introduces, derived once per family.
 
         Returns
         -------
@@ -93,7 +95,8 @@ class FamilyDecl(QiecModel):
             A constructor whose identity is derived from the family's,
             taking the parameters and indices together as its telescope.
             Deriving rather than storing it keeps the two from drifting
-            apart.
+            apart; a family is immutable, so the derivation is made on
+            first access and kept.
         """
         return TypeConstructorRef(
             id=TypeId.derive("family", str(self.id)),

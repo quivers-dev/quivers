@@ -1512,14 +1512,14 @@ def _family_of(type_: TypeApplication, registry: KernelRegistry) -> FamilyDecl |
     FamilyDecl or None
         The family, or ``None`` for a built-in type constructor.
     """
-    for family in registry.families.values():
-        if family.type_constructor.id == type_.constructor.id:
-            try:
-                registry.validate_static(type_)
-            except KernelError:
-                return None
-            return family
-    return None
+    family = registry.family_by_type_id(type_.constructor.id)
+    if family is None:
+        return None
+    try:
+        registry.validate_static(type_)
+    except KernelError:
+        return None
+    return family
 
 
 __all__ = [

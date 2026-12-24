@@ -686,10 +686,7 @@ class _PatternElaboration:
         bool
             True when its constructor is a family's type constructor.
         """
-        return any(
-            family.type_constructor.id == type_.constructor.id
-            for family in self.registry.families.values()
-        )
+        return self.registry.family_by_type_id(type_.constructor.id) is not None
 
     def _family_by_id(self: _Elaborator, family: FamilyId) -> FamilyDecl:
         """A registered family by identity.
