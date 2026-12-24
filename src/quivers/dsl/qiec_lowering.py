@@ -3159,6 +3159,46 @@ class _Elaborator(
         self._init_rows()
         self._init_axes()
 
+    def _lower_value(
+        self,
+        authored: surface.QiecValue,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None = None,
+        path: tuple[str | int, ...] = (),
+        expected: TypeExpr | None = None,
+    ) -> Value:
+        """Lower a value through the axis pass, which hands on to the row pass.
+
+        The axis and row passes both lower values. The axis pass owns
+        tabulations, reductions and axis selection and passes every other
+        form to the row pass, which owns the forms it adds and passes the
+        rest to `_lower_value_head`.
+
+        Parameters
+        ----------
+        authored : surface.QiecValue
+            The authored value.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the position.
+        expected : TypeExpr or None
+            The type the position calls for, when known.
+
+        Returns
+        -------
+        Value
+            The lowered value.
+        """
+        return _AxisElaboration._lower_value(
+            self, authored, scope, context, static_bindings, path, expected
+        )
+
     def declare_data_layer(self) -> None:
         """Declare every family, constructor, effect, and instance of the source.
 
@@ -7347,21 +7387,22 @@ class _Elaborator(
             element, the entries do not all have one type, or the
             expected type is not a tensor.
         """
-        expected_split = tensor_shape(expected) if expected is not None else None
-        if expected is not None and expected_split is None:
-            self._fail(
-                authored,
-                phrase(
-                    "a list literal is a Tensor, but ",
-                    mention_type(expected),
-                    " is expected here",
-                ),
-                code="qiec-primitive",
-                operand=expected,
-            )
-        if expected_split is not None:
+        expected_leading: IndexTerm | None = None
+        if expected is not None:
+            expected_split = tensor_shape(expected)
+            if expected_split is None:
+                self._fail(
+                    authored,
+                    phrase(
+                        "a list literal is a Tensor, but ",
+                        mention_type(expected),
+                        " is expected here",
+                    ),
+                    code="qiec-primitive",
+                    operand=expected,
+                )
             element, dimensions = expected_split
-            leading = dimensions[0]
+            expected_leading = leading = dimensions[0]
             if isinstance(leading, IndexLiteral) and leading.value != len(
                 authored.items
             ):
@@ -7430,10 +7471,9 @@ class _Elaborator(
             )
         entry_type = types[0] if types else entry_hint
         inner = tensor_shape(entry_type)
-        if expected_split is not None and isinstance(expected_split[1][0], AxisExtent):
+        if expected is not None and isinstance(expected_leading, AxisExtent):
             # a literal over a finite type lists its entries in the type's
             # element order, and has the expected type
-            assert expected is not None
             result_type = expected
         elif inner is None:
             result_type = tensor_type(
