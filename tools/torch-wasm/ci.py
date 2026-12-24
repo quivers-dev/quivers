@@ -76,15 +76,17 @@ def plan(destination: Path) -> None:
             targets.append("emcc")
         images = " ".join(targets)
         matrix.append({"index": i, "name": name, "oracles": images})
-    # Run the jobs that challenge wasm32 address space first. Interleave
-    # the remaining groups so a slow family cannot block all the others.
-    matrix.sort(
-        key=lambda job: (
-            not any(test_file(node) in _MEMORY_CASES for node in jobs[job["name"]]),
-            find_job(suite, job["name"])[1],
-            -len(jobs[job["name"]]),
-        )
-    )
+
+    # Exercise both wasm32 memory limits and the linked grammar parsers
+    # early. Interleave the other shards so no family blocks the rest.
+    def priority(job):
+        _, shard = find_job(suite, job["name"])
+        nodes = jobs[job["name"]]
+        files = {test_file(node) for node in nodes}
+        parser = shard == 1 and "tests/cli/test_migration_hash_invariance.py" in files
+        return not (parser or files & _MEMORY_CASES), shard, -len(nodes)
+
+    matrix.sort(key=priority)
     print(f"{len(nodes)} native tests in {len(jobs)} jobs")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         print("matrix=" + json.dumps(matrix), file=output)
