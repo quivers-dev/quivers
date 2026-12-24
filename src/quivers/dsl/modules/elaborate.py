@@ -5810,12 +5810,14 @@ class ModuleSystem:
     ) -> None:
         """Refuse a member named below an abstract family of a parameter.
 
-        A signature states an abstract family, or the item family of a
-        deduction bound, and nothing below it: a member derived for the
-        family, such as its fold or its `show`, is declared with each
-        module or deduction that gives the family, and an argument's own
-        may differ from another's. Generic code that names one is refused
-        where it names it.
+        A signature states an abstract family, the item family of a
+        deduction bound, or an abstract family every deduction provides
+        (its certificates), and nothing below it beyond what it states: a
+        member derived for the family, such as its fold or its `show`, and
+        a constructor of a provided abstract family, such as a rule node
+        of a certificate, are each argument's own and may differ from
+        another's. Generic code that names one is refused where it names
+        it.
 
         Parameters
         ----------
@@ -5830,15 +5832,47 @@ class ModuleSystem:
         ------
         ModuleError
             With code ``module-abstraction``, if ``symbol`` is an abstract
-            family or the item family of a module parameter's signature.
+            family, the item family, or a provided abstract family of a
+            module parameter's signature.
         """
         bound = self.known_signature(symbol.module)
         if bound is None:
             return
         item = next((entry for entry in bound.items if entry.name == symbol.name), None)
-        if item is None or item.form not in ("abstract", "items"):
+        if item is None or item.form not in ("abstract", "items", "provided"):
             return
-        member = f"{written_item(flat_name(symbol.module, symbol.name))}.{'.'.join(path)}"
+        family = written_item(flat_name(symbol.module, symbol.name))
+        member = f"{family}.{'.'.join(path)}"
+        if item.form == "provided":
+            provided = next(
+                (entry for entry in DEDUCTION_INTERFACE if entry.name == symbol.name),
+                None,
+            )
+            if provided is None or provided.kind != "family" or not provided.abstract:
+                return
+            uses = [
+                written_item(flat_name(symbol.module, entry.name))
+                for entry in DEDUCTION_INTERFACE
+                if entry.name != symbol.name
+                and any(
+                    entry.name == stated.name and stated.form == "provided"
+                    for stated in bound.items
+                )
+                and (
+                    entry.name.startswith(f"{symbol.name}.")
+                    or _member_mentions(entry, symbol.name)
+                )
+            ]
+            raise module_error(
+                "module-abstraction",
+                f"{member} is not a member of the bound {bound.display}: the bound "
+                f"states {family} abstract, since its constructors are each "
+                "deduction's own and an extension's differ from the core's, so "
+                "generic code names none of them; it holds a value of "
+                f"{family} and uses it through what the bound states with it, "
+                + _listed(uses),
+                location,
+            )
         if item.form == "items":
             raise module_error(
                 "module-abstraction",
@@ -7815,6 +7849,70 @@ def _display_realization(realization: Realization) -> str:
     if isinstance(realization, TypeRealization):
         return _display_type(realization.type_expr)
     return type(realization).__name__
+
+
+def _mentions(type_: MemberType, name: str) -> bool:
+    """Whether a member type of the deduction interface mentions a family.
+
+    Parameters
+    ----------
+    type_ : MemberType
+        The type.
+    name : str
+        The family's name below the deduction.
+
+    Returns
+    -------
+    bool
+        Whether ``name`` occurs in ``type_``.
+    """
+    match type_:
+        case NamedMemberType(name=named):
+            return named == name
+        case MemberProductType(components=components):
+            return any(_mentions(component, name) for component in components)
+        case MemberFunctionType(parameter=parameter, result=result):
+            return _mentions(parameter, name) or _mentions(result, name)
+        case _:
+            return False
+
+
+def _member_mentions(member: InterfaceMember, name: str) -> bool:
+    """Whether an interface member takes or gives a value of a family.
+
+    Parameters
+    ----------
+    member : InterfaceMember
+        A member of the deduction interface.
+    name : str
+        The family's name below the deduction.
+
+    Returns
+    -------
+    bool
+        Whether a parameter or the result of ``member`` mentions ``name``.
+    """
+    return any(_mentions(parameter, name) for parameter in member.parameters) or (
+        member.kind != "family" and _mentions(member.result, name)
+    )
+
+
+def _listed(names: list[str]) -> str:
+    """Names joined as a sentence lists them: ``a``, ``a and b``, ``a, b and c``.
+
+    Parameters
+    ----------
+    names : list[str]
+        The names, at least one.
+
+    Returns
+    -------
+    str
+        The list.
+    """
+    if len(names) == 1:
+        return names[0]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _display_type(node: dx.Model) -> str:

@@ -148,6 +148,169 @@ ORDINARY_REFUSAL = (
     "gives the family; generic code reaches only what the signature states"
 )
 
+BUILT = """\
+import std.semiring
+
+theory NL
+    sorts Structure
+    operations
+        fork : Structure, Structure -> Structure
+
+theory NLP
+    include NL
+    equations
+        exchange : fork(x, y) = fork(y, x)
+
+deduction signature Sequents
+    atoms plain, fork, s, goal, a, b
+    rule seed : s(a) |- s(fork(plain, a, b))
+    rule finish : s(fork(plain, X, Y)) |- goal
+
+view plain_nlp : NLP -> Sequents
+    Structure => Item
+    fork(x, y) => fork(plain, x, y)
+
+object Word : FinSet 1
+
+deduction Base[W = std.semiring.Boolean] : Word -> Word
+    extends Sequents
+
+deduction Exchange[W = std.semiring.Boolean] : Word -> Word
+    extends Sequents, plain_nlp
+
+define rebuilt(module K : Deduction[W = std.semiring.Boolean] extends Sequents) : Bool !{} =
+    let start = K.s(K.a)
+    let facts = K.weighted_cons(start, true, K.weighted_nil)
+    let result <- K.Certificate.search(facts, K.s(K.fork(K.plain, K.a, K.b)), 10, 100)
+    case result
+        K.WitnessResult.Proved(proof) =>
+            let whole = K.Certificate.rule.finish(K.goal, K.a, K.b, proof)
+            let checked <- K.Certificate.check(facts, K.goal, whole)
+            case checked
+                K.WitnessResult.Valid =>
+                    return true
+                _ =>
+                    return false
+        _ =>
+            return false
+
+test "a built rule certificate replays at the base" =
+    expect rebuilt(Base)
+"""
+
+MATCHED = """\
+import std.semiring
+
+theory NL
+    sorts Structure
+    operations
+        fork : Structure, Structure -> Structure
+
+theory NLP
+    include NL
+    equations
+        exchange : fork(x, y) = fork(y, x)
+
+deduction signature Sequents
+    atoms plain, fork, s, goal, a, b
+    rule seed : s(a) |- s(fork(plain, a, b))
+    rule finish : s(fork(plain, X, Y)) |- goal
+
+view plain_nlp : NLP -> Sequents
+    Structure => Item
+    fork(x, y) => fork(plain, x, y)
+
+object Word : FinSet 1
+
+deduction Base[W = std.semiring.Boolean] : Word -> Word
+    extends Sequents
+
+deduction Exchange[W = std.semiring.Boolean] : Word -> Word
+    extends Sequents, plain_nlp
+
+define premises(module K : Deduction[W = std.semiring.Boolean] extends Sequents) : Int !{} =
+    let start = K.s(K.a)
+    let facts = K.weighted_cons(start, true, K.weighted_nil)
+    let result <- K.Certificate.search(facts, K.goal, 10, 100)
+    case result
+        K.WitnessResult.Proved(K.Certificate.rule.finish(_, _, _, _)) =>
+            return 1
+        K.WitnessResult.Proved(_) =>
+            return 2
+        _ =>
+            return 0
+
+test "a generic match on a rule certificate at the base" =
+    expect premises(Base) == 1
+"""
+
+SEARCHED = """\
+import std.semiring
+
+theory NL
+    sorts Structure
+    operations
+        fork : Structure, Structure -> Structure
+
+theory NLP
+    include NL
+    equations
+        exchange : fork(x, y) = fork(y, x)
+
+deduction signature Sequents
+    atoms plain, fork, s, goal, a, b
+    rule seed : s(a) |- s(fork(plain, a, b))
+    rule finish : s(fork(plain, X, Y)) |- goal
+
+view plain_nlp : NLP -> Sequents
+    Structure => Item
+    fork(x, y) => fork(plain, x, y)
+
+object Word : FinSet 1
+
+deduction Base[W = std.semiring.Boolean] : Word -> Word
+    extends Sequents
+
+deduction Exchange[W = std.semiring.Boolean] : Word -> Word
+    extends Sequents, plain_nlp
+
+define searched(module K : Deduction[W = std.semiring.Boolean] extends Sequents) : Bool !{} =
+    let start = K.s(K.a)
+    let facts = K.weighted_cons(start, true, K.weighted_nil)
+    let result <- K.Certificate.search(facts, K.goal, 10, 100)
+    case result
+        K.WitnessResult.Proved(proof) =>
+            let checked <- K.Certificate.check(facts, K.goal, proof)
+            case checked
+                K.WitnessResult.Valid =>
+                    return true
+                _ =>
+                    return false
+        _ =>
+            return false
+
+test "search and check at the base" =
+    expect searched(Base)
+
+test "search and check at the extension" =
+    expect searched(Exchange)
+"""
+
+CERTIFICATE_REFUSAL = (
+    "K.Certificate.rule.finish is not a member of the bound Deduction[W = "
+    "std.semiring.Boolean] extends Sequents: the bound states K.Certificate "
+    "abstract, since its constructors are each deduction's own and an "
+    "extension's differ from the core's, so generic code names none of them; it "
+    "holds a value of K.Certificate and uses it through what the bound states "
+    "with it, K.WitnessResult.Proved, K.Certificate.search and "
+    "K.Certificate.check"
+)
+
+CERTIFICATE_CASES = {
+    "building a rule certificate": (BUILT, "K.Certificate.rule.finish(K.goal"),
+    "matching a rule certificate": (MATCHED, "K.Certificate.rule.finish(_"),
+}
+
 
 def test_a_derived_member_of_a_bound_is_refused_where_it_is_named(
     tmp_path: Path,
@@ -204,3 +367,43 @@ def test_a_derived_member_of_an_abstract_family_is_refused_where_it_is_named(
     path.write_text(ORDINARY, encoding="utf-8")
     (error,) = [d for d in check_file(path) if d.severity == "error"]
     assert (error.code, error.message) == ("module-abstraction", ORDINARY_REFUSAL)
+
+
+@pytest.mark.parametrize(
+    "case", CERTIFICATE_CASES.values(), ids=CERTIFICATE_CASES.keys()
+)
+def test_a_certificate_constructor_of_a_bound_is_refused_where_it_is_named(
+    tmp_path: Path, case: tuple[str, str]
+) -> None:
+    source, written = case
+    (line,) = [
+        number
+        for number, text in enumerate(source.splitlines(), start=1)
+        if written in text
+    ]
+    column = source.splitlines()[line - 1].index("K.Certificate.rule.finish")
+    with pytest.raises(ModuleError) as caught:
+        loads(source)
+    diagnostic = caught.value.diagnostic
+    assert caught.value.code == "module-abstraction"
+    assert diagnostic.message == CERTIFICATE_REFUSAL
+    assert (diagnostic.location.line, diagnostic.location.column) == (line, column)
+    path = tmp_path / "main.qvr"
+    path.write_text(source, encoding="utf-8")
+    (error,) = [d for d in check_file(path) if d.severity == "error"]
+    assert (error.code, error.message) == ("module-abstraction", CERTIFICATE_REFUSAL)
+    assert (error.line, error.col) == (line, column)
+    assert "#K:" not in error.message
+    report = run_module(path, None, roots=(tmp_path,))
+    assert CERTIFICATE_REFUSAL in report.error
+
+
+def test_generic_search_and_check_run_at_the_base_and_at_an_extension_with_laws(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "main.qvr"
+    path.write_text(SEARCHED, encoding="utf-8")
+    assert [d for d in check_file(path) if d.severity == "error"] == []
+    report = run_module(path, None, roots=(tmp_path,))
+    assert report.ok, report.error
+    assert [result.status for result in report.results] == ["passed", "passed"]

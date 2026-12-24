@@ -1047,7 +1047,12 @@ algebra on `I`'s carrier matches. As in the header, the bracket's label names no
 `[S = I]` reads alike. The witness part belongs to a deduction whose algebra is Boolean, so only a
 bound whose bracket fixes such an instance states it; under any other bound, naming
 `D.Certificate` or a member below it is refused with that reason and the bound to write
-(`name-unknown`). One proof search stated over a core then runs on every Boolean calculus that
+(`name-unknown`). The bound states `D.Certificate` abstract: its constructors are each deduction's
+own, and an extension's differ from the core's (a deduction with [structural laws](#structural-laws)
+adds conversion fields to every rule node). Generic code therefore names none of them; building or
+matching `D.Certificate.rule.r` or `D.Certificate.fact` there is refused (`module-abstraction`).
+It holds a certificate as a value, receives one from `D.WitnessResult.Proved`, and passes it to
+`D.Certificate.check`. One proof search stated over a core then runs on every Boolean calculus that
 extends it:
 
 <!-- compile: standalone -->
@@ -1349,7 +1354,7 @@ defines the classes and the derivations.
 | `qiec-structural-law` | an interpretation or index map that does not establish a structural law of the deduction it reads |
 | `qiec-deduction` | an unknown signature or lexicon module, an atom or rule declared by two origins, an entry category using an atom its signature lacks, a lexicon for a signature the deduction does not extend, a signature rule applying an undeclared symbol, an ill-formed schema, constraint, or instance, `shared` with `parent` |
 | `qiec-deriving` | a fold over an extension's items with no clause for a constructor |
-| `module-abstraction` | generic code assuming the core's constructors are all there are, naming a member derived for the bound's items such as `D.Item.fold`, or using an open atom with two arities or one slot as an `Int` and as an item |
+| `module-abstraction` | generic code assuming the core's constructors are all there are, naming a member derived for the bound's items such as `D.Item.fold` or a constructor of its certificates such as `D.Certificate.rule.r`, or using an open atom with two arities or one slot as an `Int` and as an item |
 | `signature-mismatch` | a deduction that does not extend the signature, a module for a deduction, other slot sorts, an open atom with another arity or other slot sorts than generic code's uses require, a deduction in another semiring than a bound's bracket fixes, a deduction generic over a semiring theory, a parameter bounded without a bracket passed to a bound with one, a fact query called on a deduction with a lexicon |
 | `signature-item` | a bound's bracket ranging over a theory, `Deduction[W : T] extends S` |
 | `name-unknown` | an extension's constructor named in generic code over the core, a witness member under a bound that fixes no Boolean instance, a provided member an atom of the core shadows |
