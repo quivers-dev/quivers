@@ -395,17 +395,27 @@ def _worker_product(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     torch.Tensor
         The elementwise product.
     """
+    # An opaque call hides the multiply from the graph's product-square-
+    # mean fusion. Only the adjoint with a single varying factor needs it.
     if (
-        type(left) is not torch.Tensor
+        left is right
+        or not torch.is_grad_enabled()
+        or type(left) is not torch.Tensor
         or type(right) is not torch.Tensor
+        or left.requires_grad == right.requires_grad
         or left.ndim < 2
         or right.ndim != left.ndim
         or left.numel() * right.numel() < (1 << 23)
     ):
         return torch.mul(left, right)
     from quivers._traced import opaque_call
-    from quivers.qiec.axis_kernels import _bounded_product
+    from quivers.qiec.axis_kernels import _PRODUCT_TILE_BYTES, _bounded_product
 
+    # numel(left) * numel(right) counts shared axes twice. Keep small
+    # broadcasts visible too, even when both operands have a long axis.
+    width = math.prod(map(max, left.shape, right.shape))
+    if width * left.element_size() <= _PRODUCT_TILE_BYTES:
+        return torch.mul(left, right)
     return opaque_call(_bounded_product, left, right)
 
 

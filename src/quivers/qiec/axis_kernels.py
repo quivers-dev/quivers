@@ -536,8 +536,11 @@ class _BroadcastProduct(torch.autograd.Function):
         return result, None, None, None, None
 
 
+_PRODUCT_TILE_BYTES = 64 << 20
+
+
 def _bounded_product(
-    left: torch.Tensor, right: torch.Tensor, limit: int = 64 << 20
+    left: torch.Tensor, right: torch.Tensor, limit: int = _PRODUCT_TILE_BYTES
 ) -> torch.Tensor:
     """Bound the derivative workspace of a real broadcast with one fixed factor.
 

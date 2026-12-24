@@ -29,6 +29,33 @@ def _data(*shape: int, seed: int = 0) -> torch.Tensor:
     return torch.randn(*shape, generator=generator, dtype=torch.float64)
 
 
+@pytest.mark.parametrize("gradients", [(False, False), (True, True), (True, False)])
+def test_worker_product_keeps_fusible_means_visible(monkeypatch, gradients):
+    from quivers.core import signal
+    from quivers.qiec.primitives import _worker_product
+
+    calls = []
+    original = signal._mean_squared_product
+
+    def recording(*args):
+        calls.append(True)
+        return original(*args)
+
+    def compute(x, h):
+        table = _worker_product(x, h)
+        return torch.mean(_worker_product(table, table), -1)
+
+    monkeypatch.setattr(signal, "_mean_squared_product", recording)
+    monkeypatch.setattr(signal, "_native_squared_product_operator", lambda: None)
+    x = _data(1, 8, 1024).requires_grad_(gradients[0])
+    h = _data(4, 1, 1024).requires_grad_(gradients[1])
+    with torch.set_grad_enabled(any(gradients)):
+        _, graph = trace(compute, (x, h))
+        assert isinstance(graph, TracedGraph)
+        torch.testing.assert_close(graph.call((x, h)), (x * h).square().mean(-1))
+    assert calls == [True]
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_tiled_product_keeps_broadcast_reduction_and_two_derivatives(reverse):
     x = _data(1, 7, 5).requires_grad_()

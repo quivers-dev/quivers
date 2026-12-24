@@ -124,6 +124,8 @@ jobs:
             tests/qiec/test_spectral_kernels.py::test_checked_rdft_band_uses_bounded_transforms \
             tests/test_runtime_dependencies.py \
             tests/qiec/test_wasm_text.py::test_quote_string \
+            tests/qiec/test_tabulation.py::test_squared_table_mean_preserves_warm_scores_and_derivatives \
+            tests/qiec/test_axis_kernels.py::test_worker_product_keeps_fusible_means_visible \
             tests/dsl/deductions/test_binder_slots.py \
             tests/dsl/deductions/test_text_slots.py \
             tests/test_docs_bibliography.py \
