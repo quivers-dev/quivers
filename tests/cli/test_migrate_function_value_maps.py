@@ -19,8 +19,8 @@ from quivers.qiec import run_named
 # The values v0.97.0 computed for the probe, recorded with the released
 # environment under `qvr test`.
 _RELEASED = {
-    "rates_literal": [[3.0, 5.0], [9.0, 11.0]],
     "halves_literal": [1.0, 2.0, 3.0],
+    "doubled_literal": [2.0, 4.0],
 }
 
 

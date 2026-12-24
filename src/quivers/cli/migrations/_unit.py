@@ -49,6 +49,7 @@ from quivers.dsl.loading import check_flat_program, module_stem
 from quivers.dsl.modules import MappingLoader, ModuleGraph, load_source_graph
 from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
 from quivers.dsl.modules.errors import ModuleError
+from quivers.dsl.modules.identity import parse_module_path
 from quivers.dsl.modules.interpret import FlatProgram, interpret
 from quivers.dsl.modules.resolve import Resolution
 from quivers.dsl.parser import ParseError
@@ -466,7 +467,9 @@ class MigrationUnit(ValueModel):
         """The unit's loose files below each directory, by module path.
 
         A module path is taken from the first directory a file lies below,
-        in the order given. Each module is labelled with its file's path in
+        in the order given; a file whose relative path is not a module
+        path, such as ``lexical-uncertainty.qvr``, is a root that no module
+        imports, so it is not listed. Each module is labelled with its file's path in
         the unit, so that a declaration read from it is placed in that file.
         """
         modules: dict[str, str] = {}
@@ -482,6 +485,12 @@ class MigrationUnit(ValueModel):
                     candidate.relative_to(directory).with_suffix("").parts
                 )
                 if relative in modules:
+                    continue
+                try:
+                    parse_module_path(relative)
+                except ValueError:
+                    # A file named by no module path is a root no module
+                    # imports, as the file system's loader lists it.
                     continue
                 modules[relative] = item.source.decode("utf-8")
                 labels[relative] = item.path

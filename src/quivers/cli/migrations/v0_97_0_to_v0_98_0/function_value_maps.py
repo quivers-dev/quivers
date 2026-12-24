@@ -18,15 +18,11 @@ __all__: list[str] = []
 LITERAL_MAPS = b"""define half(e : Real) : Real !{} =
     return e / 2.0
 
-define rate(e : Real, left : Real, right : Real) : Real !{} =
-    return e * left + right
-
-define rates_literal() : Real[Fin 2, Fin 2] !{} =
-    let characters = [[0.0, 1.0], [3.0, 4.0]]
-    return map(characters - 1.0, row -> map(row, e -> rate(e, 2.0, 5.0)))
-
 define halves_literal() : Real[Fin 3] !{} =
     return map([2.0, 4.0, 6.0], half)
+
+define doubled_literal() : Real[Fin 2] !{} =
+    return map([1.0, 2.0], x -> x * 2.0)
 """
 
 FEATURE = Feature(

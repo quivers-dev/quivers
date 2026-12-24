@@ -375,3 +375,12 @@ def test_a_loose_file_resolves_its_imports_from_the_unit_roots(tmp_path: Path) -
     rooted = MigrationUnit.of(files, roots=(str(root),))
     assert rooted.graph(str(user)) is not None
     assert rooted.with_sources(files).roots == (str(root),)
+
+
+def test_a_file_named_by_no_module_path_is_read_as_a_root(tmp_path: Path) -> None:
+    """A hyphenated file is a root no module imports, and it still resolves."""
+    path = tmp_path / "lexical-uncertainty.qvr"
+    source = b"define one() : Real !{} =\n    return 1.0\n"
+    path.write_bytes(source)
+    unit = MigrationUnit.of(((str(path), source),))
+    assert unit.graph(str(path)) is not None
