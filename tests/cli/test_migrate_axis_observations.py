@@ -13,7 +13,7 @@ from quivers.cli.migrations._common import (
 )
 from quivers.cli.migrations._features import Feature, apply_edits, migrate_unit_with
 from quivers.cli.migrations._unit import (
-    AxisReads,
+    CheckedFile,
     FileContext,
     LocatedObservation,
     MigrationUnit,
@@ -154,7 +154,7 @@ SOURCE = (
 )
 
 
-def _released_axes(path: Path, text: str, reads: AxisReads) -> str:
+def _released_axes(path: Path, text: str, reads: CheckedFile) -> str:
     """Run the selection rewrite once over a file whose observations are given."""
     unit = _unit(path, text)
     unit.reads[str(path)] = reads
@@ -164,8 +164,8 @@ def _released_axes(path: Path, text: str, reads: AxisReads) -> str:
     return apply_edits(source, edits).decode("utf-8")
 
 
-def _observed(observation: SelectionObservation) -> AxisReads:
-    return AxisReads(
+def _observed(observation: SelectionObservation) -> CheckedFile:
+    return CheckedFile(
         observations=(LocatedObservation(line=2, column=26, observation=observation),)
     )
 
@@ -189,5 +189,5 @@ def test_a_binder_selecting_the_released_axis_keeps_its_spelling(
 def test_a_binder_index_no_program_elaborated_is_written_as_an_int_index(
     tmp_path: Path,
 ) -> None:
-    rewritten = _released_axes(tmp_path / "s.qvr", SOURCE, AxisReads(observations=()))
+    rewritten = _released_axes(tmp_path / "s.qvr", SOURCE, CheckedFile(observations=()))
     assert rewritten == SOURCE.replace("m[j]", "m[int(j)]")

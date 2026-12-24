@@ -61,6 +61,34 @@ from quivers.packages.workspace import (
 from quivers.packages.workspace import Resolution as WorkspaceResolution
 
 
+def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int]:
+    """The code and place of the first coded diagnostic along an error's causes.
+
+    Parameters
+    ----------
+    error : BaseException
+        The error a check raised; an entry point may wrap the compiler's
+        diagnostic in an error of its own.
+
+    Returns
+    -------
+    tuple[str | None, str | None, int]
+        The code, file and 1-based line of the first `ModuleError` or
+        `QiecDiagnosticError` in the chain of ``error`` and its causes;
+        ``(None, None, 0)`` when there is none, and a file of None with
+        line 0 when the diagnostic is not located.
+    """
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, QiecDiagnosticError):
+            return str(current.code), current.file or None, current.line
+        if isinstance(current, ModuleError):
+            location = current.diagnostic.location
+            return str(current.code), location.file, location.line
+        current = current.__cause__
+    return None, None, 0
+
+
 def _same_file(label: str, path: str) -> bool:
     """Whether a compiler's file label names a unit's file."""
     if label == path:
@@ -194,8 +222,8 @@ class LocatedObservation(dx.Model):
     )
 
 
-class AxisReads(dx.Model):
-    """How the compiler reads the axes of one file of a unit.
+class CheckedFile(dx.Model):
+    """What the target compiler finds when it checks one file of a unit.
 
     Parameters
     ----------
@@ -207,12 +235,22 @@ class AxisReads(dx.Model):
     failure : str or None
         The compiler's diagnostic when the file's program does not check;
         the observations then cover what was elaborated before it.
+    failure_code : str or None
+        The diagnostic's code when it carries one (``qiec-effect-interchange``,
+        for instance); None when the program checks or the error has no code.
+    failure_file : str or None
+        The file the coded diagnostic is located in, when it is located.
+    failure_line : int
+        Its 1-based line, or 0 when it is not located.
     """
 
     observations: tuple[LocatedObservation, ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     failure: str | None = None
+    failure_code: str | None = None
+    failure_file: str | None = None
+    failure_line: int = 0
 
 
 class MigrationUnit(ValueModel):
@@ -231,7 +269,7 @@ class MigrationUnit(ValueModel):
     graphs : dict[str, ModuleGraph]
         The loaded module graph rooted at each file already asked for, by
         path; filled on demand.
-    reads : dict[str, AxisReads]
+    reads : dict[str, CheckedFile]
         How the compiler reads each file's axes, by path; filled on demand.
     """
 
@@ -245,7 +283,7 @@ class MigrationUnit(ValueModel):
     graphs: dict[str, ModuleGraph] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
-    reads: dict[str, AxisReads] = dx.field(
+    reads: dict[str, CheckedFile] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -436,13 +474,16 @@ class MigrationUnit(ValueModel):
         """Interpret the module graph rooted at one file of the unit."""
         return interpret(self.graph(path))
 
-    def axis_reads(self, path: str) -> AxisReads:
-        """How the compiler reads the axes of one file of the unit.
+    def checked(self, path: str) -> CheckedFile:
+        """Check one file of the unit with the target compiler.
 
         The program rooted at the file is checked as every entry point
         checks it (`quivers.dsl.loading.check_flat_program`, each verdict
         made afresh), with the axis observer set; each reshaping call and
-        selection elaborated in the file is kept with its place in it.
+        selection elaborated in the file is kept with its place in it, and
+        a refusal is kept with its code. A hop reads from this what only
+        the compiler decides: how an axis is selected, whether a claim
+        holds.
 
         Parameters
         ----------
@@ -451,9 +492,9 @@ class MigrationUnit(ValueModel):
 
         Returns
         -------
-        AxisReads
-            The file's observations, and the check's diagnostic when the
-            program does not check.
+        CheckedFile
+            The file's observations, and the check's diagnostic and its
+            code when the program does not check.
 
         Raises
         ------
@@ -472,6 +513,9 @@ class MigrationUnit(ValueModel):
             ) from error
         seen: list[KernelCallObservation | SelectionObservation] = []
         failure: str | None = None
+        code: str | None = None
+        failed_in: str | None = None
+        failed_at = 0
         token = AXIS_OBSERVER.set(seen.append)
         try:
             with using_checked_verdicts(DirectVerdicts()):
@@ -480,6 +524,7 @@ class MigrationUnit(ValueModel):
             ModuleError, PackageError, ParseError, CompileError, QiecDiagnosticError
         ) as error:
             failure = str(error)
+            code, failed_in, failed_at = _diagnostic(error)
         finally:
             AXIS_OBSERVER.reset(token)
         located: list[LocatedObservation] = []
@@ -490,7 +535,13 @@ class MigrationUnit(ValueModel):
             located.append(
                 LocatedObservation(line=place.line, column=item.col, observation=item)
             )
-        found = AxisReads(observations=tuple(located), failure=failure)
+        found = CheckedFile(
+            observations=tuple(located),
+            failure=failure,
+            failure_code=code,
+            failure_file=failed_in,
+            failure_line=failed_at,
+        )
         self.reads[path] = found
         return found
 
@@ -680,7 +731,7 @@ UnitMigrator = Callable[[MigrationUnit], UnitMigration]
 
 
 __all__ = [
-    "AxisReads",
+    "CheckedFile",
     "LocatedObservation",
     "FileContext",
     "FileMigrationError",

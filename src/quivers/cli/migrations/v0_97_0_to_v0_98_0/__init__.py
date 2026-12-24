@@ -22,7 +22,7 @@ runs on the declaring unit as on any other.
 
 A feature whose rewrite depends on a type reads it from the target
 compiler: the unit checks each file's program with the axis observer set
-(`quivers.cli.migrations._unit.MigrationUnit.axis_reads`), and the feature
+(`quivers.cli.migrations._unit.MigrationUnit.checked`), and the feature
 applies the released rule to the dimensions the compiler elaborated at
 each site, at every program that elaborates it. It never infers a type
 from text. A file holding such a site must check once migrated, or the

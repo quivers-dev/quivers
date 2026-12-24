@@ -90,7 +90,7 @@ def joined_axes(view: SchemaView, context: FileContext) -> list[Edit]:
     calls = list(builtin_calls(view, context, _NAME))
     if not calls:
         return []
-    observed = kernel_calls(view, context.unit.axis_reads(context.path), _NAME)
+    observed = kernel_calls(view, context.unit.checked(context.path), _NAME)
     edits: list[Edit] = []
     for call in calls:
         start, _ = view.span(call)

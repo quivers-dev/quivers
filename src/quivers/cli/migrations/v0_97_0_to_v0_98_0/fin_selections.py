@@ -92,7 +92,7 @@ def released_axes(view: SchemaView, context: FileContext) -> list[Edit]:
     binders = binder_indices(view)
     if not binders:
         return []
-    observed = selections(view, context.unit.axis_reads(context.path))
+    observed = selections(view, context.unit.checked(context.path))
     edits: list[Edit] = []
     for selection in sorted(binders, key=view.span):
         start, _ = view.span(selection)

@@ -2,7 +2,7 @@
 
 The features that rewrite a ``flatten``, a ``concat`` or a selection by a
 ``Fin`` binder read the dimensions the target compiler elaborated at each
-site (`quivers.cli.migrations._unit.MigrationUnit.axis_reads`), never a
+site (`quivers.cli.migrations._unit.MigrationUnit.checked`), never a
 type guessed from text. This module finds the sites in a parse, matches
 each to its observations, and holds the released rules the rewrites
 restore: the extent v0.97.0 gave a merged or joined axis, and the axis
@@ -16,7 +16,7 @@ from collections.abc import Iterator
 
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import Edit, insert_at, line_column
-from quivers.cli.migrations._unit import AxisReads, FileContext, MigrationUnit
+from quivers.cli.migrations._unit import CheckedFile, FileContext, MigrationUnit
 from quivers.dsl._axis_elaboration import KernelCallObservation, SelectionObservation
 from quivers.qiec.types import (
     NAT,
@@ -119,7 +119,7 @@ def offset_of(source: bytes, line: int, column: int) -> int:
 
 
 def kernel_calls(
-    view: SchemaView, reads: AxisReads, written: str
+    view: SchemaView, reads: CheckedFile, written: str
 ) -> dict[int, list[KernelCallObservation]]:
     """The observations of the calls of one built-in, by the call's offset.
 
@@ -127,7 +127,7 @@ def kernel_calls(
     ----------
     view : SchemaView
         The parse the observations were made of.
-    reads : AxisReads
+    reads : CheckedFile
         The file's observations.
     written : str
         The built-in as written.
@@ -147,7 +147,7 @@ def kernel_calls(
 
 
 def selections(
-    view: SchemaView, reads: AxisReads
+    view: SchemaView, reads: CheckedFile
 ) -> dict[int, list[SelectionObservation]]:
     """The observations of selections, by the selected value's offset.
 
@@ -155,7 +155,7 @@ def selections(
     ----------
     view : SchemaView
         The parse the observations were made of.
-    reads : AxisReads
+    reads : CheckedFile
         The file's observations.
 
     Returns
@@ -339,7 +339,7 @@ def checked_reads(
     """
     if not sites:
         return []
-    reads = unit.axis_reads(path)
+    reads = unit.checked(path)
     if reads.failure is None:
         return []
     line, column = line_column(view.source, view.span(sites[0])[0])
