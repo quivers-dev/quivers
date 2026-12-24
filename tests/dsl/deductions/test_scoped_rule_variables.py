@@ -199,13 +199,23 @@ def _pred(left: Ground, right: Ground) -> Ground:
     return (PRED, text_ground("p"), left, right)
 
 
+def _unallocated(count: int) -> int:
+    """Refuse a fresh metavariable: nothing here is pruned."""
+    raise AssertionError(f"asked for {count} fresh metavariables")
+
+
+def _unreported() -> None:
+    """Refuse a binding given up: every unifier here is decided."""
+    raise AssertionError("gave a binding up")
+
+
 def test_a_scope_is_lowered_onto_the_metavariables_a_binding_holds():
     """Binding a metavariable scoped below one bounds the metavariables of
     its value below one too, including one under a binder, whose own free
     variables are counted outside it."""
     binders = _binders()
     assert binders.counts[ALL] == (1,)
-    unifier = Unifier(binders, {})
+    unifier = Unifier(binders, {}, _unallocated, _unreported)
     unifier.scopes[0] = 1
     assert unifier.unify(metavariable(0), _pred(metavariable(1), metavariable(2)))
     assert unifier.scopes == {0: 1, 1: 1, 2: 1}
@@ -227,7 +237,7 @@ def test_a_metavariable_below_its_occurrence_sees_no_variable_bound_between():
     lowered; a metavariable of level one may mention it, and met under a
     second binder its variable is one further out."""
     binders = _binders()
-    unifier = Unifier(binders, {5: 1})
+    unifier = Unifier(binders, {5: 1}, _unallocated, _unreported)
     assert not unifier.copy().unify(metavariable(4), (VAR, 0), 1)
     lowered = unifier.copy()
     assert lowered.unify(metavariable(4), (VAR, 1), 1)

@@ -225,12 +225,22 @@ def _q(term: Ground) -> Ground:
     return (PRED, text_ground("q"), term)
 
 
+def _unallocated(count: int) -> int:
+    """Refuse a fresh metavariable: nothing here is pruned."""
+    raise AssertionError(f"asked for {count} fresh metavariables")
+
+
+def _unreported() -> None:
+    """Refuse a binding given up: every unifier here is decided."""
+    raise AssertionError("gave a binding up")
+
+
 def test_a_body_metavariable_is_scoped_as_its_abstraction():
     """A scope below one on a metavariable of level one admits its body's
     variable one, the abstraction's free variable zero, and lowers the scope
     of a metavariable inside its value by that metavariable's own level."""
     binders = Binders(_schematic_search._binder_sort(_presentation()))
-    unifier = Unifier(binders, {7: 1, 9: 1})
+    unifier = Unifier(binders, {7: 1, 9: 1}, _unallocated, _unreported)
     assert unifier.scope(7, 1)
     assert unifier.scopes[7] == 2
     assert unifier.copy().unify(metavariable(7), _q((VAR, 1)), 1)
