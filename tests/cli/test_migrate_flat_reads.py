@@ -4,12 +4,15 @@ At v0.97.0 `flatten(x)` returned one positional axis and `kron(x, y)` a
 matrix over positional rows and columns, laid out row-major. Both now return
 product axes, so a selection or an annotation written against the flat
 positions no longer checks. The hop writes `reindex_axis[...]` around each
-call, and the migrated program computes the value v0.97.0 computed, which
-is numpy's row-major flattening and Kronecker product.
+call, and the migrated program computes the value v0.97.0 computed, as the
+released package recorded it (``fixtures/released-v0.97.0/flat-reads.json``,
+from ``quivers`` 0.97.0) and as the row-major flattening and Kronecker
+product give it.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -20,6 +23,16 @@ from quivers.cli.migrations._features import migrate_unit_with
 from quivers.cli.migrations._unit import MigrationUnit
 from quivers.dsl import Compiler, parse
 from quivers.qiec import run_named
+
+_RECORDED = json.loads(
+    (
+        Path(__file__).resolve().parent
+        / "fixtures"
+        / "released-v0.97.0"
+        / "flat-reads.json"
+    ).read_text(encoding="utf-8")
+)
+"""Each program's source, argument and value, recorded on the released package."""
 
 _SQUARE = torch.tensor([[1.0, 2.0], [3.0, 4.0]], dtype=torch.float64)
 _WIDE = torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=torch.float64)
@@ -66,17 +79,24 @@ CASES = (
 
 
 @pytest.mark.parametrize(
-    ("released", "rewrite", "argument", "expected"),
-    [case[1:] for case in CASES],
+    ("name", "released", "rewrite", "argument", "expected"),
+    CASES,
     ids=[case[0] for case in CASES],
 )
 def test_a_flat_read_migrates_to_the_released_value(
     tmp_path: Path,
+    name: str,
     released: str,
     rewrite: tuple[str, str],
     argument: torch.Tensor,
     expected: torch.Tensor,
 ) -> None:
+    recorded = _RECORDED["cases"][name]
+    assert _RECORDED["package"] == "quivers 0.97.0"
+    assert recorded["source"] == released
+    assert torch.equal(
+        torch.tensor(recorded["argument"], dtype=torch.float64), argument
+    )
     path = tmp_path / "read.qvr"
     path.write_text(released, encoding="utf-8")
     result = migrate_unit_with(
@@ -91,4 +111,6 @@ def test_a_flat_read_migrates_to_the_released_value(
     assert module is not None
     value = run_named(module, "read", (argument,)).value
     assert isinstance(value, torch.Tensor)
+    assert recorded["dtype"] == str(value.dtype)
+    assert torch.equal(value, torch.tensor(recorded["value"], dtype=value.dtype))
     assert torch.equal(value, expected)
