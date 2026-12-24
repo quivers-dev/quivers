@@ -147,7 +147,9 @@ define jitter(x : Real) : Real !{random} =
     let z <- perform random.sample[Real](site("z"), Normal(loc=x, scale=0.5))
     return z
 
-program grouped : Group -> Group
+object Values : Real 1
+
+program grouped : Group -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let center <- shifted(a)
     let base = factor k : Group in center
@@ -271,7 +273,9 @@ observation in it:
 object Row : FinSet 6
 object Component : FinSet 2
 
-program mixture1 : Row -> Row
+object Values : Real 1
+
+program mixture1 : Row -> Values
     let probs <- sample Dirichlet(concentration=2.0) [over=Component]
     let mean : Component <- sample Normal(loc=0.0, scale=3.0)
     marginalize z : Component <- Categorical(probs=probs)
@@ -893,17 +897,19 @@ object Dim : FinSet 2
 object Rows : FinSet 2
 object Cols : FinSet 3
 
-program ordinal : One -> One
+object Values : Real 1
+
+program ordinal : One -> Values
     let eta <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- OrderedProbit(eta=eta, cutpoints=[-1.0, 0.0, 1.5])
     return eta
 
-program covariance : One -> One
+program covariance : One -> Values
     let sigma : Dim <- sample InverseWishart(df=5.0, scale_tril=[[1.0, 0.0], [0.3, 0.8]]) [over=[Dim, Dim]]
     observe x : Row <- MultivariateNormal(loc=[0.0, 0.0], covariance_matrix=sigma) [over=Dim]
     return sigma
 
-program regression : One -> One
+program regression : One -> Values
     let B <- sample MatrixNormal(loc=B0, row_covariance=U, col_covariance=V) [over=[Rows, Cols]]
     return B
 
@@ -937,7 +943,9 @@ object Dk : FinSet 3
 object Row : FinSet 4
 object One : FinSet 1
 
-program correlated : One -> One
+object Values : Real 1
+
+program correlated : One -> Values
     let L : Dk <- sample LKJCholesky(concentration=2.0)
     let sigma : Dk <- sample HalfNormal(scale=1.0)
     let mu : Dk <- sample Normal(loc=0.0, scale=1.0)
@@ -969,13 +977,15 @@ object Row : FinSet 6
 object One : FinSet 1
 object Dim : FinSet 2
 
-program logistic : One -> One
+object Values : Real 1
+
+program logistic : One -> Values
     let eta <- sample Normal(loc=0.0, scale=2.0)
     # The log-odds go straight to the family: no sigmoid in a let.
     observe y : Row <- Bernoulli(logits=eta)
     return eta
 
-program gaussian_precision : One -> One
+program gaussian_precision : One -> Values
     let v <- sample MultivariateNormal(loc=[0.0, 0.0], precision_matrix=[[2.0, -0.5], [-0.5, 1.0]]) [over=Dim]
     return v
 
@@ -1004,7 +1014,9 @@ predictor itself:
 object Row : FinSet 4
 object One : FinSet 1
 
-program zip : Row -> One
+object Values : Real 1
+
+program zip : Row -> Values
     let a <- sample Normal(loc=0.0, scale=5.0)
     let b <- sample Normal(loc=0.0, scale=5.0)
     # The gate's log-odds: no sigmoid, and no `1.0 - ...` complement.

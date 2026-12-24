@@ -55,16 +55,18 @@ states the type of the program's value. Generic code runs the parameter's progra
 ```qvr
 object Row : FinSet 4
 
+object Values : Real 1
+
 signature Drawing
-    program draw(scale : Real) : Row -> Row [effects = [Sample]] returns Real
+    program draw(scale : Real) : Row -> Values [effects = [Sample]] returns Real
 
 module Model : Drawing
-    export program draw(scale : Real) : Row -> Row
+    export program draw(scale : Real) : Row -> Values
         let z <- sample Normal(loc=0.0, scale=scale)
         return z
 
 module Use(D : Drawing)
-    export program top : Row -> Row
+    export program top : Row -> Values
         let a <- D.draw(2.0)
         observe y : Row <- Normal(loc=a, scale=1.0)
         return y

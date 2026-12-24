@@ -24,7 +24,9 @@ distribution Shifted(loc : Real, scale : Real) [scale=positive] : Real
 
 object Row : FinSet 3
 
-program fit(y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program fit(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Shifted(loc=mu, scale=2.0)
     return mu
@@ -188,7 +190,9 @@ bijector Shear(scale : Real, slope : Real) [scale=positive] : Real[Fin 2] -> Rea
 
 object Row : FinSet 3
 
-program fit(y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program fit(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=Normal(loc=mu, scale=1.0), transforms=[Exp, Cube(scale=2.0)])
     return mu

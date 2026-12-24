@@ -83,7 +83,9 @@ A program declaration fixes a domain and a codomain and introduces its body:
 ```qvr
 object Row : FinSet 8
 
-program regression(offset : Real, y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program regression(offset : Real, y : Real[Fin Row]) : Row -> Values
     let location <- sample Normal(loc=0.0, scale=2.0)
     let scale <- sample HalfNormal(scale=1.0)
     let mean = location + offset
@@ -299,7 +301,9 @@ batch axis of independent draws:
 ```qvr
 object Group : FinSet 8
 
-program hierarchical : Group -> Group
+object Values : Real 1
+
+program hierarchical : Group -> Values
     let tau <- sample HalfNormal(scale=1.0)
     let group_effect : Group <- sample Normal(loc=0.0, scale=tau)
     observe y : Group <- Normal(loc=group_effect, scale=sigma)

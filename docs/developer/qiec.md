@@ -861,7 +861,9 @@ define noisy(x : Real) : Real !{random} =
     let y <- perform random.sample[Real](site("noise"), Normal(loc=x, scale=0.1))
     return y
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- noisy(a)
     observe y <- Normal(loc=c, scale=0.5)

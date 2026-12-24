@@ -510,7 +510,9 @@ import std.weights as weights
 
 object Trial : FinSet 1
 
-program mixture : Trial -> Trial
+object Values : Real 1
+
+program mixture : Trial -> Values
     let probs = [0.25, 0.75]
     marginalize k <- Categorical(probs=probs)
         let center = 2.0 * real(k)

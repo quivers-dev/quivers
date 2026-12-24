@@ -554,7 +554,9 @@ plate's factor alone. A trace records each scaled site's factor as
 ```qvr
 object Item : FinSet 40
 
-program mean_model : Item -> Item
+object Values : Real 1
+
+program mean_model : Item -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Item <- Normal(loc=mu, scale=1.0)
     return mu

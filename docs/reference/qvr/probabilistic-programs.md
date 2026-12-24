@@ -14,7 +14,9 @@ observations, and scalar parameters.
 ```qvr
 object Row : FinSet 100
 
-program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Row [effects=[Sample, Score]]
+object Values : Real 1
+
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Values [effects=[Sample, Score]]
     let sigma <- sample HalfNormal(scale=1.0)
     let intercept <- sample Normal(loc=0.0, scale=5.0)
     let slope <- sample Normal(loc=0.0, scale=2.0)
@@ -25,7 +27,7 @@ program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Row [effects=[
 export regression
 ```
 
-The declared domain and codomain (`Row -> Row`) type the program as a morphism, and the elaborated
+The declared domain and codomain (`Row -> Values`) type the program as a morphism, and the elaborated
 computation also records each runtime input and its role. The option `[effects=[...]]` is a
 summary checked against the body, in a vocabulary of its own: `Sample` for draws, `Score` for
 observations, `Marginal` for `marginalize` blocks, and `Pure` for none of these. The body's effects
@@ -276,10 +278,12 @@ object Factor : FinSet 2
 object Vowel : FinSet 3
 object Cell : FinSet 12
 
+object Flags : Bool
+
 export program vowel_factorization(
     inventory_idx : Int[Fin Cell],
     vowel_idx : Int[Fin Cell],
-) : Cell -> Cell
+) : Cell -> Flags
     let u : Inventory <- sample Normal(loc=0.0, scale=1.0) [iid_over=Inventory, over=Factor]
     let v : Factor <- sample Normal(loc=0.0, scale=1.0) [iid_over=Factor, over=Vowel]
     let logits = u >> v
@@ -387,7 +391,9 @@ An observation can also score a value bound earlier in the body:
 
 ```qvr
 object Row : FinSet 3
-program centered(raw : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program centered(raw : Real[Fin Row]) : Row -> Values
     let y = raw - 2.0
     observe y : Row <- Normal(loc=0.0, scale=1.0)
     return y
@@ -761,7 +767,9 @@ response law is the law conditioned on an interval. Four observe options record 
 ```qvr
 object Row : FinSet 4
 
-program censored(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program censored(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=2.0)
     observe y : Row <- Normal(loc=mu, scale=1.0) [cens=c, cens_upper=u, trunc_lower=-1.0, trunc_upper=2.0]
     return mu
@@ -808,7 +816,9 @@ and an invocation reads the extent from the data:
 ```qvr
 object Draw : FinSet 1
 
-program simplex : Draw -> Draw
+object Values : Real 1
+
+program simplex : Draw -> Values
     let probs <- sample Dirichlet(concentration=alpha)
     return probs
 
@@ -832,7 +842,9 @@ define standardize(x : Real[Fin 8], location : Real, scale : Real) : Real[Fin 8]
 
 object Row : FinSet 8
 
-program standardized : Row -> Row
+object Values : Real 1
+
+program standardized : Row -> Values
     let location <- sample Normal(loc=0.0, scale=1.0)
     let scale <- sample HalfNormal(scale=1.0)
     let z <- standardize(x, location, scale)
@@ -961,7 +973,9 @@ object Item : FinSet 3
 object Row : FinSet 6
 object Component : FinSet 2
 
-program mixture(x : Real[Fin Item]) : Row -> Row
+object Values : Real 1
+
+program mixture(x : Real[Fin Item]) : Row -> Values
     let probs <- sample Dirichlet(concentration=2.0) [over=Component]
     let mean : Component <- sample Normal(loc=0.0, scale=3.0)
     marginalize z : Component <- Categorical(probs=probs) [over=Item, reduction=logsumexp]

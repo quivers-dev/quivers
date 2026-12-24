@@ -126,10 +126,12 @@ object Middle : FinSet 2
 object Destination : FinSet 4
 object Observation : FinSet 12
 
+object Flags : Bool
+
 export program routes(
     source_idx : Int[Fin Observation],
     destination_idx : Int[Fin Observation],
-) : Observation -> Observation
+) : Observation -> Flags
     let first : Source <- sample Beta(concentration1=2.0, concentration0=2.0) [iid_over=Source, over=Middle]
     let second : Middle <- sample Beta(concentration1=2.0, concentration0=2.0) [iid_over=Middle, over=Destination]
     let reach = second << first

@@ -194,7 +194,9 @@ where
     define volatility(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
         return 0.0 * x + sigma
 
-program ou(ts : Real[Fin Time], x0 : Real[Fin 1]) : One -> One
+object Values : Real 1
+
+program ou(ts : Real[Fin Time], x0 : Real[Fin 1]) : One -> Values
     let sigma <- sample HalfNormal(scale=1.0)
     let z : Step <- sample Normal(loc=0.0, scale=1.0)
     let xs <- path(sigma, x0, ts, z)

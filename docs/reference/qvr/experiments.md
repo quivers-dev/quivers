@@ -11,7 +11,9 @@ hashing, caching, and provenance rules.
 ```qvr
 object Obs : FinSet 4
 
-export program regression(scale : Real) : Obs -> Obs
+object Values : Real 1
+
+export program regression(scale : Real) : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a
@@ -107,7 +109,9 @@ responses = { path = "data/y.json" }
 ```qvr
 object Obs : FinSet 4
 
-export program regression(scale : Real) : Obs -> Obs
+object Values : Real 1
+
+export program regression(scale : Real) : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a
@@ -252,7 +256,9 @@ export define simulate(n : Int) : Real[Fin 4] !{} =
     let x = n * 0.1
     return [x, x + 0.1, x + 0.2, x + 0.3]
 
-export program regression(scale : Real) : Obs -> Obs
+object Values : Real 1
+
+export program regression(scale : Real) : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a
@@ -485,7 +491,9 @@ hash.
 ```qvr
 object Obs : FinSet 4
 
-export program regression(scale : Real) : Obs -> Obs
+object Values : Real 1
+
+export program regression(scale : Real) : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a
@@ -525,7 +533,9 @@ variation of the estimate. The estimator's options enter each point's hash.
 ```qvr
 object Obs : FinSet 4
 
-export program regression(scale : Real) : Obs -> Obs
+object Values : Real 1
+
+export program regression(scale : Real) : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a
@@ -684,7 +694,9 @@ prints the experiment's hash and its points' hashes without running anything. `e
 ```qvr
 object Obs : FinSet 4
 
-export program regression(scale : Real) : Obs -> Obs
+object Values : Real 1
+
+export program regression(scale : Real) : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a
