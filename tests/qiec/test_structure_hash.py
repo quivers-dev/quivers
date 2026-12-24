@@ -104,6 +104,29 @@ def test_a_change_of_meaning_changes_the_structure_hash(old: str, new: str) -> N
     )
 
 
+VECTOR = """\
+object Row : FinSet _
+object Out : Real 1
+object Wide : Real 3
+program regression(x : Real[Fin 3], y : Real[Fin Row]) : Row -> Out
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let v = b * x
+    observe y : Row <- Normal(loc=b, scale=1.0)
+    return v
+export regression
+"""
+"""A program returning a vector of three reals, which ``Real 1`` holds as
+three values over a plate and ``Real 3`` as one vector."""
+
+
+def test_the_codomain_is_hashed_with_the_structure() -> None:
+    """Two codomains that both hold the return, read differently, hash apart."""
+    other = VECTOR.replace(") : Row -> Out", ") : Row -> Wide")
+    first, second = checked(VECTOR), checked(other)
+    assert core_without_structures(first) == core_without_structures(second)
+    assert structure(module_hashes(first)) != structure(module_hashes(second))
+
+
 def test_a_codomain_written_as_another_object_of_its_space_hashes_alike() -> None:
     """The codomain's space types the return; the object's name is spelling.
 
