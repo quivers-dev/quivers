@@ -62,7 +62,9 @@ def test_parser_emits_draw_arg_list_for_vector_literal():
 def test_parser_emits_nested_draw_arg_list_for_2d_literal():
     src = """
         object X : FinSet 2
-        program p : X -> X
+        object Values : Real 1
+
+        program p : X -> Values
             let z : X <- sample MultivariateNormal(loc=[0.0, 0.0], scale_tril=[[1.0, 0.5], [0.5, 1.0]])
             return z
     """

@@ -18,7 +18,9 @@ from quivers.dsl import loads
 
 _SOURCE = """
 object Row : FinSet 4
-program p : Row -> Row
+object Values : Real 1
+
+program p : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0) [over=Row]
     let z = tanh(a)
     let r = exp(a)

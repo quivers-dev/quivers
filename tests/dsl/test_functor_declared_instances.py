@@ -27,11 +27,13 @@ instance score : Score
 
 object Trial : FinSet 1
 
+object Values : Real 1
+
 export signature LawSig
     define law(rate : Real) : Sampleable[Real] !{}
 
 export module Plate(Law : LawSig)
-    program draws[Clock : Nat](rate : Real, time : Real[Fin Clock]) : Clock -> Clock
+    program draws[Clock : Nat](rate : Real, time : Real[Fin Clock]) : Clock -> Values
         let law <- Law.law(rate)
         observe time : Clock <- law
         return time
@@ -170,11 +172,13 @@ _SEALED = """instance score : Score
 
 object Row : FinSet 4
 
+object Values : Real 1
+
 signature Drawing
-    program draw(scale : Real) : Row -> Row [effects = [Sample]] returns Real
+    program draw(scale : Real) : Row -> Values [effects = [Sample]] returns Real
 
 export module Model : Drawing
-    export program draw(scale : Real) : Row -> Row
+    export program draw(scale : Real) : Row -> Values
         let z <- sample Normal(loc=0.0, scale=scale)
         return z
 """

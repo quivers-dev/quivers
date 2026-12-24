@@ -261,7 +261,9 @@ distribution Emit(state : Int, centers : Real[Fin 2], spread : Real) [spread=pos
         let u = (y - centers[state]) / spread
         return -0.5 * u * u - log(spread) - 0.9189385332046727
 
-program model(centers : Real[Fin 2], prior : Real[Fin 2]) : Row -> Row
+object Values : Real 1
+
+program model(centers : Real[Fin 2], prior : Real[Fin 2]) : Row -> Values
     marginalize z : State <- Categorical(probs=prior)
         observe y <- Emit(state=z, centers=centers, spread=0.5)
     let w <- sample Normal(loc=0.0, scale=1.0)
@@ -343,7 +345,9 @@ bijector Shift(k : Int) : Real -> Real
 
 object Row : FinSet 3
 
-program fit(y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program fit(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=Normal(loc=mu, scale=1.0), transforms=[Shift(k=2)])
     return mu

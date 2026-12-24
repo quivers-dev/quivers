@@ -218,7 +218,9 @@ define half(e : Real) : Real !{} =
 define halves[n : Nat](xs : Real[Fin n]) : Real[Fin n] !{} =
     return map(xs, half)
 
-program p : Row -> Row
+object Values : Real 1
+
+program p : Row -> Values
     let s <- sample Normal(loc=0.0, scale=1.0)
     let t <- sample Normal(loc=0.0, scale=1.0)
     let h <- halves[2]([s, t])

@@ -112,12 +112,14 @@ define noise[Width : Nat](scale : Real) : Sampleable[Real] !{} =
     let w <- widths[Width](scale)
     return Normal(loc=sum(w), scale=1.0)
 
-program summed[Width : Nat](scale : Real) : Once -> Once
+object Values : Real 1
+
+program summed[Width : Nat](scale : Real) : Once -> Values
     let w <- widths[Width](scale)
     let total = sum(w)
     return total
 
-program noisy[Width : Nat](scale : Real) : Once -> Once
+program noisy[Width : Nat](scale : Real) : Once -> Values
     let e <- sample noise[Width](scale)
     return e
 

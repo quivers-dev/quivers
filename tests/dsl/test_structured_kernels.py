@@ -80,7 +80,9 @@ def _log_joints(body, data):
 _GIVEN_MEAN = """
 object Resp : FinSet 4
 
-program model(mu : Real[Fin 4]) : Resp -> Resp
+object Values : Real 1
+
+program model(mu : Real[Fin 4]) : Resp -> Values
     let s <- sample HalfNormal(scale=1.0)
     observe y : Resp <- Normal(loc=mu, scale=s)
     return y

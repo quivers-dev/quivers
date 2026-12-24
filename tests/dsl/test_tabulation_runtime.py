@@ -27,7 +27,9 @@ object C : FinSet 4
 object N : FinSet 5
 object One : FinSet 1
 
-program p(x : Real[Fin C, Fin N], tapers : Real[Fin K, Fin N]) : One -> One
+object Values : Real 1
+
+program p(x : Real[Fin C, Fin N], tapers : Real[Fin K, Fin N]) : One -> Values
     let s <- sample HalfNormal(scale=1.0)
     let t = for k : Fin K, c : Fin C, n : Fin N. x[c, n] * tapers[k, n]
     let m = sum(sum(sum(t * t)))
@@ -171,7 +173,9 @@ def test_the_table_is_evaluated_once_not_entry_by_entry(
 _INDEXED = """object N : FinSet 5
 object One : FinSet 1
 
-program p(x : Real[Fin 4, Fin N], idx : Int[Fin N]) : One -> One
+object Values : Real 1
+
+program p(x : Real[Fin 4, Fin N], idx : Int[Fin N]) : One -> Values
     let s <- sample HalfNormal(scale=1.0)
     let t = for n : Fin N. x[1, idx[n]]
     let m = sum(t)

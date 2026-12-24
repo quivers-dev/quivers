@@ -27,7 +27,9 @@ from quivers.dsl import loads
 from quivers.dsl.loading import load
 from quivers.testing import run_module
 
-_CHRON = """export signature LatencyLaw
+_CHRON = """object Values : Real 1
+
+export signature LatencyLaw
     family Params : Type
     define law(p : Params) : Sampleable[Real] !{}
 
@@ -41,7 +43,7 @@ export module Recorded(L : LatencyLaw) : RecordedLatency
     export family Params : Type = L.Params
     export define law(p : Params) : Sampleable[Real] !{} =
         L.law(p)
-    program clock(p : L.Params, time : Real, code : Int) : Trial -> Trial
+    program clock(p : L.Params, time : Real, code : Int) : Trial -> Values
         let law <- L.law(p)
         observe time <- law [cens=code]
         return time
@@ -227,11 +229,13 @@ object Trial : FinSet 1
 handler remember for Random : Real -> Real [coverage=partial, forwards=unknown, implementation=foreign]
     sample resumes aff
 
+object Values : Real 1
+
 export signature LawSig
     define law(rate : Real) : Sampleable[Real] !{}
 
 export module Plate(Law : LawSig)
-    program draw(rate : Real) : Trial -> Trial
+    program draw(rate : Real) : Trial -> Values
         let law <- Law.law(rate)
         let z <- sample law
         return z

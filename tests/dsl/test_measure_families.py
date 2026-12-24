@@ -109,7 +109,9 @@ def _component_source(component: str) -> str:
     return f"""object Row : FinSet 2
 object Component : FinSet 3
 
-program mix(w : Real[Fin Component], m : Real[Fin Component], y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program mix(w : Real[Fin Component], m : Real[Fin Component], y : Real[Fin Row]) : Row -> Values
     observe y : Row <- Mixture(weights=[0.25, 0.75], components=[{component}, Normal(loc=0.0, scale=1.0)])
     return y
 
@@ -133,7 +135,9 @@ def _restricted_source(base: str) -> str:
     return f"""object Row : FinSet 2
 object Component : FinSet 3
 
-program mix(w : Real[Fin Component], m : Real[Fin Component], y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program mix(w : Real[Fin Component], m : Real[Fin Component], y : Real[Fin Row]) : Row -> Values
     observe y : Row <- Restrict(base={base}, low=-1.0, high=3.0)
     return y
 

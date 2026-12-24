@@ -24,6 +24,8 @@ from quivers.testing.runner import run_module
 MODULES = """\
 import std.weights as weights
 
+object Values : Real 1
+
 signature Latency
     family Params : Type
     define law(p : Params) : Sampleable[Real] !{}
@@ -43,7 +45,7 @@ module Recorded(L : Latency) : RecordedLatency
     export family Params : Type = L.Params
     export define law(p : Params) : Sampleable[Real] !{} =
         L.law(p)
-    program clock(p : L.Params, time : Real, upper : Real, code : Int) : Trial -> Trial
+    program clock(p : L.Params, time : Real, upper : Real, code : Int) : Trial -> Values
         let law <- L.law(p)
         observe time <- law [cens=code, cens_upper=upper]
         return time

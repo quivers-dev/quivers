@@ -290,7 +290,9 @@ object Row : FinSet 1
 object A : {a1, a2}
 object B : {b1, b2, b3}
 
-program main(x : Real[A, B]) : Row -> Row
+object Values : Real 1
+
+program main(x : Real[A, B]) : Row -> Values
     let y = flatten(x)
     let z = unflatten(y)
     let w = y[(A.a2, B.b3)] + z[A.a1, B.b2]

@@ -34,6 +34,8 @@ _TOLERANCE = 1e-9
 T03H = """\
 object Symbol : FinSet 2
 
+object Values : Real 1
+
 program switch_step[S : Nat](symbol, z_prev) : Symbol * S -> S
     marginalize z : S <- Categorical(probs=transition[z_prev])
         observe symbol <- Categorical(probs=emission[z])
@@ -41,7 +43,7 @@ program switch_step[S : Nat](symbol, z_prev) : Symbol * S -> S
 
 define chain = scan(switch_step, init=start)
 
-program switching[S : Nat](initial : Real[Fin S], transition : Real[Fin S, Fin S], emission : Real[Fin S, Fin 2]) : Symbol -> Symbol
+program switching[S : Nat](initial : Real[Fin S], transition : Real[Fin S, Fin S], emission : Real[Fin S, Fin 2]) : Symbol -> Values
     let path <- apply chain [transition, emission, start = initial]
     let level = sum(initial)
     return level
@@ -287,6 +289,8 @@ def test_the_module_reads_the_chain_evidence_against_the_forward_recursion(
 BLOCK_READS = """\
 object Symbol : FinSet 2
 
+object Values : Real 1
+
 program switch_step[S : Nat](symbol, z_prev) : Symbol * S -> S
     marginalize z : S <- Categorical(probs=transition[z_prev])
         observe symbol <- Categorical(probs=emission[z])
@@ -296,7 +300,7 @@ program switch_step[S : Nat](symbol, z_prev) : Symbol * S -> S
 
 define chain = scan(switch_step, init=start)
 
-program switching[S : Nat](initial : Real[Fin S], transition : Real[Fin S, Fin S], emission : Real[Fin S, Fin 2], bonuses : Real[Fin S]) : Symbol -> Symbol
+program switching[S : Nat](initial : Real[Fin S], transition : Real[Fin S, Fin S], emission : Real[Fin S, Fin 2], bonuses : Real[Fin S]) : Symbol -> Values
     let path <- apply chain [transition, emission, bonuses, start = initial]
     let level = sum(initial)
     return level
@@ -368,6 +372,8 @@ import std.weights as weights
 object Visit : FinSet 1
 object Position : FinSet 1
 
+object Values : Real 1
+
 program step_cell[Saccade : Nat, State : Nat](k, z_prev) : Saccade * State -> State
     let row = logits[k, z_prev]
     let before = scores[k, z_prev]
@@ -379,12 +385,12 @@ program step_cell[Saccade : Nat, State : Nat](k, z_prev) : Saccade * State -> St
 
 define step_chain = scan(step_cell, init=start)
 
-program stepped_chain[Saccade : Nat, State : Nat](start : Real[Fin State], scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], centers : Real[Fin State]) : Position -> Visit
+program stepped_chain[Saccade : Nat, State : Nat](start : Real[Fin State], scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], centers : Real[Fin State]) : Position -> Values
     let path <- apply step_chain [scores, logits, centers, start]
     let total = sum(start)
     return total
 
-program outer[Saccade : Nat, State : Nat](scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], landings : Real[Fin Saccade], centers : Real[Fin State]) : Visit -> Visit
+program outer[Saccade : Nat, State : Nat](scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], landings : Real[Fin Saccade], centers : Real[Fin State]) : Visit -> Values
     let order = for k : Fin Saccade. int(k)
     let start = for z : Fin State. select(int(z) == 0, 1.0, 0.0)
     let path <- stepped_chain[Saccade, State, Saccade](order, start, scores, logits, centers, landings)

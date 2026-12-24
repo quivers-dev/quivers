@@ -29,7 +29,9 @@ object Trial : FinSet 1
 object Pair : FinSet 4
 
 {_HANDLER}
-program joint(first : Real[Fin 4], second : Real[Fin 4], value : Real[Fin 4], outcome : Bool) : Trial -> Trial
+object Flags : Bool
+
+program joint(first : Real[Fin 4], second : Real[Fin 4], value : Real[Fin 4], outcome : Bool) : Trial -> Flags
     marginalize a : Pair <- Categorical(probs=first)
         marginalize b : Pair <- Categorical(probs=second)
             let above = select(value[a] + value[b] > 1.0, 1.0, 0.0)
@@ -52,7 +54,9 @@ object K1 : FinSet 2
 object K2 : FinSet 3
 
 {_HANDLER}
-program joint(first : Real[Fin 2], second : Real[Fin 3], shift : Real[Fin 2], level : Real[Fin 3], ys : Real[Fin 5], group_idx : Int[Fin 5]) : Row -> Row
+object Values : Real 1
+
+program joint(first : Real[Fin 2], second : Real[Fin 3], shift : Real[Fin 2], level : Real[Fin 3], ys : Real[Fin 5], group_idx : Int[Fin 5]) : Row -> Values
     marginalize a : K1 <- Categorical(probs=first)
         marginalize b : K2 <- Categorical(probs=second)INNER
             let m = shift[a] + level[b]

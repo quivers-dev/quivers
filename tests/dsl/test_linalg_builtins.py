@@ -48,7 +48,9 @@ from tests.transpile._tools import require_tool
 _PROGRAM = """
 object Resp : FinSet 3
 
-program model(a : Real[Fin 3, Fin 3], b : Real[Fin 3]) : Resp -> Resp
+object Values : Real 1
+
+program model(a : Real[Fin 3, Fin 3], b : Real[Fin 3]) : Resp -> Values
     let s <- sample HalfNormal(scale=1.0)
     let l = cholesky(a)
     let x = triangular_solve(l, b, lower=true)
@@ -72,7 +74,9 @@ _S = 0.7
 _GIVEN_MEAN = """
 object Resp : FinSet 3
 
-program model(mu : Real[Fin 3]) : Resp -> Resp
+object Values : Real 1
+
+program model(mu : Real[Fin 3]) : Resp -> Values
     let s <- sample HalfNormal(scale=1.0)
     observe y : Resp <- Normal(loc=mu, scale=s)
     return y
@@ -180,7 +184,9 @@ def test_ill_shaped_calls_are_refused_at_check_time_with_a_code(expr, code):
 _SINGULAR = """
 object Resp : FinSet 2
 
-program model(a : Real[Fin 2, Fin 2], b : Real[Fin 2]) : Resp -> Resp
+object Values : Real 1
+
+program model(a : Real[Fin 2, Fin 2], b : Real[Fin 2]) : Resp -> Values
     let s <- sample HalfNormal(scale=1.0)
     let m = solve(a, b)
     observe y : Resp <- Normal(loc=m, scale=s)
@@ -364,7 +370,9 @@ def test_each_target_renders_a_declared_spelling_or_refuses_by_declaration(
 _EXECUTED = """
 object Resp : FinSet 3
 
-program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+object Values : Real 1
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Values
     let scale <- sample HalfNormal(scale=1.0)
     let covariance = scale * scale * left
     let e = eigh(covariance)
@@ -408,7 +416,9 @@ def test_the_rendered_pyro_model_scores_as_the_reference_machine():
 _EXECUTED_PYMC = """
 object Resp : FinSet 3
 
-program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+object Values : Real 1
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Values
     let scale <- sample HalfNormal(scale=1.0)
     let covariance = scale * scale * left
     let e = eigh(covariance)
@@ -470,7 +480,9 @@ def test_pymc_refuses_a_batched_call_of_a_function_without_batch_axes(call, tota
     source = """
 object Resp : FinSet 3
 
-program model(left : Real[Fin 3, Fin 3], batch : Real[Fin 2, Fin 3, Fin 3]) : Resp -> Resp
+object Values : Real 1
+
+program model(left : Real[Fin 3, Fin 3], batch : Real[Fin 2, Fin 3, Fin 3]) : Resp -> Values
     let scale <- sample HalfNormal(scale=1.0)
     let stack_batch = scale * batch
     let r = CALL
@@ -493,7 +505,9 @@ export model
 _POSITIONAL_TARGETS = """
 object Resp : FinSet 3
 
-program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+object Values : Real 1
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Values
     let scale <- sample HalfNormal(scale=1.0)
     let chol = cholesky(left)
     let solved = solve(left, v)
@@ -848,7 +862,9 @@ def test_the_comparison_rejects_a_single_precision_scale():
 _LIFTED = """
 object Resp : FinSet 3
 
-program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+object Values : Real 1
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Values
     let scale <- sample HalfNormal(scale=1.0)
     let covariance = scale * scale * left
     let e = eigh(covariance)
@@ -970,7 +986,9 @@ def test_a_batched_operand_of_a_positional_helper_is_refused(target):
     source = """
 object Resp : FinSet 3
 
-program model(batch : Real[Fin 2, Fin 3, Fin 3]) : Resp -> Resp
+object Values : Real 1
+
+program model(batch : Real[Fin 2, Fin 3, Fin 3]) : Resp -> Values
     let scale <- sample HalfNormal(scale=1.0)
     let r = trace(batch)
     let mu = sum(r) * scale
@@ -1050,7 +1068,9 @@ def test_a_kernel_call_reading_a_mapped_name_is_refused(target):
     source = """
 object Resp : FinSet 3
 
-program model(batch : Real[Fin 3, Fin 2, Fin 2]) : Resp -> Resp
+object Values : Real 1
+
+program model(batch : Real[Fin 3, Fin 2, Fin 2]) : Resp -> Values
     let scale <- sample HalfNormal(scale=1.0)
     let mu = map([0, 1, 2], i -> det(batch[i])) * scale
     observe y : Resp <- Normal(loc=mu, scale=0.5)

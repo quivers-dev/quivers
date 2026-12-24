@@ -20,7 +20,9 @@ from quivers.qiec.reference_families import _mixture_sample
 _SOURCE = """object One : FinSet 1
 object Two : FinSet 2
 
-program trial(w : Real[Fin Two], m : Real[Fin Two]) : One -> One
+object Values : Real 1
+
+program trial(w : Real[Fin Two], m : Real[Fin Two]) : One -> Values
     marginalize component <- Categorical(probs=w)
         let y <- sample Normal(loc=m[component], scale=0.5)
     return y

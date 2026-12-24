@@ -29,7 +29,9 @@ export define draw() : Real !{random} =
 export define half() : Real !{} =
     return 0.5
 
-export program own() : Once -> Once
+object Values : Real 1
+
+export program own() : Once -> Values
     let u <- draw()
     return u
 """

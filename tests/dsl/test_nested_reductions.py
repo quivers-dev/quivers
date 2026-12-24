@@ -61,7 +61,7 @@ def _nested_source(rank: int, depth: int, builtin: str, *, split: bool) -> str:
             nested = f"{builtin}({nested})"
         reductions = f"    let r = {nested}\n"
     return (
-        "\nobject A : FinSet 2\n\nprogram total : A -> A\n"
+        "\nobject A : FinSet 2\n\nobject Values : Real 1\nprogram total : A -> Values\n"
         f"{sites}    let t = factor {binders} in {body}\n"
         f"{reductions}    return r\n\nexport total\n"
     )

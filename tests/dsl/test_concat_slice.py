@@ -28,7 +28,9 @@ object Row : FinSet 1
 object H : FinSet 3
 object K : FinSet 2
 object Packed : Real 7
-program p : Row -> Packed
+object Values : Real 1
+
+program p : Row -> Values
     let h : H <- sample Normal(loc=0.0, scale=1.0)
     let c : H <- sample Normal(loc=0.0, scale=1.0)
     let s <- sample Normal(loc=0.0, scale=1.0)

@@ -21,28 +21,29 @@ _Y = (0.1, 0.2, -0.3, 0.4)
 
 DRAWING = """\
 object Row : FinSet 4
+object Values : Real 1
 
 signature Drawing
-    program draw(scale : Real) : Row -> Row [effects = [Sample]] returns Real
+    program draw(scale : Real) : Row -> Values [effects = [Sample]] returns Real
 """
 
 MODEL = """
 module Model : Drawing
-    export program draw(scale : Real) : Row -> Row
+    export program draw(scale : Real) : Row -> Values
         let z <- sample Normal(loc=0.0, scale=scale)
         return z
 """
 
 USE = """
 module Use(D : Drawing)
-    export program top : Row -> Row
+    export program top : Row -> Values
         let a <- D.draw(2.0)
         observe y : Row <- Normal(loc=a, scale=1.0)
         return y
 
 module Applied = Use(Model)
 
-program main : Row -> Row
+program main : Row -> Values
     let r <- Applied.top()
     return r
 
@@ -101,7 +102,7 @@ def test_a_program_performing_an_unlisted_effect_is_refused() -> None:
         DRAWING
         + """
 module Model : Drawing
-    export program draw(scale : Real) : Row -> Row
+    export program draw(scale : Real) : Row -> Values
         let z <- sample Normal(loc=0.0, scale=scale)
         observe y : Row <- Normal(loc=z, scale=1.0)
         return z
@@ -116,12 +117,13 @@ def test_a_pure_program_item_refuses_a_sampling_program() -> None:
     error = _refused(
         """\
 object Row : FinSet 4
+object Values : Real 1
 
 signature Fixed
-    program draw(scale : Real) : Row -> Row [effects = Pure] returns Real
+    program draw(scale : Real) : Row -> Values [effects = Pure] returns Real
 
 module Model : Fixed
-    export program draw(scale : Real) : Row -> Row
+    export program draw(scale : Real) : Row -> Values
         let z <- sample Normal(loc=0.0, scale=scale)
         return z
 """
@@ -140,12 +142,13 @@ instance random : Random
 define jitter(x : Real) : Real !{random} =
     let z <- perform random.sample[Real](site("z"), Normal(loc=x, scale=0.5))
     return z
+object Values : Real 1
 
 signature Scoring
-    program draw(scale : Real) : Row -> Row [effects = [Score]] returns Real
+    program draw(scale : Real) : Row -> Values [effects = [Score]] returns Real
 
 module Model : Scoring
-    export program draw(scale : Real) : Row -> Row
+    export program draw(scale : Real) : Row -> Values
         let z <- jitter(scale)
         return z
 """
@@ -158,9 +161,10 @@ def test_a_program_returning_another_type_is_refused() -> None:
     error = _refused(
         """\
 object Row : FinSet 4
+object Values : Real 1
 
 signature Drawing
-    program draw(scale : Real) : Row -> Row returns Bool
+    program draw(scale : Real) : Row -> Values returns Bool
 """
         + MODEL
     )
@@ -176,7 +180,7 @@ def test_a_program_with_another_header_is_refused() -> None:
 object Col : FinSet 3
 
 module Model : Drawing
-    export program draw(scale : Real) : Col -> Row
+    export program draw(scale : Real) : Col -> Values
         let z <- sample Normal(loc=0.0, scale=scale)
         return z
 """

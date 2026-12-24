@@ -20,6 +20,7 @@ from quivers.dsl.parser import ParseError
 from quivers.testing import run_module
 
 _LAW = """object Trial : FinSet 1
+object Values : Real 1
 
 signature DurationLaw
     family Params : Type
@@ -27,13 +28,13 @@ signature DurationLaw
 """
 
 _PROGRAM = """
-program timed({parameter}, p : L.Params, duration : Real) : Trial -> Trial
+program timed({parameter}, p : L.Params, duration : Real) : Trial -> Values
     let scale <- L.law(p)
     observe duration <- Normal(loc=scale, scale=1.0)
     return duration
 """
 
-_REFUSAL = "line 7, col 14: a program takes no module parameter"
+_REFUSAL = "line 8, col 14: a program takes no module parameter"
 
 
 @pytest.mark.parametrize(
@@ -73,7 +74,7 @@ module Halved : DurationLaw
         return p * 0.5
 
 module Timed(L : DurationLaw)
-    export program timed(p : L.Params, duration : Real) : Trial -> Trial
+    export program timed(p : L.Params, duration : Real) : Trial -> Values
         let scale <- L.law(p)
         observe duration <- Normal(loc=scale, scale=1.0)
         return duration

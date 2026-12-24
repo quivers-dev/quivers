@@ -49,7 +49,7 @@ define pick[N : Nat](e : Real[Fin N], r : Real[Fin N]) : Real !{} =
 """
 
 _INNER = """\
-program inner[N : Nat](r : Real[Fin N]) : Once -> Once
+program inner[N : Nat](r : Real[Fin N]) : Once -> Values
     let e : N <- sample Exponential(rate=1.0)
     let m <- pick(e, r)
     return m
@@ -88,13 +88,14 @@ program run(r : Real[Fin {extent}], start : Real[Fin 2]) : In -> Val
 _OBJECTS = """\
 object In : FinSet 1
 object Val : Real 2
+object Values : Real 1
 object Once : FinSet 1
 """
 
 _LOCAL = _OBJECTS + "\n" + _PICK + "\n" + _INNER + "\n" + _scan("inner", 2)
 
 _JUMPS = (
-    "object Once : FinSet 1\n\n"
+    "object Once : FinSet 1\nobject Values : Real 1\n\n"
     + _PICK
     + "\nexport "
     + _INNER.replace("program inner", "program next_jump")
@@ -180,16 +181,18 @@ _CLOCKS = """\
 object Interval : FinSet 1
 object Draws : FinSet 1
 
-program unit_clocks[Event : Nat]() : Interval -> Interval
+object Values : Real 1
+
+program unit_clocks[Event : Nat]() : Interval -> Values
     let clocks : Event <- sample Exponential(rate=1.0)
     return clocks
 
-program first_of[Event : Nat](rates : Real[Fin Event]) : Interval -> Interval
+program first_of[Event : Nat](rates : Real[Fin Event]) : Interval -> Values
     let clocks <- CALL unit_clocks[Event]()
     let first = min(clocks / rates)
     return first
 
-program clock_mean() : Draws -> Draws
+program clock_mean() : Draws -> Values
     let clocks <- unit_clocks[4000]()
     let average = mean(clocks)
     return average
