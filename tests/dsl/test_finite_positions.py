@@ -29,6 +29,8 @@ from quivers.qiec.elimination import first_order_module, nodes
 from quivers.qiec.entries import HostValue
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.index_sort_types import index_sort_family
+from quivers.qiec.kinds import UserIndexSort
 from quivers.qiec.numbers import NumberDomain
 from quivers.transpile import UnsupportedConstruct, transpile
 from quivers.transpile.qiec_ir import project_for_target
@@ -266,21 +268,40 @@ def test_the_positions_of_topk_indices_need_no_projection() -> None:
     assert not any(isinstance(node, Ordinal) for node in nodes(first))
 
 
-def test_argmax_over_an_index_sort_axis_is_refused_where_it_is_written() -> None:
+def test_argmax_over_an_index_sort_axis_is_an_element_of_the_sort() -> None:
     source = (
-        "index Side = Left | Right\n\n"
-        "define f(x : Real[Side]) : Int !{} =\n"
+        "index Side = Left | Middle | Right\n\n"
+        "define greatest(x : Real[Side]) : Side !{} =\n"
+        "    return argmax(x)\n\n"
+        "define position(x : Real[Side]) : Int !{} =\n"
+        "    return int(argmax(x))\n"
+    )
+    for table, position in (([0.1, 0.4, 0.9], 2), ([0.1, 0.7, 0.4], 1)):
+        x = torch.tensor(table, dtype=torch.float64)
+        element = _named_run(source, "greatest", x)
+        assert isinstance(element, RuntimeConstructor)
+        family = index_sort_family(
+            UserIndexSort(
+                name="Side", constructors=("Left", "Middle", "Right"), arities=(0, 0, 0)
+            )
+        )
+        assert element.constructor == family.constructors[position].id
+        assert _int(_named_run(source, "position", x)) == position
+
+
+def test_argmax_over_a_recursive_index_sort_is_refused_where_the_axis_is_written() -> (
+    None
+):
+    source = (
+        "index Peano = Zero | Succ(Peano)\n\n"
+        "define f(x : Real[Peano]) : Int !{} =\n"
         "    return int(argmax(x))\n"
     )
     with pytest.raises(QiecDiagnosticError) as refused:
         Compiler(parse(source)).qiec_module
-    assert refused.value.code == "kernel:argmax:positions"
-    assert refused.value.message == (
-        "argmax returns elements of the type of its axis, and Side ranges over "
-        "the index sort Side: no type has the terms of an index sort as its "
-        "elements"
-    )
-    assert (refused.value.line, refused.value.column) == (4, 15)
+    assert refused.value.code == "qiec-kind"
+    assert (refused.value.line, refused.value.column) == (3, 18)
+    assert "the index sort Peano is recursive" in refused.value.message
 
 
 ORDER_STATISTICS = """\
