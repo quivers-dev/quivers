@@ -47,6 +47,7 @@ from quivers.qiec.types import (
     IndexVariable,
     TypeApplication,
     TypeExpr,
+    scalar_sort_type,
 )
 from quivers.stochastic.indexed import IndexedChart
 
@@ -266,7 +267,7 @@ def validate_boolean_chart(
         raise KernelError("indexed Boolean chart needs a lexical span judgment")
     for name, form in forms.items():
         expected = tuple(
-            INT if binder.sort == NAT else item_type for binder in form.indices
+            scalar_sort_type(binder.sort) or item_type for binder in form.indices
         )
         if (name != _TERM and fields(name) != expected) or (
             name == _TERM and expected != (item_type,)
@@ -287,7 +288,7 @@ def validate_boolean_chart(
         term = terms.pop()
         if isinstance(term, IndexConstructor):
             if fields(term.name) != tuple(
-                INT if argument.sort == NAT else item_type
+                scalar_sort_type(argument.sort) or item_type
                 for argument in term.arguments
             ):
                 raise KernelError(

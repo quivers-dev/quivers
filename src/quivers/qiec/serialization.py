@@ -340,6 +340,7 @@ from quivers.qiec.kinds import (
     EffectBinder,
     EffectKind,
     IndexBinder,
+    IntSort,
     NatSort,
     RowKind,
     ShapeSort,
@@ -623,6 +624,7 @@ _NODE_CLASSES = (
     ArrowKind,
     NatSort,
     TextSort,
+    IntSort,
     ShapeSort,
     ContextSort,
     UserIndexSort,
@@ -962,6 +964,7 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
         {
             "nat_fields",
             "text_fields",
+            "int_fields",
             "binding_fields",
             "variable_constructors",
             "reference_fields",

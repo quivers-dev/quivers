@@ -10,7 +10,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.kinds import NAT, IndexSort, NatSort, UserIndexSort
+from quivers.qiec.kinds import IndexSort, UserIndexSort
 from quivers.qiec.substitution import StaticSubstitution, substitute_index
 from quivers.qiec.types import (
     IndexConstructor,
@@ -98,7 +98,7 @@ class IndexMap(QiecModel):
                     f"index map clause for {constructor!r} needs distinct nonempty parameters"
                 )
             scope = {
-                parameter: NAT if field == NAT else self.target
+                parameter: self.target if field == self.source else field
                 for parameter, field in zip(
                     clause.parameters,
                     self.source.argument_sorts(constructor, arity),
@@ -211,8 +211,12 @@ class IndexMap(QiecModel):
                 return clause.body
 
             arguments = tuple(
-                argument if index_sort(argument) == NAT else visit(argument)
-                for argument in node.arguments
+                visit(argument) if field == self.source else argument
+                for argument, field in zip(
+                    node.arguments,
+                    self.source.argument_sorts(name, len(node.arguments)),
+                    strict=True,
+                )
             )
             substitution = StaticSubstitution(
                 indices=tuple(zip(clause.parameters, arguments, strict=True))
@@ -224,7 +228,7 @@ class IndexMap(QiecModel):
 
 def _target_term(
     term: IndexTerm,
-    target: UserIndexSort | NatSort,
+    target: UserIndexSort,
     parameters: Mapping[str, IndexSort] | None = None,
 ) -> IndexTerm:
     """Check a target term and write nullary constructors as literals.
@@ -249,8 +253,7 @@ def _target_term(
         If the term has the wrong sort or mentions an unbound parameter.
     """
     if index_sort(term) != target:
-        name = target.name if isinstance(target, UserIndexSort) else "Nat"
-        raise ValueError(f"expected an index of target sort {name!r}")
+        raise ValueError(f"expected an index of target sort {target.name!r}")
     if parameters is not None:
         for variable in index_variables(term):
             if variable.identity is not None or variable.name not in parameters:
@@ -264,8 +267,12 @@ def _target_term(
     if not term.arguments:
         return IndexLiteral(value=term.name, sort=target)
     arguments = tuple(
-        _target_term(arg, NAT if index_sort(arg) == NAT else target, parameters)
-        for arg in term.arguments
+        _target_term(arg, target, parameters) if field == target else arg
+        for arg, field in zip(
+            term.arguments,
+            target.argument_sorts(term.name, len(term.arguments)),
+            strict=True,
+        )
     )
     return term if arguments == term.arguments else term.with_(arguments=arguments)
 

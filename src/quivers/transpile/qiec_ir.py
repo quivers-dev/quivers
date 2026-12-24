@@ -226,6 +226,18 @@ class IRQiecTextSort(IRQiecIndexSort):
     kind: Literal["text"] = "text"
 
 
+class IRQiecIntSort(IRQiecIndexSort):
+    """The sort of integer indices.
+
+    Parameters
+    ----------
+    kind
+        The discriminator; always ``"int"``.
+    """
+
+    kind: Literal["int"] = "int"
+
+
 class IRQiecShapeSort(IRQiecIndexSort):
     """The sort of shapes, optionally restricted to a fixed rank.
 
@@ -272,7 +284,9 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
         Strictly increasing pairs of zero-based constructor and argument
         indices for natural-number fields.
     text_fields
-        The same pairs for string fields. Other fields recurse at this sort.
+        The same pairs for string fields.
+    int_fields
+        The same pairs for integer fields. Other fields recurse at this sort.
     binding_fields
         Triples of a constructor, a recursive argument, and how many
         variables the argument binds.
@@ -291,6 +305,7 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     arities: tuple[int, ...]
     nat_fields: tuple[tuple[int, ...], ...] = ()
     text_fields: tuple[tuple[int, ...], ...] = ()
+    int_fields: tuple[tuple[int, ...], ...] = ()
     binding_fields: tuple[tuple[int, ...], ...] = ()
     variable_constructors: tuple[int, ...] = ()
     reference_fields: tuple[tuple[int, ...], ...] = ()
@@ -2507,7 +2522,11 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             domain=cast(IRQiecKind, _convert(value.domain)),
             codomain=cast(IRQiecKind, _convert(value.codomain)),
         )
-    sort_map = {k.NatSort: IRQiecNatSort, k.TextSort: IRQiecTextSort}
+    sort_map = {
+        k.NatSort: IRQiecNatSort,
+        k.TextSort: IRQiecTextSort,
+        k.IntSort: IRQiecIntSort,
+    }
     if type(value) in sort_map:
         return sort_map[type(value)]()
     if isinstance(value, k.ShapeSort):
@@ -2521,6 +2540,7 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             arities=value.arities,
             nat_fields=value.nat_fields,
             text_fields=value.text_fields,
+            int_fields=value.int_fields,
             binding_fields=value.binding_fields,
             variable_constructors=value.variable_constructors,
             reference_fields=value.reference_fields,
@@ -4956,6 +4976,7 @@ __all__ = [
     "IRQiecIndexSort",
     "IRQiecNatSort",
     "IRQiecTextSort",
+    "IRQiecIntSort",
     "IRQiecShapeSort",
     "IRQiecContextSort",
     "IRQiecUserIndexSort",

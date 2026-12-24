@@ -3009,7 +3009,9 @@ if TYPE_CHECKING:
         quotient_of,
     )
     from quivers.qiec.kinds import (
+        INT_SORT,
         TEXT,
+        IntSort,
         TextSort,
     )
     from quivers.qiec.types import (
@@ -3050,7 +3052,9 @@ __all__ += [
     "ground_pattern",
     "item_pattern",
     "quotient_of",
+    "INT_SORT",
     "TEXT",
+    "IntSort",
     "TextSort",
     "IndexInstantiation",
     "instantiate_indices",

@@ -129,6 +129,7 @@ from quivers.qiec.identifiers import (
 from quivers.qiec.kinds import (
     EffectBinder,
     IndexBinder,
+    IntSort,
     NatSort,
     ShapeSort,
     TypeBinder,
@@ -2841,6 +2842,8 @@ def _parse_static(
         )
         return IndexConstructor(name=head, arguments=arguments, sort=binder.sort)  # type: ignore[arg-type]
     if isinstance(binder.sort, NatSort) and head.isdigit():
+        return IndexLiteral(value=int(head), sort=binder.sort)
+    if isinstance(binder.sort, IntSort) and head.removeprefix("-").isdigit():
         return IndexLiteral(value=int(head), sort=binder.sort)
     if isinstance(binder.sort, UserIndexSort):
         # A nullary constructor is the sort's literal, the form the

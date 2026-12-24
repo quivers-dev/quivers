@@ -341,7 +341,9 @@ from quivers.qiec import (
     Local,
     NamedComputation,
     NamedEffectInstance,
+    IntSort,
     NatSort,
+    TextSort,
     OperationDef,
     OperationId,
     Perform,
@@ -2822,7 +2824,9 @@ class _DidacticGadtProjection:
             return self.type_codes()
         if kind == EFFECT:
             return self.effect_codes()
-        if isinstance(kind, (NatSort, ShapeSort, ContextSort, UserIndexSort)):
+        if isinstance(
+            kind, (NatSort, TextSort, IntSort, ShapeSort, ContextSort, UserIndexSort)
+        ):
             return self._sort_for(kind)()
         raise GADTDeclarationError(f"unsupported QIEC static sort: {kind!r}")
 

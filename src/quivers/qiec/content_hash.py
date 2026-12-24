@@ -674,6 +674,7 @@ def _fields(value: dx.Model) -> Iterator[tuple[str, QiecDatum]]:
             in (
                 "nat_fields",
                 "text_fields",
+                "int_fields",
                 "binding_fields",
                 "variable_constructors",
                 "reference_fields",

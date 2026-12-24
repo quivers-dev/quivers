@@ -48,7 +48,7 @@ from quivers.qiec.elimination import substitute_locals
 from quivers.qiec.effects import EMPTY_ROW, ComputationType
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import ComputationId, ConstructorId, SourceOrigin
-from quivers.qiec.kinds import NAT, TEXT, IndexBinder, Telescope
+from quivers.qiec.kinds import IndexBinder, Telescope
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.names import is_member_of, member_name, member_path
 from quivers.qiec.numbers import NumberDomain
@@ -95,6 +95,7 @@ from quivers.qiec.types import (
     TypeConstructorRef,
     TypeExpr,
     render_static,
+    scalar_sort_type,
 )
 
 _SCALARS = (INT, BOOL, STRING, UNIT)
@@ -1101,7 +1102,7 @@ def reads_terms(guard: NamedComputation) -> bool:
 
 
 def _coordinate_arguments(rule: Rule) -> tuple[str, ...]:
-    """Read the matched Nat fields in the rule telescope's order.
+    """Read the matched ``Int`` fields in the rule telescope's order.
 
     Parameters
     ----------
@@ -1116,7 +1117,7 @@ def _coordinate_arguments(rule: Rule) -> tuple[str, ...]:
     return tuple(
         binder.name
         for binder in rule.telescope
-        if isinstance(binder, IndexBinder) and binder.sort == NAT
+        if isinstance(binder, IndexBinder) and scalar_sort_type(binder.sort) == INT
     )
 
 
@@ -1159,7 +1160,7 @@ def matched_type(
     Returns
     -------
     TypeExpr or None
-        ``Int`` for a position, ``String`` for a string, the term's type
+        ``Int`` for a position or an integer, ``String`` for a string, the term's type
         for a term the guard captures, ``None`` for a term of a guard that
         reads no terms.
     """
@@ -1173,10 +1174,9 @@ def matched_type(
     )
     if binder is None:
         return None
-    if binder.sort == NAT:
-        return INT
-    if binder.sort == TEXT:
-        return STRING
+    scalar = scalar_sort_type(binder.sort)
+    if scalar is not None:
+        return scalar
     if not isinstance(guard, _TermGuard):
         return None
     try:

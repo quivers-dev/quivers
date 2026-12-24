@@ -72,7 +72,7 @@ from quivers.qiec.content_hash import (
     module_hashes,
     tagged_digest,
 )
-from quivers.qiec.kinds import NAT, TEXT, UserIndexSort
+from quivers.qiec.kinds import INT_SORT, NAT, TEXT, UserIndexSort
 from quivers.qiec.module import QiecModule
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.terms import PlateAxis
@@ -125,8 +125,8 @@ def index_constructor_shape(sort: UserIndexSort, sort_hash: str, name: str) -> s
     """Digest the field layout of a closed index sort's constructor.
 
     Each field of an index constructor ranges over the enclosing sort or,
-    for a natural-number field, over the naturals. A sort with only
-    recursive fields digests the constructor's arity alone.
+    for a natural-number, string or integer field, over that sort. A sort
+    with only recursive fields digests the constructor's arity alone.
 
     Parameters
     ----------
@@ -141,7 +141,7 @@ def index_constructor_shape(sort: UserIndexSort, sort_hash: str, name: str) -> s
     -------
     str
         The digest of the sort, the arity, the positions of any
-        natural-number fields and of any string fields, and, for a sort
+        natural-number, string and integer fields, and, for a sort
         with binders, how many variables each argument binds and whether
         the constructor's terms are variables, and, for a sort with
         reference fields, the positions of the constructor's.
@@ -158,6 +158,10 @@ def index_constructor_shape(sort: UserIndexSort, sort_hash: str, name: str) -> s
         layout.append([index for index, field in enumerate(fields) if field == NAT])
     if sort.text_fields:
         layout.append([index for index, field in enumerate(fields) if field == TEXT])
+    if sort.int_fields:
+        layout.append(
+            ["int", [index for index, field in enumerate(fields) if field == INT_SORT]]
+        )
     if sort.binding_fields or sort.variable_constructors:
         layout.append(list(sort.binds(name)))
         layout.append(sort.is_variable(name))

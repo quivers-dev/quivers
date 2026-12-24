@@ -26,7 +26,7 @@ from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec._structural_obligations import check_index_map_laws
 from quivers.qiec.identifiers import ComputationId, ConstructorId
 from quivers.qiec.index_maps import IndexMap, IndexMapClause
-from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
+from quivers.qiec.kinds import IndexBinder, UserIndexSort
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.names import member_name
 from quivers.qiec.rules import (
@@ -140,7 +140,7 @@ def declare_index_maps(elaborator: _Elaborator) -> dict[str, IndexMap]:
                     code=REINDEX_CODE,
                 )
             scope = tuple(
-                IndexBinder(name=name, sort=NAT if field == NAT else target)
+                IndexBinder(name=name, sort=target if field == source else field)
                 for name, field in zip(
                     clause.parameters,
                     source.argument_sorts(clause.constructor, arity),

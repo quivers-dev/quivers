@@ -89,7 +89,9 @@ from quivers.qiec.kinds import (
     IndexBinder,
     IndexSort,
     Kind,
+    IntSort,
     NatSort,
+    TextSort,
     ShapeSort,
     Telescope,
     TypeBinder,
@@ -1984,7 +1986,10 @@ def check_static(
     if isinstance(term, EqualityType):
         check_static(term.left, scope)
         check_static(term.right, scope)
-        if isinstance(term.kind, (NatSort, ShapeSort, ContextSort, UserIndexSort)):
+        if isinstance(
+            term.kind,
+            (NatSort, TextSort, IntSort, ShapeSort, ContextSort, UserIndexSort),
+        ):
             index_nodes = (
                 IndexVariable,
                 IndexLiteral,

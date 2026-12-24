@@ -27,7 +27,7 @@ from quivers.qiec.checking import KernelError
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import ConstructorId, FamilyId
-from quivers.qiec.kinds import NAT, TEXT, IndexBinder
+from quivers.qiec.kinds import TEXT, IndexBinder
 from quivers.qiec.names import member_name
 from quivers.qiec.numbers import NumberDomain, host_index
 from quivers.qiec.phrases import mention_static, phrase
@@ -49,6 +49,7 @@ from quivers.qiec.types import (
     IndexVariable,
     TypeApplication,
     TypeExpr,
+    scalar_sort_type,
 )
 
 
@@ -278,8 +279,8 @@ class DeductionTerms:
                 (self.item_type,) if form.name == TERM_FORM else self._known(form.name)
             )
             if len(fields) != len(binders) or any(
-                (binder.sort == NAT) != (field == INT)
-                or (binder.sort == TEXT) != (field == STRING)
+                scalar_sort_type(binder.sort)
+                != (field if field in (INT, STRING) else None)
                 or (field not in (INT, STRING) and not self.is_term_type(field))
                 for binder, field in zip(binders, fields, strict=True)
             ):

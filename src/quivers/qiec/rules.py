@@ -2887,11 +2887,11 @@ def _check_side_condition(
                 "premises do not bind"
             )
         assert isinstance(binder, IndexBinder)
-        if presentation.laws and not isinstance(binder.sort, NatSort):
+        if presentation.laws and isinstance(binder.sort, UserIndexSort):
             raise RuleError(
                 f"the side condition of {rule.name!r} reads the term {name!r}, but "
                 "under structural laws a term stands for its class and a condition "
-                "would read one member's written shape; read natural numbers or "
+                "would read one member's written shape; read numbers, strings or "
                 "value fields only"
             )
         expected = matched_type(computation, presentation, rule, name)

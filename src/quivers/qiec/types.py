@@ -34,6 +34,7 @@ from quivers.qiec.kinds import (
     NatSort,
     ShapeSort,
     Telescope,
+    IntSort,
     TextSort,
     TypeBinder,
     UserIndexSort,
@@ -94,8 +95,9 @@ class IndexLiteral(QiecModel):
     Parameters
     ----------
     value
-        A natural number for the nat sort, a string for the text sort, or a
-        nullary constructor name for a user-defined index sort.
+        A natural number for the nat sort, a string for the text sort, an
+        integer for the int sort, or a nullary constructor name for a
+        user-defined index sort.
     sort
         The sort the literal inhabits.
     tag
@@ -114,7 +116,8 @@ class IndexLiteral(QiecModel):
         ------
         ValueError
             If a `Nat` literal is not a nonnegative integer, a text literal
-            is not a string, if a user sort's literal names a constructor
+            is not a string, an `Int` literal is not an integer, if a user
+            sort's literal names a constructor
             that sort does not
             declare, or if it names one that takes arguments. The last is
             the subtle case: a nullary constructor is a literal, while
@@ -126,6 +129,10 @@ class IndexLiteral(QiecModel):
                 raise ValueError("Nat literals must be nonnegative integers")
         if isinstance(self.sort, TextSort) and not isinstance(self.value, str):
             raise ValueError("text literals must be strings")
+        if isinstance(self.sort, IntSort) and (
+            isinstance(self.value, bool) or not isinstance(self.value, int)
+        ):
+            raise ValueError("Int literals must be integers")
         if (
             isinstance(self.sort, UserIndexSort)
             and self.value not in self.sort.constructors
@@ -1391,7 +1398,6 @@ def is_type(argument: StaticArgument) -> TypeIs[TypeExpr]:
     )
 
 
-
 class AxisExtent(IndexLiteral):
     """The extent of a tensor axis named by a finite type.
 
@@ -1551,9 +1557,7 @@ def size_atom(family: TypeApplication) -> IndexVariable:
     IndexVariable
         The atom, named ``|F|`` after the family's stored name ``F``.
     """
-    return IndexVariable(
-        name=f"|{family.constructor.name}|", sort=NAT, size_of=family
-    )
+    return IndexVariable(name=f"|{family.constructor.name}|", sort=NAT, size_of=family)
 
 
 def size_atoms(term: IndexTerm) -> tuple[IndexVariable, ...]:
@@ -1667,6 +1671,29 @@ COMPLEX = TypeApplication(constructor=TypeConstructorRef.builtin("Complex"))
 """The complex-number type, a pair of reals with the field operations of ℂ."""
 STRING = TypeApplication(constructor=TypeConstructorRef.builtin("String"))
 """The string type."""
+
+
+def scalar_sort_type(sort: IndexSort) -> TypeApplication | None:
+    """The type of the values of a scalar index sort.
+
+    Parameters
+    ----------
+    sort : IndexSort
+        An index sort.
+
+    Returns
+    -------
+    TypeApplication or None
+        ``Int`` for a natural-number or an integer sort, ``String`` for a
+        string sort, and ``None`` for a sort whose indices are terms,
+        shapes or contexts.
+    """
+    if isinstance(sort, NatSort | IntSort):
+        return INT
+    if isinstance(sort, TextSort):
+        return STRING
+    return None
+
 
 SCALAR_TYPES: Mapping[str, TypeApplication] = MappingProxyType(
     {
@@ -1966,7 +1993,14 @@ def validate_static_argument(term: StaticArgument) -> None:
     if isinstance(term, EqualityType):
         validate_static_argument(term.left)
         validate_static_argument(term.right)
-        index_kinds = (NatSort, ShapeSort, ContextSort, UserIndexSort)
+        index_kinds = (
+            NatSort,
+            TextSort,
+            IntSort,
+            ShapeSort,
+            ContextSort,
+            UserIndexSort,
+        )
         index_nodes = (
             IndexVariable,
             IndexLiteral,
@@ -2182,9 +2216,7 @@ def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored)
     if isinstance(term, TypeApplication) and term.constructor == FIN_CONSTRUCTOR:
         (extent,) = term.arguments
         return f"Fin {render_static(extent, spell)}"
-    summands = (
-        sum_summands(term) if isinstance(term, TypeApplication) else None
-    )
+    summands = sum_summands(term) if isinstance(term, TypeApplication) else None
     if summands is not None:
         return "(" + " + ".join(_render_part(item, spell) for item in summands) + ")"
     if (
@@ -2449,6 +2481,7 @@ __all__ = [
     "render_axis",
     "render_row_fields",
     "render_static",
+    "scalar_sort_type",
     "static_kind",
     "validate_static_argument",
 ]

@@ -41,7 +41,7 @@ from quivers.qiec.evaluator import (
 )
 from quivers.qiec.foreign import DeductionQuotient, DeductionWitness
 from quivers.qiec.identifiers import ConstructorId, FamilyId, OperationId
-from quivers.qiec.kinds import NAT, TEXT, IndexBinder, UserIndexSort
+from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
 from quivers.qiec.module import QiecModule, validate_module
 from quivers.qiec.names import MEMBER_SEPARATOR, member_name
 from quivers.qiec.numbers import NumberDomain, decide, host_index
@@ -83,6 +83,7 @@ from quivers.qiec.types import (
     IndexVariable,
     TypeApplication,
     TypeExpr,
+    scalar_sort_type,
 )
 from quivers.stochastic.indexed import (
     IndexedChart,
@@ -129,7 +130,8 @@ def witness_refusal(presentation: RulePresentation) -> str | None:
             if not (
                 isinstance(binder, IndexBinder)
                 and (
-                    binder.sort in (NAT, TEXT) or isinstance(binder.sort, UserIndexSort)
+                    scalar_sort_type(binder.sort) is not None
+                    or isinstance(binder.sort, UserIndexSort)
                 )
             ):
                 return (
