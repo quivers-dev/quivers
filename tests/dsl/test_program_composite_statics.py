@@ -134,9 +134,7 @@ export applied
         TypeError,
         match=r"^the program returns 'x' of type Product2\[Real, Real\], which a host",
     ):
-        trace(
-            program, torch.zeros(1, 1), observations={"pair": torch.tensor(1.5)[None]}
-        )
+        trace(program, torch.zeros(1, 1), observations={"pair": [1.5, -2.0]})
 
 
 def test_a_tensor_type_is_one_static_type_argument() -> None:
