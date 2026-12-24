@@ -2630,71 +2630,6 @@ def _logisticnormal_density(a: Mapping[str, object], value: object) -> float:
     return total - log_jacobian
 
 
-def _mixturenormal_sample(a: Mapping[str, object], rng: random.Random) -> object:
-    """Draw one value from ``MixtureNormal``.
-
-    Parameters
-    ----------
-    a : Mapping[str, object]
-        The family's named parameters.
-    rng : random.Random
-        The generator to draw from.
-
-    Returns
-    -------
-    object
-        The drawn value.
-    """
-    weights = vector_parameter(a, "weights", "MixtureNormal")
-    loc = vector_parameter(a, "loc", "MixtureNormal")
-    scale = vector_parameter(a, "scale", "MixtureNormal")
-    uniform = rng.random() * sum(weights)
-    total = 0.0
-    chosen = len(weights) - 1
-    for index, weight in enumerate(weights):
-        total += weight
-        if uniform < total:
-            chosen = index
-            break
-    return rng.gauss(loc[chosen], scale[chosen])
-
-
-def _mixturenormal_density(a: Mapping[str, object], value: object) -> float:
-    """The log density of ``MixtureNormal`` at a point.
-
-    Parameters
-    ----------
-    a : Mapping[str, object]
-        The family's named parameters.
-    value : object
-        The point evaluated.
-
-    Returns
-    -------
-    float
-        The log of the weighted sum of component densities.
-
-    Raises
-    ------
-    DistributionError
-        If the weights, locations, and scales differ in length.
-    """
-    point = finite_value(value, "MixtureNormal")
-    weights = vector_parameter(a, "weights", "MixtureNormal")
-    loc = vector_parameter(a, "loc", "MixtureNormal")
-    scale = vector_parameter(a, "scale", "MixtureNormal")
-    if not len(weights) == len(loc) == len(scale):
-        raise DistributionError("MixtureNormal parameters have different lengths")
-    total = sum(weights)
-    return _logsumexp(
-        [
-            math.log(weight / total) + normal_log_prob(point, m, s)
-            for weight, m, s in zip(weights, loc, scale, strict=True)
-            if weight > 0.0
-        ]
-    )
-
-
 def _gaussian_parameters(a: Mapping[str, object], family: str) -> tuple[Vector, Matrix]:
     """Validate the shared location and Gaussian factor geometry.
 
@@ -4240,13 +4175,16 @@ def _lkjfactor_density(a: Mapping[str, object], value: object) -> float:
 # compositional families
 
 
-def _mixture_weights(a: Mapping[str, object]) -> Vector:
+def _mixture_weights(a: Mapping[str, object], family: str) -> Vector:
     """The mixture weights, which must be nonnegative and not all zero.
 
     Parameters
     ----------
     a : Mapping[str, object]
         The family's named parameters.
+    family : str
+        The mixture family, ``Mixture`` or ``MixtureNormal``, for the
+        diagnostic.
 
     Returns
     -------
@@ -4259,12 +4197,12 @@ def _mixture_weights(a: Mapping[str, object]) -> Vector:
     DistributionError
         If a weight is negative or every weight is zero.
     """
-    weights = vector_parameter(a, "weights", "Mixture")
+    weights = vector_parameter(a, "weights", family)
     if any(not math.isfinite(weight) or weight < 0.0 for weight in weights) or not any(
         weights
     ):
         raise DistributionError(
-            "Mixture weights must be finite, nonnegative and not all zero"
+            f"{family} weights must be finite, nonnegative and not all zero"
         )
     return weights
 
@@ -4291,7 +4229,7 @@ def _mixture_sample(a: Mapping[str, object], rng: random.Random) -> object:
     DistributionError
         If the weights and the components differ in number.
     """
-    weights = _mixture_weights(a)
+    weights = _mixture_weights(a, "Mixture")
     components = _components(a, "Mixture")
     if len(components) != len(weights):
         raise DistributionError("Mixture weights and components differ in number")
@@ -4338,7 +4276,7 @@ def _mixture_density(a: Mapping[str, object], value: object) -> float:
     DistributionError
         If the weights and the components differ in number.
     """
-    weights = _mixture_weights(a)
+    weights = _mixture_weights(a, "Mixture")
     components = _components(a, "Mixture")
     if len(components) != len(weights):
         raise DistributionError("Mixture weights and components differ in number")
@@ -4385,7 +4323,7 @@ def _mixture_log_mass(a: Mapping[str, object]) -> float:
     DistributionError
         If the weights and the components differ in number.
     """
-    weights = _mixture_weights(a)
+    weights = _mixture_weights(a, "Mixture")
     components = _components(a, "Mixture")
     if len(components) != len(weights):
         raise DistributionError("Mixture weights and components differ in number")
@@ -6335,7 +6273,6 @@ SAMPLERS: Mapping[str, Sampler] = {
     "OneHotCategorical": _onehotcategorical_sample,
     "RelaxedOneHotCategorical": _relaxedonehot_sample,
     "LogisticNormal": _logisticnormal_sample,
-    "MixtureNormal": _mixturenormal_sample,
     "AdditiveLogRatioNormal": _alr_sample,
     "MultivariateNormal": _mvn_sample,
     "MultivariateStudentT": _mvstudent_sample,
@@ -6392,7 +6329,6 @@ DENSITIES: Mapping[str, Density] = {
     "OneHotCategorical": _onehotcategorical_density,
     "RelaxedOneHotCategorical": _relaxedonehot_density,
     "LogisticNormal": _logisticnormal_density,
-    "MixtureNormal": _mixturenormal_density,
     "AdditiveLogRatioNormal": _alr_density,
     "MultivariateNormal": _mvn_density,
     "MultivariateStudentT": _mvstudent_density,

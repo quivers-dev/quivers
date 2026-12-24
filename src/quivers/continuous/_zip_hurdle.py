@@ -27,7 +27,7 @@ from quivers.continuous._zero_truncated_poisson import (
     positive_poisson_sample,
 )
 from quivers.continuous._observation_events import event_log_prob
-from quivers.continuous.measure import Mixture, Normalize, Restrict
+from quivers.continuous.measure import Measure, Mixture, Normalize, Restrict
 from quivers.continuous._truncated_mean import size_biased_log_moment
 
 
@@ -238,13 +238,17 @@ class HurdlePoisson(_CountCDF, Distribution):
             return result
 
 
-class MixtureNormal(Distribution):
+class MixtureNormal(Measure):
     """`Mixture(weights, [Normal(loc_k, scale_k) for k])`.
 
     Same-family Gaussian mixture with K = `weights.shape[-1]`
-    components. Mixing weights live in the K-simplex along the last
-    axis; component means and scales also vary along the last axis
-    and broadcast over the leading batch.
+    components. The mixing weights are finite nonnegative numbers along
+    the last axis, not all zero; component means and scales also vary
+    along the last axis and broadcast over the leading batch. Like
+    [`Mixture`][quivers.continuous.measure.Mixture], it is the measure
+    `sum_k w_k Normal(loc_k, scale_k)`: its density is the weighted sum
+    of the component densities and its mass the weights' sum, which a
+    sample or observe boundary divides out.
 
     For mixing arbitrary families together, construct the
     [`Mixture`][quivers.continuous.measure.Mixture] directly with a
@@ -253,10 +257,11 @@ class MixtureNormal(Distribution):
     Reference: [McLachlan & Peel 2000](https://doi.org/10.1002/0471721182).
     """
 
+    _semantic_family = "MixtureNormal"
     arg_constraints = {
-        "weights": _constraints.simplex,
-        "loc": _constraints.real,
-        "scale": _constraints.positive,
+        "weights": _constraints.independent(_constraints.nonnegative, 1),
+        "loc": _constraints.independent(_constraints.real, 1),
+        "scale": _constraints.independent(_constraints.positive, 1),
     }
     support = _constraints.real
     has_rsample = False
@@ -299,12 +304,42 @@ class MixtureNormal(Distribution):
     def num_components(self) -> int:
         return self._num_components
 
+    def log_normalizer(self) -> Tensor:
+        """The log mass, the logarithm of the weights' sum.
+
+        Returns
+        -------
+        Tensor
+            ``log sum_k w_k`` per batch entry.
+        """
+        return self._mixture.log_normalizer()
+
     @property
     def mean(self) -> Tensor:
         return (self.weights * self.loc).sum(dim=-1)
 
     def log_prob(self, value: Tensor) -> Tensor:
         return self._mixture.log_prob(value)
+
+    def log_interval_mass(self, low, high, *, lower_closed=True, upper_closed=True):
+        """The raw log mass of an interval, ``log sum_k w_k P_k(low, high)``.
+
+        Parameters
+        ----------
+        low, high : Tensor or float or None
+            Optional scalar bounds.
+        lower_closed, upper_closed : bool or Tensor
+            Whether each endpoint belongs to the event; a normal component
+            has no atoms, so neither changes the mass.
+
+        Returns
+        -------
+        Tensor
+            The log mass, of a measure whose total is ``sum_k w_k``.
+        """
+        return self._mixture.log_interval_mass(
+            low, high, lower_closed=lower_closed, upper_closed=upper_closed
+        )
 
     def _log_tails(self, value: Tensor) -> tuple[Tensor, Tensor]:
         """Evaluate the log CDF and log survival as weighted component sums.
@@ -346,9 +381,11 @@ class MixtureNormal(Distribution):
         """Score a recorded event with each component truncated separately.
 
         brms normalizes every mixture component on the truncation interval and
-        then mixes the normalized components with the mixing weights. The
-        score is ``log sum_k w_k P_k(event) / P_k(lower <= Y <= upper)``, and
-        censoring alone reduces to the mass of the mixture. Cost: O(n K).
+        then mixes the normalized components with the mixing weights. An
+        observation is a boundary, so the mixture's mass, the weights' sum
+        ``W``, is divided out: the score is ``log sum_k (w_k / W) P_k(event)
+        / P_k(lower <= Y <= upper)``, and censoring alone reduces to the
+        probability of the event under the normalized mixture. Cost: O(n K).
 
         Parameters
         ----------
@@ -385,7 +422,9 @@ class MixtureNormal(Distribution):
             torch.where(self.weights > 0, self.weights, 1.0).log(),
             -torch.inf,
         )
-        return torch.logsumexp(log_weights + scores, dim=-1)
+        return torch.logsumexp(log_weights + scores, dim=-1) - torch.log(
+            self.weights.sum(dim=-1)
+        )
 
     def componentwise_truncation(
         self, lower: Tensor | float | None, upper: Tensor | float | None

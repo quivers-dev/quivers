@@ -2922,9 +2922,11 @@ def _emitted_let_expr(
 
     A binding with no axis, or with no plate, is its whole expression; a
     binding with a leading axis is built one row at a time, so it is the
-    row the loop variable reads through `take_row`. Either is vectorized,
-    so an operator over an array the expression still holds is a
-    `_qvr_bcast` call.
+    row the loop variable reads through `take_row`. The row is taken
+    before reductions become runtime-helper calls, so a reduction keeps
+    the whole of the axis it reduces: the row of ``w / sum(w)`` is
+    ``w[k] / sum(w)``. Either is vectorized, so an operator over an array
+    the expression still holds is a `_qvr_bcast` call.
 
     Parameters
     ----------
@@ -2943,12 +2945,12 @@ def _emitted_let_expr(
         The emitted expression, and whether it is a row of a
         ``mapIndexed`` over the leading axis.
     """
-    expr = _reduce_last_axis(node.expr, event_ranks, ranks)
     dims = (*node.plate.batch_dims, *node.plate.event_dims)
-    if let_expr_rank(expr, ranks) == 0 or not dims:
-        return _vectorize_let_expr(expr, ranks), False
-    row = take_row(expr, LetExprVar(name=loop_var), ranks, "webppl")
-    return _vectorize_let_expr(row, ranks), True
+    if let_expr_rank(node.expr, ranks) == 0 or not dims:
+        whole = _reduce_last_axis(node.expr, event_ranks, ranks)
+        return _vectorize_let_expr(whole, ranks), False
+    row = take_row(node.expr, LetExprVar(name=loop_var), ranks, "webppl")
+    return _vectorize_let_expr(_reduce_last_axis(row, event_ranks, ranks), ranks), True
 
 
 def _ir_emits_qvr_bcast(

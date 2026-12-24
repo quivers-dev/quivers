@@ -19,6 +19,7 @@ import torch
 from torch.distributions import Distribution, constraints as _constraints
 
 from quivers._observation import ObservationEvent
+from quivers._simplex import demand_simplex
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous._closed_probability import _count_log
 from quivers.continuous._observation_events import event_log_prob
@@ -96,30 +97,39 @@ def _binary_log_prior(
 def _categorical_log_prior(
     weight: torch.Tensor, parameterization: str | None
 ) -> torch.Tensor:
-    """Normalized log weights of a categorical prior.
+    """Log probabilities of a categorical prior.
 
     Parameters
     ----------
     weight : torch.Tensor
-        Nonnegative weights or logits, with categories on the trailing axis.
+        Logits, or a point of the probability simplex, with categories on
+        the trailing axis.
     parameterization : str | None
-        ``"logits"`` for logits, otherwise probability weights.
+        ``"logits"`` for logits, otherwise probabilities.
 
     Returns
     -------
     torch.Tensor
-        Normalized log weights, retaining impossible atoms as negative infinity.
+        The log probabilities: the log softmax of logits, or the logarithm
+        of the probabilities, retaining impossible atoms as negative
+        infinity. Their derivative with respect to probabilities is that of
+        ``log(p_k / sum(p))``, as for an observed categorical.
 
     Raises
     ------
     ValueError
-        If the weights do not define a categorical distribution.
+        If logits are not real, or probabilities are not a point of the
+        simplex (`quivers._simplex`).
     """
     if parameterization == "logits":
         _validate_parameter(weight, _constraints.real)
         return torch.log_softmax(weight, dim=-1)
-    _validate_parameter(weight, _constraints.nonnegative)
-    probs = torch.distributions.Categorical(probs=weight, validate_args=True).probs
+    demand_simplex(weight, "Categorical", "probs")
+    # The point is on the simplex, so dividing by its total changes the
+    # value by at most the bound `demand_simplex` allows; it gives the
+    # derivative the observation path's categorical gives, that of
+    # ``log(p_k / sum(p))``.
+    probs = weight / weight.sum(dim=-1, keepdim=True)
     return _count_log(torch.ones_like(probs), probs)
 
 

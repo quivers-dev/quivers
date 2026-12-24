@@ -9,6 +9,22 @@ from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
 from quivers.qiec.program_runtime import run_program
 
 
+def _simplex(values: torch.Tensor) -> torch.Tensor:
+    """A leaf point of the probability simplex along the last axis.
+
+    Parameters
+    ----------
+    values : torch.Tensor
+        Nonnegative weights with a positive total along the last axis.
+
+    Returns
+    -------
+    torch.Tensor
+        The weights divided by their total, as a leaf that requires grad.
+    """
+    return (values / values.sum(-1, keepdim=True)).detach().requires_grad_()
+
+
 def _reference_value(value):
     return (
         tuple(_reference_value(item) for item in value) if value.ndim else value.item()
@@ -169,7 +185,9 @@ export main
     x = torch.linspace(-0.3, 0.8, 3, requires_grad=True)
     z = torch.linspace(-0.2, 0.3, 3, requires_grad=True)
     shift = torch.tensor(0.25, requires_grad=True)
-    pi = torch.arange(1.0, classes + 1, requires_grad=True)
+    pi = torch.tensor(
+        [0.25, 0.75] if classes == 2 else [0.125, 0.375, 0.5], requires_grad=True
+    )
     y = torch.linspace(0.1, 1.2, rows)
     group = (torch.arange(rows) * 2 + 1) % 3
     weights = torch.linspace(0.5, 1.5, rows)
@@ -258,8 +276,8 @@ export main
         "mu_b": torch.tensor([-0.2, 0.3, 1.1], requires_grad=True),
         "x_a": torch.tensor([-0.3, 0.8]),
         "x_b": torch.tensor([-0.1, 0.5]),
-        "pi_a": torch.tensor([0.4, 0.6], requires_grad=True),
-        "pi_b": torch.tensor([0.2, 0.3, 0.5], requires_grad=True),
+        "pi_a": torch.tensor([0.25, 0.75], requires_grad=True),
+        "pi_b": torch.tensor([0.25, 0.25, 0.5], requires_grad=True),
         "y_a": torch.tensor([0.1, -0.2, 0.8]),
         "y_b": torch.linspace(0.2, 0.9, 5),
         "y_c": torch.linspace(-0.2, 0.5, 5),
@@ -344,7 +362,7 @@ export main
     data = {
         "mu": torch.linspace(-0.5, 0.5, 12),
         "x": torch.zeros(1200),
-        "pi": torch.ones(12),
+        "pi": torch.full((12,), 1 / 12),
         "y": torch.ones(1200),
         "idx": torch.arange(1200) % 2,
     }
@@ -491,8 +509,7 @@ def test_nested_joint_class_axes_preserve_density_and_all_parameter_gradients(
         for size in class_sizes
     ]
     priors = [
-        torch.linspace(0.2, 1.1, size, dtype=dtype).requires_grad_()
-        for size in class_sizes
+        _simplex(torch.linspace(0.2, 1.1, size, dtype=dtype)) for size in class_sizes
     ]
     x = torch.tensor([-0.2, 0.3, 0.8], dtype=dtype, requires_grad=True)
     shift = torch.tensor(0.125, dtype=dtype, requires_grad=True)
@@ -584,8 +601,8 @@ export main
     dtype = torch.float64
     mu = torch.tensor([-0.5, 0.7], dtype=dtype, requires_grad=True)
     sigma = torch.tensor([0.3, 0.6, 1.0, 1.5], dtype=dtype, requires_grad=True)
-    pa = torch.tensor([0.3, 0.9], dtype=dtype, requires_grad=True)
-    pb = torch.tensor([0.1, 0.3, 0.5, 0.7], dtype=dtype, requires_grad=True)
+    pa = _simplex(torch.tensor([0.3, 0.9], dtype=dtype))
+    pb = _simplex(torch.tensor([0.1, 0.3, 0.5, 0.7], dtype=dtype))
     y = torch.tensor([-0.7, 0.1, 0.3, 0.9, -0.5, 0.8, 0.2], dtype=dtype)
     outer_idx = torch.tensor([1, 0, 1, 0, 0, 1, 0])
     inner_idx = torch.tensor([2, 0, 2, 1, 0, 1, 0])
@@ -707,6 +724,8 @@ def test_nested_conditional_categorical_priors_keep_named_class_axes(
             values = values * 2 - 0.9
         elif parameterization == "zero_probs":
             values[..., 0] = 0.0
+        if parameterization != "logits":
+            values = values / values.sum(-1, keepdim=True)
         priors.append(values.requires_grad_())
     mu = torch.linspace(-0.6, 0.9, class_sizes[-1], dtype=dtype).requires_grad_()
     idx = torch.tensor([2, 0, 2, 1, 0])
@@ -783,7 +802,7 @@ export main
     table = torch.tensor(
         [[0.2, 0.3, 0.5], [0.5, 0.4, 0.1]], dtype=dtype, requires_grad=True
     )
-    pi = torch.tensor([0.3, 0.9], dtype=dtype, requires_grad=True)
+    pi = _simplex(torch.tensor([0.3, 0.9], dtype=dtype))
     idx = torch.tensor([2, 0, 2, 1, 0])
     y = torch.tensor([0, 2, 1, 2, 0])
     weights = torch.tensor(

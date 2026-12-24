@@ -1570,9 +1570,10 @@ class Pushforward(Measure):
 class Mixture(Measure):
     """Finite mixture of arbitrary-family components.
 
-    `weights` is a vector summing to one (or, in the sub-measure
-    regime, any non-negative vector; the total mass is the sum).
-    `components` is a list of `Distribution` instances, possibly of
+    `weights` is a vector of finite nonnegative numbers, which need not
+    sum to one: the mixture is the measure `sum_k w_k mu_k` of its
+    components `mu_k`, and its total mass is `sum_k w_k |mu_k|`, which a
+    sample or observe boundary divides out. `components` is a list of `Distribution` instances, possibly of
     different families and possibly including
     [`PointMass`][quivers.continuous.measure.PointMass] for
     inflation / hurdle structure.

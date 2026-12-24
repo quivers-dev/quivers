@@ -2194,6 +2194,28 @@ def _index_letexpr_refs_inner(
                         )
                         del free[: len(plate.event_dims)]
             return expr.with_(indices=(*subscripts, *trailing, *events))
+        if isinstance(expr, LetExprCall) and _axis_reduction(expr):
+            # A reduction reads every entry of the axis it reduces, so the
+            # loop's variable for that axis is not its operand's index. An
+            # operand whose reduced axis is over the same object as one of
+            # its other axes (an `A`-by-`A` table) is read at the loop's
+            # position along that other axis, and its last axis stays whole.
+            (operand,) = expr.args
+            reduced = {
+                str(dims[-1].name)
+                for name in collect_letexpr_vars(operand)
+                if (plate := decl_plates.get(name)) is not None
+                and (dims := (*plate.batch_dims, *plate.event_dims))
+                and all(dim.name != dims[-1].name for dim in dims[:-1])
+            }
+            kept = {
+                axis: lname
+                for axis, lname in axis_to_loop.items()
+                if axis not in reduced
+            }
+            return expr.with_(
+                args=(_index_letexpr_refs_inner(operand, decl_plates, kept, free),)
+            )
         return expr
 
     return map_let_expr(
@@ -2201,10 +2223,35 @@ def _index_letexpr_refs_inner(
         rewrite,
         extension=AFFINE_EXPRESSION,
         # Factors are unrolled by their renderer before their local indices
-        # are resolved; lambda expressions have no BUGS/JAGS expression form.
+        # are resolved; lambda expressions have no BUGS/JAGS expression form;
+        # a reduction indexes its own operand.
         descend=lambda node: (
-            not isinstance(node, (LetExprIndex, LetExprFactor, LetExprLambda))
+            not (
+                isinstance(node, (LetExprIndex, LetExprFactor, LetExprLambda))
+                or _axis_reduction(node)
+            )
         ),
+    )
+
+
+def _axis_reduction(expr: LetExprNode) -> bool:
+    """Whether an expression reduces the last axis of its one operand.
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    bool
+        True for a call of a last-axis reduction, such as ``sum(w)``, on one
+        operand.
+    """
+    return (
+        isinstance(expr, LetExprCall)
+        and expr.func in LAST_AXIS_REDUCTIONS
+        and len(expr.args) == 1
     )
 
 

@@ -256,6 +256,18 @@ class DistributionFamily(ValueModel):
     shape_signature
         Explicit dependent parameter/event shape contract. Legacy event-shape
         fields are otherwise translated to the same representation.
+    measure
+        Whether an application denotes a measure whose total mass may
+        differ from one, such as a mixture with weights of any sum or a
+        restriction to an interval. A ``sample`` or ``observe`` step
+        divides such a measure by its mass at the step's boundary; a family
+        that is not a measure is a probability law as built.
+    mass_parameter
+        For a measure family, the parameter in which the measure's total
+        mass is linear (homogeneous of degree one), such as the weights of
+        a mixture: scaling it scales the mass, so the measure divided by
+        its mass is the family with that parameter divided by its sum.
+        ``None`` for a family whose mass no parameter states this way.
     """
 
     name: str
@@ -276,6 +288,8 @@ class DistributionFamily(ValueModel):
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     event_offsets: tuple[int, ...] = ()
+    measure: bool = False
+    mass_parameter: str | None = None
     shape_signature: FamilyShapeSignature | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -2274,8 +2288,10 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
     ),
     DistributionFamily(
         name="Mixture",
+        measure=True,
+        mass_parameter="weights",
         parameters=(
-            FamilyParameter(name="weights", constraint="simplex", rank=1),
+            FamilyParameter(name="weights", constraint="nonnegative", rank=1),
             FamilyParameter(name="component", constraint="sampleable", rank=1),
         ),
         shape_signature=_named_axes(
@@ -2300,8 +2316,10 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
     ),
     DistributionFamily(
         name="MixtureNormal",
+        measure=True,
+        mass_parameter="weights",
         parameters=(
-            FamilyParameter(name="weights", constraint="simplex", rank=1),
+            FamilyParameter(name="weights", constraint="nonnegative", rank=1),
             FamilyParameter(name="loc", constraint="real", rank=1),
             FamilyParameter(name="scale", constraint="positive", rank=1),
         ),
@@ -2318,7 +2336,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         event_sources=(),
         discrete=False,
         reparameterizable=False,
-        compositional=True,
+        compositional=False,
         targets={
             "edward2": "MixtureSameFamily",
             "gen": "HomogeneousMixture",
@@ -2332,6 +2350,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
     ),
     DistributionFamily(
         name="Independent",
+        measure=True,
         parameters=(
             FamilyParameter(name="base", constraint="sampleable", rank=0),
             FamilyParameter(
@@ -2355,6 +2374,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
     ),
     DistributionFamily(
         name="Transformed",
+        measure=True,
         parameters=(
             FamilyParameter(name="base", constraint="sampleable", rank=0),
             FamilyParameter(name="transforms", constraint="bijection", rank=0),
@@ -2529,6 +2549,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
     ),
     DistributionFamily(
         name="Restrict",
+        measure=True,
         parameters=(
             FamilyParameter(name="base", constraint="sampleable", rank=0),
             FamilyParameter(name="low", constraint="real", rank=0),

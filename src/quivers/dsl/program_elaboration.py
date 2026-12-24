@@ -385,12 +385,6 @@ OPERATOR_ALIASES: Mapping[str, str] = MappingProxyType(
     {"Truncate": "Restrict", "Pushforward": "Transformed"}
 )
 
-#: Families whose construction is a measure a step normalizes at its
-#: boundary rather than a probability measure as built.
-MEASURE_FAMILIES: frozenset[str] = frozenset(
-    {"Restrict", "Mixture", "Transformed", "Independent"}
-)
-
 #: The diagnostic code of a program construct whose elaboration is not yet
 #: defined: a parsing chart, a chart method, or a morphism parameterized by
 #: a network. Such a program is reported rather than approximated, and a
@@ -458,6 +452,57 @@ def _scalar_literal(argument: DrawArg | str | float | _Spread) -> int | float | 
     if isinstance(argument, str) and _is_number_text(argument):
         return float(argument) if any(c in argument for c in ".eE") else int(argument)
     return None
+
+
+def _spread_literal(
+    record: DistributionFamily,
+    parameter: FamilyParameter,
+    argument: DrawArg | str | float | _Spread,
+) -> bool:
+    """Whether one number fills a tensor parameter at every entry.
+
+    The rule is one for a step's family and for a family nested in
+    another's argument, such as a mixture component or a restriction's
+    base.
+
+    Parameters
+    ----------
+    record : DistributionFamily
+        The family.
+    parameter : FamilyParameter
+        The parameter the argument fills.
+    argument : DrawArg | str | float | _Spread
+        The argument.
+
+    Returns
+    -------
+    bool
+        True for a literal filling a parameter of positive rank whose
+        constraint holds entrywise; it is lowered once the draw fixes the
+        parameter's extents.
+
+    Raises
+    ------
+    ValueError
+        If a literal fills a tensor parameter whose constraint holds only of
+        the tensor as a whole, with the message the caller reports at its
+        step.
+    """
+    if (
+        not parameter.rank
+        or parameter.constraint in ("sampleable", "bijection")
+        or _scalar_literal(argument) is None
+    ):
+        return False
+    if parameter.constraint not in ENTRYWISE_CONSTRAINTS:
+        raise ValueError(
+            f"family {record.name!r} takes its {parameter.name!r} as a "
+            f"tensor of {parameter.rank} axis(es) under the constraint "
+            f"{parameter.constraint!r}, which holds of the tensor as a "
+            f"whole, so no single number written for every entry meets "
+            f"it; write the {parameter.name} as a tensor"
+        )
+    return True
 
 
 def marginal_helper_name(program: str, latent: str) -> str:
@@ -10266,10 +10311,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         morphism = self._program_morphisms.get(step.morphism)
         plate = self._step_plate(step, record, morphism, group)
-        if record.name in MEASURE_FAMILIES:
-            # An operator form denotes a measure the step normalizes at its
-            # boundary: the construction itself is unplated, and the
-            # normalization carries the step's plate.
+        if record.measure:
+            # A measure family denotes a measure of any mass, which the
+            # step normalizes at its boundary: the construction itself is
+            # unplated, and the normalization carries the step's plate.
             positions = tuple(
                 (axis, Local(name=f"__measure_coordinate_{i}", type=INT))
                 for i, axis in enumerate(plate.batch)
@@ -11729,7 +11774,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if self._tied_free_name(parameter, argument, plate, scope) is not None:
                 tied.append(position)
                 continue
-            if self._spread_literal(record, parameter, argument, step):
+            try:
+                spreads = _spread_literal(record, parameter, argument)
+            except ValueError as error:
+                self._fail(step, str(error), code="qiec-program")
+            if spreads:
                 spread.append(position)
                 continue
             value = self._draw_argument(argument, parameter, plate, scope, state, step)
@@ -11895,57 +11944,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 or isinstance(argument, _Spread)
             ),
         )
-
-    def _spread_literal(
-        self: _Elaborator,
-        record: DistributionFamily,
-        parameter: FamilyParameter,
-        argument: DrawArg | str | float | _Spread,
-        step: SampleStep | ObserveStep | MarginalizeStep,
-    ) -> bool:
-        """Whether one number fills a tensor parameter at every entry.
-
-        Parameters
-        ----------
-        record : DistributionFamily
-            The family.
-        parameter : FamilyParameter
-            The parameter the argument fills.
-        argument : DrawArg | str | float | _Spread
-            The argument.
-        step : SampleStep | ObserveStep | MarginalizeStep
-            The step, for diagnostics.
-
-        Returns
-        -------
-        bool
-            True for a literal filling a parameter of positive rank whose
-            constraint holds entrywise; it is lowered once the draw fixes
-            the parameter's extents.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If a literal fills a tensor parameter whose constraint holds
-            only of the tensor as a whole.
-        """
-        if (
-            not parameter.rank
-            or parameter.constraint in ("sampleable", "bijection")
-            or _scalar_literal(argument) is None
-        ):
-            return False
-        if parameter.constraint not in ENTRYWISE_CONSTRAINTS:
-            self._fail(
-                step,
-                f"family {record.name!r} takes its {parameter.name!r} as a "
-                f"tensor of {parameter.rank} axis(es) under the constraint "
-                f"{parameter.constraint!r}, which holds of the tensor as a "
-                f"whole, so no single number written for every entry meets "
-                f"it; write the {parameter.name} as a tensor",
-                code="qiec-program",
-            )
-        return True
 
     def _provisional_event(
         self: _Elaborator,
@@ -13482,7 +13480,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             except (TypeError, ValueError) as error:
                 self._fail(node, str(error), code="qiec-distribution")
             reserve = count + (reserved_batch_ndims or 0)
-        arguments = []
+        arguments: list[tuple[str, Value]] = []
+        spread: list[tuple[int, FamilyParameter, int | float]] = []
         intrinsic_batch: tuple[IndexTerm, ...] = ()
         for parameter_name, parameter_argument in bound:
             try:
@@ -13495,6 +13494,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     f"family {record.name!r} has no parameter {parameter_name!r}",
                     code="qiec-program",
                 )
+            try:
+                spreads = _spread_literal(record, parameter, parameter_argument)
+            except ValueError as error:
+                self._fail(node, str(error), code="qiec-program")
             if (
                 isinstance(parameter_argument, DrawArgDist)
                 and parameter.constraint == "sampleable"
@@ -13519,6 +13522,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     positions=positions,
                     reserved_batch_ndims=reserve,
                 )
+            elif spreads:
+                # The number fills every entry once the other arguments fix
+                # the parameter's extents, as at a step.
+                number = _scalar_literal(parameter_argument)
+                assert number is not None
+                spread.append((len(arguments) + len(spread), parameter, number))
+                continue
             elif parameter.constraint == "bijection":
                 lowered = self._bijection(
                     parameter_argument,
@@ -13567,6 +13577,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                             )
                         intrinsic_batch = longer
             arguments.append((parameter.name, lowered))
+        if spread:
+            arguments = self._nested_spread(
+                record, arguments, spread, positions, reserve, scope, state, node
+            )
         intrinsic_plate = PlateShape(
             batch=tuple(
                 PlateAxis(name=f"__independent_batch_{i}", size=extent)
@@ -13594,6 +13608,110 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             origin=provisional.origin,
             plate=intrinsic_plate,
         )
+
+    def _nested_spread(
+        self: _Elaborator,
+        record: DistributionFamily,
+        arguments: list[tuple[str, Value]],
+        spread: list[tuple[int, FamilyParameter, int | float]],
+        positions: tuple[tuple[PlateAxis, Local], ...],
+        reserve: int | None,
+        scope: _Scope,
+        state: _ProgramState,
+        node: object,
+    ) -> list[tuple[str, Value]]:
+        """Fill the parameters of a nested family written as one number.
+
+        The family's shape signature relates its parameters' extents, so
+        the other arguments fix the extents a number written for a tensor
+        parameter fills, exactly as at a step (`_family_arguments`).
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The nested family.
+        arguments : list[tuple[str, Value]]
+            The lowered arguments other than the spread numbers, in order.
+        spread : list[tuple[int, FamilyParameter, int | float]]
+            Each spread number's position among all the arguments, its
+            parameter and the number.
+        positions : tuple[tuple[PlateAxis, Local], ...]
+            The enclosing batch coordinates the other arguments are read at.
+        reserve : int or None
+            Trailing base batch dimensions an enclosing ``Independent``
+            reserves.
+        scope : _Scope
+            The scope.
+        state : _ProgramState
+            The program's accumulating state.
+        node : object
+            The nested application, for diagnostics.
+
+        Returns
+        -------
+        list[tuple[str, Value]]
+            All the arguments, in order, each number spread over its
+            parameter's extents.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the arguments' extents disagree, or no other argument fixes
+            an extent a number fills.
+        """
+        patterns, _ = self._family_shape_patterns(record, state)
+        opened = _index_variables_in(
+            tuple(term for shape in patterns.values() for term in shape)
+        )
+        actual = self._family_argument_shapes(record, arguments, scope, node)
+        try:
+            equations = family_shape_equations(patterns, (), actual)
+        except ValueError as error:
+            self._fail(node, f"family {record.name!r}: {error}", code="qiec-program")
+        if not self._unify_extents(equations, scope, state):
+            self._fail(
+                node,
+                f"family {record.name!r} has incompatible or underdetermined "
+                "parameter/event extents",
+                code="qiec-program",
+            )
+        result = list(arguments)
+        for position, parameter, number in spread:
+            extents = tuple(
+                self._resolved_extent(term, state) for term in patterns[parameter.name]
+            )
+            if _index_variables_in(extents) & opened:
+                self._fail(
+                    node,
+                    f"family {record.name!r} reads the number written for its "
+                    f"{parameter.name!r} at every entry of a tensor whose "
+                    "extents no other argument fixes; write the "
+                    f"{parameter.name} as a tensor",
+                    code="qiec-program",
+                )
+            literal = _literal(number, _element_of(parameter) == INT)
+            value: Value = literal
+            for depth in reversed(range(len(extents))):
+                value = Comprehension(
+                    binder=Local(
+                        name=f"__spread_{record.name}_{parameter.name}_{depth}",
+                        type=INT,
+                    ),
+                    extent=extents[depth],
+                    body=value,
+                    result_type=tensor_type(literal.type, extents[depth:]),
+                )
+            value = self._at_positions(
+                value,
+                parameter.rank,
+                positions,
+                reserve,
+                scope,
+                node,
+                f"parameter {parameter.name!r} of {record.name!r}",
+            )
+            result.insert(position, (parameter.name, value))
+        return result
 
     def _morphism_distribution(
         self: _Elaborator,

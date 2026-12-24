@@ -33,6 +33,7 @@ import didactic.api as dx
 import torch
 
 from quivers._lazy import lazy_module
+from quivers._simplex import demand_simplex_arguments
 from quivers.qiec.handler_instances import instantiate_handler
 from quivers._positions import (
     branch,
@@ -4287,6 +4288,14 @@ class Evaluator:
                 name: self._value(argument, environment)
                 for name, argument in value.arguments
             }
+            try:
+                demand_simplex_arguments(
+                    value.name,
+                    ((item.name, item.constraint) for item in record.parameters),
+                    arguments,
+                )
+            except ValueError as error:
+                raise EvaluationError(str(error)) from error
             batch = tuple(
                 _extent(axis)
                 for axis in distribution_axes(value, families=self._family_registry)[0]

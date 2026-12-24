@@ -1,4 +1,9 @@
-"""Category weights are checked before normalization can hide invalid signs."""
+"""Category probabilities are checked, never renormalized.
+
+A probability vector must be a point of the simplex: invalid signs and
+rows whose sum is not one are refused, and derivatives are taken of the
+log probability of a point the caller normalized.
+"""
 
 import math
 import random
@@ -57,18 +62,22 @@ def test_one_bad_batch_row_cannot_be_normalized_into_a_valid_row():
     weights = torch.tensor([[1.0, 2.0, 3.0], [-1.0, -2.0, -3.0]])
     with pytest.raises(ValueError, match="nonnegative"):
         FAMILY_REGISTRY["Categorical"].dist_class(probs=weights)
-    weights = torch.tensor([[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]])
-    with pytest.raises(ValueError, match="positive total"):
+    weights = torch.tensor([[0.25, 0.25, 0.5], [0.0, 0.0, 0.0]])
+    with pytest.raises(ValueError, match="simplex: its entries sum to 0.0"):
         _ValidatedCategorical(probs=weights)
 
 
 @pytest.mark.parametrize("scale", [1.0, 1e308, 1e-300])
-def test_finite_nonnegative_weights_normalize_without_overflow_or_underflow(scale):
+def test_weights_off_the_simplex_are_refused_at_every_scale(scale):
     weights = torch.tensor([scale, scale, 0.0], dtype=torch.double)
+    with pytest.raises(ValueError, match="point of the probability simplex"):
+        _ValidatedCategorical(probs=weights)
+
+
+def test_a_point_of_the_simplex_with_a_zero_entry_has_no_mass_there():
+    weights = torch.tensor([0.5, 0.5, 0.0], dtype=torch.double)
     d = _ValidatedCategorical(probs=weights)
-    torch.testing.assert_close(
-        d.probs, torch.tensor([0.5, 0.5, 0.0], dtype=torch.double)
-    )
+    torch.testing.assert_close(d.probs, weights)
     assert d.log_prob(torch.tensor(2)) == -torch.inf
     assert d.logits[2] == -torch.inf
     backend = ReferenceBackend()
@@ -83,14 +92,15 @@ def test_finite_nonnegative_weights_normalize_without_overflow_or_underflow(scal
     assert (d.sample((100,)) < 2).all()
 
 
-def test_unnormalized_weights_keep_batched_reverse_forward_and_second_derivatives():
+def test_normalized_weights_keep_batched_reverse_forward_and_second_derivatives():
     weights = torch.tensor(
         [[1.0, 2.0, 3.0], [4.0, 2.0, 1.0]], dtype=torch.double, requires_grad=True
     )
     target = torch.tensor([1, 2])
 
     def score(value):
-        return _ValidatedCategorical(probs=value).log_prob(target)
+        point = value / value.sum(-1, keepdim=True)
+        return _ValidatedCategorical(probs=point).log_prob(target)
 
     def expected(value):
         return (
@@ -109,12 +119,13 @@ def test_unnormalized_weights_keep_batched_reverse_forward_and_second_derivative
     assert torch.autograd.gradgradcheck(score, (weights,))
 
 
-def test_zero_weight_retains_finite_observed_cell_normalization_gradient():
-    weights = torch.tensor([0.0, 2.0, 3.0], dtype=torch.double, requires_grad=True)
+def test_zero_probability_retains_a_finite_observed_cell_gradient():
+    weights = torch.tensor([0.0, 0.4, 0.6], dtype=torch.double, requires_grad=True)
     score = _ValidatedCategorical(probs=weights).log_prob(torch.tensor(1))
+    # d/dp_j (log p_1 - log sum p) at a point of the simplex.
     torch.testing.assert_close(
         torch.autograd.grad(score, weights)[0],
-        torch.tensor([-0.2, 0.3, -0.2], dtype=torch.double),
+        torch.tensor([-1.0, 1.5, -1.0], dtype=torch.double),
     )
 
 
@@ -144,7 +155,8 @@ def test_tied_maximum_weights_keep_second_derivatives_and_logits_zero_support():
     weights = torch.tensor([1.0, 1.0, 0.5], dtype=torch.double, requires_grad=True)
 
     def score(value):
-        return _ValidatedCategorical(probs=value).log_prob(torch.tensor(0))
+        point = value / value.sum(-1, keepdim=True)
+        return _ValidatedCategorical(probs=point).log_prob(torch.tensor(0))
 
     assert torch.autograd.gradcheck(score, (weights,))
     assert torch.autograd.gradgradcheck(score, (weights,))

@@ -26,7 +26,7 @@ _HEAD = (
 )
 _PROBS_PRIOR = "    let probs <- sample Dirichlet(concentration=1.0) [over=Class]\n"
 
-_PROBS = torch.tensor([0.2, 0.3, 0.5])
+_PROBS = torch.tensor([0.2, 0.3, 0.5], dtype=torch.float64)
 _LOGITS = torch.tensor([0.1, -0.4, 0.9])
 _Z = torch.tensor([0, 2, 1, 2])
 _B = torch.tensor([True, False, False, True])

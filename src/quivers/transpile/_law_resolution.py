@@ -38,6 +38,8 @@ from quivers.qiec.terms import (
     LetValue,
     LiteralValue,
     Local,
+    PrimitiveApplication,
+    Reduction,
     Return,
     Traverse,
     TupleValue,
@@ -45,7 +47,8 @@ from quivers.qiec.terms import (
     Var,
 )
 from quivers.qiec._models import QiecModel
-from quivers.qiec.types import IndexTerm, TypeExpr
+from quivers.qiec.primitives import primitive
+from quivers.qiec.types import REAL, IndexTerm, TypeExpr
 from quivers.transpile._pushforwards import pushforward_parts
 from quivers.transpile._pure_calls import (
     CallNotLowered,
@@ -402,8 +405,11 @@ class _Resolver:
     ) -> DistributionValue | None:
         """A law of total mass one, its arguments lifted out of the axes.
 
-        A non-compositional family's law has unit mass, and so does the
-        pushforward of a law of unit mass through bijections.
+        A family that is neither compositional nor a measure has a law of
+        unit mass, and so does the pushforward of a law of unit mass
+        through bijections. A measure family whose mass is linear in one of
+        its parameters (its record's ``mass_parameter``) divided by its
+        mass is the family with that parameter divided by its sum.
 
         Parameters
         ----------
@@ -456,6 +462,29 @@ class _Resolver:
         family = self.families.get(body.name)
         if family is None or family.compositional:
             return None
+        if family.measure:
+            parameter = family.mass_parameter
+            if parameter is None:
+                return None
+            body = _unit_mass(body, parameter)
+            # The divided weights are bound once, as any lifted argument is,
+            # so a target reads them as a name.
+            weights = dict(body.arguments)[parameter]
+            shared = self.lifted(
+                weights,
+                Local(name=f"{parameter}_mass", type=_type_of(weights) or result_type),
+                axes,
+            )
+            if shared is None:
+                return None
+            bound, read = shared
+            bindings.append(bound)
+            body = body.with_(
+                arguments=tuple(
+                    (name, read if name == parameter else value)
+                    for name, value in body.arguments
+                )
+            )
         arguments = self.lifted_arguments(body.arguments, axes, bindings, result_type)
         if arguments is None:
             return None
@@ -555,6 +584,60 @@ class _Resolver:
             )
         local = self.fresh(binder.name.lstrip("_") or "shared", lifted_type)
         return (local, bound), _gathered(Var(local=local), axes, element)
+
+
+def _unit_mass(body: DistributionValue, parameter: str) -> DistributionValue:
+    """A measure divided by its mass, its mass linear in one parameter.
+
+    The measure's total mass is homogeneous of degree one in
+    ``parameter``, and it is the sum of that parameter's entries, so
+    dividing the parameter by its sum gives the measure of unit mass.
+
+    Parameters
+    ----------
+    body : DistributionValue
+        The measure, at one position of the normalization's axes.
+    parameter : str
+        The parameter its mass is linear in.
+
+    Returns
+    -------
+    DistributionValue
+        The same family with ``parameter`` read as ``w / sum(w)``.
+
+    Raises
+    ------
+    ValueError
+        If the measure does not supply the parameter, or its argument
+        records no type.
+    """
+    arguments = dict(body.arguments)
+    if parameter not in arguments:
+        raise ValueError(
+            f"{body.name} states its mass in {parameter!r}, which the "
+            "construction does not supply"
+        )
+    weights = arguments[parameter]
+    weights_type = _type_of(weights)
+    if weights_type is None:
+        raise ValueError(f"{body.name}'s {parameter!r} records no type")
+    divide = primitive("div_real")
+    normalized = PrimitiveApplication(
+        primitive=divide.id,
+        name=divide.name,
+        arguments=(
+            weights,
+            Reduction(operator="sum", value=weights, result_type=REAL),
+        ),
+        result_type=weights_type,
+        origin=body.origin,
+    )
+    return body.with_(
+        arguments=tuple(
+            (name, normalized if name == parameter else value)
+            for name, value in body.arguments
+        )
+    )
 
 
 def _gathered(

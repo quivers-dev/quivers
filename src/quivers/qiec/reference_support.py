@@ -182,26 +182,25 @@ def simplex(arguments: Mapping[str, object], family: str) -> tuple[float, ...]:
     Returns
     -------
     tuple[float, ...]
-        Probabilities summing to one, from ``probs`` normalized or
-        ``logits`` through the softmax.
+        The ``probs`` as given, a point of the simplex the run checked
+        when it built the distribution (`quivers._simplex`), or the
+        softmax of the ``logits``.
 
     Raises
     ------
     DistributionError
-        If neither parameterization is supplied or weights are invalid.
+        If neither parameterization is supplied, a probability is not a
+        finite nonnegative number, or every probability is zero.
     """
     if "probs" in arguments:
         probs = vector_parameter(arguments, "probs", family)
         if not probs or any(not math.isfinite(item) or item < 0 for item in probs):
             raise DistributionError(
-                f"{family} probs must be finite nonnegative weights"
+                f"{family} probs must be finite nonnegative probabilities"
             )
-        largest = max(probs)
-        if largest <= 0:
+        if not any(probs):
             raise DistributionError(f"{family} probs must have a positive total")
-        scaled = tuple(item / largest for item in probs)
-        total = sum(scaled)
-        return tuple(item / total for item in scaled)
+        return probs
     if "logits" in arguments:
         logits = vector_parameter(arguments, "logits", family)
         if not logits or any(math.isnan(item) or item == math.inf for item in logits):

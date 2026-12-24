@@ -536,6 +536,42 @@ A positional family argument in a program step is refused, even where only one p
 could match. A transpile target with native support for logits keeps the named parameter, and a
 target that takes only probabilities requires `Categorical(probs=softmax(scores))`.
 
+A parameter whose [registry](../../api/qiec/families.md) constraint is `simplex`, the `probs` of
+`Categorical`, `Multinomial`, `OneHotCategorical` and `RelaxedOneHotCategorical`, takes a point of
+the [probability simplex](https://en.wikipedia.org/wiki/Simplex#Probability): finite nonnegative
+entries whose sum is one. A vector off the simplex is refused when the distribution is built, on
+the reference machine and on the compiled runtime, with a message that names its sum; it is never
+divided by its sum. Weights that are not normalized are given as `logits=log(w)`, or divided by
+their sum in the program. In exact numbers the sum must equal one. In floating numbers with unit
+roundoff $u$ ($2^{-53}$ for `float64`, $2^{-24}$ for `float32`) the sum of $n$ entries, taken in
+`float64`, must lie within $\gamma_{2n-1}(u) + \gamma_{n-1}(2^{-53})(1 + \gamma_{2n-1}(u))$ of one,
+where $\gamma_k(u) = ku/(1-ku)$. That is the largest error of a vector normalized in precision $u$,
+a softmax row included, plus the error of the check's own sum [@higham2002accuracy]: for three
+entries in `float64` it is about $7.8 \times 10^{-16}$, and for a `float32` softmax row of 280
+entries about $3.3 \times 10^{-5}$.
+
+<!-- compile: qiec -->
+```qvr
+define truncated() : Real !{} =
+    return exp(weight_value(log_prob(Categorical(probs=[0.25, 0.125, 0.125]), 0)))
+
+define normalized() : Real !{} =
+    let weights = [0.25, 0.125, 0.125]
+    return exp(weight_value(log_prob(Categorical(probs=weights / sum(weights)), 0)))
+```
+
+Running `truncated` is refused: `Categorical probs must be a point of the probability simplex: its
+entries sum to 0.5`. `normalized` divides the weights by their sum and returns `0.5`.
+
+The `weights` of `Mixture` and `MixtureNormal` are finite nonnegative numbers, not all zero, and
+need not sum to one. A mixture is the measure $\sum_k w_k \mu_k$ of its components $\mu_k$: its
+density is the weighted sum of the components' densities, and `log_mass` gives the log of its mass
+$\sum_k w_k |\mu_k|$, which is $\log \sum_k w_k$ for `MixtureNormal`. A family whose
+[registry](../../api/qiec/families.md) record marks it a measure (`Mixture`, `MixtureNormal`,
+`Restrict`, `Transformed`, `Independent`) is divided by its mass at the boundary of a `sample` or
+`observe` step: a draw picks component $k$ with probability proportional to $w_k |\mu_k|$, and an
+observation scores the normalized density.
+
 A family whose value is a vector takes it in one named parameter.
 `Dirichlet(concentration=[1.0, 2.0, 3.0])` gives an explicit vector, and a single literal,
 `Dirichlet(concentration=1.0)`, is a symmetric concentration over a fixed output extent.
