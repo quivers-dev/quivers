@@ -19,8 +19,8 @@ target compiler's check of the migrated file
 the compiler refutes or cannot decide is refused at the law, with the
 compiler's finding and the remedies, before anything is written. A file
 holding a law must check once migrated, since its laws are read from the
-checked program. The option ``assumed`` collides with no name a released
-file could write in an option list.
+checked program. v0.97.0 refused the option ``assumed`` on a law, so no
+released file writes it.
 """
 
 from __future__ import annotations
@@ -111,8 +111,7 @@ def decided_laws(view: SchemaView, context: FileContext) -> list[Edit]:
     A law the compiler refuses is told apart as undecided or not by asking
     the compiler again with ``assumed`` added to it: an undecided law then
     compiles as an axiom, while a refuted or malformed one is still refused.
-    A law already marked ``assumed`` is refused only when it is refuted or
-    malformed.
+    No released law is marked ``assumed``: v0.97.0 refused the option.
 
     Parameters
     ----------
@@ -150,26 +149,28 @@ def decided_laws(view: SchemaView, context: FileContext) -> list[Edit]:
             f"check: {checked.failure}"
         )
     line, column = line_column(view.source, view.span(law)[0])
-    keys = _keys(view, law)
-    kind = "a handler interchange" if "interchange" in keys else "an effect law"
-    if "assumed" not in keys:
-        assumed = _assumed(view, law)
-        trial = context.unit.with_sources(
-            (item.path, assumed if item.path == context.path else item.source)
-            for item in context.unit.files
+    kind = (
+        "a handler interchange"
+        if "interchange" in _keys(view, law)
+        else "an effect law"
+    )
+    assumed = _assumed(view, law)
+    trial = context.unit.with_sources(
+        (item.path, assumed if item.path == context.path else item.source)
+        for item in context.unit.files
+    )
+    retried = trial.checked(context.path)
+    if retried.failure is None or (
+        _refused_law(view, laws, retried, context.path) != law
+    ):
+        start = view.span(law)[0]
+        declaration = assumed[start:].split(b"\n", 1)[0].decode("utf-8")
+        raise MigrationError(
+            f"line {line}, column {column}: {kind} is now decided when its "
+            "module compiles, and its method cannot decide this one: "
+            f"{checked.failure}; make it a law the method decides, or state it "
+            f"as an axiom by writing `{declaration}`"
         )
-        retried = trial.checked(context.path)
-        if retried.failure is None or (
-            _refused_law(view, laws, retried, context.path) != law
-        ):
-            start = view.span(law)[0]
-            declaration = assumed[start:].split(b"\n", 1)[0].decode("utf-8")
-            raise MigrationError(
-                f"line {line}, column {column}: {kind} is now decided when its "
-                "module compiles, and its method cannot decide this one: "
-                f"{checked.failure}; make it a law the method decides, or state it "
-                f"as an axiom by writing `{declaration}`"
-            )
     raise MigrationError(
         f"line {line}, column {column}: {kind} is now decided when its module "
         "compiles, and the compiler refuses this one even when it is assumed: "
@@ -376,11 +377,6 @@ FEATURE = Feature(
         IdentityProbe(
             name="decided-law",
             source=_CELL + _law("write_immediate", "state"),
-        ),
-        IdentityProbe(
-            name="assumed-undecided-law",
-            source=_CELL
-            + _law("handled_right", "state").replace(b"]]", b"], assumed]"),
         ),
         IdentityProbe(
             name="decided-interchange",

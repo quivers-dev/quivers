@@ -119,19 +119,6 @@ def test_a_refuted_law_is_not_offered_assumed(
     assert "state it as an axiom" not in message
 
 
-def test_a_refuted_law_already_assumed_is_refused_as_refuted(tmp_path: Path) -> None:
-    cut = _CUTS["refuted-law"]
-    source = cut.source.replace(
-        b"handlers=[constant]]", b"handlers=[constant], assumed]"
-    )
-    with pytest.raises(MigrationError) as caught:
-        _migrate(tmp_path / "refuted_assumed.qvr", source)
-    message = str(caught.value)
-    assert message.startswith("line 42, column 1: an effect law is now decided")
-    assert "is refuted by the listed handler `constant`" in message
-    assert message.endswith("correct the law or remove it")
-
-
 def test_a_law_in_a_file_that_does_not_check_is_refused_as_unread(
     tmp_path: Path,
 ) -> None:
