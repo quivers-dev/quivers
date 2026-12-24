@@ -785,6 +785,7 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
                         ((item.path, item.source) for item in files),
                         roots=unit.roots,
                         context=context,
+                        build=unit.build,
                     )
                 )
                 files = result.files

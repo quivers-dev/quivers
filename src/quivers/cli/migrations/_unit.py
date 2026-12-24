@@ -395,11 +395,16 @@ class MigrationUnit(ValueModel):
     context : tuple[UnitFile, ...]
         Files of the unit already written at the target surface: their
         modules are read with the unit's, and they are not migrated.
+    build : str | None
+        The root of the package workspace whose build reads the unit's
+        files, in place of the package each file lies in: a dependency's
+        files are read in the build of the package that depends on it.
     """
 
     files: tuple[UnitFile, ...]
     roots: tuple[str, ...] = ()
     context: tuple[UnitFile, ...] = ()
+    build: str | None = None
     memo: dict[str, tuple[TensorSite, ...]] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -434,6 +439,7 @@ class MigrationUnit(ValueModel):
         *,
         roots: tuple[str, ...] = (),
         context: Iterable[tuple[str, bytes]] = (),
+        build: str | None = None,
     ) -> MigrationUnit:
         """Build a unit from paths and sources.
 
@@ -446,6 +452,9 @@ class MigrationUnit(ValueModel):
         context : Iterable[tuple[str, bytes]]
             Each path and source of a file already at the target surface,
             read with the unit and not migrated.
+        build : str | None
+            The root of the workspace whose build reads its files, when not
+            each file's own package.
 
         Returns
         -------
@@ -458,6 +467,7 @@ class MigrationUnit(ValueModel):
             context=tuple(
                 UnitFile(path=path, source=source) for path, source in context
             ),
+            build=build,
             memo={},
             builds={},
             graphs={},
@@ -481,6 +491,7 @@ class MigrationUnit(ValueModel):
             files,
             roots=self.roots,
             context=((item.path, item.source) for item in self.context),
+            build=self.build,
         )
 
     def source(self, path: str) -> bytes:
@@ -560,11 +571,17 @@ class MigrationUnit(ValueModel):
         return found
 
     def _overlay(self, workspace: Workspace) -> dict[str, str]:
-        """The unit's modules of one workspace, by module path."""
+        """The unit's modules read in one workspace's build, by module path.
+
+        Without a `build`, those are the modules of the workspace's own
+        package; with one, every package module of the unit is read there.
+        """
         overlay: dict[str, str] = {}
         for item in (*self.files, *self.context):
             found = _package_module(item.path)
-            if found is not None and found[0].root == workspace.root:
+            if found is not None and (
+                self.build is not None or found[0].root == workspace.root
+            ):
                 overlay[found[1]] = item.source.decode("utf-8")
         return overlay
 
@@ -670,12 +687,16 @@ class MigrationUnit(ValueModel):
         found = None if self.roots else _package_module(path)
         if found is not None:
             workspace, module = found
+            if self.build is not None:
+                workspace = Workspace(Path(self.build))
             overlay = self._overlay(workspace)
             overlay[module] = text
             return workspace.load(module, self._build(workspace), overlay=overlay)
         directories = (Path(path).parent, *(Path(root) for root in self.roots))
         loose = self._loose_loader(directories)
         host = None if self.roots else _host_workspace(path)
+        if host is not None and self.build is not None:
+            host = Workspace(Path(self.build))
         if host is None:
             return load_source_graph(text, label=path, loader=loose, roots=directories)
         resolution = self._build(host)

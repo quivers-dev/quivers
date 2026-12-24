@@ -75,7 +75,7 @@ from quivers.cli.migrations._unit import (
     MigrationUnit,
     UnitMigrator,
 )
-from quivers.packages.manifest import ManifestError
+from quivers.packages.manifest import ManifestError, find_package_root
 from quivers.packages.workspace import package_module_of
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
 from quivers.dsl.source_files import recorded_source_reads, source_overrides
@@ -226,6 +226,8 @@ def _migrate_markdown_file(
     migrate: UnitMigrator,
     notes: list[MigrationNote],
     roots: tuple[str, ...] = (),
+    build: str | None = None,
+    review: bool = True,
 ) -> bytes:
     """Migrate the fenced QVR blocks of a Markdown file, each block a unit.
 
@@ -244,6 +246,11 @@ def _migrate_markdown_file(
         Where the notes of each block's migration are appended.
     roots : tuple[str, ...]
         Further import roots of each block's unit.
+    build : str | None
+        The root of the workspace whose build reads the blocks, when not
+        the package the file lies in.
+    review : bool
+        Whether to print the blocks listed for review.
 
     Returns
     -------
@@ -261,7 +268,9 @@ def _migrate_markdown_file(
 
     def migrate_block(block: bytes) -> bytes:
         try:
-            result = migrate(MigrationUnit.of(((f"{path}#block", block),), roots=roots))
+            result = migrate(
+                MigrationUnit.of(((f"{path}#block", block),), roots=roots, build=build)
+            )
         except FileMigrationError as error:
             raise MigrationError(str(error)) from error
         notes.extend(result.notes)
@@ -274,6 +283,7 @@ def _migrate_markdown_file(
                 MigrationUnit.of(
                     ((f"{root}/{name}", body.encode("utf-8")) for name, body in files),
                     roots=(root, *roots),
+                    build=build,
                 )
             )
         except FileMigrationError as error:
@@ -289,7 +299,7 @@ def _migrate_markdown_file(
         migrate_package=migrate_package,
     )
     for outcome in result.outcomes:
-        if outcome.status == "review":
+        if review and outcome.status == "review":
             print(f"review {path}:{outcome.line}: {outcome.detail}")
     return result.text.encode("utf-8")
 
@@ -303,10 +313,19 @@ class _RunItem(dx.Model):
         The unit's files, in walk order.
     markdown : bool
         Whether the unit is one Markdown file, migrated block by block.
+    dependency : bool
+        Whether the unit is a module of a package outside the run that a
+        unit of the run reads: it is migrated in memory, so that its
+        readers are checked against its migrated text, and never written.
+    build : Path | None
+        For a dependency, the root of the workspace whose build reads it:
+        that of the unit that first read it.
     """
 
     files: tuple[Path, ...]
     markdown: bool = False
+    dependency: bool = False
+    build: Path | None = None
 
 
 def _run_items(inputs: list[_MigrationInput]) -> list[_RunItem]:
@@ -366,21 +385,97 @@ def _migrate_item(
         If a Markdown file is not UTF-8.
     """
     notes: list[MigrationNote] = []
+    build = str(item.build) if item.build is not None else None
     if item.markdown:
         (path,) = item.files
         try:
-            text = _migrate_markdown_file(path, sources[path], migrate, notes, roots)
+            text = _migrate_markdown_file(
+                path,
+                sources[path],
+                migrate,
+                notes,
+                roots,
+                build=build,
+                review=not item.dependency,
+            )
         except MigrationError as error:
             raise FileMigrationError.located(str(path), error) from error
         return {path: text}, notes
     result = migrate(
-        MigrationUnit.of(((str(path), sources[path]) for path in item.files), roots=roots)
+        MigrationUnit.of(
+            ((str(path), sources[path]) for path in item.files),
+            roots=roots,
+            build=build,
+        )
     )
     migrated = {
         path: migrated_file.source
         for path, migrated_file in zip(item.files, result.files, strict=True)
     }
     return migrated, list(result.notes)
+
+
+def _reading_build(item: _RunItem) -> Path | None:
+    """The root of the workspace whose build reads a unit of the run.
+
+    Parameters
+    ----------
+    item : _RunItem
+        The unit.
+
+    Returns
+    -------
+    Path | None
+        The unit's own `build` when it has one; else the root of the
+        package directory its first file lies in, if any.
+
+    Raises
+    ------
+    FileMigrationError
+        If that package's manifest is malformed.
+    """
+    if item.build is not None:
+        return item.build
+    try:
+        return find_package_root(item.files[0].resolve(strict=False))
+    except ManifestError as error:
+        raise FileMigrationError(str(item.files[0]), str(error)) from error
+
+
+def _dependency_item(path: Path, reader: _RunItem) -> _RunItem | None:
+    """The unit standing for a file outside the run that a unit read.
+
+    Parameters
+    ----------
+    path : Path
+        The file read, resolved.
+    reader : _RunItem
+        The unit that read it.
+
+    Returns
+    -------
+    _RunItem | None
+        The file as a dependency unit, read in the reader's build, when it
+        is a module of a package (`package_module_of`); None for any other
+        file, such as a module of the standard library.
+
+    Raises
+    ------
+    FileMigrationError
+        If the package's manifest is malformed.
+    """
+    try:
+        found = package_module_of(path)
+    except ManifestError as error:
+        raise FileMigrationError(str(path), str(error)) from error
+    if found is None:
+        return None
+    return _RunItem(
+        files=(path,),
+        markdown=is_markdown(path),
+        dependency=True,
+        build=_reading_build(reader),
+    )
 
 
 def _migrate_all(
@@ -400,6 +495,12 @@ def _migrate_all(
     migrated first, and the first is checked again. The order follows
     from the files each check loads, the standard library's and the meta
     library's included, so no list of modules fixes it.
+
+    A module of a package outside the run that a unit reads, such as a
+    fetched dependency, is migrated in memory over the same chain, in the
+    build of the unit that read it, and its readers are checked against
+    that text. It is never written; a dependency that does not migrate
+    refuses the run, naming its file.
 
     Parameters
     ----------
@@ -421,8 +522,9 @@ def _migrate_all(
     Raises
     ------
     FileMigrationError
-        If any file or block does not migrate, or two units each read a
-        file of the other; it names the file.
+        If any file or block does not migrate, a dependency read in
+        memory does not migrate, or two units each read a file of the
+        other; it names the file.
     UnicodeDecodeError
         If a Markdown file is not UTF-8.
     """
@@ -453,7 +555,15 @@ def _migrate_all(
             waiting: dict[int, Path] = {}
             for path in sorted(reads):
                 other = owners.get(path)
-                if other is not None and other != index and other not in done:
+                if other is None:
+                    dependency = _dependency_item(path, items[index])
+                    if dependency is None:
+                        continue
+                    other = len(items)
+                    items.append(dependency)
+                    owners[path] = other
+                    sources[path] = path.read_bytes()
+                if other != index and other not in done:
                     waiting.setdefault(other, path)
             if not waiting:
                 break
@@ -469,13 +579,21 @@ def _migrate_all(
                 reasons[index] = path
                 finish(other)
         active.pop()
+        item = items[index]
+        if failure is not None and item.dependency:
+            raise FileMigrationError(
+                str(item.files[0]),
+                "a module a file of the run imports, migrated in memory and "
+                f"never written, does not migrate: {failure}",
+            ) from failure
         if failure is not None:
             raise failure
-        migrated.update(output)
         standing.update(
             (path.resolve(strict=False), data) for path, data in output.items()
         )
-        notes.extend(found)
+        if not item.dependency:
+            migrated.update(output)
+            notes.extend(found)
         done.add(index)
 
     for index in range(len(items)):

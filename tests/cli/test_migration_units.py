@@ -753,3 +753,87 @@ def test_a_file_that_parses_at_neither_revision_is_refused_with_both_failures() 
     message = str(raised.value)
     assert message.startswith("source does not parse under v0.97.0: ")
     assert "; and source does not parse under HEAD: " in message
+
+
+# ---------------------------------------------------------------------------
+# Dependencies outside the run, migrated in memory
+# ---------------------------------------------------------------------------
+
+
+def _literate_package(
+    directory: Path, name: str, module: str, text: str, dependencies: str = ""
+) -> Path:
+    package = write_package(
+        directory,
+        package_manifest(name, "0.1.0", dependencies, modules=(f"{name}.{module}",)),
+        {},
+    )
+    (package / name).mkdir()
+    path = package / name / f"{module}.qvr.md"
+    path.write_text(text)
+    return path
+
+
+def test_a_dependency_outside_the_run_is_read_migrated_and_never_written(
+    tmp_path: Path,
+) -> None:
+    """The consumer is checked against `Real, Real`; the dependency stays as published."""
+    durations = _literate_package(tmp_path / "dep", "dep", "dur", _DURATIONS)
+    importer = _WIDTHS.replace("import dur as T", "import dep.dur as T")
+    widths = _literate_package(
+        tmp_path / "app", "app", "use", importer, 'dep = { path = "../dep" }'
+    )
+    assert migrate_cli.main(_args(tmp_path / "app")) == 0
+    assert durations.read_text() == _DURATIONS
+    assert widths.read_text() == importer
+
+
+def test_dependencies_of_dependencies_migrate_in_memory_first(tmp_path: Path) -> None:
+    durations = _literate_package(tmp_path / "base", "base", "dur", _DURATIONS)
+    spans_text = _SPANS.replace("import dur as B", "import base.dur as B")
+    spans = _literate_package(
+        tmp_path / "mid", "mid", "span", spans_text, 'base = { path = "../base" }'
+    )
+    lengths = (
+        _LENGTHS.replace("import dur as B", "import base.dur as B")
+        .replace("import span as S", "import mid.span as S")
+    )
+    top = _literate_package(
+        tmp_path / "top",
+        "top",
+        "lengths",
+        lengths,
+        'base = { path = "../base" }\nmid = { path = "../mid" }',
+    )
+    assert migrate_cli.main(_args(tmp_path / "top")) == 0
+    assert durations.read_text() == _DURATIONS
+    assert spans.read_text() == spans_text
+    assert top.read_text() == lengths
+
+
+def test_a_dependency_that_does_not_migrate_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The dependency's own tabulation needs its checked layout, which it lacks."""
+    broken = _DURATIONS.replace(
+        "```\n",
+        "\nexport define shifted[n : Nat](lo : Real[Fin n]) : Real[Fin n] !{} =\n"
+        "    return for i : Fin n. lo[i] + missing\n```\n",
+    )
+    durations = _literate_package(tmp_path / "dep", "dep", "dur", broken)
+    importer = _WIDTHS.replace("import dur as T", "import dep.dur as T")
+    widths = _literate_package(
+        tmp_path / "app", "app", "use", importer, 'dep = { path = "../dep" }'
+    )
+    assert migrate_cli.main(_args(tmp_path / "app")) == 2
+    err = capsys.readouterr().err
+    located = durations.resolve()
+    assert err == (
+        f"qvr migrate: {located}: a module a file of the run imports, migrated in "
+        "memory and never written, does not migrate: cumulative block at line 3: "
+        "line 10, column 12: the hop reads the layout of each tabulation from the "
+        "checked program, and the program does not check: "
+        f"{located}#block:10:34: [qiec-kind] unbound local 'missing'\n"
+    )
+    assert durations.read_text() == broken
+    assert widths.read_text() == importer
