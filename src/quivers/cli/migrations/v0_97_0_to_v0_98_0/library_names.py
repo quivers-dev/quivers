@@ -5,7 +5,8 @@ from a position, ``ordinal(x)`` of a value of a finite type, and the axis
 isomorphism ``reindex_axis[U](x)``. None is a keyword: each is a library
 computation, and a module's own declaration shadows a library name, so a
 released file that declares a computation under one of these names, and
-calls it, keeps calling its own. The hop rewrites nothing for them; the
+calls it in a ``let ... <-`` binding as every computation is called, keeps
+calling its own. The hop rewrites nothing for them; the
 probes pin that such a file migrates unchanged. Where the hop itself writes
 a library name, the framework checks that the name reaches the library
 (`quivers.cli.migrations._features.Feature.emits`).
@@ -24,7 +25,9 @@ def _declares(name: str) -> bytes:
         f"define {name}(x : Real) : Real !{{}} =\n"
         "    return x + 1.0\n\n"
         "define twice(x : Real) : Real !{} =\n"
-        f"    return {name}({name}(x))\n"
+        f"    let y <- {name}(x)\n"
+        f"    let z <- {name}(y)\n"
+        "    return z\n"
     ).encode()
 
 
