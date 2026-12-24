@@ -158,6 +158,7 @@ from quivers.qiec.terms import (
     TensorKernel,
     BijectorValue,
     Comprehension,
+    LetBinding,
     LetValue,
     Value,
     Var,
@@ -3370,7 +3371,11 @@ def _gathers_host_entries(
     evaluated an index at a time. The indices of a comprehension nested in
     the body count as its own: a table takes a nested comprehension that
     reads its indices as further axes of one table (`hoist_tables`), so a
-    selection by the nested indices is a selection by the table's.
+    selection by the nested indices is a selection by the table's. A
+    selection index varies with the table's axes when it reads any local
+    that does (`_varying_locals`): an index, a ``let`` bound to a value
+    that reads one, or a fold's accumulator that starts from or steps by
+    one.
 
     Parameters
     ----------
@@ -3387,21 +3392,55 @@ def _gathers_host_entries(
         ``True`` when a selection in the body reads a host entry at an
         index that varies with the comprehension's or a nested one's.
     """
-    axes, body = comprehension_axes(value)
-    binders = frozenset(
-        axis.binder
-        for comprehension in (
-            value,
-            *(node for node in nodes(body) if isinstance(node, Comprehension)),
-        )
-        for axis in comprehension_axes(comprehension)[0]
-    )
+    _, body = comprehension_axes(value)
+    varying = _varying_locals(value)
     return any(
         isinstance(node, Gather)
-        and binders & reads(node.index)
+        and varying & reads(node.index)
         and not _tabulable(node.result_type, records, laws=laws)
         for node in nodes(body)
     )
+
+
+def _varying_locals(value: Comprehension) -> frozenset[Local]:
+    """The locals of a comprehension whose values vary with its table's axes.
+
+    The table's axes are the comprehension's indices and those of every
+    comprehension nested in its body, which `hoist_tables` fuses into the
+    same table. A local bound in the body varies when the value it is
+    bound to reads a local that varies: a ``let`` by its value, a fold's
+    or scan's accumulator by its initial value and its step. A fold's own
+    index is a single position at each step, the same at every entry of
+    the table, so it varies only through the locals it is read with.
+
+    Parameters
+    ----------
+    value : Comprehension
+        The comprehension.
+
+    Returns
+    -------
+    frozenset[Local]
+        The varying locals.
+    """
+    _, body = comprehension_axes(value)
+    varying: set[Local] = set()
+    sources: list[tuple[Local, tuple[Value, ...]]] = []
+    for node in (value, *nodes(body)):
+        if isinstance(node, Comprehension):
+            varying.update(axis.binder for axis in comprehension_axes(node)[0])
+        elif isinstance(node, LetBinding):
+            sources.append((node.binder, (node.value,)))
+        elif isinstance(node, IndexFold | IndexScan):
+            sources.append((node.binders[0], (node.initial, node.body)))
+    changed = True
+    while changed:
+        changed = False
+        for local, read in sources:
+            if local not in varying and any(varying & reads(part) for part in read):
+                varying.add(local)
+                changed = True
+    return frozenset(varying)
 
 
 def _tabulable(type_: TypeExpr, records: _RecordLayouts, *, laws: bool) -> bool:
