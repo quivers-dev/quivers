@@ -57,7 +57,7 @@ def test_static_schema_and_rule_delimiters_preserve_all_other_bytes() -> None:
 schema forward(X, Y : Cat) : (X / Y) * Y -> X
 rule apply(X, Y) : X / Y, Y |- X
 """.encode()
-    expected = source.replace(b"forward(X, Y : Cat)", b"forward[X, Y : Cat]").replace(
+    expected = source.replace(b"forward(X, Y : Cat)", b"forward[X Y : Cat]").replace(
         b"apply(X, Y)", b"apply[X, Y]"
     )
     assert compose_migration("v0.64.2", "HEAD")(source) == expected

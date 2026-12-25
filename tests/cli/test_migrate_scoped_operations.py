@@ -18,7 +18,7 @@ def test_scope_keyword_migrates_existing_names_and_new_source_requires_head():
         b"    return kept + captured\r\n"
     )
     migrate = compose_migration("v0.70.0", "HEAD")
-    assert migrate(old) == old
+    assert migrate(old) == old.replace(b": Unit -> Real\r\n", b": Real\r\n")
 
     new = b"scoped_operation local [instance=reader, elaborator=fixed, body_effects=[reader]]\n"
     parse_validated_source("HEAD", new)
