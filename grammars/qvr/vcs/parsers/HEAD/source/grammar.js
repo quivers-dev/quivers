@@ -244,6 +244,7 @@ module.exports = grammar({
       $.computation_spec,
       $.deduction_spec,
       $.program_spec,
+      $.distribution_spec,
       $.module_spec,
       $.module_decl,
       $.implicit_decl,
@@ -683,8 +684,11 @@ module.exports = grammar({
       ':',
       field('result', $._qiec_type_expr),
       $._newline,
+      optional($._list_newlines),
       $._indent,
-      repeat1(choice(field('members', $.computation_decl), $._newline)),
+      optional($._list_newlines),
+      field('members', $.computation_decl),
+      repeat(choice(field('members', $.computation_decl), $._newline)),
       $._dedent,
     ),
 
@@ -2211,8 +2215,53 @@ module.exports = grammar({
     morphism_init_family: $ => prec(2, seq(
       field('family', $.identifier),
       '(',
-      optional(field('args', commaSep1($._draw_arg))),
+      optional(field('args', commaSep1($._initializer_arg))),
       ')',
+    )),
+
+    /* An initializer's argument is a name, an indexed name, a number, a
+     * list or a family call. It is no general value expression, since
+     * ``~ g(x[y](a))`` may call a morphism ``g`` whose argument is a
+     * morphism expression. */
+    _initializer_arg: $ => choice(
+      $.named_draw_arg,
+      $._initializer_value,
+    ),
+
+    _initializer_value: $ => choice(
+      $.bracket_index_arg,
+      $.family_call_arg,
+      $.list_arg,
+      $.identifier,
+      $.signed_number,
+    ),
+
+    // The parameter an argument is for, e.g. `Categorical(logits=scores)`.
+    named_draw_arg: $ => prec(3, seq(
+      field('parameter', $.identifier),
+      '=',
+      field('value', $._initializer_value),
+    )),
+
+    // A family called within an argument, e.g. `PointMass(0)`.
+    family_call_arg: $ => prec(2, seq(
+      field('family', $.identifier),
+      '(',
+      optional(field('args', commaSep1($._initializer_arg))),
+      ')',
+    )),
+
+    // A list of arguments, e.g. `[0.3, 0.7]`.
+    list_arg: $ => seq(
+      '[',
+      optional(commaSep1($._initializer_arg)),
+      ']',
+    ),
+
+    // An entry of a table, at any index a `let` expression takes.
+    bracket_index_arg: $ => prec(1, seq(
+      field('name', $.identifier),
+      $._let_indices,
     )),
 
     // -----------------------------------------------------------------
@@ -2603,6 +2652,30 @@ module.exports = grammar({
       field('row', $.qiec_effect_row),
       $._newline,
     ),
+
+    /* A distribution specified by its header: the law of the name takes
+     * these parameters on this support. The headers under it, each a member
+     * a ``distribution`` declaration may give, are the members the law must
+     * have besides its ``log_density``. */
+    distribution_spec: $ => prec.right(seq(
+      optional(field('docs', $.doc_comment_group)),
+      'distribution',
+      field('name', $.identifier),
+      optional(field('binders', $.qiec_static_telescope)),
+      $._qiec_value_parameters,
+      optional(field('options', $.option_block)),
+      ':',
+      field('result', $._qiec_type_expr),
+      $._newline,
+      optional($._list_newlines),
+      optional(seq(
+        $._indent,
+        optional($._list_newlines),
+        field('members', $.computation_spec),
+        repeat(choice(field('members', $.computation_spec), $._newline)),
+        $._dedent,
+      )),
+    )),
 
     /* A deduction specified by its header alone. */
     deduction_spec: $ => seq(
@@ -3926,11 +3999,9 @@ module.exports = grammar({
     // mandatory following runtime argument list, including an empty ().
     _program_static_arguments: $ => bracketedList($, '[', field('static_args', $.qiec_static_argument), ']'),
 
-    _program_value_arguments: $ => parenthesizedList($, field('args', $._draw_arg)),
-
     _program_arguments: $ => seq(
       optional($._program_static_arguments),
-      $._program_value_arguments,
+      $._let_call_args,
     ),
 
     sample_step: $ => seq(
@@ -4024,59 +4095,6 @@ module.exports = grammar({
       field('return', choice($.return_labeled_tuple, $._let_arith)),
       $._newline,
     ),
-
-    _draw_arg: $ => choice(
-      $.named_draw_arg,
-      $.bracket_index_arg,
-      $.family_call_arg,
-      $.list_arg,
-      $.identifier,
-      $.signed_number,
-    ),
-
-    // A distribution parameter may be named explicitly when a family has
-    // alternative parameterizations, e.g. `Categorical(logits=scores)`.
-    // The value remains an ordinary draw argument so names, indexed values,
-    // literals, vectors, and nested distributions share one representation.
-    named_draw_arg: $ => prec(3, seq(
-      field('parameter', $.identifier),
-      '=',
-      field('value', choice(
-        $.bracket_index_arg,
-        $.family_call_arg,
-        $.list_arg,
-        $.identifier,
-        $.signed_number,
-      )),
-    )),
-
-    // Distribution-call expression at a draw-arg position, e.g.
-    // `Mixture([0.3, 0.7], [PointMass(0), Poisson(rate)])`. The
-    // compiler recurses into `args` to build the inner distribution
-    // before passing it to the outer family's builder. See the
-    // measure-algebra design note for the operator vocabulary.
-    family_call_arg: $ => prec(2, seq(
-      field('family', $.identifier),
-      '(',
-      optional(field('args', commaSep1($._draw_arg))),
-      ')',
-    )),
-
-    // List-of-draw-args, e.g. `[0.3, 0.7]` for mixture weights or
-    // `[PointMass(0), Poisson(rate)]` for mixture components. Mirrors
-    // the let-expression list literal but at the draw-arg position.
-    list_arg: $ => seq(
-      '[',
-      optional(commaSep1($._draw_arg)),
-      ']',
-    ),
-
-    /* ``probs=transition[int(previous)]`` reads a table at any index a
-     * let expression takes. */
-    bracket_index_arg: $ => prec(1, seq(
-      field('name', $.identifier),
-      $._let_indices,
-    )),
 
     /* Variable patterns share the parenthesized-tuple shape with
      * return patterns: a bare name or ``(a, b)``. */
@@ -4755,7 +4773,15 @@ module.exports = grammar({
     ),
 
     let_paren: $ => seq('(', $._let_arith, ')'),
-    let_var: $ => $.identifier,
+    /* The words that begin a value form are names where the form cannot
+     * follow: ``factor`` alone, or ``factor[i]``, reads a value of that name,
+     * and ``factor i : K in e`` is the form. ``not`` before a value negates
+     * it, a list included. */
+    let_var: $ => choice(
+      $.identifier,
+      alias(choice('case', 'factor', 'for'), $.identifier),
+      alias(prec(-1, 'not'), $.identifier),
+    ),
     let_literal: $ => $._numeric_literal,
     /* ``2.5i`` is the imaginary number $2.5 i$, of type ``Complex``; the
      * magnitude takes every spelling a float or an integer takes. */
@@ -4777,8 +4803,12 @@ module.exports = grammar({
       optional($._let_call_args),
     )),
 
+    /* A parameter's name may be any word: ``=`` after it says it is one. */
     let_named_argument: $ => seq(
-      field('name', $.identifier),
+      field('name', choice(
+        $.identifier,
+        alias(choice('case', 'factor', 'false', 'for', 'not', 'true', 'unit'), $.identifier),
+      )),
       '=',
       field('value', $._let_arith),
     ),

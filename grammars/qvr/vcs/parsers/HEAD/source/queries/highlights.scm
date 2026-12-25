@@ -223,6 +223,7 @@
   "unary"
   "union"
   "unique"
+  "unit"
   "unknown"
   "update"
   "using"

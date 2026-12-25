@@ -82,3 +82,47 @@ object A : {a}
     (identifier)
     (enum_set_literal
       (identifier))))
+
+==================
+first item carries its doc comment
+==================
+
+module N
+    #! Doc.
+    object B : FinSet 2
+
+---
+
+(source_file
+  (module_decl
+    (identifier)
+    (object_decl
+      (doc_comment_group
+        (doc_comment))
+      (identifier)
+      (discrete_constructor
+        (integer)))))
+
+==================
+first item carries its pragma after an ordinary comment
+==================
+
+module N
+        # A remark.
+    #[depth = 3]
+    object B : FinSet 2
+
+---
+
+(source_file
+  (module_decl
+    (identifier)
+    (pragma_outer
+      (pragma_entry
+        (identifier)
+        (signed_number
+          (integer))))
+    (object_decl
+      (identifier)
+      (discrete_constructor
+        (integer)))))

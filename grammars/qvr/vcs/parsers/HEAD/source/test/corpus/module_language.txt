@@ -849,3 +849,125 @@ theory Monoid
             (identifier)
             (identifier))))
       (termination_assumption))))
+
+
+==================
+A signature specifies a distribution
+==================
+
+signature Biased
+    family Params : Type
+    distribution Flip(p : Params) [support=nonnegative_integer] : Int
+    distribution Placed[m : Nat](p : Params) : Int
+        define sample() : Int !{random}
+
+        define log_cdf(y : Int) : Real !{}
+    define tail(p : Params) : Real !{}
+
+---
+
+(source_file
+  (signature_decl
+    (identifier)
+    (family_spec
+      (identifier)
+      (qiec_type_kind))
+    (distribution_spec
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier)))
+      (qiec_type_name
+        (identifier)))
+    (distribution_spec
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_nat_sort))))
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (computation_spec
+        (identifier)
+        (qiec_type_name
+          (identifier))
+        (qiec_effect_row
+          (qiec_effect_row_literal
+            (qiec_row_entry
+              (identifier)))))
+      (computation_spec
+        (identifier)
+        (qiec_value_parameter
+          (identifier)
+          (qiec_type_name
+            (identifier)))
+        (qiec_type_name
+          (identifier))
+        (qiec_effect_row
+          (qiec_effect_row_literal))))
+    (computation_spec
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal)))))
+
+==================
+A distribution's body starts after blank lines
+==================
+
+distribution Flip(p : Real) : Int
+
+    define log_density(y : Int) : Real !{} =
+        return p
+---
+
+(source_file
+  (distribution_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (computation_decl
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal))
+      (qiec_return_computation
+        (let_var
+          (identifier))))))
+
+==================
+A distribution member mixes a header and a body
+:error
+==================
+
+signature Biased
+    distribution Flip(p : Real) : Int
+        define log_density(y : Int) : Real !{} =
+            return p
+        define sample() : Int !{random}
+
+---
