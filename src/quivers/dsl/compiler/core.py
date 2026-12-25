@@ -683,6 +683,8 @@ class Compiler(
         )
 
     def _has_checked_arrow_operations(self, program: str) -> bool:
+        if self._available_qiec_module() is None:
+            return False
         if self._qiec_local_arrow_programs is None and self._qiec_source is not None:
             if self._qiec_module is None:
                 self.qiec_module

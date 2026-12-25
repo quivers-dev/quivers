@@ -584,7 +584,9 @@ class CheckedQvrQiec(QiecModel):
     generated_declarations : tuple of GeneratedDeclaration
         Source declarations and their provenance from the checked meta expansion.
     local_arrow_programs : tuple of str
-        Programs whose local arrow operations require a checked runtime.
+        Programs that require a checked runtime: their local arrow
+        operations do, or a selection whose indices read the axes of a
+        tensor out of their order.
     assumed_effect_laws : tuple of AssumedEffectLaw
         The effect laws their author marks ``assumed`` that the method
         cannot decide, one per law and installed handler, each recorded

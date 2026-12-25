@@ -1281,11 +1281,16 @@ def _writes_checked_tensors(
     Returns
     -------
     bool
-        True for a tabulation, a reduction over named axes, or an operation
-        on finite arrows.
+        True for a tabulation, a reduction over named axes, a selection whose
+        indices read the axes out of their order, or an operation on finite
+        arrows.
     """
     for node in _authored_nodes(decl):
         if isinstance(node, LetExprTabulation | LetExprReduction):
+            return True
+        if isinstance(node, LetExprIndex | DrawArgIndex) and (
+            has_checked_arrow_operations()
+        ):
             return True
         if isinstance(node, LetExprBinOp) and node.op in (">>", "<<", "@"):
             return True
@@ -8423,7 +8428,7 @@ class _ProgramsMixin:
 
     @abstractmethod
     def _has_checked_arrow_operations(self, program: str) -> bool:
-        """Read the checked meaning of a program's overloaded arrow spellings."""
+        """Read whether a program's arrows or selections need its checked body."""
         ...
 
     def _has_named_positions(self, program: str) -> bool:

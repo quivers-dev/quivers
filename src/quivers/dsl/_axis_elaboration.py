@@ -2999,10 +2999,17 @@ class _AxisElaboration:
         observe_selection(
             authored, dimensions, tuple(selected), self._fin_binder_axes()
         )
+        if any(written != axis for written, axis in matched.items()):
+            self._mark_checked_program()
         entry: Value = Var(local=Local(name=array.name, type=array_type))
         return self._assemble_selection(
             authored, entry, array_type, selected, bindings, outer, context, path
         )
+
+    def _mark_checked_program(self: _Elaborator) -> None:
+        """Record that the program being elaborated needs a checked runtime."""
+        if self._program_state is not None:
+            self.local_arrow_programs.add(self._program_state.declaration.name)
 
     def _assemble_selection(
         self: _Elaborator,
@@ -3214,6 +3221,7 @@ class _AxisElaboration:
         )
         if in_order:
             return tuple(positions), None
+        self._mark_checked_program()
         bindings: list[LetBinding] = []
         outer = context
         entry = source

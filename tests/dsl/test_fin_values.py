@@ -375,3 +375,45 @@ def test_a_refused_selection_is_observed_without_positions() -> None:
     assert index.position is None
     assert index.binder_axis is not None
     assert (selection.line, selection.col) == (2, 26)
+
+
+# --- an element selects its axis in a compiled program -------------------
+
+
+OUT_OF_ORDER = """\
+object Row : Real 1
+object Three : FinSet 3
+object Four : FinSet 4
+program p(w : Real[Fin Three, Fin Four], x : Fin 4) : Row -> Four
+    {read}
+    return x
+
+export p
+"""
+
+OBSERVED = "observe y : Three <- Normal(loc={loc}, scale=1.0)"
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        "let m = w[x]\n    " + OBSERVED.format(loc="m"),
+        OBSERVED.format(loc="w[x]"),
+        "let m = w[x]\n    let r = m[2]\n    let c = [m[0], m[1], r]\n    "
+        + OBSERVED.format(loc="c"),
+    ],
+    ids=["let", "draw-argument", "entries"],
+)
+def test_an_element_selects_the_axis_of_its_type_on_both_runtimes(read: str) -> None:
+    source = OUT_OF_ORDER.replace("{read}", read)
+    w = torch.arange(12, dtype=torch.float64).reshape(3, 4) / 10
+    y = torch.tensor([0.4, 0.1, 1.3], dtype=torch.float64)
+    expected = float(torch.distributions.Normal(w[:, 2], 1.0).log_prob(y).sum())
+    by_row = float(torch.distributions.Normal(w[2, :3], 1.0).log_prob(y).sum())
+    assert abs(expected - by_row) > 1e-2
+    data = {"w": w, "x": torch.tensor(2), "y": y}
+    module = loads(source)
+    compiled = module.morphism.log_joint(torch.zeros(1, 1, dtype=torch.float64), data)
+    assert float(compiled.sum()) == pytest.approx(expected, abs=1e-12)
+    run = module.run("p", data={**data, "row": torch.zeros(1)}, seed=0)
+    assert float(run.log_joint) == pytest.approx(expected, abs=1e-12)
