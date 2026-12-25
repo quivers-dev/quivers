@@ -322,6 +322,33 @@ def test_both_execution_paths_score_the_independent_joint(case: str) -> None:
     assert len(_reference(case)) == len(_CASES[case][2])
 
 
+def test_an_installed_collector_keeps_its_own_validator(monkeypatch) -> None:
+    """A caller's context factory may reject an otherwise valid Fin 3 vector."""
+    from quivers.qiec.evaluator import RuntimeAttachments
+    from quivers.qiec.execution import ExecutionFailure
+    from quivers.qiec.program_runtime import ACCUMULATE_HANDLER
+
+    checked = []
+    bind = RuntimeAttachments.bind_handler
+
+    def refuse(value):
+        checked.append(value.tolist())
+        return False
+
+    def install(attachments, handler):
+        if handler.definition.name == ACCUMULATE_HANDLER:
+            create = handler.context_factory
+            handler = handler.with_(
+                context_factory=lambda: create().with_(input_validator=refuse)
+            )
+        return bind(attachments, handler)
+
+    monkeypatch.setattr(RuntimeAttachments, "bind_handler", install)
+    with pytest.raises(ExecutionFailure, match="return input of handler"):
+        _reference("logits-per-row")
+    assert checked == [[0, 2, 1, 2, 0]]
+
+
 @pytest.mark.parametrize(
     ("case", "backend"),
     [
