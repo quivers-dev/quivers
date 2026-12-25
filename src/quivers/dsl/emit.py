@@ -562,7 +562,7 @@ def _emit_experiment(experiment: ExperimentDecl) -> str:
     return "\n".join(lines)
 
 
-def _emit_test(test: TestDecl) -> str:
+def _emit_test(test: TestDecl, indent: int = 0) -> str:
     """Emit a ``test``, ``property``, or ``example`` declaration.
 
     A doc-comment example is not emitted here: it is part of the doc
@@ -572,6 +572,8 @@ def _emit_test(test: TestDecl) -> str:
     ----------
     test : TestDecl
         The declaration.
+    indent : int
+        The depth of the body that declares it, 0 for a file.
 
     Returns
     -------
@@ -592,17 +594,18 @@ def _emit_test(test: TestDecl) -> str:
             for binder in test.binders
         )
         header += f" forall ({binders})"
-    lines = [*_doc_lines(test.docs, 0), header + " ="]
+    lines = [*_doc_lines(test.docs, indent), f"{_pad(indent)}{header} ="]
+    step_pad = _pad(indent + 1)
     for step in test.steps:
         if isinstance(step, TestLet):
-            lines.append(f"{_INDENT}let {step.name} = {_emit_let_expr(step.value)}")
+            lines.append(f"{step_pad}let {step.name} = {_emit_let_expr(step.value)}")
         elif isinstance(step, TestExpect):
             suffix = ""
             if step.exact:
                 suffix = " exactly"
             elif step.tolerance is not None:
                 suffix = f" within {_emit_let_expr(step.tolerance)}"
-            lines.append(f"{_INDENT}expect {_emit_let_expr(step.subject)}{suffix}")
+            lines.append(f"{step_pad}expect {_emit_let_expr(step.subject)}{suffix}")
         else:
             raise EmitError(f"emit: unknown test step {type(step).__name__}")
     return "\n".join(lines)
@@ -3083,24 +3086,22 @@ def _emit_module_decl(decl: ModuleDecl, indent: int, prefix: str = "") -> str:
     if decl.definition is not None:
         lines.append(f"{_pad(indent)}{head} = {_emit_module_expr(decl.definition)}")
         return "\n".join(lines)
-    if not decl.body and not decl.tests:
+    declared = [test for test in decl.tests if not test.subject]
+    if not decl.body and not declared:
         raise EmitError(
             f"emit: module {decl.name!r} has neither a body nor a definition"
         )
     lines.append(f"{_pad(indent)}{head}")
-    if not decl.tests:
-        lines.extend(_emit_statement(item, indent + 1) for item in decl.body)
-        return "\n".join(lines)
     entries = [
-        (getattr(item, "line", 0), _emit_statement(item, indent + 1))
+        (getattr(item, "line", 0) or _LAST, _emit_statement(item, indent + 1))
         for item in decl.body
     ]
-    for test in decl.tests:
-        text = "\n".join(
-            _pad(indent + 1) + line for line in _emit_test(test).splitlines()
-        )
-        entries.append((test.line, text))
-    lines.extend(text for _, text in sorted(entries, key=lambda entry: entry[0]))
+    entries.extend(
+        (test.line or _LAST, _emit_test(test, indent + 1)) for test in declared
+    )
+    if declared:
+        entries.sort(key=lambda entry: entry[0])
+    lines.extend(text for _, text in entries)
     return "\n".join(lines)
 
 

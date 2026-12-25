@@ -1853,7 +1853,8 @@ class _Walk:
             if declared is not None and not applied:
                 test_line, test_column = self.tree.line_col_at(self.span(child)[0])
                 raise ParseError(
-                    f"{declared} at line {test_line}, col {test_column}: a "
+                    f"{declared} at line {test_line}, col {test_column}: "
+                    f"{'an' if declared == 'example' else 'a'} "
                     f"{declared} is declared at the top level of a file, where "
                     "`qvr test` runs it, or in the body of a module with "
                     f"parameters, where it runs at each application; in the body of {kind} "
@@ -1918,6 +1919,13 @@ class _Walk:
                     "signature body"
                 )
             self.imports.append(self.import_record(vid, reexport=exported, meta=meta))
+        elif kind == "experiment_decl" and self.region:
+            line, column = self.tree.line_col(vid)
+            raise ParseError(
+                f"line {line}, col {column}: an experiment is declared at the top "
+                "level of a file, where `qvr experiment` runs it, not inside a module "
+                "or signature body"
+            )
         elif kind == "open_decl":
             if exported:
                 line, column = self.tree.line_col(vid)

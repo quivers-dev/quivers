@@ -22,12 +22,12 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import Statement
-from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.ast_nodes.declarations import OptionEntry, ProgramParam
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
+from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.ast_nodes.qiec import (
     QiecBinder,
     QiecEffectRow,
@@ -303,7 +303,9 @@ class ModuleDecl(Statement):
     body : tuple[Statement, ...]
         The body's statements, for a structure or a functor.
     tests : tuple[TestDecl, ...]
-        Tests run at each application of the functor.
+        The tests the body declares, which run at each application of the
+        module, and the examples in its doc comments, each with the
+        declaration it documents as its `TestDecl.subject`.
     docs : tuple[str, ...]
         Doc-comment lines.
     line, col : int

@@ -197,6 +197,19 @@ def test_holes_of_an_imported_module_are_named_by_their_module() -> None:
     assert sorted(goal.name for goal in hole_goals(module)) == ["gap", "lib:gap"]
 
 
+def test_a_declaration_hole_in_a_nested_or_dotted_module_is_checked() -> None:
+    hole = "?gap(x : Int) : Int\n"
+    nested = "module N\n    " + hole
+    library = MappingLoader({"tools.lib": hole})
+    for source, expected in (
+        (nested, "main.N:gap"),
+        ("import tools.lib\n", "tools.lib:gap"),
+    ):
+        flat = interpret_source(source, loader=library)
+        module = _lower_qvr_with_companions(flat.module, module_name="root").module
+        assert [goal.name for goal in hole_goals(module)] == [expected]
+
+
 # -- the reference machine ----------------------------------------------------
 
 
