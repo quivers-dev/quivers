@@ -9,17 +9,17 @@ from quivers.transpile import transpile
 
 
 SOURCE = """\
-define scalar_law(bad : Real) : Sampleable[Real] !{} =
-    return MixtureNormal(loc=[log(bad), 0.0], weights=[sqrt(bad), 0.5], scale=[1.0, 1.0])
+define scalar_law() : Sampleable[Real] !{} =
+    return MixtureNormal(loc=[log(-1.0), 0.0], weights=[sqrt(-1.0), 0.5], scale=[1.0, 1.0])
 export scalar_law
 """
 
 
 def test_target_parameter_order_does_not_change_the_first_partial_error():
     parsed = parse(SOURCE)
-    law = lower_qvr_to_qiec(parsed).computations[0]
+    core = lower_qvr_to_qiec(parsed)
     with pytest.raises(EvaluationError, match="primitive 'log' failed"):
-        Evaluator().evaluate(law.body, {law.parameters[0]: -1.0})
+        Evaluator().evaluate(core.computations[0].body)
 
     namespace = {}
     exec(transpile(parsed, target="pyro"), namespace)
@@ -32,7 +32,7 @@ def test_target_parameter_order_does_not_change_the_first_partial_error():
 
     namespace["_qvr_qiec_primitive"] = observe
     with pytest.raises(ValueError, match="positive input"):
-        namespace["qiec_scalar_law"](-1.0)
+        namespace["qiec_scalar_law"]()
     assert names == ["log"]
 
 
