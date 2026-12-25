@@ -768,6 +768,5 @@ __all__ = [
     "require_convergence",
     "rule_patterns",
     "structural_heads",
-    "unit_instances",
     "unifiable",
 ]

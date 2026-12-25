@@ -4023,7 +4023,6 @@ __all__ = [
     "ExecutionFailure",
     "ExecutionResult",
     "HoleRun",
-    "HostEntry",
     "ExecutionTraceEvent",
     "ExecutionTraceRecorder",
     "RuntimeConfiguration",
@@ -4032,7 +4031,6 @@ __all__ = [
     "RuntimeSelection",
     "TraceObserver",
     "available_runtime_providers",
-    "host_argument",
     "load_runtime_configuration",
     "parse_static_argument",
     "parse_static_arguments",
@@ -4041,5 +4039,4 @@ __all__ = [
     "resume_run",
     "run_named",
     "runtime_configuration_from_data",
-    "untensored_argument",
 ]

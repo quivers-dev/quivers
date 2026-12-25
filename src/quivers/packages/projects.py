@@ -92,6 +92,5 @@ def sibling_directories(directory: Path) -> dict[str, Path]:
 __all__ = [
     "WORKSPACE_NAME",
     "find_workspace_root",
-    "sibling_directories",
     "workspace_members",
 ]

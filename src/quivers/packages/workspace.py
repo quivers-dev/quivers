@@ -2071,5 +2071,4 @@ __all__ = [
     "module_core_hash",
     "package_build",
     "package_module_of",
-    "standing_build",
 ]

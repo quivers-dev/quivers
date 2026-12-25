@@ -1601,13 +1601,4 @@ records a module erasure leaves unchanged.
 """
 
 
-__all__ = [
-    "ElementAlternative",
-    "Erasure",
-    "FiniteLayout",
-    "ModuleFamilies",
-    "erase_axes",
-    "is_axis_erased",
-    "module_layout",
-    "open_applications",
-]
+__all__ = ["erase_axes"]

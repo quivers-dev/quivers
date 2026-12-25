@@ -586,14 +586,5 @@ def _migrate_copy(
 
 
 __all__ = [
-    "FETCHED_SOURCES",
-    "SurfaceCopy",
     "SurfaceError",
-    "at_running_surface",
-    "crosses_hop",
-    "module_files",
-    "read_copy",
-    "require_released_surface",
-    "running_surface",
-    "written_surface",
 ]

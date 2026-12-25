@@ -213,11 +213,4 @@ def _expression_number(item: LetExprNode) -> Fraction | None:
     return None
 
 
-__all__ = [
-    "Rows",
-    "SIMPLEX_CODE",
-    "draw_literal_rows",
-    "exact_text",
-    "expression_literal_rows",
-    "off_simplex",
-]
+__all__: list[str] = []

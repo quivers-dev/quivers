@@ -193,10 +193,6 @@ def static_element(index: IndexTerm) -> Value:
 
 
 __all__ = [
-    "IndexSortFamily",
-    "finite_index_sort",
-    "index_sort_families",
-    "index_sort_family",
     "index_sort_type",
     "static_element",
 ]

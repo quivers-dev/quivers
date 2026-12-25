@@ -249,7 +249,7 @@ default when a branch names each constructor of the family. Whether a constructo
 whether it is possible, decides this, since a substitution can make a constructor impossible. A
 default may thus stand only for constructors that are impossible at some instance. It is then checked
 all the same, and its row does not join the case's.
-[`expanded_module`][quivers.qiec.case_default.expanded_module] writes each default as a branch for
+`expanded_module`, in `quivers.qiec.case_default`, writes each default as a branch for
 every constructor it stands for. The [target
 representation](../semantics/transpile-architecture.md), in which a case has one branch per constructor, is
 built from this expansion.

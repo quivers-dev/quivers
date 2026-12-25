@@ -562,7 +562,6 @@ nav:
       - Sequence functions: api/dsl/sequence_functions.md
       - Pure builtins: api/dsl/pure_builtins.md
       - QIEC lowering: api/dsl/qiec_lowering.md
-      - Term elaboration: api/dsl/term_elaboration.md
       - Space catalogue: api/dsl/spaces.md
       - Program elaboration: api/dsl/program_elaboration.md
       - Deduction elaboration: api/dsl/deduction_elaboration.md
@@ -624,7 +623,6 @@ nav:
     - Incremental Compilation and Caching:
       - Overview: api/incremental/index.md
       - Project store: api/incremental/store.md
-      - Lowered bodies: api/incremental/bodies.md
       - Query engine: api/incremental/queries.md
       - Module build: api/incremental/pipeline.md
       - Fit cache: api/incremental/fits.md

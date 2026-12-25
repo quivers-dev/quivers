@@ -974,4 +974,4 @@ def main(args: argparse.Namespace) -> int:
     return 0
 
 
-__all__ = ["migrate_package"]
+__all__: list[str] = []

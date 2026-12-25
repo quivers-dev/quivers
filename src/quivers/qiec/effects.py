@@ -1412,7 +1412,6 @@ __all__ = [
     "elaborated_row",
     "render_instance",
     "render_row",
-    "render_rows",
     "restore_tunneled",
     "tunneled_instance",
     "unify_effect_rows",

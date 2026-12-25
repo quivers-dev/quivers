@@ -158,10 +158,4 @@ def recorded_source_reads(
             outer.update(reads)
 
 
-__all__ = [
-    "observe_source",
-    "read_source_text",
-    "recorded_source_reads",
-    "source_overrides",
-    "sources_loaded",
-]
+__all__: list[str] = []

@@ -494,4 +494,4 @@ def _walk(
         pending[:0] = list(_children(node))
 
 
-__all__ = ["SiteForm", "TensorSite", "tensor_sites"]
+__all__: list[str] = []

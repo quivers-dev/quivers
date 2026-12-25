@@ -1013,7 +1013,6 @@ def canonical_rule(rule: SequentRule, atoms: frozenset[str]) -> str:
 
 __all__ = [
     "SHARED_OPTION",
-    "USES_OPTION",
     "SchemaError",
     "SchemaValue",
     "assignments",

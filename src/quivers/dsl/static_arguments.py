@@ -269,9 +269,4 @@ def _rename_index(
     return index
 
 
-__all__ = [
-    "StaticIndexError",
-    "rename_static_argument",
-    "rename_template_statics",
-    "static_as_index",
-]
+__all__: list[str] = []

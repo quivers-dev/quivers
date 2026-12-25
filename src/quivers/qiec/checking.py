@@ -6928,10 +6928,7 @@ __all__ = [
     "check_request",
     "check_static",
     "check_type",
-    "class_reading",
     "infer_computation",
     "infer_value",
-    "read_as_classes",
-    "type_mismatch",
     "validate_outcome_key",
 ]

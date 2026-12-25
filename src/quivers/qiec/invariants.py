@@ -31,4 +31,6 @@ class InternalInvariantError(RuntimeError):
         )
 
 
-__all__ = ["InternalInvariantError", "REPORT_URL"]
+__all__ = [
+    "InternalInvariantError",
+]

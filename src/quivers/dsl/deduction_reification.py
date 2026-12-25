@@ -1538,7 +1538,6 @@ def reify_cores(module: Module) -> Module:
 
 __all__ = [
     "ReificationError",
-    "core_instantiation",
     "open_atoms",
     "reify_cores",
     "slot_classes",

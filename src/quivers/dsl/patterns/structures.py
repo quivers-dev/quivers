@@ -1540,7 +1540,5 @@ __all__ = [
     "branch_equations",
     "register_structure_provider",
     "structure_of",
-    "injection_name",
-    "position_alternative",
     "tuple_alternative",
 ]

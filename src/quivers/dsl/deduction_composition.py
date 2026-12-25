@@ -2523,7 +2523,6 @@ def structural_summary(module: Module, name: str) -> tuple[str, ...]:
 
 __all__ = [
     "CompositionError",
-    "assemble_deductions",
     "compose_deductions",
     "structural_summary",
 ]

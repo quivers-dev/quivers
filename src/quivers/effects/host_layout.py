@@ -628,16 +628,4 @@ def rendered_shape(dimensions: tuple[IndexTerm, ...]) -> str:
     return f"({', '.join(parts)})"
 
 
-__all__ = [
-    "Reading",
-    "ValueRanges",
-    "host_entry",
-    "nested_arrays",
-    "numbers_tensor",
-    "reading_axes",
-    "rendered_shape",
-    "structured_element",
-    "structured_layout",
-    "structured_shape",
-    "untensored_value",
-]
+__all__: list[str] = []

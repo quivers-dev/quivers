@@ -546,7 +546,6 @@ __all__ = [
     "mention_axis",
     "mention_dimension",
     "mention_name",
-    "joined",
     "mention_row",
     "mention_size",
     "mention_static",

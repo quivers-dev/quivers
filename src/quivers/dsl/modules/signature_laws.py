@@ -360,11 +360,4 @@ def theory_equation(
     )
 
 
-__all__ = [
-    "LawName",
-    "LawNameRole",
-    "SignatureLawText",
-    "implies",
-    "renamed",
-    "theory_equation",
-]
+__all__ = ["LawName", "LawNameRole", "SignatureLawText"]

@@ -2422,15 +2422,8 @@ def render_row_fields(
 
 __all__ = [
     "BOOL",
-    "FIN_CONSTRUCTOR",
-    "as_stored",
     "fin_extent",
     "fin_type",
-    "guaranteed_size",
-    "is_type",
-    "settled_dimension",
-    "size_atom",
-    "size_atoms",
     "sum_summands",
     "sum_type",
     "COMPLEX",
@@ -2481,7 +2474,6 @@ __all__ = [
     "render_axis",
     "render_row_fields",
     "render_static",
-    "scalar_sort_type",
     "static_kind",
     "validate_static_argument",
 ]

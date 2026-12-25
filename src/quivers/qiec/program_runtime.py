@@ -1634,7 +1634,6 @@ __all__ = [
     "deduction_item",
     "foreign_handler_configuration",
     "joint_module",
-    "program_computation",
     "program_entry",
     "run_deduction",
     "run_program",

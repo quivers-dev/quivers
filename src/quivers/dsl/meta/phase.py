@@ -4275,6 +4275,5 @@ __all__ = [
     "expand_meta",
     "has_meta_surface",
     "library_key",
-    "library_name_clashes",
     "persisting_meta_library",
 ]

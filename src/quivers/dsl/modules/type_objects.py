@@ -108,4 +108,4 @@ def _literal_extent(argument: dx.Model) -> str | None:
     return str(argument.extent.value)
 
 
-__all__ = ["type_initializer", "type_object"]
+__all__: list[str] = []

@@ -773,7 +773,6 @@ def main(
 __all__ = [
     "CheckDiagnostic",
     "CheckSeverity",
-    "assumption_notes",
     "check_file",
     "hole_notes",
 ]

@@ -128,4 +128,4 @@ class StoredBodies:
             return {}
 
 
-__all__ = ["BODIES_NAMESPACE", "StoredBodies"]
+__all__: list[str] = []

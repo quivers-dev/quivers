@@ -528,4 +528,4 @@ class _Quoter:
         return self.universe.make("RuleLearnedWeight", (name,))
 
 
-__all__ = ["ITEM_KIND", "reflect_rules"]
+__all__: list[str] = []

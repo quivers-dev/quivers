@@ -992,7 +992,6 @@ one returned name, and the emitter writes the value back."""
 
 
 __all__ = [
-    "RETURNED_VALUE",
     "BundleDecl",
     "CategoryDecl",
     "CompositionDecl",
