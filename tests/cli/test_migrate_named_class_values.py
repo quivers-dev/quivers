@@ -111,6 +111,19 @@ def test_a_parameters_released_position_is_bound_first(
     loads(migrated)
 
 
+def test_a_named_input_does_not_size_a_positional_table(tmp_path: Path) -> None:
+    source = PARAMETER + (
+        "    let m = t[x] + t[0]\n"
+        "    observe y <- Normal(loc=m, scale=1.0)\n"
+        "    return y\n"
+    )
+    model = loads(_migrated(tmp_path, source))
+    data = {"x": 1, "t": [1.0, 2.0, 3.0], "y": 3.0}
+    run = model.run("fit", data=data, seed=0)
+    assert run.log_joint is not None
+    assert float(run.log_joint) == pytest.approx(-0.5 * math.log(2 * math.pi))
+
+
 def test_a_rebound_name_is_read_in_its_own_scope(tmp_path: Path) -> None:
     """The block's latent is converted inside it, and the parameter before it."""
     body = (

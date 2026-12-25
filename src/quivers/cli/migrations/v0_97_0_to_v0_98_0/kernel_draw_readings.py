@@ -479,7 +479,11 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
             if use not in returned
             and not _is_conversion(view, parents, use, conversion)
             and not (
+                # An open weight vector can determine a latent's extent.
+                # A named class has its own extent, so its old positional
+                # read must stay independent of the table's host axis.
                 _is_class(binding.element, binding.read)
+                and isinstance(fin_extent(binding.read), IndexVariable)
                 and _open_vector_index(view, parents, observed, use)
             )
         ]
