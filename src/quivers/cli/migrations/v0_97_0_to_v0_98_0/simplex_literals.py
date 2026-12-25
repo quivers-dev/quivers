@@ -27,7 +27,7 @@ from quivers._family_schemas import PARAMETER_ALIASES
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import Edit, Feature, IdentityProbe, line_column
 from quivers.cli.migrations._unit import FileContext
-from quivers.dsl.literal_simplex import SIMPLEX_CODE
+from quivers.dsl.static_parameters import SIMPLEX_CODE
 from quivers.qiec.families import FAMILIES
 
 __all__: list[str] = []
