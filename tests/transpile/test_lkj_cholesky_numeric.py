@@ -119,6 +119,19 @@ def test_both_execution_paths_score_the_factor(
     assert run.log_joint == pytest.approx(expected, rel=1e-6)
 
 
+@pytest.mark.parametrize(
+    ("backend", "call"),
+    [
+        ("gen", "lkj_cholesky(3,eta)"),
+        ("webppl", "LKJCholesky({dim:3,concentration:eta})"),
+    ],
+)
+def test_matrix_dimension_reaches_the_runtime(backend: str, call: str) -> None:
+    """The matrix extent belongs to the event, not the scalar concentration."""
+    source = transpile(parse(_SOURCE), target=backend).decode()
+    assert call in "".join(source.split())
+
+
 @pytest.mark.parametrize("backend", sorted(set(_BACKENDS_WITH_IMAGES) - _REFUSED))
 def test_target_scores_the_factor(backend: str, scratch: pathlib.Path) -> None:
     image, extension, script_name = _BACKENDS_WITH_IMAGES[backend]

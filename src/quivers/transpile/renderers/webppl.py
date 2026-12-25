@@ -1657,6 +1657,12 @@ class WebPPLRenderer(RendererBase):
                 ],
             )
         out: list[tuple[str, str]] = []
+        if meta.qvr_name == "LKJCholesky":
+            if not plate.event_dims or not isinstance(plate.event_dims[-1], DimStatic):
+                raise UnsupportedConstruct(
+                    "qvr-webppl", ["family:LKJCholesky:missing-static-event-dimension"]
+                )
+            out.append(("dim", self._number_literal(ctx, plate.event_dims[-1].size)))
         for arg, raw_name in zip(args, arg_names, strict=True):
             keyword = alias_map.get(raw_name, raw_name)
             substituted = self._substitute_for_indexing(

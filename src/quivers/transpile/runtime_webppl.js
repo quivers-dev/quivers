@@ -62,47 +62,25 @@ var _lbeta = function(a, b) {
   return _lgamma(a) + _lgamma(b) - _lgamma(a + b);
 };
 
+// Use WebPPL choices so inference can intercept and replay each draw.
 var _gaussian_sample = function(mu, sigma) {
-  // Box-Muller.
-  var u1 = Math.random();
-  var u2 = Math.random();
-  var z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-  return mu + sigma * z;
+  return sample(Gaussian({mu: mu, sigma: sigma}));
 };
 
 var _gamma_sample = function(shape, scale) {
-  // Marsaglia and Tsang 2000 for shape >= 1; for shape < 1 boost.
-  if (shape < 1) {
-    var u = Math.random();
-    return _gamma_sample(shape + 1, scale) * Math.pow(u, 1 / shape);
-  }
-  var d = shape - 1 / 3;
-  var c = 1 / Math.sqrt(9 * d);
-  var attempt = function() {
-    var x = _gaussian_sample(0, 1);
-    var v0 = 1 + c * x;
-    if (v0 <= 0) { return attempt(); }
-    var v = v0 * v0 * v0;
-    var u2 = Math.random();
-    if (u2 < 1 - 0.0331 * x * x * x * x) { return d * v * scale; }
-    if (Math.log(u2) < 0.5 * x * x + d * (1 - v + Math.log(v))) {
-      return d * v * scale;
-    }
-    return attempt();
-  };
-  return attempt();
+  return scale === 0 ? 0 : sample(Gamma({shape: shape, scale: scale}));
 };
 
 var _beta_sample = function(a, b) {
-  var x = _gamma_sample(a, 1);
-  var y = _gamma_sample(b, 1);
-  return x / (x + y);
+  return sample(Beta({a: a, b: b}));
 };
 
 var _binomial_sample = function(n, p) {
-  return sum(mapN(function(i) {
-    return Math.random() < p ? 1 : 0;
-  }, n));
+  return n === 0 ? 0 : sample(Binomial({n: n, p: p}));
+};
+
+var _unit_sample = function() {
+  return sample(Uniform({a: 0, b: 1}));
 };
 
 var _qvr_bcast = function(op, a, b) {
@@ -602,7 +580,7 @@ var BernoulliLogit = function(params) {
   return {
     qvr: true,
     sample: function() {
-      return Math.random() < 1 / (1 + Math.exp(-l));
+      return sample(Bernoulli({p: 1 / (1 + Math.exp(-l))}));
     },
     score: function(x) {
       var one = x === true || x === 1;
@@ -621,7 +599,7 @@ var Logistic = function(params) {
   return {
     qvr: true,
     sample: function() {
-      var u = Math.random();
+      var u = _unit_sample();
       return loc + scale * Math.log(u / (1 - u));
     },
     score: function(x) {
@@ -727,7 +705,7 @@ var Kumaraswamy = function(params) {
   return {
     qvr: true,
     sample: function() {
-      var u = Math.random();
+      var u = _unit_sample();
       return Math.pow(1 - Math.pow(1 - u, 1 / b), 1 / a);
     },
     score: function(x) {
@@ -758,6 +736,9 @@ var _lkj_cholesky_log_normalizer = function(dim, eta) {
 
 var LKJCholesky = function(params) {
   var dim = params.dim;
+  if (!(dim >= 2 && Math.floor(dim) === dim && dim < Infinity)) {
+    error("LKJCholesky requires an integer dimension of at least two");
+  }
   var eta = params.concentration;
   return {
     qvr: true,
@@ -811,7 +792,7 @@ var ContinuousBernoulli = function(params) {
   return {
     qvr: true,
     sample: function() {
-      var u = Math.random();
+      var u = _unit_sample();
       if (Math.abs(p - 0.5) < 1e-4) { return u; }
       return Math.log1p((2 * p - 1) * u / (1 - p)) / Math.log(p / (1 - p));
     },
@@ -1005,14 +986,7 @@ var MatrixNormal = function(params) {
 };
 
 var _poisson_sample = function(lambda) {
-  // Knuth's multiplication method. Adequate for the moderate rates
-  // that arise in the gamma-Poisson mixture used by NegativeBinomial.
-  var L = Math.exp(-lambda);
-  var step = function(k, prod) {
-    var p = prod * Math.random();
-    return p <= L ? k : step(k + 1, p);
-  };
-  return step(0, 1);
+  return lambda === 0 ? 0 : sample(Poisson({mu: lambda}));
 };
 
 var LogNormal = function(params) {
@@ -1072,7 +1046,7 @@ var Weibull = function(params) {
   return {
     qvr: true,
     sample: function() {
-      var u = Math.random();
+      var u = _unit_sample();
       return lam * Math.pow(-Math.log(1 - u), 1 / k);
     },
     score: function(x) {

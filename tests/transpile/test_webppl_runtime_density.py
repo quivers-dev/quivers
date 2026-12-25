@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from pathlib import Path
 
@@ -81,3 +82,30 @@ def test_the_lkj_score_is_a_normalized_density_at_every_concentration(
         ]
     )
     torch.testing.assert_close(found, expected, atol=1e-9, rtol=1e-9)
+
+
+def test_webppl_enumerates_and_conditions_custom_laws(tmp_path: Path) -> None:
+    """The two values have equal prior mass and likelihoods 1/4 and 3/4."""
+    path = tmp_path / "infer.wppl"
+    path.write_text(
+        RUNTIME.read_text()
+        + """
+var posterior = Infer({method: 'enumerate'}, function() {
+  var bit = _qvr_sample(BernoulliLogit({logits: 0}));
+  var odds = bit ? Math.log(3) : -Math.log(3);
+  _qvr_observe(BernoulliLogit({logits: odds}), true);
+  return bit;
+});
+display(JSON.stringify([posterior.score(true), posterior.score(false)]));
+"""
+    )
+    result = subprocess.run(
+        [require_tool("webppl"), str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    assert json.loads(result.stdout.splitlines()[0]) == pytest.approx(
+        [math.log(0.75), math.log(0.25)]
+    )
