@@ -696,6 +696,21 @@ def _digit(value: Value, stride: int, size: int, *, leading: bool) -> Value:
     return quotient if leading else _arithmetic("mod_int", quotient, _number(size))
 
 
+_READ_WHOLE = (
+    AxisExtent,
+    AbstractAxisExtent,
+    IndexVariable,
+    StaticElement,
+    TypeApplication,
+)
+"""The nodes a rule of the erasure reads as one: extents, types and static terms.
+
+A type held as its ordinal is replaced whatever its arguments are, and an open
+static term is left as it stands, so their parts are entered only by the rule
+that needs them.
+"""
+
+
 class Erasure:
     """Erase the axis names and finite elements of one kernel graph.
 
@@ -731,14 +746,44 @@ class Erasure:
             If the node holds the size of an abstract family outside the
             axis it sizes, which only a checking program's types reach.
         """
-        key = id(node)
-        if key in self._memo:
-            return cast(T, self._memo[key])
-        result = self._erased(node)
-        self._memo[key] = result
-        # The memo is keyed by identity, so what it names stays alive.
-        self._kept.append(node)
-        return cast(T, result)
+        if id(node) not in self._memo:
+            self._settle(node)
+        return cast(T, self._memo[id(node)])
+
+    def _settle(self, root: object) -> None:
+        """Erase a node after every node under it.
+
+        The pending nodes are a list, so neither a program's length nor an
+        expression's nesting is bounded by the interpreter's stack: when a
+        node is erased, its parts are in the memo.
+
+        Parameters
+        ----------
+        root : object
+            A node not met before.
+
+        Raises
+        ------
+        TypeError
+            As `erase` does.
+        """
+        pending: list[tuple[object, bool]] = [(root, False)]
+        while pending:
+            node, parts_done = pending.pop()
+            if id(node) in self._memo:
+                continue
+            if not parts_done and not isinstance(node, _READ_WHOLE):
+                self._note_ranges(node)
+                pending.append((node, True))
+                pending.extend(
+                    (part, False)
+                    for part in reversed(_children(node))
+                    if isinstance(part, tuple | QiecModel)
+                )
+                continue
+            self._memo[id(node)] = self._erased(node)
+            # The memo is keyed by identity, so what it names stays alive.
+            self._kept.append(node)
 
     def _erased(self, node: object) -> object:
         """Erase one node not met before.
@@ -824,11 +869,20 @@ class Erasure:
             left, right = node.arguments
             if self.layout.held_as_ordinal(_stated_type(left)):
                 return _arithmetic("eq_int", self.erase(left), self.erase(right))
+        return self._rebuilt(node)
+
+    def _note_ranges(self, node: object) -> None:
+        """Record the positions a loop's index local ranges over in its body.
+
+        Parameters
+        ----------
+        node : object
+            A node about to be entered.
+        """
         if isinstance(node, Comprehension | Traverse):
             self._note_range(node.binder, node.extent)
         if isinstance(node, IndexFold | IndexScan | Loop) and node.extent is not None:
             self._note_range(node.binders[-1], node.extent)
-        return self._rebuilt(node)
 
     def _rebuilt(self, node: object) -> object:
         """A node over the erasure of its parts.
@@ -1413,27 +1467,27 @@ class _FixedPoint(Erasure):
     erased one would be refused.
     """
 
-    def erase[T](self, node: T) -> T:
-        """The node, when nothing under it changes.
+    def _erased(self, node: object) -> object:
+        """The node, when erasure leaves it unchanged.
 
         Parameters
         ----------
-        node : T
-            A kernel record, a tuple, or a leaf.
+        node : object
+            The node.
 
         Returns
         -------
-        T
+        object
             The node itself.
 
         Raises
         ------
         _Unerased
-            If erasure changes the node or anything under it.
+            If erasure changes the node.
         TypeError
             As `Erasure.erase` does.
         """
-        if super().erase(node) is not node:
+        if super()._erased(node) is not node:
             raise _Unerased
         return node
 

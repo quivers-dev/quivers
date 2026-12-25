@@ -530,6 +530,12 @@ def test_target_refuses_by_name_every_builtin_it_cannot_express(target: str) -> 
             transpile(parse(_source([name])), target=target)
 
 
+@pytest.mark.parametrize("target", _TARGETS)
+def test_target_renders_every_builtin_it_spells_in_one_program(target: str) -> None:
+    # Several hundred steps: a pass that recurses once per step fails here.
+    assert transpile(parse(_source(_spelled(target))), target=target)
+
+
 @pytest.mark.parametrize("target", sorted(_BACKENDS_WITH_IMAGES))
 def test_target_scores_every_builtin_it_spells(
     target: str, scratch: pathlib.Path
