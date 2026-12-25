@@ -348,6 +348,7 @@ from quivers.qiec import (
     substitute_plate,
     substitute_static,
     substitute_type,
+    substitute_value,
 )
 from quivers.qiec._models import QiecModel
 from quivers.qiec.elimination import nodes
@@ -368,7 +369,7 @@ from quivers.qiec.terms import (
 from quivers.qiec.terms import ConstructorValue as CheckedConstructor
 from quivers._values import HeldValue
 from quivers.qiec.evaluator import RuntimeConstructor, RuntimeInjection
-from quivers.qiec.serialization import loads as load_term
+from quivers.qiec.serialization import dumps as dump_term, loads as load_term
 from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.family_catalog import FamilyCatalog
@@ -1860,6 +1861,39 @@ def _factor_value(flat: list[LetValue], sizes: tuple[int, ...]) -> LetValue:
     for size in reversed(sizes[1:]):
         nested = [nested[i : i + size] for i in range(0, len(nested), size)]
     return nested
+
+
+def _specialize_terms(
+    steps: tuple[ProgramStep, ...], substitution: StaticSubstitution
+) -> tuple[ProgramStep, ...]:
+    """Instantiate static axes inside the serialized values of a template.
+
+    A comprehension lowered before application still names its formal
+    extent. Surface substitution cannot see that name inside the term.
+    """
+    if not substitution.indices:
+        return steps
+
+    def rewrite(node: LetExprNode) -> LetExprNode:
+        if not isinstance(node, LetExprCall) or node.func not in (
+            VALUE_CALL,
+            FUNCTION_CALL,
+        ):
+            return node
+        text, *arguments = node.args
+        if not isinstance(text, LetExprString):
+            raise CompileError("a compiled value names its term")
+        value = substitute_value(cast(Value, load_term(text.value)), substitution)
+        return node.with_(args=(text.with_(value=dump_term(value)), *arguments))
+
+    result: list[ProgramStep] = []
+    for step in steps:
+        if isinstance(step, LetStep | ScoreStep):
+            step = step.with_(value=map_let_expr(step.value, rewrite))
+        elif isinstance(step, MarginalizeStep):
+            step = step.with_(scope=_specialize_terms(step.scope, substitution))
+        result.append(step)
+    return tuple(result)
 
 
 def _compiled_value(text: str) -> CompiledValue:
@@ -4388,6 +4422,24 @@ class _ProgramsMixin:
             term.col,
         )
 
+    def _program_sizes(self, type_subst: dict[str, ObjectExpr]) -> StaticSubstitution:
+        """Bind the sizes shared by a template's checked contract and body."""
+        return StaticSubstitution(
+            indices=tuple(
+                (
+                    name,
+                    IndexLiteral(
+                        value=(
+                            space.size if isinstance(space, SetObject) else space.dim
+                        ),
+                        sort=NAT,
+                    ),
+                )
+                for name, value in type_subst.items()
+                for space in (self._resolve_any_space(value),)
+            )
+        )
+
     def _instantiate_template(
         self,
         tmpl: ProgramDecl,
@@ -4490,6 +4542,10 @@ class _ProgramsMixin:
                     captures.append(LetStep(name=alias, value=values[parameter.name]))
                     values[parameter.name] = LetExprVar(name=alias)
                 bindings = bindings.with_(objects=objects, values=values)
+                sizes = self._program_sizes(
+                    {name: TypeName(name=target) for name, target in objects.items()}
+                )
+                tmpl = tmpl.with_(draws=_specialize_terms(tmpl.draws, sizes))
                 return self._expand_bind_steps(
                     (
                         *captures,
@@ -4632,7 +4688,10 @@ class _ProgramsMixin:
         # Expand the template body's BindStep IR into the
         # compiler's internal step shapes first (so the rename pass
         # operates on a uniform IR).
-        expanded_body = self._expand_bind_steps(tmpl.draws)
+        substitution = self._program_sizes(type_subst)
+        expanded_body = self._expand_bind_steps(
+            _specialize_terms(tmpl.draws, substitution)
+        )
         self._refuse_computation_calls(tmpl.name, expanded_body)
         # Walk the expanded body, applying parameter substitution +
         # α-renaming step by step.
@@ -5764,7 +5823,10 @@ class _ProgramsMixin:
         # α-rename locals here: the synthetic program owns its own
         # scope, so the template's local names (return-var, latents,
         # let-bindings) need no further refresh.
-        expanded_body = self._expand_bind_steps(tmpl.draws)
+        substitution = self._program_sizes(type_subst)
+        expanded_body = self._expand_bind_steps(
+            _specialize_terms(tmpl.draws, substitution)
+        )
         self._refuse_computation_calls(expr.callee, expanded_body)
         empty_rename: dict[str, str] = {}
         substituted_body = tuple(
@@ -5814,21 +5876,6 @@ class _ProgramsMixin:
             next((e for e in module.entries if e.name == expr.callee), None)
             if module is not None
             else None
-        )
-        substitution = StaticSubstitution(
-            indices=tuple(
-                (
-                    name,
-                    IndexLiteral(
-                        value=(
-                            space.size if isinstance(space, SetObject) else space.dim
-                        ),
-                        sort=NAT,
-                    ),
-                )
-                for name, value in type_subst.items()
-                for space in (self._resolve_any_space(value),)
-            )
         )
         if entry is not None:
             remaining: dict[str, ProgramParameter] = {}

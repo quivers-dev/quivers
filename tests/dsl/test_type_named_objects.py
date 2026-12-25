@@ -298,6 +298,22 @@ def test_a_draw_reads_a_finite_type_as_its_size(argument: str, size: int) -> Non
     assert float(torch.as_tensor(value)) == size
 
 
+def test_each_call_specializes_its_own_comprehension_extent() -> None:
+    """Calls at distinct sizes share a generic term without sharing its extent."""
+    source = (
+        _OBJECTS
+        + _NESTED
+        + """program top(x : Real) : Line -> Line
+    let a <- program outer[Three](x)
+    let b <- program outer[Pair](x)
+    let total = a + b
+    return total
+"""
+    )
+    value = loads(source).run("top", data={"x": 1.0, "line": [0.0]}).value
+    assert float(torch.as_tensor(value)) == 3 + 9
+
+
 def test_a_draw_at_an_abstract_alphabet_reads_its_size(tmp_path: Path) -> None:
     """In a functor's body the size is the alphabet's, known at an application."""
     source = (
