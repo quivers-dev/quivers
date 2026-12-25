@@ -51,10 +51,10 @@ from quivers.dsl.ast_nodes import (
     LetExprBinOp,
     LetExprBool,
     LetExprCall,
-    LetExprReduction,
-    LetExprTabulation,
     LetExprFactor,
     LetExprIndex,
+    LetExprReduction,
+    LetExprTabulation,
     LetExprLambda,
     LetExprLiteral,
     LetExprNode,
@@ -1802,10 +1802,11 @@ _LOOP_CALLS: frozenset[str] = frozenset({"fold", "scan"})
 
 
 def _tabulates(expr: LetExprNode) -> bool:
-    """Whether an expression maps a function over a collection.
+    """Whether an expression evaluates a body at each element of an axis.
 
-    A ``map`` elaborates to a comprehension, which the compiled runtime
-    batches over its axis from the checked form.
+    A ``for`` tabulation, a ``sum over`` reduction and a ``map`` elaborate
+    to a comprehension, which the compiled runtime batches over its axis
+    from the checked form.
 
     Parameters
     ----------
@@ -1815,10 +1816,11 @@ def _tabulates(expr: LetExprNode) -> bool:
     Returns
     -------
     bool
-        Whether ``map`` is called in it.
+        Whether it holds a tabulation, a reduction or a call of ``map``.
     """
     return any(
-        isinstance(node, LetExprCall) and node.func == "map"
+        isinstance(node, LetExprTabulation | LetExprReduction)
+        or (isinstance(node, LetExprCall) and node.func == "map")
         for node in walk_let_expr(expr)
     )
 
