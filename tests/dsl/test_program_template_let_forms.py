@@ -33,7 +33,7 @@ from quivers.dsl.ast_nodes import (
     ProgramStep,
     QiecTypeName,
 )
-from quivers.dsl.compiler import Compiler, CompileError
+from quivers.dsl.compiler import Compiler
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.let_expr_traversal import map_let_expr, substitute_let_expr
 
@@ -357,19 +357,11 @@ export many
 """
 
 
-def test_a_plate_on_a_program_draw_is_refused_at_the_step(tmp_path) -> None:
-    # the plate would repeat the program, which a draw runs once; it was
-    # accepted and `us` was one draw
-    line = (
-        PLATED_PROGRAM_DRAW.splitlines().index("    let us : Draws <- program one()")
-        + 1
-    )
-    with pytest.raises(CompileError, match="runs 'one' once") as error:
-        loads(PLATED_PROGRAM_DRAW)
-    assert (error.value.line, error.value.col) == (line, 4)
-    assert "traverse(for i : Fin n. i, i -> one(...))" in str(error.value)
+def test_a_plate_on_a_program_draw_runs_the_program_at_each_position(tmp_path) -> None:
     path = tmp_path / "plated.qvr"
     path.write_text(PLATED_PROGRAM_DRAW, encoding="utf-8")
-    (diagnostic,) = check_file(path)
-    assert (diagnostic.severity, diagnostic.line, diagnostic.col) == ("error", line, 4)
-    assert "runs 'one' once" in diagnostic.message
+    assert not check_file(path)
+    program = loads(PLATED_PROGRAM_DRAW)
+    values = (0.2, 0.5, 0.9)
+    result = program.run("many", sites={"us": values}, seed=0)
+    assert tuple(result.value) == pytest.approx(values)

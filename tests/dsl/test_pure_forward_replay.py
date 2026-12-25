@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 import torch
 
-from quivers.dsl import loads
-from quivers.effects.checked_program import CheckedProgram, _FORWARD_GRAPHS
+from tests.dsl._checked_runtime import checked_program as _program
+from quivers.effects.checked_program import _FORWARD_GRAPHS
 from quivers.effects.trace_handler import TraceHandler
 from quivers.qiec.evaluator import EvaluationError
 
@@ -35,24 +35,6 @@ program run : Run -> Out
     return result
 export run
 """
-
-
-def _program(source: str) -> CheckedProgram:
-    """Build the source's checked entry point.
-
-    Parameters
-    ----------
-    source : str
-        A program that requires the checked evaluator.
-
-    Returns
-    -------
-    CheckedProgram
-        The executable checked entry.
-    """
-    program = loads(source).morphism
-    assert isinstance(program, CheckedProgram)
-    return program
 
 
 def test_pure_forward_replay_reads_live_inputs_and_revalidates() -> None:

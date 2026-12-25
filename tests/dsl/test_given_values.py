@@ -19,6 +19,7 @@ from quivers.dsl import loads
 from quivers.effects.checked_program import CheckedProgram
 from quivers.effects.interpreter import run_program, run_repeated, values_per_run
 from quivers.inference.trace import trace
+from tests.dsl._checked_runtime import checked_program
 
 FAMILY = """\
 family Coin : Type
@@ -74,7 +75,7 @@ def _program(source: str, checked: bool) -> MonadicProgram:
     MonadicProgram
         The exported program.
     """
-    program = loads(source).morphism
+    program = checked_program(source) if checked else loads(source).morphism
     assert isinstance(program, MonadicProgram)
     assert isinstance(program, CheckedProgram) is checked
     return program
@@ -120,11 +121,12 @@ def test_a_site_or_let_value_that_is_not_a_tensor_is_refused_by_name(
         run_program(program, torch.zeros(1, 1), given)
 
 
+@pytest.mark.parametrize("checked", [False, True])
 @pytest.mark.parametrize(("coin", "shift"), [("Heads", 1.0), ("Tails", -1.0)])
 def test_a_shared_family_datum_is_read_whole_by_each_repeated_run(
-    coin: str, shift: float
+    coin: str, shift: float, checked: bool
 ) -> None:
-    program = _program(CHECKED, True)
+    program = _program(CHECKED, checked)
     a = torch.tensor([0.5, 2.0])
     given: dict[str, GivenValue] = {"c": {coin: []}, "a": a}
     assert values_per_run(program, given, 2) == {"c": False, "a": True}
