@@ -351,7 +351,7 @@ signature Monoid
     define unit() : T !{}
     define plus(x : T, y : T) : T !{}
     equations
-        left_unit : plus(unit, x) = x
+        left_unit : plus(unit(), x) = x
 
 --------------------------------------------------------------------------------
 
@@ -381,14 +381,17 @@ signature Monoid
         (identifier))
       (qiec_effect_row
         (qiec_effect_row_literal)))
-    (syntax_equations
-      (equation_decl
+    (signature_laws
+      (law_decl
         (identifier)
-        (object_term_application
+        (let_call
           (identifier)
-          (identifier)
-          (identifier))
-        (identifier)))))
+          (let_call
+            (identifier))
+          (let_var
+            (identifier)))
+        (let_var
+          (identifier))))))
 
 ================================================================================
 Signature with an abstract alphabet
@@ -646,3 +649,203 @@ define respond(module T : Task with alphabet Input = K.Input, x : Int) : Int !{}
     (qiec_return_computation
       (let_var
         (identifier)))))
+
+================================================================================
+Laws hold under a guard, within a tolerance
+================================================================================
+
+signature Scale
+    family T : Type
+    define size(x : T) : Real !{}
+    define inverse(x : T) : T !{}
+    equations
+        involutive : inverse(inverse(x)) = x
+        inverted : size(x) * size(inverse(x)) = 1.0 when size(x) > 0.0 within 1.0e-6
+        paired : [size(x), size(y)] = [size(y), size(x)] when x == y within 0.1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (signature_decl
+    (identifier)
+    (family_spec
+      (identifier)
+      (qiec_type_kind))
+    (computation_spec
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal)))
+    (computation_spec
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal)))
+    (signature_laws
+      (law_decl
+        (identifier)
+        (let_call
+          (identifier)
+          (let_call
+            (identifier)
+            (let_var
+              (identifier))))
+        (let_var
+          (identifier)))
+      (law_decl
+        (identifier)
+        (let_binop
+          (let_call
+            (identifier)
+            (let_var
+              (identifier)))
+          (let_call
+            (identifier)
+            (let_call
+              (identifier)
+              (let_var
+                (identifier)))))
+        (let_literal
+          (float))
+        (let_binop
+          (let_call
+            (identifier)
+            (let_var
+              (identifier)))
+          (let_literal
+            (float)))
+        (let_literal
+          (float)))
+      (law_decl
+        (identifier)
+        (let_list
+          (let_call
+            (identifier)
+            (let_var
+              (identifier)))
+          (let_call
+            (identifier)
+            (let_var
+              (identifier))))
+        (let_list
+          (let_call
+            (identifier)
+            (let_var
+              (identifier)))
+          (let_call
+            (identifier)
+            (let_var
+              (identifier))))
+        (let_binop
+          (let_var
+            (identifier))
+          (let_var
+            (identifier)))
+        (let_literal
+          (float))))))
+
+================================================================================
+A signature's law is not oriented
+:error
+================================================================================
+
+signature S
+    family T : Type
+    define f(x : T) : T !{}
+    equations
+        twice : f(x) ~> x
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+A signature's equations take no options
+:error
+================================================================================
+
+signature S
+    family T : Type
+    define f(x : T) : T !{}
+    equations [depth=4]
+        twice : f(x) = x
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+A signature's equations assume no termination
+:error
+================================================================================
+
+signature S
+    family T : Type
+    define f(x : T) : T !{}
+    equations
+        twice : f(x) = x
+        assume terminating
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+A theory keeps its oriented equations and options
+================================================================================
+
+theory Monoid
+    sorts M
+    operations
+        mul : M, M -> M
+    equations [depth=4]
+        assoc : mul(mul(x, y), z) ~> mul(x, mul(y, z))
+        assume terminating
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (theory_decl
+    (identifier)
+    (theory_sorts
+      (theory_sort
+        (identifier)))
+    (theory_operations
+      (theory_operation
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)))
+    (syntax_equations
+      (option_block
+        (option_entry
+          (identifier)
+          (signed_number
+            (integer))))
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier))
+          (identifier))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier))))
+      (termination_assumption))))

@@ -274,6 +274,7 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("enum_set_literal", "elements"),
         ("free_residuated_arg", "op"),
         ("equation_decl", "name"),
+        ("law_decl", "name"),
         ("judgment_rule", "name"),
         ("deduction_rule", "name"),
         # A schema's instantiation, its constraints, and its slash spines

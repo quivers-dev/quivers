@@ -249,6 +249,7 @@ NODE_PATTERNS = """\
 (argument_variable sort: (identifier) @type)
 (argument_variable annotation: (identifier) @variable.parameter)
 (equation_decl    name: (identifier) @function)
+(law_decl         name: (identifier) @function)
 (object_term_application head: (identifier) @constructor)
 (object_term_instantiation head: (identifier) @variable)
 (object_term_abstraction names: (identifier) @variable.parameter)

@@ -47,6 +47,7 @@ def _print_tests(report: TestReport) -> None:
                 if law.status == "checked"
                 else f"tested at {law.cases} "
                 f"{'exhaustive' if law.exhaustive else 'drawn'} cases, seed {law.seed}"
+                + (f", within {law.within}" if law.within else "")
                 + (
                     f", {len(law.instantiations)} instantiations"
                     if law.instantiations

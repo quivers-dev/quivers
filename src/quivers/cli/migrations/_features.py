@@ -66,11 +66,15 @@ class Edit(dx.Model):
         One past the last byte replaced; ``start == end`` inserts.
     replacement : str
         The text written in place of the span, encoded as UTF-8.
+    note : str
+        What a syntactic edit drops, printed at ``start`` with the
+        migration's other notes; empty when it drops nothing.
     """
 
     start: int
     end: int
     replacement: str
+    note: str = ""
 
     @dx.model_validator()
     def _validate_span(self) -> None:
@@ -913,7 +917,7 @@ def rewrite_syntax(
     *,
     source_revision: str,
     target_revision: str,
-) -> bytes:
+) -> tuple[bytes, tuple[TaggedEdit, ...]]:
     """Apply the composed syntactic edits of the given features to one file.
 
     Parameters
@@ -931,8 +935,9 @@ def rewrite_syntax(
 
     Returns
     -------
-    bytes
-        The file with every vertex and file collector's edits applied.
+    tuple[bytes, tuple[TaggedEdit, ...]]
+        The file with every vertex and file collector's edits applied, and
+        the edits.
 
     Raises
     ------
@@ -948,7 +953,7 @@ def rewrite_syntax(
         source_revision=source_revision,
         target_revision=target_revision,
     )
-    return apply_edits(source, (tagged.edit for tagged in edits))
+    return apply_edits(source, (tagged.edit for tagged in edits)), edits
 
 
 def syntactic_edits(
@@ -1306,7 +1311,9 @@ def _quotation_edits(
         moved.append(
             TaggedEdit(
                 feature=tagged.feature,
-                edit=Edit(start=begin, end=finish, replacement=replacement),
+                edit=Edit(
+                    start=begin, end=finish, replacement=replacement, note=edit.note
+                ),
             )
         )
     return moved
@@ -1701,7 +1708,8 @@ def migrate_unit_with(
     -------
     UnitMigration
         Every file at the target revision, in the unit's order, and the
-        notes the features attached in the final round.
+        notes the features attached: what a syntactic edit dropped, located
+        in the source, and those of the final round.
 
     Raises
     ------
@@ -1714,9 +1722,10 @@ def migrate_unit_with(
     """
     staged: list[tuple[str, bytes]] = []
     unread: list[FileMigrationError] = []
+    dropped: list[MigrationNote] = []
     for item in unit.files:
         try:
-            rewritten = rewrite_syntax(
+            rewritten, edits = rewrite_syntax(
                 features,
                 item.source,
                 source_revision=source_revision,
@@ -1726,6 +1735,17 @@ def migrate_unit_with(
             unread.append(FileMigrationError.located(item.path, error))
             continue
         staged.append((item.path, rewritten))
+        for tagged in edits:
+            if tagged.edit.note:
+                line, column = line_column(item.source, tagged.edit.start)
+                dropped.append(
+                    MigrationNote(
+                        path=item.path,
+                        line=line,
+                        column=column,
+                        message=tagged.edit.note,
+                    )
+                )
     if unread:
         raise FileMigrationError.joined(unread)
     rewritten_unit = unit.with_sources(staged)
@@ -1760,7 +1780,7 @@ def migrate_unit_with(
             )
         except MigrationError as error:
             raise FileMigrationError.located(item.path, error) from error
-    return UnitMigration(files=finished.files, notes=notes)
+    return UnitMigration(files=finished.files, notes=(*dropped, *notes))
 
 
 def migrate_with(

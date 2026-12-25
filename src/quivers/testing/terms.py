@@ -813,7 +813,7 @@ class TermEvaluator:
             property, or as `_elaborated` raises.
         """
         arguments: list[LetExprNode] = []
-        extended = dict(scope)
+        extended: dict[str, TestValue] = {}
         types = dict(self.types)
         for position, argument in enumerate(term.args):
             value, type_ = self.typed(argument, scope)
@@ -2520,6 +2520,41 @@ def values_equal(left: TestValue, right: TestValue) -> bool:
     if isinstance(left, bool) != isinstance(right, bool):
         return False
     return left == right
+
+
+def values_within(
+    left: TestValue, right: TestValue, tolerance: Fraction | float
+) -> bool:
+    """Equality up to an absolute tolerance, componentwise.
+
+    Parameters
+    ----------
+    left : TestValue
+        One value.
+    right : TestValue
+        The other.
+    tolerance : Fraction | float
+        The largest admitted absolute difference.
+
+    Returns
+    -------
+    bool
+        Whether every pair of numbers differs by at most ``tolerance`` and
+        everything else is equal.
+    """
+    if isinstance(left, tuple) and isinstance(right, tuple):
+        return len(left) == len(right) and all(
+            values_within(a, b, tolerance) for a, b in zip(left, right, strict=True)
+        )
+    numbers = (Fraction, float, int)
+    if (
+        isinstance(left, numbers)
+        and isinstance(right, numbers)
+        and not isinstance(left, bool)
+        and not isinstance(right, bool)
+    ):
+        return abs(float(left) - float(right)) <= float(tolerance)
+    return values_equal(left, right)
 
 
 __all__ = [

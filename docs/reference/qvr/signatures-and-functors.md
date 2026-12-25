@@ -243,23 +243,50 @@ reference for [tapes, weights, and queries](relation-declarations.qvr.md).
 
 ### Laws
 
-An `equations` block states laws over the signature's computations, in the equation syntax of
-[theories](theories.md); a law reaches a nested module's computation as `Base.rate`. They form
-the signature's theory. A computation's parameter or result whose type applies one of the
-signature's families has that family's sort, and any other type, such as `Bool` or
-`Real[Fin 2]`, is a sort of its own, named by its head; a computation's static binders are not
-written in a law's terms. Every module that matches the signature is checked as a model of the
-theory once the program is compiled, by `load`, `loads`, `qvr check`, `qvr test`, and
-[`check_signature_laws`][quivers.dsl.check_signature_laws] alike, so a module whose instances
-break a law runs none of its tests.
+An `equations` block states laws over the signature's computations. A law
+`name : lhs = rhs` relates two value expressions, read as the sides of an
+[`expect`](testing.md) are, and holds at every assignment of its variables. It may apply the
+computations of the signature and of its nested modules (`Base.rate`), the constructors and
+computations in scope, and the built-in functions, and it may calculate, compare and read
+literals. A computation is applied by a call, so one without parameters is written `unit()`. A
+name that is no declaration in scope is a variable of the law; its type is that of the
+parameters it fills. A computation's bare name is refused where it stands for a value, and names
+the function where a parameter takes one. Two clauses may follow the sides, in this order:
+
+- `when guard` restricts the law to the assignments at which the guard, a truth value, is true.
+- `within tolerance` states that the sides are close: corresponding numbers differ by at most the
+  tolerance, a number that is not negative, in absolute value, and everything else in the two
+  values is equal, as in `expect a == b within t`. The sides are then evaluated in `float64`. The
+  tolerance may mention the law's variables.
+
+<!-- compile: standalone -->
+```qvr
+signature Clock
+    family Time : Type
+    define before(s : Time, t : Time) : Bool !{}
+    define size(t : Time) : Real !{}
+    equations
+        transitive : before(r, t) = true when before(r, s) && before(s, t)
+        inverse : exp(size(x)) * exp(-size(x)) = 1.0 within 1.0e-9
+```
+
+A law with a guard or a tolerance is not the equality of its sides, and is never used as one. The
+laws that are equations between applications of the signature's computations form the
+signature's theory. A computation's parameter or result whose type applies one of the signature's
+families has that family's sort, and any other type, such as `Bool` or `Real[Fin 2]`, is a sort
+of its own, named by its head; a computation's static binders are not written in a law's terms.
+Every module that matches the signature is checked against its laws once the program is compiled,
+by `load`, `loads`, `qvr check`, `qvr test`, and
+[`check_signature_laws`][quivers.dsl.check_signature_laws] alike, so a module that breaks a law
+runs none of its tests.
 
 A law whose every carrier is a closed finite type, `Bool`, `Unit`, or a data family of the
 module, reached through the signature's families or through the other types its computations
 take, and whose operations take no static binders, is checked at every assignment of those
-carriers. A law that fails is refused with the assignment and both sides' values
-(`signature-mismatch`).
+carriers. This decides the law. A law that fails is refused with the assignment and both sides'
+values (`signature-mismatch`).
 
-Any other law, over `Int`, real numbers, tensors or records of them, over a sort that stands for
+Any other law, one within a tolerance, over `Int`, real numbers, tensors or records of them, over a sort that stands for
 more than one type, or over computations generic in static binders, is tested at the module.
 The law is typed there: each of its applications is the computation that realizes the operation,
 its static binders are solved from the types of its arguments and of the place it fills, and each
@@ -268,27 +295,32 @@ instantiated at 1, 2 and 3, so the law is tested at every combination of sizes o
 binders. Each variable then ranges over the values a [`property`](testing.md#properties) variable
 of its type ranges over: every assignment when all are finite and there are at most 10,000, and
 otherwise 100 assignments drawn from seed 0 with sizes growing to 20, divided over the
-instantiations (at least 10 each). Both sides run in exact numbers and are compared exactly. A
-failing assignment is shrunk, and the module is refused with the instantiation, the assignment
-and both sides' values. [`check_signature_laws`][quivers.dsl.check_signature_laws] reports each
-law as `checked` or `tested`, with the cases, the seed and the instantiations, and `qvr test`
+instantiations (at least 10 each). An assignment the guard excludes is drawn again, and a law
+whose guard admits none of ten times as many is refused. Both sides run in exact numbers and are
+compared exactly, unless the law has a tolerance. That a law held at these assignments is
+evidence for it and no proof. A failing assignment is shrunk, and the module is refused with the
+instantiation, the assignment and both sides' values. [`check_signature_laws`][quivers.dsl.check_signature_laws] reports each
+law as `checked` or `tested`, with the cases, the seed, the instantiations and the tolerance, and `qvr test`
 prints the same before the module's tests.
 
 A law that can be neither checked nor tested is refused at the match with the reason: a variable
 that stands for two types at the module, a free static binder that is not a `Nat`, sides of two
 types, a variable whose type has no generated values (a function type, an opaque family without
 `F__arbitrary`), an operation that performs effects, or a side with no exact value, such as one
-that runs `exp` or a floating-point tensor kernel. Such a law is written instead as a
+that runs `exp` or a floating-point tensor kernel, in a law without a tolerance. Such a law is
+stated `within` one, or written instead as a
 [`property`](testing.md#properties) over the module's computations, which `qvr test` runs at the
 values and in the numbers it declares, and, for a computation with static binders, at the
 instances the property names.
 
 Generic code may pass a module parameter where a signature with laws is required, to a functor
 its body applies or to a computation it calls. A parameter has no values to test a law on, and it
-satisfies exactly the laws its own signature states. Each law owed must be one of them, the same
-equation read through the match up to the names of its variables and the direction it is written
-in, or the use is refused in the generic code, whether or not that code is ever applied
-(`signature-mismatch`). The same holds for a module item of a parameter, a hole, and a sealing of
+is known to satisfy the laws its own signature states and no others. Each law owed must follow from
+one of them by its form: the same sides, read through the match up to the names of the variables
+and the direction, under the same guard or none, and at least as close. An equality thus gives the
+same law `within` any literal tolerance, and a tolerance gives any larger one, while a law `within`
+a tolerance never gives the equality. Otherwise the use is refused in the generic code, whether or
+not that code is ever applied (`signature-mismatch`). The same holds for a module item of a parameter, a hole, and a sealing of
 generic code, each known by its signature alone. The laws are checked on each concrete argument
 where it is matched. Other generic modules, a functor's body or an application at a parameter, owe
 their laws at each application, where the module they stand for is concrete.
@@ -300,8 +332,8 @@ signature Monoid
     define unit() : T !{}
     define plus(x : T, y : T) : T !{}
     equations
-        left_unit : plus(unit, x) = x
-        right_unit : plus(x, unit) = x
+        left_unit : plus(unit(), x) = x
+        right_unit : plus(x, unit()) = x
 
 family Parity : Type
     constructor Even : Parity

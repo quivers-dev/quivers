@@ -3393,15 +3393,7 @@
                       },
                       {
                         "type": "SYMBOL",
-                        "name": "object_offset"
-                      },
-                      {
-                        "type": "SYMBOL",
-                        "name": "integer"
-                      },
-                      {
-                        "type": "SYMBOL",
-                        "name": "string"
+                        "name": "_object_number"
                       }
                     ]
                   }
@@ -3435,15 +3427,7 @@
                             },
                             {
                               "type": "SYMBOL",
-                              "name": "object_offset"
-                            },
-                            {
-                              "type": "SYMBOL",
-                              "name": "integer"
-                            },
-                            {
-                              "type": "SYMBOL",
-                              "name": "string"
+                              "name": "_object_number"
                             }
                           ]
                         }
@@ -3523,15 +3507,7 @@
                         },
                         {
                           "type": "SYMBOL",
-                          "name": "object_offset"
-                        },
-                        {
-                          "type": "SYMBOL",
-                          "name": "integer"
-                        },
-                        {
-                          "type": "SYMBOL",
-                          "name": "string"
+                          "name": "_object_number"
                         }
                       ]
                     }
@@ -3600,15 +3576,7 @@
                   },
                   {
                     "type": "SYMBOL",
-                    "name": "object_offset"
-                  },
-                  {
-                    "type": "SYMBOL",
-                    "name": "integer"
-                  },
-                  {
-                    "type": "SYMBOL",
-                    "name": "string"
+                    "name": "_object_number"
                   }
                 ]
               }
@@ -3646,15 +3614,7 @@
                         },
                         {
                           "type": "SYMBOL",
-                          "name": "object_offset"
-                        },
-                        {
-                          "type": "SYMBOL",
-                          "name": "integer"
-                        },
-                        {
-                          "type": "SYMBOL",
-                          "name": "string"
+                          "name": "_object_number"
                         }
                       ]
                     }
@@ -19999,7 +19959,7 @@
                         "name": "laws",
                         "content": {
                           "type": "SYMBOL",
-                          "name": "syntax_equations"
+                          "name": "signature_laws"
                         }
                       },
                       {
@@ -25760,6 +25720,138 @@
         }
       ]
     },
+    "signature_laws": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "equations"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_newline"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_indent"
+        },
+        {
+          "type": "REPEAT1",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "FIELD",
+                "name": "laws",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "law_decl"
+                }
+              },
+              {
+                "type": "SYMBOL",
+                "name": "_newline"
+              }
+            ]
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_dedent"
+        }
+      ]
+    },
+    "law_decl": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": ":"
+        },
+        {
+          "type": "FIELD",
+          "name": "left",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_let_arith"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "="
+        },
+        {
+          "type": "FIELD",
+          "name": "right",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_let_arith"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "when"
+                },
+                {
+                  "type": "FIELD",
+                  "name": "guard",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_let_arith"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "within"
+                },
+                {
+                  "type": "FIELD",
+                  "name": "tolerance",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_let_arith"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_newline"
+        }
+      ]
+    },
     "equation_decl": {
       "type": "SEQ",
       "members": [
@@ -29659,6 +29751,197 @@
           }
         ]
       }
+    },
+    "_object_number": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "object_offset"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "object_sum"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "object_difference"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "object_negative"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "object_number_paren"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "integer"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "string"
+        }
+      ]
+    },
+    "object_sum": {
+      "type": "PREC_LEFT",
+      "value": 1,
+      "content": {
+        "type": "CHOICE",
+        "members": [
+          {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "FIELD",
+                "name": "left",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_object_number"
+                }
+              },
+              {
+                "type": "STRING",
+                "value": "+"
+              },
+              {
+                "type": "FIELD",
+                "name": "right",
+                "content": {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "_object_expr"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "_object_number"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "FIELD",
+                "name": "left",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_object_expr"
+                }
+              },
+              {
+                "type": "STRING",
+                "value": "+"
+              },
+              {
+                "type": "FIELD",
+                "name": "right",
+                "content": {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "object_negative"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "object_number_paren"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "string"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "object_difference": {
+      "type": "PREC_LEFT",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "left",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_object_expr"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "_object_number"
+                }
+              ]
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "-"
+          },
+          {
+            "type": "FIELD",
+            "name": "right",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_object_expr"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "_object_number"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "object_negative": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "-"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "integer"
+        }
+      ]
+    },
+    "object_number_paren": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "("
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_object_number"
+        },
+        {
+          "type": "STRING",
+          "value": ")"
+        }
+      ]
     },
     "object_slash": {
       "type": "PREC_LEFT",

@@ -16,6 +16,7 @@ from quivers.dsl.ast_nodes.module_language import (
     AlphabetSpec,
     DeductionSpec,
     ImplicitDecl,
+    LawDecl,
     ModuleApplication,
     ModuleDecl,
     ModuleExpr,
@@ -37,8 +38,8 @@ from quivers.dsl.ast_nodes.qiec import QiecTypeName
 from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
+from quivers.dsl.parser.expressions import _walk_let_arith
 from quivers.dsl.parser.expressions import _walk_type as _walk_object_type
-from quivers.dsl.parser.object_terms import walk_syntax_equations
 from quivers.dsl.parser.semirings import walk_deduction_semiring
 from quivers.dsl.parser.qiec import (
     _docs,
@@ -252,6 +253,35 @@ def _walk_module_decl(
     )
 
 
+def walk_signature_law(t: _Tree, vid: str) -> LawDecl:
+    """Read one law of a signature's ``equations`` block.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``law_decl`` vertex.
+
+    Returns
+    -------
+    LawDecl
+        The law.
+    """
+    line, col = t.line_col(vid)
+    guard = t.field(vid, "guard")
+    tolerance = t.field(vid, "tolerance")
+    return LawDecl(
+        name=_field_text(t, vid, "name"),
+        left=_walk_let_arith(t, _required_field(t, vid, "left")),
+        right=_walk_let_arith(t, _required_field(t, vid, "right")),
+        guard=None if guard is None else _walk_let_arith(t, guard),
+        tolerance=None if tolerance is None else _walk_let_arith(t, tolerance),
+        line=line,
+        col=col,
+    )
+
+
 def walk_module_language_statement(
     t: _Tree, vid: str, walk_statement: StatementWalker
 ) -> Statement:
@@ -287,9 +317,9 @@ def walk_module_language_statement(
                 walk_signature_expr(t, definition) if definition is not None else None
             ),
             equations=tuple(
-                equation
-                for laws in t.fields(vid, "laws")
-                for equation in walk_syntax_equations(t, laws)[0]
+                walk_signature_law(t, law)
+                for block in t.fields(vid, "laws")
+                for law in t.fields(block, "laws")
             ),
             docs=_docs(t, vid),
             line=line,

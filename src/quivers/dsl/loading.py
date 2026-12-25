@@ -44,7 +44,10 @@ from quivers.dsl.modules import (
     module_error,
 )
 
+from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes.structural import EquationDecl
+from quivers.dsl.emit import _emit_let_expr
+from quivers.dsl.modules.signature_laws import SignatureLawText, theory_equation
 from quivers.dsl.modules.elaborate import (
     LawObligation,
     LawOperation,
@@ -57,16 +60,13 @@ from quivers.dsl.theories import (
     TheoryValue,
     check_instance,
     finite_values,
-    law_name,
-    law_terms,
     named_type,
     signature_theory,
-    term_operations,
 )
 
 from quivers.dsl.theories.carriers import CarrierError
 
-from quivers.testing.laws import Json, LawFailure, LawUntestable, law_at_instance
+from quivers.testing.laws import LawFailure, LawUntestable, law_at_instance
 
 
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -271,8 +271,9 @@ class LawReport(dx.Model):
 
     The law is a law of a signature the module matches, or an equation of
     the theory a model interprets. A ``checked`` law held at every
-    assignment of the finite carriers. A ``tested`` law held at every
-    assignment it was evaluated at: generated values of its variables, at
+    assignment of the finite carriers that its guard admits, which decides
+    it. A ``tested`` law held at every assignment it was evaluated at, which
+    is evidence for it and no proof: generated values of its variables, at
     each instantiation of its free static binders (see
     `quivers.testing.laws.law_at_instance`).
 
@@ -289,7 +290,8 @@ class LawReport(dx.Model):
         Whether the law was decided at every assignment of finite carriers
         or tested at generated values.
     cases : int
-        The assignments a tested law was evaluated at; 0 for a checked law.
+        The assignments a tested law was evaluated at, those its guard
+        excludes not counted; 0 for a checked law.
     exhaustive : bool
         Whether a tested law was evaluated at every assignment of every
         instantiation; true for a checked law.
@@ -298,6 +300,11 @@ class LawReport(dx.Model):
     instantiations : tuple[str, ...]
         Each instantiation of a tested law's free static binders, such as
         ``State=1, Input=2``.
+    within : str
+        The tolerance of a law that states its sides are close, as written:
+        the largest absolute difference of two corresponding numbers, in
+        ``float64``. Such a law is never ``checked``, since its evaluation
+        rounds. Empty for an equality.
     """
 
     signature: str
@@ -308,6 +315,7 @@ class LawReport(dx.Model):
     exhaustive: bool = True
     seed: int | None = None
     instantiations: tuple[str, ...] = ()
+    within: str = ""
 
 
 class _Untabulated(ValueError):
@@ -365,24 +373,25 @@ def check_signature_laws(
         the module, the reason, and the remedy).
     """
     reports: list[LawReport] = []
-    theories: dict[tuple[str, str], TheoryValue] = {}
+    sort_checked: set[tuple[str, str]] = set()
     for obligation in flat.laws:
         location = obligation.location
         # A theory's refusal names it, so each spelling has its own.
         named = (obligation.signature, obligation.written_signature)
         try:
-            theory = theories.get(named)
-            if theory is None:
-                theory = _obligation_theory(
+            if named not in sort_checked:
+                names = [item.name for item in obligation.operations]
+                stated = [theory_equation(text, names) for text in obligation.laws]
+                _obligation_theory(
                     obligation,
                     (*obligation.sorts, *obligation.types),
                     obligation.operations,
-                    obligation.equations,
+                    [item for item in stated if item is not None],
                 )
-                theories[named] = theory
+                sort_checked.add(named)
             reports.extend(
-                _law_report(obligation, theory, equation, module)
-                for equation in obligation.equations
+                _law_report(obligation, text, module, flat.module)
+                for text in obligation.laws
             )
         except TheoryError as error:
             raise ModuleError(
@@ -439,9 +448,9 @@ def _obligation_theory(
 
 def _law_report(
     obligation: LawObligation,
-    theory: TheoryValue,
-    equation: EquationDecl,
+    text: SignatureLawText,
     module: QiecModule,
+    syntax: Module,
 ) -> LawReport:
     """Check or test one law of a signature in one matching module.
 
@@ -449,12 +458,12 @@ def _law_report(
     ----------
     obligation : LawObligation
         The match's obligation.
-    theory : TheoryValue
-        The signature's theory, whose laws are sort-checked.
-    equation : EquationDecl
+    text : SignatureLawText
         The law.
     module : QiecModule
         The compiled run-time program's checked module.
+    syntax : Module
+        The run-time program it was checked from.
 
     Returns
     -------
@@ -472,14 +481,20 @@ def _law_report(
         With code ``signature-mismatch`` if the law fails at a tested
         assignment, or can be neither checked nor tested.
     """
-    lhs, rhs = law_terms(theory, law_name(obligation.written_signature, equation.name))
-    applied = term_operations(lhs) | term_operations(rhs)
-    operations = [item for item in obligation.operations if item.name in applied]
+    law = text.law
+    operations = [
+        item
+        for item in obligation.operations
+        if any(name.name == item.name for name in text.names)
+    ]
     realized = {item.symbol: item.value for item in obligation.interpretations}
+    equation = theory_equation(text, [item.name for item in obligation.operations])
+    if equation is None:
+        return _tested_report(obligation, text, module, syntax)
     try:
         carriers = _law_carriers(obligation, operations, realized, module)
     except _Untabulated:
-        return _tested_report(obligation, equation.name, (lhs, rhs), operations, module)
+        return _tested_report(obligation, text, module, syntax)
     check_instance(
         _obligation_theory(
             obligation,
@@ -497,54 +512,49 @@ def _law_report(
     return LawReport(
         signature=obligation.signature,
         instance=obligation.instance,
-        law=equation.name,
+        law=law.name,
     )
 
 
 def _tested_report(
     obligation: LawObligation,
-    law: str,
-    sides: tuple[Json, Json],
-    operations: Sequence[LawOperation],
+    text: SignatureLawText,
     module: QiecModule,
+    syntax: Module,
 ) -> LawReport:
-    """Test a law whose carriers cannot all be listed at one module.
+    """Evaluate a law at one module: at every assignment, or at drawn values.
+
+    A law that is no equation of the signature's theory, since it has a
+    guard or a tolerance or applies more than the signature's operations,
+    is decided here too when its variables are finite and few.
 
     Parameters
     ----------
     obligation : LawObligation
         The match's obligation.
-    law : str
-        The law, as the signature names it.
-    sides : tuple[Json, Json]
-        Its left and right sides.
-    operations : Sequence[LawOperation]
-        The operations it applies.
+    text : SignatureLawText
+        The law.
     module : QiecModule
         The compiled run-time program's checked module.
+    syntax : Module
+        The run-time program it was checked from.
 
     Returns
     -------
     LawReport
-        The law, ``tested``.
+        The law, ``checked`` when it is an equality, evaluated in exact
+        numbers at every assignment, with no static binder instantiated at
+        chosen sizes, and ``tested`` otherwise.
 
     Raises
     ------
     ModuleError
         With code ``signature-mismatch`` if the law fails at an assignment,
         or cannot be tested.
-    TheoryError
-        If an operation's realization is not a computation of the module.
     """
-    realized = {item.symbol: item.value for item in obligation.interpretations}
-    computations = {
-        item.name: _realizing_computation(
-            module, item.name, realized[item.name], obligation.location
-        )
-        for item in operations
-    }
+    law, tolerance = text.law.name, text.law.tolerance
     try:
-        tested = law_at_instance(module, sides, computations)
+        tested = law_at_instance(module, text, syntax=syntax)
     except LawUntestable as error:
         raise _unverifiable_law(obligation, law, error.reason) from error
     except LawFailure as failure:
@@ -556,6 +566,10 @@ def _tested_report(
                 location=obligation.location,
             )
         ) from failure
+    if tolerance is None and tested.exhaustive and not tested.instantiations:
+        return LawReport(
+            signature=obligation.signature, instance=obligation.instance, law=law
+        )
     return LawReport(
         signature=obligation.signature,
         instance=obligation.instance,
@@ -565,6 +579,7 @@ def _tested_report(
         exhaustive=tested.exhaustive,
         seed=tested.seed,
         instantiations=tested.instantiations,
+        within="" if tolerance is None else _emit_let_expr(tolerance),
     )
 
 

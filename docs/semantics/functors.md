@@ -164,11 +164,12 @@ A signature's `equations` add a law obligation to a match
 ([module calculus](module-calculus.md)): a concrete module is checked or tested as a model of the
 laws once the run-time program is compiled. A module known by its signature alone inside generic
 code (a parameter, a module item of one, a hole, a sealing of generic code) has no values to test
-a law on. It satisfies exactly the laws its signature states, so a law owed of it is decided where
-the generic code is checked: it must be one of those laws, the same equation read through the
-realization $\theta$, up to the names of its variables and its direction. This is sound, since every
-argument for the parameter is checked against its signature's laws where it is matched, and
-incomplete: a law that follows from the stated ones without being one of them is refused. Any
+a law on. It is known to satisfy the laws its signature states and no others, so a law owed of it is
+decided where the generic code is checked: one of those laws must relate the same sides, read
+through the realization $\theta$ up to the names of the variables and the direction, hold under the
+same guard or none, and be an equality or hold within the same or a smaller tolerance. This is
+sound, since every argument for the parameter is checked against its signature's laws where it is
+matched, and incomplete: a law that follows from the stated ones in any other way is refused. Any
 other generic module, a functor's body or an application at a parameter, owes its laws at each
 application, where $\theta$ makes it concrete.
 

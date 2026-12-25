@@ -109,6 +109,7 @@ from quivers.testing.terms import (
     TermEvaluator,
     _structure_mismatch,
     values_equal,
+    values_within,
 )
 from quivers.testing.values import TestValue, canonical, read_value, render
 
@@ -574,39 +575,6 @@ def _has_real(value: TestValue) -> bool:
     return False
 
 
-def _within(left: TestValue, right: TestValue, tolerance: Fraction | float) -> bool:
-    """Equality up to an absolute tolerance, componentwise.
-
-    Parameters
-    ----------
-    left : TestValue
-        One value.
-    right : TestValue
-        The other.
-    tolerance : Fraction | float
-        The largest admitted absolute difference.
-
-    Returns
-    -------
-    bool
-        Whether every pair of numbers differs by at most ``tolerance`` and
-        everything else is equal.
-    """
-    if isinstance(left, tuple) and isinstance(right, tuple):
-        return len(left) == len(right) and all(
-            _within(a, b, tolerance) for a, b in zip(left, right, strict=True)
-        )
-    numbers = (Fraction, float, int)
-    if (
-        isinstance(left, numbers)
-        and isinstance(right, numbers)
-        and not isinstance(left, bool)
-        and not isinstance(right, bool)
-    ):
-        return abs(float(left) - float(right)) <= float(tolerance)
-    return values_equal(left, right)
-
-
 class _Body:
     """Evaluate one test body under an assignment of its variables.
 
@@ -729,7 +697,7 @@ class _Body:
                         tolerance, bool
                     ):
                         raise TermError("a tolerance is a number", step.line, step.col)
-                    equal = _within(left, right, tolerance)
+                    equal = values_within(left, right, tolerance)
                     relation = f"{subject.op} (within {self._render(tolerance)})"
                 else:
                     if not step.exact and (_has_real(left) or _has_real(right)):

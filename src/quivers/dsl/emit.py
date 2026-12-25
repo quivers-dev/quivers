@@ -85,6 +85,7 @@ from quivers.dsl.ast_nodes.module_language import (
     QiecComputationSpec,
     QiecFamilySpec,
     AlphabetSharing,
+    LawDecl,
     SharingConstraint,
     SignatureConstraint,
     SignatureDecl,
@@ -3091,6 +3092,27 @@ def _emit_module_decl(decl: ModuleDecl, indent: int, prefix: str = "") -> str:
     return "\n".join(lines)
 
 
+def _emit_law(law: LawDecl) -> str:
+    """A signature's law as its line of source.
+
+    Parameters
+    ----------
+    law : LawDecl
+        The law.
+
+    Returns
+    -------
+    str
+        ``name : lhs = rhs``, with its guard and tolerance.
+    """
+    text = f"{law.name} : {_emit_let_expr(law.left)} = {_emit_let_expr(law.right)}"
+    if law.guard is not None:
+        text += f" when {_emit_let_expr(law.guard)}"
+    if law.tolerance is not None:
+        text += f" within {_emit_let_expr(law.tolerance)}"
+    return text
+
+
 def _emit_module_language(stmt: Statement, indent: int) -> str:
     if isinstance(stmt, SignatureDecl):
         lines = _doc_lines(stmt.docs, indent)
@@ -3106,13 +3128,9 @@ def _emit_module_language(stmt: Statement, indent: int) -> str:
         lines.extend(_emit_statement(item, indent + 1) for item in stmt.items)
         if stmt.equations:
             lines.append(f"{_pad(indent + 1)}equations")
-            for equation in stmt.equations:
-                relation = "~>" if equation.oriented else "="
-                lines.append(
-                    f"{_pad(indent + 2)}{equation.name} : "
-                    f"{_emit_object_term(equation.left)} {relation} "
-                    f"{_emit_object_term(equation.right)}"
-                )
+            lines.extend(
+                f"{_pad(indent + 2)}{_emit_law(law)}" for law in stmt.equations
+            )
         return "\n".join(lines)
     if isinstance(stmt, ModuleDecl):
         return _emit_module_decl(stmt, indent)

@@ -77,7 +77,9 @@ from quivers.dsl.ast_nodes import (
     QiecBindComputation,
     QiecConstructorValue,
     QiecPureBinding,
+    LawDecl,
     LetExprBool,
+    LetExprUnit,
     LetExprLiteral,
     LetExprString,
     QiecIndexApplication,
@@ -111,7 +113,6 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.compiler._options import get_program_effects
 from quivers.dsl.compiler._prelude import CompileError
-from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
@@ -124,6 +125,7 @@ from quivers.dsl.deduction_reification import (
     sort_data_key,
 )
 from quivers.dsl.emit import static_argument_to_source
+from quivers.dsl.let_expr_traversal import walk_let_expr
 from quivers.dsl.modules.errors import ModuleError, SourceLocation, module_error
 from quivers.dsl.modules.generativity import PROGRAM_INSTANCES, allocation
 from quivers.dsl.modules.generic_uses import (
@@ -151,6 +153,12 @@ from quivers.dsl.modules.interface import (
 from quivers.dsl.modules.linking import linked_identity, unfilled
 from quivers.dsl.ast_nodes.module import ScopeSpelling, Spellings, WrittenName
 from quivers.dsl.modules.type_objects import type_initializer
+from quivers.dsl.modules.signature_laws import (
+    LawName,
+    LawNameRole,
+    SignatureLawText,
+    implies,
+)
 from quivers.dsl.modules.resolve import (
     CheckedModule,
     ModuleScope,
@@ -162,7 +170,7 @@ from quivers.dsl.modules.resolve import (
 )
 from quivers.dsl.parser._registry import NameUse, NameView, _Tree
 from quivers.dsl.parser.core import walk_statements
-from quivers.dsl.parser.object_terms import walk_syntax_equations
+from quivers.dsl.parser.module_language import walk_signature_law
 from quivers.dsl.ast_nodes.notation import NotationDecl, OpenNotationDecl
 from quivers.dsl.notation.scoping import ModuleNotations, scope_statement, scope_test
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError, unfinished_form
@@ -179,7 +187,6 @@ from quivers.qiec.foreign import KernelSemiring
 from quivers.qiec.types import as_stored, render_static
 from quivers.qiec.abstract_families import representative_name
 from quivers.qiec._json import JsonValue
-from quivers.structural.patterns import PatternSyntax
 from quivers.dsl.deduction_interface import (
     DEDUCTION_INTERFACE,
     WEIGHT_SORT,
@@ -1247,8 +1254,9 @@ class LawObligation(dx.Model):
         each interpreted by those types themselves.
     operations : tuple[LawOperation, ...]
         Its computations and those of its nested modules.
-    equations : tuple[EquationDecl, ...]
-        Its laws.
+    laws : tuple[SignatureLawText, ...]
+        Its laws, each name it reads from the signature's scope with what
+        realizes it in the run-time program.
     interpretations : tuple[LawInterpretation, ...]
         Each family sort's and operation's realization in the run-time
         program.
@@ -1263,8 +1271,33 @@ class LawObligation(dx.Model):
     sorts: tuple[str, ...] = ()
     types: tuple[str, ...] = ()
     operations: tuple[LawOperation, ...] = ()
-    equations: tuple[EquationDecl, ...] = ()
+    laws: tuple[SignatureLawText, ...] = ()
     interpretations: tuple[LawInterpretation, ...] = ()
+    location: SourceLocation
+
+
+_LITERAL_WORDS = ("true", "false", "unit")
+"""The identifiers a value expression reads as literals."""
+
+
+class _LawReference(dx.Model):
+    """One token of a law that names a declaration in scope as a value.
+
+    Attributes
+    ----------
+    name : str
+        The name, as written.
+    symbol : Symbol
+        The declaration.
+    role : {"computation", "constructor"}
+        What it is as a value.
+    location : SourceLocation
+        The token's location.
+    """
+
+    name: str
+    symbol: Symbol
+    role: LawNameRole
     location: SourceLocation
 
 
@@ -1475,101 +1508,6 @@ def _denotation(realization: TypeRealization) -> str:
     return json.dumps(
         unlocated(json.loads(realization.model_dump_json())), sort_keys=True
     )
-
-
-def _equation_keys(
-    equation: EquationDecl, names: Mapping[str, str]
-) -> tuple[tuple[str, str], ...]:
-    """An equation as comparable text, read in both directions.
-
-    Each name the signature declares is replaced by what realizes it, and
-    every other bare name (a variable of the law) and every name an
-    abstraction binds by its position of first occurrence, so two laws
-    have a key in common exactly when they state one equation, up to the
-    names of their variables and the direction they are written in. An
-    oriented law ``l ~> r`` states the equation ``l = r``.
-
-    Parameters
-    ----------
-    equation : EquationDecl
-        The law.
-    names : Mapping[str, str]
-        Each sort, operation, and constructor the law may name, mapped to
-        its realization.
-
-    Returns
-    -------
-    tuple[tuple[str, str], ...]
-        The key of ``left = right`` and of ``right = left``; empty when
-        the law applies a name the signature does not declare, which no
-        comparison can read.
-    """
-    keys: list[tuple[str, str]] = []
-    for first, second in (
-        (equation.left, equation.right),
-        (equation.right, equation.left),
-    ):
-        variables: dict[str, str] = {}
-        sides: list[str] = []
-        for side in (first, second):
-            text = _pattern_key(side, names, variables, ())
-            if text is None:
-                return ()
-            sides.append(text)
-        keys.append((sides[0], sides[1]))
-    return tuple(keys)
-
-
-def _pattern_key(
-    pattern: PatternSyntax,
-    names: Mapping[str, str],
-    variables: dict[str, str],
-    bound: tuple[str, ...],
-) -> str | None:
-    """One side of a law as comparable text (see `_equation_keys`).
-
-    Parameters
-    ----------
-    pattern : PatternSyntax
-        The written term.
-    names : Mapping[str, str]
-        The signature's names and their realizations.
-    variables : dict[str, str]
-        The law's free variables numbered so far; extended in place.
-    bound : tuple[str, ...]
-        The names abstractions around the term bind, innermost last.
-
-    Returns
-    -------
-    str | None
-        The text, or ``None`` when the term applies an undeclared name.
-    """
-    if pattern.kind == "leaf":
-        return f"leaf:{pattern.leaf!r}"
-    if pattern.kind == "name":
-        if pattern.name in bound:
-            return f"bound:{len(bound) - 1 - bound[::-1].index(pattern.name)}"
-        if pattern.name in names:
-            return f"name:{names[pattern.name]}"
-        return "var:" + variables.setdefault(pattern.name, str(len(variables)))
-    if pattern.kind == "abstract":
-        inner = (*bound, *pattern.names)
-        parts = [_pattern_key(arg, names, variables, inner) for arg in pattern.args]
-        if any(part is None for part in parts):
-            return None
-        return f"abstract{len(pattern.names)}({','.join(str(p) for p in parts)})"
-    if pattern.kind == "apply" and pattern.name not in names:
-        return None
-    parts = [_pattern_key(arg, names, variables, bound) for arg in pattern.args]
-    if any(part is None for part in parts):
-        return None
-    head = (
-        names[pattern.name]
-        if pattern.kind == "apply"
-        else "var:" + variables.setdefault(pattern.name, str(len(variables)))
-    )
-    extra = ",".join(pattern.names) if pattern.kind == "extend" else ""
-    return f"{pattern.kind}:{head}[{extra}]({','.join(str(p) for p in parts)})"
 
 
 def _identity_size(identity: ModuleIdentity) -> int:
@@ -1864,12 +1802,20 @@ class ModuleSystem:
         The loaded graph; its files' own names are already resolved.
     offsets : Mapping[ModuleIdentity, int]
         The line offset of each file in the flat program.
+    judge_laws : bool
+        Whether reading a signature refuses a law that writes a computation
+        as a value. A tool that rewrites laws reads them unjudged.
     """
 
     def __init__(
-        self, graph: ModuleGraph, offsets: Mapping[ModuleIdentity, int]
+        self,
+        graph: ModuleGraph,
+        offsets: Mapping[ModuleIdentity, int],
+        *,
+        judge_laws: bool = True,
     ) -> None:
         self.graph = graph
+        self.judge_laws = judge_laws
         self.root = graph.root
         self.offsets = dict(offsets)
         self._scopes: dict[RegionRef, ModuleScope] = {}
@@ -1880,6 +1826,7 @@ class ModuleSystem:
         self._signatures: dict[ModuleIdentity, SignatureValue] = {}
         self._signature_stack: list[ModuleIdentity] = []
         self._nested_signatures: dict[NestedModule, SignatureValue] = {}
+        self._law_checked: set[ModuleIdentity] = set()
         self._deduction_signatures: dict[
             tuple[ModuleIdentity, str], SignatureValue
         ] = {}
@@ -3236,6 +3183,16 @@ class ModuleSystem:
         ModuleError
             If an item is not a form a signature can state.
         """
+        value = self._stated_signature(identity)
+        if self.judge_laws and identity not in self._law_checked:
+            self._law_checked.add(identity)
+            for law in value.laws:
+                if law.origin == identity:
+                    self._check_law_names(value, law)
+        return value
+
+    def _stated_signature(self, identity: ModuleIdentity) -> SignatureValue:
+        """A declared signature, its laws' names not judged (see `signature`)."""
         found = self._signatures.get(identity)
         if found is not None:
             return found
@@ -3365,12 +3322,13 @@ class ModuleSystem:
             SignatureLaw(origin=identity, vid=vid)
             for vid in tree.fields(info.vid, "laws")
         )
-        return SignatureValue(
+        value = SignatureValue(
             identity=identity,
             items=tuple(items.values()),
             constraints=tuple(constraints),
             laws=tuple(laws),
         )
+        return value
 
     @staticmethod
     def _item_form(
@@ -5186,13 +5144,16 @@ class ModuleSystem:
         -------
         SignatureValue | None
             The signature of ``module M : S`` in the signature its parent
-            is known by, read with the parent's items; ``None`` when the
-            parent is known by its declarations.
+            is known by, or in the signature its parent is, whose own body
+            names its items; ``None`` when the parent is known by its
+            declarations.
         """
         found = self._nested_signatures.get(module)
         if found is not None:
             return found
-        parent = self.known_signature(module.parent)
+        parent = self._signatures.get(module.parent)
+        if parent is None:
+            parent = self.known_signature(module.parent)
         if parent is None or parent.deduction is not None:
             return None
         item = parent.item(module.name)
@@ -5501,7 +5462,8 @@ class ModuleSystem:
         ------
         ModuleError
             With code ``signature-mismatch`` when a module known by its
-            signature alone owes a law that signature does not state.
+            signature alone owes a law that signature neither states
+            nor implies.
         """
         if not self.is_generic(value.identity):
             self.laws.append(
@@ -5516,70 +5478,332 @@ class ModuleSystem:
                 f"module {module_display(value.identity)} has no signature it is "
                 "known by"
             )
-        known_realization = {
-            item.name: Symbol(module=value.identity, name=item.name, kinds=(item.kind,))
-            for item in known.items
-        }
-        stated: set[tuple[str, str]] = set()
-        known_names = self._law_names(known, known_realization, value.identity)
-        for law in known.laws:
-            for equation in walk_syntax_equations(
-                self.tree(self.context(law.origin).region), law.vid
-            )[0]:
-                for key in _equation_keys(equation, known_names):
-                    stated.add(key)
-        owed_names = self._law_names(signature, realization, probe)
-        for law in signature.laws:
-            for equation in walk_syntax_equations(
-                self.tree(self.context(law.origin).region), law.vid
-            )[0]:
-                keys = _equation_keys(equation, owed_names)
-                if keys and keys[0] in stated:
-                    continue
-                raise module_error(
-                    "signature-mismatch",
-                    f"{prefix}: it owes the law {equation.name!r} of "
-                    f"{signature.written(self.spelling_at(location))}, and "
-                    f"{self.written_module_at(value.identity, location)} is known by "
-                    f"{known.written(self.spelling_at(location))} alone, whose laws do "
-                    "not include it; "
-                    "a module known by its signature satisfies exactly the laws that "
-                    "signature states",
-                    location,
-                )
+        stated = self._law_texts(known, value.identity, "checking")
+        spelling = self.spelling_at(location)
+        for text in self._law_texts(signature, probe, "checking"):
+            if any(implies(item, text) for item in stated):
+                continue
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: it owes the law {text.law.name!r} of "
+                f"{signature.written(spelling)}, and "
+                f"{self.written_module_at(value.identity, location)} is known by "
+                f"{known.written(spelling)} alone, whose laws neither state nor "
+                "imply it; a module known by its signature is known to satisfy the "
+                "laws that signature states and no others",
+                location,
+            )
 
-    def _law_names(
-        self,
-        signature: SignatureValue,
-        realization: Mapping[str, Symbol],
-        module: ModuleIdentity,
-    ) -> dict[str, str]:
-        """What each sort, operation, and constructor a signature's laws name denotes.
+    def _law_texts(
+        self, signature: SignatureValue, module: ModuleIdentity, mode: Mode
+    ) -> tuple[SignatureLawText, ...]:
+        """A signature's laws, their names read as a module's.
 
         Parameters
         ----------
         signature : SignatureValue
             The signature.
-        realization : Mapping[str, Symbol]
-            Each of its items mapped to a module's declaration.
         module : ModuleIdentity
-            The module as the match knows it.
+            The module whose items the signature's names are: one that
+            matches it, or one known by it alone.
+        mode : Mode
+            The program the names are realized in.
 
         Returns
         -------
-        dict[str, str]
-            Each name a law may write (``Base.rate`` for an item of a
-            nested module ``Base``) mapped to its realization in the
-            checking program.
+        tuple[SignatureLawText, ...]
+            The laws, in order.
         """
-        part = self._law_part(signature, realization, module, "", "checking")
-        names = {item.symbol: item.value for item in part.interpretations}
-        for item in signature.items:
-            if item.form == "member" and item.name in realization:
-                names[item.name] = _display_realization(
-                    self.realize(realization[item.name], "checking"), as_stored
+        return tuple(
+            text
+            for law in signature.laws
+            for text in self._block_laws(
+                law, self.signature_context(law.origin, module), mode
+            )
+        )
+
+    def _block_laws(
+        self, block: SignatureLaw, context: Context, mode: Mode
+    ) -> tuple[SignatureLawText, ...]:
+        """The laws of one ``equations`` block.
+
+        Parameters
+        ----------
+        block : SignatureLaw
+            The block.
+        context : Context
+            The body of the signature declaring it, instantiated at the
+            module whose items its names are.
+        mode : Mode
+            The program the names are realized in.
+
+        Returns
+        -------
+        tuple[SignatureLawText, ...]
+            The laws, each with the names it reads from the scope.
+        """
+        tree = self.tree(context.region)
+        tree.set_view(NameView())
+        laws = [
+            (vid, walk_signature_law(tree, vid))
+            for vid in tree.fields(block.vid, "laws")
+        ]
+        texts: list[SignatureLawText] = []
+        for vid, law in laws:
+            used = {item.name: item for item in self._law_references(context, vid)}
+            texts.append(
+                SignatureLawText(
+                    law=law,
+                    names=tuple(
+                        LawName(
+                            name=name,
+                            value=_display_realization(
+                                self.realize(item.symbol, mode), as_stored
+                            ),
+                            role=item.role,
+                        )
+                        for name, item in used.items()
+                    ),
                 )
-        return names
+            )
+        return tuple(texts)
+
+    def _law_references(self, context: Context, vid: str) -> tuple[_LawReference, ...]:
+        """The names a law reads from its scope, each token as written.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance the law is written in.
+        vid : str
+            The law's node.
+
+        Returns
+        -------
+        tuple[_LawReference, ...]
+            Each token of the law that names a declaration in scope as a
+            value, in source order.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item`` when a name read as a value is a
+            declaration of another kind, such as a family.
+        """
+        tree = self.tree(context.region)
+        consts = tree.consts(vid)
+        start, end = int(consts["start-byte"]), int(consts["end-byte"])
+        values = {
+            item.start
+            for item in self.names(context.region).occurrences
+            if start <= item.start < end and item.position == "value"
+        }
+        found: list[_LawReference] = []
+        for resolution in self.checked(context.region).resolutions:
+            if resolution.start not in values or (
+                resolution.symbol is None and resolution.module is None
+            ):
+                continue
+            location = self.location(context.region, resolution.line, resolution.column)
+            text = tree.source[resolution.start : resolution.end].decode("utf-8")
+            kinds: tuple[str, ...] = ("module",)
+            if resolution.symbol is not None:
+                symbol, path = self.dereference(
+                    self._instantiate(resolution.symbol, context),
+                    resolution.path,
+                    location,
+                )
+                kinds = symbol.kinds
+                role: LawNameRole | None = (
+                    "constructor"
+                    if "constructor" in kinds
+                    else "computation"
+                    if "computation" in kinds
+                    else None
+                )
+                if role is not None and not path:
+                    found.append(
+                        _LawReference(
+                            name=text, symbol=symbol, role=role, location=location
+                        )
+                    )
+                    continue
+            raise module_error(
+                "signature-item",
+                f"a law reads {text!r} as a value, and it names a "
+                f"{', '.join(kinds)}; a law applies computations and constructors "
+                "to variables, whose names no declaration in scope has",
+                location,
+            )
+        return tuple(found)
+
+    def _check_law_names(self, signature: SignatureValue, block: SignatureLaw) -> None:
+        """Refuse a law that writes a computation where no value of it stands.
+
+        A bare name is a value and never a call, so a computation's bare
+        name is the function it is, which a law may pass to a parameter of
+        function type and nowhere else; a computation without parameters is
+        called, ``zero()``. A law's variable thus never has the name of a
+        computation in scope.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature declaring the block.
+        block : SignatureLaw
+            Its ``equations`` block.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item``, at the name, or as
+            `_law_references` raises.
+        """
+        context = self.context(signature.identity)
+        tree = self.tree(context.region)
+        words = {
+            word: count
+            for word in _LITERAL_WORDS
+            if (count := self.law_operation(signature, word)) is not None
+        }
+
+        def refused(
+            law: LawDecl, name: str, count: int, location: SourceLocation
+        ) -> ModuleError:
+            call = f"{name}({', '.join(['...'] * count)})"
+            return module_error(
+                "signature-item",
+                f"law {law.name!r} writes {name!r} as a value, and {name!r} is a "
+                f"computation in scope, so it is no variable of the law; call it, "
+                f"`{call}`, or give the variable another name",
+                location,
+            )
+
+        for vid in tree.fields(block.vid, "laws"):
+            computations = {
+                (item.location.line, item.location.column): item
+                for item in self._law_references(context, vid)
+                if item.role == "computation"
+            }
+            if not computations and not words:
+                continue
+            tree.set_view(NameView())
+            law = walk_signature_law(tree, vid)
+            functions = {
+                (argument.line, argument.col)
+                for part in SignatureLawText(law=law).parts()
+                for node in walk_let_expr(part)
+                if isinstance(node, LetExprCall)
+                and (node.line, node.col) in computations
+                for argument in self._function_arguments(
+                    computations[node.line, node.col].symbol, node
+                )
+                if isinstance(argument, LetExprVar)
+            }
+            for part in SignatureLawText(law=law).parts():
+                for node in walk_let_expr(part):
+                    if isinstance(node, LetExprBool | LetExprUnit):
+                        word = (
+                            "unit"
+                            if isinstance(node, LetExprUnit)
+                            else str(node.value).lower()
+                        )
+                        if word in words:
+                            where = self.location(context.region, node.line, node.col)
+                            raise refused(law, word, words[word], where)
+                    if not isinstance(node, LetExprVar):
+                        continue
+                    at = (node.line, node.col)
+                    if at not in computations or at in functions:
+                        continue
+                    used = computations[at]
+                    count = len(self._parameter_types(used.symbol))
+                    raise refused(law, node.name, count, used.location)
+
+    def law_operation(self, signature: SignatureValue, name: str) -> int | None:
+        """The computation of a signature a law names, by its parameter count.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature.
+        name : str
+            A name as a law writes it: a computation of the signature, or
+            the path to one of a nested module's signature.
+
+        Returns
+        -------
+        int | None
+            How many value parameters the computation has; ``None`` when the
+            signature and its nested modules declare no such computation.
+        """
+        *path, last = name.split(".")
+        module = signature.identity
+        stated: SignatureValue | None = signature
+        for segment in path:
+            module = NestedModule(parent=module, name=segment)
+            stated = self.nested_signature(module)
+            if stated is None:
+                return None
+        item = stated.item(last)
+        if item is None or item.form != "value":
+            return None
+        return len(self._parameter_types(Symbol(module=module, name=last)))
+
+    def _function_arguments(
+        self, symbol: Symbol, call: LetExprCall
+    ) -> tuple[LetExprNode, ...]:
+        """The arguments a call passes to parameters of function type.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            The computation called.
+        call : LetExprCall
+            The call.
+
+        Returns
+        -------
+        tuple[LetExprNode, ...]
+            The arguments, in order.
+        """
+        types = self._parameter_types(symbol)
+        positional = iter(types.values())
+        found: list[LetExprNode] = []
+        for name, argument in zip(
+            call.arg_names or ("",) * len(call.args), call.args, strict=True
+        ):
+            type_ = types.get(name) if name else next(positional, None)
+            if isinstance(type_, QiecFunctionType):
+                found.append(argument)
+        return tuple(found)
+
+    def _parameter_types(self, symbol: Symbol) -> dict[str, QiecTypeExpr]:
+        """The types of a computation's value parameters, by name.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            The computation.
+
+        Returns
+        -------
+        dict[str, QiecTypeExpr]
+            Each parameter's type in order; empty when its declaration
+            states no parameters of its own.
+        """
+        stated = self._signatures.get(symbol.module)
+        if stated is None:
+            stated = self.known_signature(symbol.module)
+        item = None if stated is None else stated.item(symbol.name)
+        declared = (
+            self.declaration(symbol, "checking")
+            if stated is None or item is None
+            else self.walk_item(stated.identity, item)
+        )
+        if not isinstance(declared, QiecComputationDecl | QiecComputationSpec):
+            return {}
+        return {item.name: item.type_expr for item in declared.parameters}
 
     def _law_obligation(
         self,
@@ -5632,13 +5856,6 @@ class ModuleSystem:
                 if sort not in families
             )
         )
-        equations = tuple(
-            equation
-            for law in signature.laws
-            for equation in walk_syntax_equations(
-                self.tree(self.context(law.origin).region), law.vid
-            )[0]
-        )
         return LawObligation(
             signature=signature.display,
             instance=module_display(value.identity),
@@ -5647,7 +5864,7 @@ class ModuleSystem:
             sorts=part.sorts,
             types=types,
             operations=part.operations,
-            equations=equations,
+            laws=self._law_texts(signature, probe, "runtime"),
             interpretations=part.interpretations,
             location=location,
         )

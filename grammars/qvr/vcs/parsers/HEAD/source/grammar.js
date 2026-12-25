@@ -163,7 +163,7 @@ module.exports = grammar({
 
     _sig_args: $ => bracketedList($, '(', field('sig_args', $.identifier), ')'),
 
-    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.object_scope, $.object_offset, $.integer, $.string)), ')'),
+    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.object_scope, $._object_number)), ')'),
 
     _method_call_args: $ => parenthesizedList($, field('args', $.identifier)),
 
@@ -2533,7 +2533,7 @@ module.exports = grammar({
             field('items', choice(
               $._statement, $.alphabet_spec, $.relation_spec, $.signature_include,
             )),
-            field('laws', $.syntax_equations),
+            field('laws', $.signature_laws),
             $._newline,
           )),
           choice($._dedent, $._eof),
@@ -3525,6 +3525,30 @@ module.exports = grammar({
       $._dedent,
     ),
 
+    /* ``equations`` of a module signature: laws every module that matches
+     * the signature satisfies. */
+    signature_laws: $ => seq(
+      'equations',
+      $._newline,
+      $._indent,
+      repeat1(choice(field('laws', $.law_decl), $._newline)),
+      $._dedent,
+    ),
+
+    /* ``name : lhs = rhs when guard within tolerance``: two value
+     * expressions equal at every assignment of their free variables that
+     * the guard admits, up to the tolerance where one is given. */
+    law_decl: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('left', $._let_arith),
+      '=',
+      field('right', $._let_arith),
+      optional(seq('when', field('guard', $._let_arith))),
+      optional(seq('within', field('tolerance', $._let_arith))),
+      $._newline,
+    ),
+
     equation_decl: $ => seq(
       field('name', $.identifier),
       ':',
@@ -4144,6 +4168,42 @@ module.exports = grammar({
       '+',
       field('right', $._object_expr),
     )),
+
+    /* A number or string an item's argument computes, where it is no object
+     * expression: ``I - J``, ``I + J - 1``, ``1 + I``, ``S + "s"``, ``-1``.
+     * ``I + J`` is an ``object_coproduct`` and ``I + 1`` an ``object_offset``. */
+    _object_number: $ => choice(
+      $.object_offset,
+      $.object_sum,
+      $.object_difference,
+      $.object_negative,
+      $.object_number_paren,
+      $.integer,
+      $.string,
+    ),
+
+    object_sum: $ => prec.left(PREC.object_coproduct, choice(
+      seq(
+        field('left', $._object_number),
+        '+',
+        field('right', choice($._object_expr, $._object_number)),
+      ),
+      seq(
+        field('left', $._object_expr),
+        '+',
+        field('right', choice($.object_negative, $.object_number_paren, $.string)),
+      ),
+    )),
+
+    object_difference: $ => prec.left(PREC.object_coproduct, seq(
+      field('left', choice($._object_expr, $._object_number)),
+      '-',
+      field('right', choice($._object_expr, $._object_number)),
+    )),
+
+    object_negative: $ => seq('-', $.integer),
+
+    object_number_paren: $ => seq('(', $._object_number, ')'),
 
     object_slash: $ => prec.left(PREC.object_slash, seq(
       field('result', $._object_expr),

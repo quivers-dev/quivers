@@ -38,8 +38,8 @@ signature Monoid
     define unit() : T !{}
     define plus(x : T, y : T) : T !{}
     equations
-        left_unit : plus(unit, x) = x
-        right_unit : plus(x, unit) = x
+        left_unit : plus(unit(), x) = x
+        right_unit : plus(x, unit()) = x
 
 family Two : Type
     constructor Zero : Two
@@ -438,7 +438,9 @@ UNVERIFIABLE = [
         "Exp",
         "its left side has no exact value: computation 'main.Exp:grow' failed: "
         "primitive 'exp' failed: exact rational arithmetic refuses 'exp': the "
-        "rational numbers are not closed under it",
+        "rational numbers are not closed under it. A law over such a function holds "
+        "up to a tolerance, which the law states after its sides, as in "
+        "`within 1.0e-9`",
         id="no-exact-value",
     ),
     pytest.param(
@@ -851,7 +853,7 @@ signature Fixed
     define value(p : Params) : Int !{}
     define zero() : Int !{}
     equations
-        nothing : value(p) = zero
+        nothing : value(p) = zero()
 
 module One : Fixed
     export family Params : Type = Unit

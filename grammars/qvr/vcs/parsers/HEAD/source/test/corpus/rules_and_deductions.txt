@@ -504,3 +504,204 @@ deduction Checker : Pattern -> Category [semiring=Boolean]
     rule two[P : FO.Derivation[]] : has(P) |- has(P)
 
 --------------------------------------------------------------------------------
+
+
+
+================================================================================
+Arithmetic in an item's arguments
+================================================================================
+
+deduction G : Domain -> Domain
+    rule r : n(I), n(J) |- t(I - J, I + J - 1, -1, 1 + I, I - (J - 1), I - -1)
+    rule s : n(S) |- t(S + "s", I + J, N + 1)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_difference
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))
+        (object_difference
+          (object_coproduct
+            (object_atom
+              (identifier))
+            (object_atom
+              (identifier)))
+          (integer))
+        (object_negative
+          (integer))
+        (object_sum
+          (integer)
+          (object_atom
+            (identifier)))
+        (object_difference
+          (object_atom
+            (identifier))
+          (object_number_paren
+            (object_difference
+              (object_atom
+                (identifier))
+              (integer))))
+        (object_difference
+          (object_atom
+            (identifier))
+          (object_negative
+            (integer)))))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_sum
+          (object_atom
+            (identifier))
+          (string))
+        (object_coproduct
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))
+        (object_offset
+          (object_atom
+            (identifier))
+          (integer))))))
+
+================================================================================
+A negated name in an item is a difference from zero
+:error
+================================================================================
+
+deduction G : Domain -> Domain
+    rule r : n(I) |- t(-I)
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+A difference in an item has two sides
+:error
+================================================================================
+
+deduction G : Domain -> Domain
+    rule r : n(I) |- t(I -)
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Arithmetic stays inside an item
+:error
+================================================================================
+
+deduction G : Domain -> Domain
+    rule r : n(I) |- t(I) - 1
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Item arithmetic associates to the left
+================================================================================
+
+deduction G : Domain -> Domain
+    rule r : n(I) |- t(I - J + 1, I - J + K, I + J + 1, I + 1 + J, I - J * K, (I - 1) - (J - 1), (I + J) - 1)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_sum
+          (object_difference
+            (object_atom
+              (identifier))
+            (object_atom
+              (identifier)))
+          (integer))
+        (object_sum
+          (object_difference
+            (object_atom
+              (identifier))
+            (object_atom
+              (identifier)))
+          (object_atom
+            (identifier)))
+        (object_offset
+          (object_coproduct
+            (object_atom
+              (identifier))
+            (object_atom
+              (identifier)))
+          (integer))
+        (object_sum
+          (object_offset
+            (object_atom
+              (identifier))
+            (integer))
+          (object_atom
+            (identifier)))
+        (object_difference
+          (object_atom
+            (identifier))
+          (object_product
+            (object_atom
+              (identifier))
+            (object_atom
+              (identifier))))
+        (object_difference
+          (object_number_paren
+            (object_difference
+              (object_atom
+                (identifier))
+              (integer)))
+          (object_number_paren
+            (object_difference
+              (object_atom
+                (identifier))
+              (integer))))
+        (object_difference
+          (object_paren
+            (object_coproduct
+              (object_atom
+                (identifier))
+              (object_atom
+                (identifier))))
+          (integer))))))

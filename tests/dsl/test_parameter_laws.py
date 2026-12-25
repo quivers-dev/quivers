@@ -29,7 +29,7 @@ signature Model
     define apply(x : T) : T !{}
     define unit() : T !{}
     equations
-        fixed : apply(unit) = unit
+        fixed : apply(unit()) = unit()
 
 module Twice(A : Model)
     export family T : Type = A.T
@@ -77,7 +77,7 @@ signature Pointed
     define unit() : K !{}
     define plus(x : K, y : K) : K !{}
     equations
-        left_unit : plus(unit, x) = x
+        left_unit : plus(unit(), x) = x
 
 module Ints : Pointed
     export family K : Type = Int
@@ -181,9 +181,9 @@ def test_qvr_check_and_qvr_test_accept_the_functor_body(tmp_path: Path) -> None:
 
 FOUR_REFUSED = (
     "module A does not match signature Model of parameter A: it owes the law "
-    "'fixed' of Model, and A is known by Bare alone, whose laws do not include "
-    "it; a module known by its signature satisfies exactly the laws that "
-    "signature states"
+    "'fixed' of Model, and A is known by Bare alone, whose laws neither state nor "
+    "imply it; a module known by its signature is known to satisfy the laws that "
+    "signature states and no others"
 )
 
 
@@ -258,17 +258,17 @@ def test_a_parameter_passed_through_two_levels_loads() -> None:
 @pytest.mark.parametrize(
     ("owed", "law"),
     [
-        ("left_unit : plus(unit, x) = x", "renamed : plus(unit, y) = y"),
-        ("left_unit : plus(unit, x) = x", "oriented : plus(unit, x) ~> x"),
+        ("left_unit : plus(unit(), x) = x", "renamed : plus(unit(), y) = y"),
+        ("left_unit : plus(unit(), x) = x", "turned : x = plus(unit(), x)"),
         (
-            "left_unit : plus(unit, unit) = unit",
-            "flipped : unit = plus(unit, unit)",
+            "left_unit : plus(unit(), unit()) = unit()",
+            "flipped : unit() = plus(unit(), unit())",
         ),
     ],
 )
 def test_the_same_law_stated_another_way_is_carried(owed: str, law: str) -> None:
     source = _pointed("Restated", RESTATED + f"        {law}\n").replace(
-        "left_unit : plus(unit, x) = x", owed
+        "left_unit : plus(unit(), x) = x", owed
     )
     program = loads(source)
     assert program.qiec is not None
@@ -277,7 +277,7 @@ def test_the_same_law_stated_another_way_is_carried(owed: str, law: str) -> None
 @pytest.mark.parametrize(
     "law",
     [
-        "        right_unit : plus(x, unit) = x\n",
+        "        right_unit : plus(x, unit()) = x\n",
         "        idempotent : plus(x, x) = x\n",
     ],
 )
@@ -288,8 +288,8 @@ def test_another_law_does_not_carry_the_one_owed(law: str) -> None:
     assert caught.value.diagnostic.message == (
         "module A does not match signature Pointed of parameter A: it owes the "
         "law 'left_unit' of Pointed, and A is known by Restated alone, whose laws "
-        "do not include it; a module known by its signature satisfies exactly the "
-        "laws that signature states"
+        "neither state nor imply it; a module known by its signature is known to "
+        "satisfy the laws that signature states and no others"
     )
 
 
