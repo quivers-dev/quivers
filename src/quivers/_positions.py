@@ -1855,14 +1855,14 @@ def _beneath() -> Iterator[None]:
         _FRAME.reset(token)
 
 
-def _bulk_candidate(entries: torch.Tensor) -> bool:
-    """Whether a CPU reduction can replace a large entrywise interval check."""
+def _bulk_candidate(entries: torch.Tensor, minimum: int = 1024) -> bool:
+    """Whether a CPU reduction can replace an entrywise interval check."""
     return (
         type(entries) is torch.Tensor
         and entries.device.type == "cpu"
         and entries.dtype in (torch.float32, torch.float64)
         and entries.is_contiguous()
-        and entries.numel() >= 1024
+        and entries.numel() >= minimum
     )
 
 
@@ -1934,10 +1934,14 @@ def mapped_interval(
     # replay so mutation or replacement invalidates the scalar guard.
     if (
         _FRAME.get() is None
-        and _bulk_candidate(value)
+        and _bulk_candidate(value, 2 if certify is not None else 1024)
         and maybe_current_level() is None
         and not torch.compiler.is_compiling()
     ):
+        # For short vectors only the certificate pays for itself. On
+        # overflow the caller still checks the original entries.
+        if value.numel() < 1024:
+            return certify is not None and physical_guard(value, certify)
         return check(value.detach())
     return _bulk_reduce(value, check) is True
 
