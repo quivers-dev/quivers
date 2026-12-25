@@ -191,6 +191,7 @@ from quivers.qiec.axes import (
     FiniteAxisError,
     axis_size,
     check_axes,
+    dimension_size,
     permuted_axes_note,
 )
 from quivers.qiec.canonical import (
@@ -252,6 +253,7 @@ from quivers.qiec.types import (
     IndexLiteral,
     IndexVariable,
     AbstractAxisExtent,
+    AxisExtent,
     RecordType,
     ShapeIndex,
     StaticArgument,
@@ -3238,7 +3240,8 @@ def class_reading(
     named parameter. Read at a finite set of ``K`` elements, the same
     position is an element of ``Fin K``: the reading changes the type and
     leaves the held value as it is. A construction claims the reading in
-    its ``Sampleable`` type.
+    its ``Sampleable`` type. A class axis named by a finite type counts the
+    type's elements.
 
     Parameters
     ----------
@@ -3273,7 +3276,11 @@ def class_reading(
         ),
         None,
     )
-    return None if classes is None else read_as_classes(sample_type, classes)
+    if classes is None:
+        return None
+    if isinstance(classes, AxisExtent | AbstractAxisExtent):
+        classes = dimension_size(classes)
+    return read_as_classes(sample_type, classes)
 
 
 def read_as_classes(sample_type: TypeExpr, classes: IndexTerm) -> TypeApplication:

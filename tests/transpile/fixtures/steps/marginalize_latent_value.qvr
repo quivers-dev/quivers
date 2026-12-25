@@ -8,7 +8,7 @@ program p : Step -> Val
     let r <- sample Gamma(concentration=2.0, rate=1.0)
     let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize z : K <- Categorical(probs=prior) [reduction=logsumexp]
-        let rate = r * real(z + 1)
+        let rate = r * real(int(z) + 1)
         observe y : Step <- Poisson(rate=rate)
     return r
 

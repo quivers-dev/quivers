@@ -19,6 +19,12 @@ are read at ``B``, and the reading is one of two conversions:
   outside the embedding's image has density zero and log density
   negative infinity.
 
+A class family draws one of the ``K`` classes its parameter weighs, an
+element of ``Fin K``. When its classes are named, by a kernel's finite
+codomain, the support a ``marginalize`` step names, or the finite type of
+the parameter's class axis, the draw is read as the element of that type at
+the same position.
+
 The draw itself stays at the family's own type: the site a run supplies
 or a trace records holds that value, and the name a step binds is the
 value converted. An observation at the codomain is scored at the value's
@@ -109,20 +115,42 @@ class DrawReading(QiecModel):
         The codomain's element type: the type of the value bound.
     reading
         ``"order"`` for a finite support read in its element type's order,
-        ``"embedding"`` for a numeric embedding.
+        ``"embedding"`` for a numeric embedding, ``"class"`` for a class read
+        as the element at its position of the finite type naming it.
     steps
         The primitives taking a drawn value to the bound value, in order:
         the position primitive for an order, the tower's conversions for
-        an embedding.
+        an embedding, none for a class.
     tag
         The serialization discriminator; always ``"draw_reading"``.
     """
 
     source: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     element: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    reading: Literal["order", "embedding"]
-    steps: tuple[str, ...]
+    reading: Literal["order", "embedding", "class"]
+    steps: tuple[str, ...] = ()
     tag: Literal["draw_reading"] = "draw_reading"
+
+
+def class_reading(source: TypeExpr, element: TypeExpr) -> DrawReading | None:
+    """The conversion that reads a class as an element of the type naming it.
+
+    Parameters
+    ----------
+    source : TypeExpr
+        The type drawn, ``Fin K``.
+    element : TypeExpr
+        The finite type of ``K`` elements that names the classes.
+
+    Returns
+    -------
+    DrawReading | None
+        The reading that keeps the position, or ``None`` when the classes
+        are the elements of ``Fin K`` themselves.
+    """
+    if source == element:
+        return None
+    return DrawReading(source=source, element=element, reading="class")
 
 
 def draw_reading(record: DistributionFamily, info: ObjectInfo) -> DrawReading | None:
@@ -230,7 +258,13 @@ def read_drawn(
     for index, step in enumerate(reading.steps):
         value = elaborator._primitive(step, (value,), node, (*path, index), sizes)
     result_type = with_element(drawn_type, reading.element)
-    if reading.reading == "order":
+    if reading.reading == "class":
+        value = Ordinal(
+            value=value,
+            axis=reading.source,
+            result_type=with_element(drawn_type, INT),
+        )
+    if reading.reading != "embedding":
         value = FromOrdinal(value=value, result_type=result_type)
     return value, result_type
 
@@ -298,12 +332,20 @@ def observed_point(
         """
         return elaborator._primitive(name, arguments, node, (*path, at), sizes)
 
-    if reading.reading == "order":
+    if reading.reading != "embedding":
         position = Ordinal(
             value=observed,
             axis=reading.element,
             result_type=with_element(observed_type, INT),
         )
+        if reading.reading == "class":
+            return (
+                FromOrdinal(
+                    value=position,
+                    result_type=with_element(observed_type, reading.source),
+                ),
+                None,
+            )
         return (
             primitive("ne_int", position, LiteralValue(value=0, type=INT), at="value"),
             None,

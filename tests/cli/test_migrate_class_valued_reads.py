@@ -49,9 +49,10 @@ def test_an_entry_over_a_smaller_object_is_refused_at_the_index(cut: Cut) -> Non
     assert cut.replacement in message
     with pytest.raises(QiecDiagnosticError) as checked:
         loads(cut.source.decode()).qiec
-    assert "'logits' is read at axis 0 by 'k', an index of 'Position'" in str(
-        checked.value
-    )
+    assert (
+        "an index of type Fin 1 selects none of this tensor's axes "
+        "[Fin 3, Fin 2, Fin 2]"
+    ) in str(checked.value)
 
 
 def test_the_feature_rewrites_nothing() -> None:

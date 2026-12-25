@@ -15,6 +15,7 @@ from typing import cast
 
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import (
+    AxisExtent,
     IndexLiteral,
     IndexProduct,
     IndexSum,
@@ -338,6 +339,8 @@ def solve_extent(
 
     An equation between Nat polynomials is solved by
     [`solve_index_equation`][quivers.qiec.index_arithmetic.solve_index_equation].
+    A variable equated with an axis over a finite type is that axis, with the
+    type it is over, since the arithmetic keeps an axis's size alone.
     An extent outside Nat arithmetic, such as the hidden cardinality of an
     abstract alphabet, admits no arithmetic: the equation determines the
     variable only when the variable is the whole other side.
@@ -365,6 +368,9 @@ def solve_extent(
     """
     if unknown.sort != NAT or unknown.identity is not None:
         raise TypeError("only a nonrigid Nat variable may be solved")
+    for side, other in ((left, right), (right, left)):
+        if side == unknown and isinstance(other, AxisExtent):
+            return other
     if _is_polynomial(left) and _is_polynomial(right):
         return solve_index_equation(left, right, unknown)
     if left == unknown:

@@ -149,7 +149,7 @@ def test_a_computed_row_inside_a_marginal_is_one_vector_of_class_weights() -> No
     source = """object R : Real 1
 object K : FinSet 2
 
-program p(u : Real[Fin 2], w : Real[Fin 2, Fin 2], c : Int) : R -> R
+program p(u : Real[Fin 2], w : Real[Fin 2, Fin 2], c : Fin 2) : R -> R
     marginalize z : K <- Categorical(probs=u)
         observe c <- Categorical(probs=w[1])
     observe y <- Normal(loc=3.0, scale=1.0)

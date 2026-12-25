@@ -468,8 +468,10 @@ def test_a_class_draw_reads_a_draw_argument_at_the_axis_of_its_class() -> None:
         "    let y <- sample Normal(loc=w[x], scale=1.0)\n"
         "    return y\nexport p\n"
     )
-    with pytest.raises(QiecDiagnosticError, match="has extent 3"):
-        loads(source)
+    # A class selects the matching axis even when it is second.
+    loads(source)
+    with pytest.raises(QiecDiagnosticError, match="selects none"):
+        loads(source.replace("Fin Three, Fin K", "Fin Three"))
 
 
 def test_a_field_of_a_record_written_in_place_is_that_fields_value() -> None:

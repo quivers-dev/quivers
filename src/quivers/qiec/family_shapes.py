@@ -13,6 +13,7 @@ from quivers.qiec.index_arithmetic import infer_index_extents, solve_extent
 from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.substitution import StaticSubstitution, substitute_index
 from quivers.qiec.types import (
+    AxisExtent,
     IndexLiteral,
     IndexTerm,
     IndexVariable,
@@ -680,6 +681,13 @@ def _solve_family_shapes(
         family_shape_equations(parameters, expected_event, actual_shapes, event)
     )
     unknowns = set(fresh.values())
+    # A binder that meets an axis over a type is that axis: the joint solve
+    # fixes its size with the rest, and the type stays.
+    axes = {
+        left.name: right
+        for left, right in equations
+        if isinstance(left, IndexVariable) and isinstance(right, AxisExtent)
+    }
     ground = [
         (left, int(right.value))
         for left, right in equations
@@ -693,7 +701,7 @@ def _solve_family_shapes(
     replacement = StaticSubstitution(
         types=(),
         indices=tuple(
-            (name, IndexLiteral(value=value, sort=NAT))
+            (name, axes.get(name, IndexLiteral(value=value, sort=NAT)))
             for name, value in inferred.items()
         ),
         effects=(),

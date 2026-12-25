@@ -515,7 +515,7 @@ object Values : Real 1
 program mixture : Trial -> Values
     let probs = [0.25, 0.75]
     marginalize k <- Categorical(probs=probs)
-        let center = 2.0 * real(k)
+        let center = 2.0 * real(int(k))
         observe y <- Normal(loc=center, scale=1.0)
     return y
 

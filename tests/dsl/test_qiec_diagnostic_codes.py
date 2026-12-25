@@ -20,6 +20,7 @@ import pytest
 
 import quivers
 
+from quivers.cli import main
 from quivers.dsl import parse
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
 from quivers.dsl.qiec_tooling import QIEC_DIAGNOSTIC_CODES, qiec_diagnostic
@@ -57,7 +58,69 @@ def _handler(
     return _HANDLER.format(grade=grade, body=body, answer=answer)
 
 
+_COUNTED_CHAIN = """object State : FinSet 2
+object Symbol : FinSet 3
+object Other : FinSet 4
+object Values : Real 1
+
+program cell(symbol, z_prev) : Symbol * State -> State
+    marginalize z : State <- Categorical(probs=transition[z_prev])
+        observe symbol <- Categorical(probs=emission[z])
+    return z
+
+define chain = scan(cell, init=start)
+
+program prog : Other -> Values
+    let start <- sample Dirichlet(concentration=1.0) [over=State]
+    let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
+    let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]
+    let path <- apply chain [transition, emission, start]
+    return start
+export prog
+"""
+
+_GAUSSIAN_CHAIN = """object State : Real 2
+object Obs : Real 2
+object Other : Real 3
+object K : FinSet 2
+
+program cell(y_t, s_prev) : Obs * State -> State
+    let center = matmul(transition, s_prev)
+    marginalize s : State <- MultivariateNormal(loc=center, scale_tril=noise)
+        let reading = matmul(loading, s)
+        observe y_t <- MultivariateNormal(loc=reading, scale_tril=readout)
+    return s
+
+define chain = scan(cell, init=s0)
+
+program prog : Other -> State
+    let transition : K <- sample Normal(loc=0.0, scale=1.0) [over=K, iid_over=K]
+    let noise : K <- sample Normal(loc=0.0, scale=1.0) [over=K, iid_over=K]
+    let loading : K <- sample Normal(loc=0.0, scale=1.0) [over=K, iid_over=K]
+    let readout : K <- sample Normal(loc=0.0, scale=1.0) [over=K, iid_over=K]
+    let s0 <- sample Normal(loc=0.0, scale=1.0) [over=K]
+    let path <- apply chain [transition, noise, loading, readout, s0]
+    return s0
+export prog
+"""
+
+
 _CASES: dict[str, tuple[str, str]] = {
+    "a marginalized chain over another object than its cell reads": (
+        _COUNTED_CHAIN,
+        "qiec-chain-entry",
+    ),
+    "a marginalized Gaussian chain over entries of another width": (
+        _GAUSSIAN_CHAIN,
+        "qiec-chain-entry",
+    ),
+    "a marginalized chain whose sequence and cell agree but start does not": (
+        _COUNTED_CHAIN.replace(": Other ->", ": Symbol ->").replace(
+            "start <- sample Dirichlet(concentration=1.0) [over=State]",
+            "start <- sample Dirichlet(concentration=1.0) [over=Symbol]",
+        ),
+        "qiec-program",
+    ),
     "a clause resuming under grade zero": (
         _handler(grade="0"),
         "qiec-resumption",
@@ -134,6 +197,25 @@ def test_every_code_used_here_is_published(expected: str) -> None:
     reclassified and the dispatch it was meant to drive would not happen.
     """
     assert expected in QIEC_DIAGNOSTIC_CODES
+
+
+@pytest.mark.parametrize("source", [_COUNTED_CHAIN, _GAUSSIAN_CHAIN])
+def test_a_chain_entry_code_reaches_the_command(
+    source: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal of a chain's entries is reported at the step that feeds them."""
+    path = tmp_path / "chain.qvr"
+    path.write_text(source)
+    line = source[: source.index("    let path")].count("\n") + 1
+    assert main(["check", str(path)]) == 1
+    captured = capsys.readouterr()
+    assert (
+        f"chain.qvr:{line}:4: error[qiec-chain-entry]: " in captured.out + captured.err
+    )
+    path.write_text(
+        source.replace("Other ->", "Symbol ->" if "Symbol" in source else "Obs ->")
+    )
+    assert main(["check", str(path)]) == 0
 
 
 def test_a_valid_module_raises_nothing() -> None:

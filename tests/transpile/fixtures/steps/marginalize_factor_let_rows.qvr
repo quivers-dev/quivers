@@ -8,7 +8,7 @@ program change : Step -> Step
     let rate_after <- sample Gamma(concentration=2.0, rate=1.0)
     let tau_prior = factor k : Tau in 1.0 / 4.0
     marginalize tau : Tau <- Categorical(probs=tau_prior) [reduction=logsumexp]
-        let after = factor t : Step in real(min(max(t - tau, 0), 1))
+        let after = factor t : Step in real(min(max(t - int(tau), 0), 1))
         let rate = (1.0 - after) * rate_before + after * rate_after
         observe y : Step <- Poisson(rate=rate)
     return y

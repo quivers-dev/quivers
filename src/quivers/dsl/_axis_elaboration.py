@@ -3686,6 +3686,7 @@ class _AxisElaboration:
             selected: dict[int, Value] = {}
             bindings: list[LetBinding] = []
             outer = context
+            tensors: list[tuple[surface.LetExprNode, TypeExpr]] = []
             for position, index in enumerate(authored.indices):
                 target, ordinal = self._select_axis(
                     index,
@@ -3696,23 +3697,74 @@ class _AxisElaboration:
                     static_bindings,
                     (*path, "index", position),
                 )
+                ordinal_type = self._value_type(ordinal, outer, index)
+                if ordinal_type != INT:
+                    tensors.append((index, ordinal_type))
                 if not isinstance(ordinal, Var | LiteralValue):
-                    shared = self._shared_local("axis_position", INT, outer)
+                    shared = self._shared_local("axis_position", ordinal_type, outer)
                     bindings.append(LetBinding(binder=shared, value=ordinal))
                     outer = outer.extend(shared)
                     ordinal = Var(local=shared)
                 selected[target] = ordinal
                 matched[position] = target
+            in_order = all(written == axis for written, axis in matched.items())
+            if tensors and not in_order:
+                self._refuse_entrywise_order(*tensors[0], dimensions)
         finally:
             self._selections.pop()
         observe_selection(
             authored, dimensions, tuple(selected), self._fin_binder_axes()
         )
-        if any(written != axis for written, axis in matched.items()):
+        if not in_order:
             self._mark_checked_program()
         entry: Value = Var(local=Local(name=array.name, type=array_type))
+        if tensors:
+            gathered = self._gather_positions(
+                entry,
+                array_type,
+                tuple(selected[place] for place in range(len(selected))),
+                authored,
+                outer,
+                path,
+            )
+            return self._let(bindings, gathered, context, authored)
         return self._assemble_selection(
             authored, entry, array_type, selected, bindings, outer, context, path
+        )
+
+    def _refuse_entrywise_order(
+        self: _Elaborator,
+        index: surface.LetExprNode,
+        index_type: TypeExpr,
+        dimensions: tuple[IndexTerm, ...],
+    ) -> NoReturn:
+        """Refuse a tensor of positions in a selection out of the axes' order.
+
+        Parameters
+        ----------
+        index : surface.LetExprNode
+            The tensor of positions, the refusal's location.
+        index_type : TypeExpr
+            Its type.
+        dimensions : tuple[IndexTerm, ...]
+            The selected tensor's axes, in the order of its type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            Always.
+        """
+        self._refuse_selection(
+            index,
+            phrase(
+                "a tensor of positions gathers entrywise along the axes in "
+                "their order, and an index of this selection selects another "
+                "axis than its place; write the indices in the order of the "
+                "tensor's axes [",
+                *_mention_dimensions(dimensions),
+                "]",
+            ),
+            operand=index_type,
         )
 
     def _mark_checked_program(self: _Elaborator) -> None:
@@ -3874,11 +3926,8 @@ class _AxisElaboration:
             ):
                 free = [k for k in range(len(dimensions)) if k not in matched.values()]
                 index_split = tensor_shape(value_type)
-                by_type = fin_extent(value_type) is not None
-                if index_split is not None and index_split[0] == INT:
-                    probe: TypeExpr = INT
-                else:
-                    probe = value_type
+                probe = value_type if index_split is None else index_split[0]
+                by_type = fin_extent(probe) is not None
                 position = self._position_by_type(index, probe, dimensions, free)
                 self._check_passed(
                     index,
@@ -3897,7 +3946,7 @@ class _AxisElaboration:
                     positions.append(binding.ordinal)
                 elif by_type:
                     positions.append(
-                        self._ordinal(value, value_type, value_type, context, index)
+                        self._ordinal(value, probe, value_type, context, index)
                     )
                 else:
                     positions.append(value)
@@ -3906,20 +3955,8 @@ class _AxisElaboration:
                 for index, value_type in zip(
                     authored.indices, index_types, strict=True
                 ):
-                    if value_type != INT and fin_extent(value_type) is None:
-                        self._refuse_selection(
-                            index,
-                            phrase(
-                                "a tensor of positions gathers entrywise along "
-                                "the axes in their order, and an element of Fin "
-                                "in this selection selects another axis than its "
-                                "place; write the indices in the order of the "
-                                "tensor's axes [",
-                                *_mention_dimensions(dimensions),
-                                "]",
-                            ),
-                            operand=value_type,
-                        )
+                    if tensor_shape(value_type) is not None:
+                        self._refuse_entrywise_order(index, value_type, dimensions)
         finally:
             self._selections.pop()
         observe_selection(
@@ -4108,7 +4145,8 @@ class _AxisElaboration:
         -------
         tuple[int, Value, bool]
             The axis's position among the dimensions, the ``Int`` position
-            the index selects on it, and whether the index chose the axis
+            the index selects on it, a tensor of them for a tensor of
+            elements, and whether the index chose the axis
             by its type rather than as an ``Int``.
 
         Raises
@@ -4199,9 +4237,17 @@ class _AxisElaboration:
                 return chosen, dict(matches)[chosen], True
         value = self._lower_value(index, scope, context, static_bindings, path)
         value_type = self._value_type(value, context, index)
-        position = self._position_by_type(index, value_type, dimensions, free)
-        if value_type == INT:
+        split = tensor_shape(value_type)
+        entry_type = value_type if split is None else split[0]
+        position = self._position_by_type(index, entry_type, dimensions, free)
+        if entry_type == INT:
             return position, value, False
+        if split is not None:
+            return (
+                position,
+                self._ordinal(value, entry_type, value_type, context, index),
+                True,
+            )
         dimension = dimensions[position]
         if isinstance(dimension, AxisExtent):
             return (
@@ -4276,7 +4322,7 @@ class _AxisElaboration:
         An ``Int`` selects the first free positional axis; an element of
         ``Fin e`` the first free axis whose dimension is ``e``; an element
         of a named type, closed or abstract, the first free axis over that
-        type.
+        type. A tensor of indices selects the axis its entries select.
 
         Parameters
         ----------
@@ -4325,17 +4371,11 @@ class _AxisElaboration:
         chosen = self._axis_of_index(index, candidates, dimensions)
         if chosen is not None:
             return chosen
-        split = tensor_shape(value_type)
         hint: tuple[str | Mention, ...] = ()
-        if extent is not None:
-            hint = ("; an Int position on a positional axis is written `int(i)`",)
-        elif split is not None and (
-            fin_extent(split[0]) is not None or split[0] == INT
+        if self._element_count(value_type) is not None and any(
+            not isinstance(dimensions[place], named) for place in free
         ):
-            hint = (
-                "; a tensor of positions gathers entrywise through `int(...)` on "
-                "a tensor with positional axes only",
-            )
+            hint = ("; an Int position on a positional axis is written `int(i)`",)
         self._refuse_selection(
             index,
             phrase(

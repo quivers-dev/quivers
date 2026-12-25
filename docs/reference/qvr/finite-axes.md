@@ -60,6 +60,9 @@ positions it is the tensor of their elements, so a program whose data holds inte
 them once, `let c = from_int[Fin 3](codes)`, and reads `c` as elements from there on. A position
 outside `T` is refused when the conversion runs.
 
+A tensor whose entries are elements selects entrywise: with `ks : (Fin 3)[Fin 2]`, `xs[ks]` reads
+`xs : Real[Fin 3]` at each entry of `ks` and is a `Real[Fin 2]`.
+
 `int(v)` of an element `v` of a finite type is its position in this order, the position at which
 `xs[v]` reads a tensor `xs` over the type: `int(Sigma.b)` is 2 for `object Sigma : {a, i, b}`, and
 `int((Sigma.i, true))` is 3. A binder over the type has its position, including a binder over an

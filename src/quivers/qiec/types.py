@@ -2224,7 +2224,10 @@ def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored)
     ):
         element = term.arguments[0]
         rendered = render_static(element, spell)
-        if isinstance(element, FunctionType | EqualityType):
+        if isinstance(element, FunctionType | EqualityType) or (
+            isinstance(element, TypeApplication)
+            and element.constructor == FIN_CONSTRUCTOR
+        ):
             rendered = f"({rendered})"
         axes = ", ".join(
             _render_dimension(item, spell) for item in term.arguments[1].dimensions

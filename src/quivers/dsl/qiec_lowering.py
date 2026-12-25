@@ -116,7 +116,13 @@ from quivers.qiec._packed_boolean_interpretation import (
     check_packed_boolean_bindings,
 )
 from quivers.qiec._proof_interpretation import bind_operands
-from quivers.qiec.axes import permuted_axes_note, registration_order
+from quivers.qiec.axes import (
+    FiniteAxisError,
+    axis_dimension,
+    dimension_size,
+    permuted_axes_note,
+    registration_order,
+)
 from quivers.qiec.checking import _plated_sample_type
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.effects import EMPTY_ROW
@@ -126,7 +132,13 @@ from quivers.qiec.scoped_elaboration import (
     _elaborate_static_scope,
     _validate_static_scope_signature,
 )
-from quivers.qiec.types import IndexProduct, is_type, multiply_indices, sum_type
+from quivers.qiec.types import (
+    AbstractAxisExtent,
+    IndexProduct,
+    is_type,
+    multiply_indices,
+    sum_type,
+)
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.abstract_families import concrete_use
 from quivers.qiec.phrases import (
@@ -3346,15 +3358,14 @@ class _Elaborator(
         # its apply step binds to one of that program's bindings at that
         # binding's type.
         self._pinned_types: dict[str, TypeExpr] = {}
+        # Sizes fixed for static binders of the program being elaborated: a
+        # chain's cell whose entry or state is an element of a binder runs
+        # at the entries and the states of its scanning program.
+        self._pinned_sizes: dict[str, IndexTerm] = {}
         # The axes each program reads by a class-valued name, by program
         # name: the name read and the axis, with the index and its object,
         # so a caller passing that name at another extent can say why.
-        self._alphabet_reads: dict[str, dict[tuple[str, int], tuple[str, str]]] = {}
-        # The literal extents each program's reads give its static binders,
-        # by program name: a table pinned at a literal extent read by an
-        # index of a binder gives the binder that extent, which the caller
-        # of a scan cell ties its static argument to.
-        self._binder_extents: dict[str, dict[str, IndexLiteral]] = {}
+        self._index_reads: dict[str, dict[tuple[str, int], tuple[str, str]]] = {}
         # The rows of marginalized chains' cells being elaborated, by
         # program name: the latent each row binds to its block's weighted
         # shots, and the parameter holding one position's entry.
@@ -8832,6 +8843,32 @@ class _Elaborator(
             )
         return name
 
+    def _element_hint(self, types: tuple[TypeExpr, ...]) -> tuple[str | Mention, ...]:
+        """The hint for a builtin on numbers given an element of a finite type.
+
+        Parameters
+        ----------
+        types : tuple[TypeExpr, ...]
+            The argument types.
+
+        Returns
+        -------
+        tuple[str | Mention, ...]
+            Phrase pieces naming ``int`` for the first argument whose
+            entries are elements of a finite type, or nothing when there is
+            none.
+        """
+        for type_ in types:
+            split = tensor_shape(type_)
+            element = type_ if split is None else split[0]
+            if element != BOOL and self._element_count(element) is not None:
+                return (
+                    "; an element of ",
+                    mention_type(element),
+                    " is not a number, and its position is written `int(...)`",
+                )
+        return ()
+
     def _builtin_primitive(
         self,
         authored: surface.LetExprCall,
@@ -8880,6 +8917,7 @@ class _Elaborator(
                     f"builtin {authored.func!r} is not defined at (",
                     *joined([mention_type(item) for item in types], ", "),
                     ")",
+                    *self._element_hint(types),
                 ),
                 code="qiec-primitive",
                 operand=product_type(*types),
@@ -9121,6 +9159,30 @@ class _Elaborator(
         literal = LiteralValue(value=int(authored.value), type=element)
         return literal, self._value_type(literal, context, authored)
 
+    def _element_count(self, type_: TypeExpr) -> IndexTerm | None:
+        """The number of elements of a finite type.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            A type.
+
+        Returns
+        -------
+        IndexTerm | None
+            ``n`` for ``Fin n``, the size of the axis any other finite type
+            names, and ``None`` for a type that is not finite.
+        """
+        try:
+            axis = axis_dimension(type_, self._declaration_tables())
+        except FiniteAxisError:
+            return None
+        return (
+            dimension_size(axis)
+            if isinstance(axis, AxisExtent | AbstractAxisExtent)
+            else axis
+        )
+
     def _lower_gather(
         self,
         source: Value,
@@ -9183,9 +9245,6 @@ class _Elaborator(
             )
             if assembled is not None:
                 return assembled
-            index_types = tuple(
-                INT if fin_extent(item) is not None else item for item in index_types
-            )
         else:
             observe_selection(
                 authored,
@@ -9193,6 +9252,52 @@ class _Elaborator(
                 tuple(range(len(indices))),
                 self._fin_binder_axes(),
             )
+        return self._gather_positions(
+            source, source_type, indices, authored, context, path
+        )
+
+    def _gather_positions(
+        self,
+        source: Value,
+        source_type: TypeExpr,
+        indices: tuple[Value, ...],
+        authored: surface.LetExprIndex,
+        context: CheckContext,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """Gather a tensor at positions along its axes in their order.
+
+        Parameters
+        ----------
+        source : Value
+            The tensor.
+        source_type : TypeExpr
+            Its type.
+        indices : tuple[Value, ...]
+            The positions, an ``Int`` or a tensor of them per leading axis.
+        authored : surface.LetExprIndex
+            The selection.
+        context : CheckContext
+            Value bindings in scope.
+        path : tuple[str | int, ...]
+            Structural path of the selection.
+
+        Returns
+        -------
+        Value
+            One gather per index, or one entry per position of the index
+            tensors when several indices are given.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an index is not an ``Int`` or a tensor of them, or more
+            indices are given than the tensor has axes.
+        """
+        index_types = tuple(
+            self._value_type(value, context, index)
+            for value, index in zip(indices, authored.indices, strict=True)
+        )
         if len(indices) > 1 and any(item != INT for item in index_types):
             return self._pointwise_gather(
                 source,
@@ -9227,6 +9332,14 @@ class _Elaborator(
                         phrase(
                             "a tensor is indexed by an Int or an Int tensor, not ",
                             mention_type(index_type),
+                            *(
+                                ()
+                                if self._element_count(index_type) is None
+                                else (
+                                    "; the position of an element of a finite type "
+                                    "is written `int(x)`",
+                                )
+                            ),
                         ),
                         code="qiec-primitive",
                         operand=index_type,
@@ -10133,7 +10246,7 @@ class _Elaborator(
     ) -> Value:
         """Apply a checked operation to already evaluated rank-two tables."""
         assert self._program_state is not None
-        self.local_arrow_programs.add(self._program_state.declaration.name)
+        self._mark_checked_program()
         noisy_or = self._arrow_uses_noisy_or(authored, operation)
         operands: list[tuple[Value, tuple[IndexTerm, IndexTerm]]] = []
         for position, (operand, arrow) in enumerate(operation.operands):

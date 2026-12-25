@@ -129,7 +129,7 @@ from quivers.dsl.ast_nodes import (
     ObjectOfType,
     TypeOfValues,
 )
-from quivers.qiec.axes import product_components
+from quivers.qiec.axes import dimension_size, product_components
 from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.kernel_application import (
     kernel_result_type,
@@ -149,7 +149,7 @@ from quivers.qiec.checking import (
     CheckContext,
     ComputationSignature,
     KernelError,
-    read_as_classes,
+    class_reading as class_sample_type,
     infer_computation,
 )
 from quivers.core.algebras import LOG_PROB
@@ -219,6 +219,7 @@ from quivers.qiec.terms import (
     Comprehension,
     Computation,
     DistributionValue,
+    FromOrdinal,
     Gather,
     Handle,
     If,
@@ -229,6 +230,7 @@ from quivers.qiec.terms import (
     LogDensity,
     Loop,
     NewInstance,
+    Ordinal,
     Perform,
     PlateAxis,
     PlateShape,
@@ -289,7 +291,9 @@ from quivers.dsl.composite_lets import (
 )
 from quivers.dsl.family_schemas import PARAMETER_ALIASES
 from quivers.dsl.let_expr_traversal import (
+    GatherIndex,
     free_gathers,
+    gather_index,
     free_let_callees,
     free_let_names,
     let_expr_children,
@@ -356,6 +360,7 @@ from quivers.dsl._codomain_readings import (
     draw_reading,
     indicator_weight,
     observed_point,
+    class_reading,
     read_drawn,
     with_element,
 )
@@ -725,6 +730,9 @@ class CodomainFactor(dx.Model):
         The width of a coordinate space when static, else ``None``.
     fits
         Whether the returned value is a table of the factor's values.
+    counted
+        Whether the factor is a finite set the value is compared with by the
+        number of its elements alone.
     """
 
     program: str
@@ -742,6 +750,7 @@ class CodomainFactor(dx.Model):
     coordinate: str | None
     number: int | None
     fits: bool
+    counted: bool = False
 
 
 CodomainObserver = Callable[[CodomainFactor], None]
@@ -759,12 +768,13 @@ reported."""
 
 
 class CodomainDraw(ValueModel):
-    """A kernel draw read at its codomain as values of another type.
+    """A draw whose name is bound at another type than its family's samples.
 
     A family's samples have an element type of its own: ``Int`` for a class
-    position or a count, ``Bool`` for a truth value. A kernel drawing from it
-    binds elements of its codomain: ``Fin K`` at a finite set, a number at a
-    coordinate space.
+    position or a count, ``Bool`` for a truth value. A step that draws a
+    class binds an element of the finite type naming the classes, and a
+    kernel's draw is an element of its codomain: of ``Fin K`` at a finite
+    set, a number at a coordinate space.
 
     Parameters
     ----------
@@ -780,12 +790,17 @@ class CodomainDraw(ValueModel):
         The bound name's line, when the step records it, else ``None``.
     binder_col
         Its column, when the step records it, else ``None``.
+    kind
+        Whether the step samples, observes, or marginalizes.
     morphism
-        The kernel drawn through.
+        The family or kernel drawn through.
     element
         The family's own element type.
+    read
+        The element type the name is bound at.
     extent
-        ``K``, at a finite codomain of a static size, else ``None``.
+        The number of elements of ``read``, when it is finite and the
+        number static, else ``None``.
     """
 
     program: str
@@ -794,9 +809,37 @@ class CodomainDraw(ValueModel):
     step_col: int
     binder_line: int | None
     binder_col: int | None
+    kind: Literal["sample", "observe", "marginalize"]
     morphism: str
     element: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    read: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     extent: int | None
+
+
+class ElementParameter(ValueModel):
+    """A program's domain parameter that is an element of a finite object.
+
+    Parameters
+    ----------
+    program
+        The program's name in the elaborated program.
+    name
+        The parameter.
+    type
+        The type of the element: ``Fin K``, or the object's own type when
+        it names its elements. A parameter that a chain scans holds one
+        such element per step.
+    line
+        The program declaration's line in the elaborated program, from one.
+    col
+        Its column, from zero.
+    """
+
+    program: str
+    name: str
+    type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    line: int
+    col: int
 
 
 class ReportedDraw(ValueModel):
@@ -854,18 +897,33 @@ is read, so the last report of a site is its final type."""
 
 
 CodomainDrawObserver = Callable[[CodomainDraw], None]
-"""Called with each kernel draw read at its codomain as another type."""
+"""Called with each draw bound at another type than its family's samples."""
 
 CODOMAIN_DRAW_OBSERVER: ContextVar[CodomainDrawObserver | None] = ContextVar(
     "CODOMAIN_DRAW_OBSERVER", default=None
 )
-"""The observer of every kernel draw read at another type in this context.
+"""The observer of every draw bound at another type in this context, if any.
 
-The draw typing calls it once per step whose draw is read at its kernel's
-codomain, as an element of ``Fin K`` or through a conversion of its values
-(`draw_reading`), and never
-for a draw that keeps its family's own type."""
+The draw typing calls it once per step that draws a class, and once per step
+through a kernel whose codomain reads the family's values by a conversion
+(`draw_reading`). A draw that
+keeps its family's own type is not reported."""
 
+ElementParameterObserver = Callable[[ElementParameter], None]
+"""Called with each domain parameter that is an element of a finite object."""
+
+ELEMENT_PARAMETER_OBSERVER: ContextVar[ElementParameterObserver | None] = ContextVar(
+    "ELEMENT_PARAMETER_OBSERVER", default=None
+)
+"""The observer of every program's finite domain parameters in this context.
+
+A program reports each parameter once, where it is declared."""
+
+_STEP_KINDS: Mapping[
+    type[SampleStep | ObserveStep | MarginalizeStep],
+    Literal["sample", "observe", "marginalize"],
+] = {SampleStep: "sample", ObserveStep: "observe", MarginalizeStep: "marginalize"}
+"""What each step that draws does with its draw."""
 
 _CALL_LABEL_ROLES: frozenset[ParameterRole] = frozenset(
     {"domain", "scalar", "data", "index_map"}
@@ -1388,7 +1446,7 @@ def _names_support(record: DistributionFamily, axis: PlateAxis) -> bool:
     Returns
     -------
     bool
-        ``True`` for a class-index family, whose alphabet the axis
+        ``True`` for a class-index family, whose classes the axis
         names; a family with a fixed set of atoms has nothing for the
         axis to name, so the axis replicates the latent.
     """
@@ -1948,14 +2006,17 @@ def _tie_extents(
         The type of the value the caller passes.
     extents : dict[str, IndexTerm]
         The callee's index variables tied so far, extended in place with
-        each variable the parameter's dimensions name, taken from the
-        passed value's dimension at the same position.
+        each variable that is the size of one of the parameter's axes, or
+        of the ``Fin`` its entries are elements of, taken from the passed
+        value's type at the same place.
     """
-    expected = tensor_shape(parameter)
-    actual = tensor_shape(bound)
-    if expected is None or actual is None or len(expected[1]) != len(actual[1]):
+    expected = tensor_shape(parameter) or (parameter, ())
+    actual = tensor_shape(bound) or (bound, ())
+    if len(expected[1]) != len(actual[1]):
         return
-    for wanted, given in zip(expected[1], actual[1], strict=True):
+    counted = (fin_extent(expected[0]), fin_extent(actual[0]))
+    elements = () if None in counted else (cast(tuple[IndexTerm, IndexTerm], counted),)
+    for wanted, given in (*zip(expected[1], actual[1], strict=True), *elements):
         if isinstance(wanted, IndexVariable) and wanted.name not in extents:
             extents[wanted.name] = given
 
@@ -2040,8 +2101,47 @@ def _specialized_scan_step(
     return specialized.name
 
 
+def _fed_binders(
+    declaration: ProgramDecl, feeds: Sequence[TypeExpr]
+) -> dict[str, IndexTerm]:
+    """The static binders of a program that the values it is run at fix.
+
+    Parameters
+    ----------
+    declaration : ProgramDecl
+        The program, a scan's cell.
+    feeds : Sequence[TypeExpr]
+        The type of the value fed to each leading factor of its domain.
+
+    Returns
+    -------
+    dict[str, IndexTerm]
+        The size of each static binder that is itself a factor fed the
+        elements of a ``Fin``, by name.
+    """
+    sizes = {
+        binder.name
+        for binder in declaration.binders
+        if isinstance(binder, QiecIndexBinder) and isinstance(binder.sort, QiecNatSort)
+    }
+    sizes |= {
+        parameter.name
+        for parameter in declaration.type_params or ()
+        if isinstance(parameter, ObjectParam) and parameter.universe == "FinSet"
+    }
+    fed: dict[str, IndexTerm] = {}
+    for factor, feed in zip(_factors(declaration.domain), feeds, strict=False):
+        extent = fin_extent(feed)
+        if isinstance(factor, TypeName) and factor.name in sizes and extent is not None:
+            fed.setdefault(factor.name, extent)
+    return fed
+
+
 def _elaborate_nested_program(
-    elaborator: _Elaborator, declaration: ProgramDecl, pins: Mapping[str, TypeExpr]
+    elaborator: _Elaborator,
+    declaration: ProgramDecl,
+    pins: Mapping[str, TypeExpr],
+    sizes: Mapping[str, IndexTerm] | None = None,
 ) -> tuple[NamedComputation, ...]:
     """Elaborate a program while another program is being elaborated.
 
@@ -2054,6 +2154,9 @@ def _elaborate_nested_program(
     pins : Mapping[str, TypeExpr]
         Types fixed for free names the program reads, written in the
         enclosing program's extents.
+    sizes : Mapping[str, IndexTerm] or None
+        Sizes fixed for the program's static binders, in the same extents;
+        its telescope binds the others.
 
     Returns
     -------
@@ -2063,6 +2166,7 @@ def _elaborate_nested_program(
     saved_state = elaborator._program_state
     saved_macros = elaborator._lambda_macros
     saved_pins = elaborator._pinned_types
+    saved_sizes = elaborator._pinned_sizes
     # The enclosing program's static binders are its own: the nested
     # program is a computation of its own telescope, whose binders may
     # take the same names. A pinned type keeps its element and its
@@ -2089,13 +2193,23 @@ def _elaborate_nested_program(
     elaborator._pinned_types = {
         name: substitute_type(type_, foreign) for name, type_ in pins.items()
     }
+    elaborator._pinned_sizes = {
+        name: substitute_index(size, foreign) for name, size in (sizes or {}).items()
+    }
     elaborator._program_declarations[declaration.name] = declaration
     try:
-        return elaborator._elaborate_program(declaration)
+        computations = elaborator._elaborate_program(declaration)
+        if (
+            saved_state is not None
+            and declaration.name in elaborator.local_arrow_programs
+        ):
+            elaborator.local_arrow_programs.add(saved_state.declaration.name)
+        return computations
     finally:
         elaborator._program_state = saved_state
         elaborator._lambda_macros = saved_macros
         elaborator._pinned_types = saved_pins
+        elaborator._pinned_sizes = saved_sizes
         elaborator._program_objects.update(enclosing)
 
 
@@ -2172,7 +2286,6 @@ def _scan_step_inputs(
     # A literal a table the step reads gives one of its binders fixes the
     # binder, as the passed tables do.
     extents: dict[str, IndexTerm] = {
-        **elaborator._binder_extents.get(step_name, {}),
         **tied,
     }
     passed: list[Local] = []
@@ -2236,7 +2349,7 @@ def _scan_step_inputs(
         positional.append(False)
     # A passed value whose extent differs from the one the step reads it
     # at is refused here, naming the index the step reads it by.
-    reads = elaborator._alphabet_reads.get(step_name, {})
+    reads = elaborator._index_reads.get(step_name, {})
     binders = {binder.name for binder in signature.telescope}
     tying = StaticSubstitution(indices=tuple(extents.items()))
     for parameter, local in zip(step_entry.parameters[2:], passed, strict=True):
@@ -2481,6 +2594,56 @@ def _helper_input(helper: str, item: Local) -> Local:
     return Local(name=f"{helper}$input${item.name}", type=item.type)
 
 
+def _chain_sequence(
+    elaborator: _Elaborator, scan: ScanCall, scope: _Scope, node: LetStep
+) -> tuple[Local, IndexTerm, TypeExpr]:
+    """The sequence a marginalized chain runs over.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module's elaborator.
+    scan : ScanCall
+        The marginalized scan.
+    scope : _Scope
+        The scanning program's scope at the scan.
+    node : LetStep
+        The scan's step.
+
+    Returns
+    -------
+    tuple[Local, IndexTerm, TypeExpr]
+        The sequence's binding, the number of its positions, and the type
+        of the entry at each.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the name is not bound, or its value has no axis.
+    """
+    local = scope.lookup(scan.sequence)
+    if local is None:
+        elaborator._fail(
+            node,
+            f"the marginalized chain runs over {scan.sequence!r}, which is "
+            "neither bound nor a program input",
+            code="qiec-program",
+        )
+    shape = tensor_shape(local.type)
+    if shape is None or not shape[1]:
+        elaborator._fail(
+            node,
+            f"the marginalized chain runs over {scan.sequence!r}, which is "
+            "not a sequence",
+            code="qiec-program",
+        )
+    return (
+        local,
+        shape[1][0],
+        shape[0] if len(shape[1]) == 1 else tensor_type(shape[0], shape[1][1:]),
+    )
+
+
 def _elaborate_marginal_chain(
     elaborator: _Elaborator,
     scan: ScanCall,
@@ -2563,6 +2726,21 @@ def _elaborate_marginal_chain(
             f"{scan.init!r}, which the program does not bind before the scan",
             code="qiec-program",
         )
+    chained, extent, per_position = _chain_sequence(elaborator, scan, scope, node)
+    # The states are those the first state's distribution weighs, so its
+    # probabilities fix the number of states the row weighs.
+    first = scope.lookup(scan.init)
+    assert first is not None
+    first_shape = tensor_shape(first.type)
+    if first_shape is None or len(first_shape[1]) != 1:
+        elaborator._fail(
+            node,
+            f"the marginalized chain over {cell.name!r} starts from "
+            f"{scan.init!r}, which is not a vector of state probabilities",
+            code="qiec-program",
+        )
+    weighed_states = first_shape[1][0]
+    fed = _fed_binders(cell_decl, (per_position, fin_type(_size_of(weighed_states))))
     # The cell reads the scanning program's bindings at their types.
     own = {cell.entry, cell.previous, cell.latent}
     for step in cell_decl.draws:
@@ -2581,7 +2759,9 @@ def _elaborate_marginal_chain(
     elaborator._markov_rows[row_name] = (cell.latent, cell.entry)
     try:
         state.helpers.extend(
-            _elaborate_nested_program(elaborator, cell_decl.with_(name=row_name), pins)
+            _elaborate_nested_program(
+                elaborator, cell_decl.with_(name=row_name), pins, fed
+            )
         )
     finally:
         del elaborator._markov_rows[row_name]
@@ -2590,7 +2770,7 @@ def _elaborate_marginal_chain(
     weighed = tensor_shape(signature.result)
     if (
         len(signature.parameters) < 2
-        or signature.parameters[1] != INT
+        or elaborator._element_count(signature.parameters[1]) is None
         or weighed is None
         or weighed[0] != LOG_WEIGHT
         or len(weighed[1]) != 1
@@ -2601,40 +2781,29 @@ def _elaborate_marginal_chain(
             "an entry and a state and weigh each next state",
             code="qiec-program",
         )
-    local = scope.lookup(scan.sequence)
-    if local is None:
-        elaborator._fail(
-            node,
-            f"the marginalized chain runs over {scan.sequence!r}, which is "
-            "neither bound nor a program input",
-            code="qiec-program",
-        )
-    shape = tensor_shape(local.type)
-    if shape is None or not shape[1]:
-        elaborator._fail(
-            node,
-            f"the marginalized chain runs over {scan.sequence!r}, which is "
-            "not a sequence",
-            code="qiec-program",
-        )
-    extent = shape[1][0]
-    per_position: TypeExpr = (
-        shape[0] if len(shape[1]) == 1 else tensor_type(shape[0], shape[1][1:])
-    )
-    # The states are those the first state's distribution weighs, so its
-    # probabilities fix the number of states the row weighs.
-    first = scope.lookup(scan.init)
-    assert first is not None
-    first_shape = tensor_shape(first.type)
-    if first_shape is None or len(first_shape[1]) != 1:
-        elaborator._fail(
-            node,
-            f"the marginalized chain over {cell.name!r} starts from "
-            f"{scan.init!r}, which is not a vector of state probabilities",
-            code="qiec-program",
-        )
     tied: dict[str, IndexTerm] = {}
+    _tie_extents(signature.parameters[0], per_position, tied)
     _tie_extents(signature.result, tensor_type(LOG_WEIGHT, first_shape[1]), tied)
+    counted = elaborator._element_count(signature.parameters[1])
+    assert counted is not None
+    _tie_extents(fin_type(counted), fin_type(_size_of(weighed_states)), tied)
+    # The cell reads the sequence's entries: its static binders are the
+    # sequence's sizes, and any other difference is refused here.
+    entry_type = substitute_type(
+        signature.parameters[0], StaticSubstitution(indices=tuple(tied.items()))
+    )
+    if per_position != entry_type:
+        elaborator._fail(
+            node,
+            phrase(
+                f"the marginalized chain feeds {cell.name!r} entries of ",
+                mention_static(per_position),
+                ", not the ",
+                mention_static(entry_type),
+                " it reads",
+            ),
+            code="qiec-chain-entry",
+        )
     passed, positional, row_statics, substitution = _scan_step_inputs(
         elaborator,
         row_name,
@@ -2647,26 +2816,30 @@ def _elaborate_marginal_chain(
         node,
         tied,
     )
-    # The row's types are the cell's; the scanning program reads them with
-    # the cell's static binders fixed by what it passes.
-    entry_type = substitute_type(signature.parameters[0], substitution)
-    if per_position != entry_type:
-        elaborator._fail(
-            node,
-            phrase(
-                f"the marginalized chain feeds {cell.name!r} entries of ",
-                mention_static(per_position),
-                ", not the ",
-                mention_static(entry_type),
-                " it reads",
-            ),
-            code="qiec-program",
-        )
     table_type = substitute_type(signature.result, substitution)
     table_shape = tensor_shape(table_type)
     assert table_shape is not None
     # The number of states, a literal or an extent of the scanning program.
     states = table_shape[1][0]
+    # Unification binds static sizes, but cannot make unequal literals
+    # agree. Check all three counts before building the forward recursion.
+    initial_count = _size_of(weighed_states)
+    previous_count = substitute_index(counted, substitution)
+    next_count = _size_of(states)
+    if not initial_count == previous_count == next_count:
+        elaborator._fail(
+            node,
+            phrase(
+                f"the marginalized chain starts from {scan.init!r} with ",
+                mention_static(initial_count),
+                f" entries, but {cell.name!r} reads {cell.previous!r} over ",
+                mention_static(previous_count),
+                f" states and weighs {cell.latent!r} over ",
+                mention_static(next_count),
+                " states",
+            ),
+            code="qiec-program",
+        )
     name = member_name(state.declaration.name, f"{node.name}_chain")
     if name in elaborator.computation_signatures:
         elaborator._fail(
@@ -2677,7 +2850,7 @@ def _elaborate_marginal_chain(
     filter_type = tensor_type(REAL, (states,))
     weights_type = tensor_type(LOG_WEIGHT, (states, states))
     mentioned = _index_variables_in(
-        (local.type, filter_type, *(item.type for item in passed))
+        (chained.type, filter_type, *(item.type for item in passed))
     )
     telescope = tuple(
         binder for name_, binder in state.extents.items() if name_ in mentioned
@@ -2686,7 +2859,7 @@ def _elaborate_marginal_chain(
         IndexVariable(name=binder.name, sort=binder.sort) for binder in telescope
     )
     visited = _helper_local(_CHAIN, "t", INT)
-    sequence = _helper_local(_CHAIN, "xs", local.type)
+    sequence = _helper_local(_CHAIN, "xs", chained.type)
     carried = _helper_local(_CHAIN, "log_filter", filter_type)
     passed_locals = tuple(_helper_input(_CHAIN, item) for item in passed)
     identity = ComputationId.owned(
@@ -2698,7 +2871,7 @@ def _elaborate_marginal_chain(
         telescope=telescope,
         parameters=(
             INT,
-            local.type,
+            chained.type,
             filter_type,
             *(item.type for item in passed_locals),
         ),
@@ -2888,7 +3061,16 @@ def _elaborate_marginal_chain(
                 callee=signature.id,
                 name=signature.name,
                 static_arguments=row_statics,
-                arguments=(Var(local=entry), Var(local=source), *passed_arguments),
+                arguments=(
+                    Var(local=entry),
+                    FromOrdinal(
+                        value=Var(local=source),
+                        result_type=substitute_type(
+                            signature.parameters[1], substitution
+                        ),
+                    ),
+                    *passed_arguments,
+                ),
                 result_type=table_type,
                 effects=signature.effects,
                 origin=_origin_at(elaborator, (*path, "rows"), "call", node),
@@ -2946,7 +3128,10 @@ def _elaborate_marginal_chain(
             (
                 LogDensity(
                     sampleable=start,
-                    value=Var(local=column),
+                    value=FromOrdinal(
+                        value=Var(local=column),
+                        result_type=elaborator._sampled_type(start),
+                    ),
                     origin=_origin_at(
                         elaborator, (*path, "start"), "log-density", node
                     ),
@@ -2963,7 +3148,7 @@ def _elaborate_marginal_chain(
         static_arguments=statics,
         arguments=(
             LiteralValue(value=0, type=INT),
-            Var(local=local),
+            Var(local=chained),
             initial,
             *(Var(local=item) for item in passed),
         ),
@@ -3143,7 +3328,12 @@ def _elaborate_gaussian_chain(
         if (bound := scan.bound(name)) is not None
         and (local := scope.lookup(bound)) is not None
     }
-    state.helpers.extend(_elaborate_nested_program(elaborator, row_decl, pins))
+    chained, extent, per_position = _chain_sequence(elaborator, scan, scope, node)
+    state.helpers.extend(
+        _elaborate_nested_program(
+            elaborator, row_decl, pins, _fed_binders(row_decl, (per_position,))
+        )
+    )
     signature = elaborator.computation_signatures[row_name]
     row_entry = next(item for item in elaborator.entries if item.name == row_name)
     components = (
@@ -3167,26 +3357,10 @@ def _elaborate_gaussian_chain(
         zip((name for name, _ in quantities), components, strict=True)
     )
     state_type = signature.parameters[1]
-    entry_type = signature.parameters[0]
-    local = scope.lookup(scan.sequence)
-    if local is None:
-        elaborator._fail(
-            node,
-            f"the marginalized chain runs over {scan.sequence!r}, which is "
-            "neither bound nor a program input",
-            code="qiec-program",
-        )
-    shape = tensor_shape(local.type)
-    if shape is None or not shape[1]:
-        elaborator._fail(
-            node,
-            f"the marginalized chain runs over {scan.sequence!r}, which is "
-            "not a sequence",
-            code="qiec-program",
-        )
-    extent = shape[1][0]
-    per_position: TypeExpr = (
-        shape[0] if len(shape[1]) == 1 else tensor_type(shape[0], shape[1][1:])
+    tied: dict[str, IndexTerm] = {}
+    _tie_extents(signature.parameters[0], per_position, tied)
+    entry_type = substitute_type(
+        signature.parameters[0], StaticSubstitution(indices=tuple(tied.items()))
     )
     if per_position != entry_type:
         elaborator._fail(
@@ -3198,10 +3372,19 @@ def _elaborate_gaussian_chain(
                 mention_static(entry_type),
                 " it reads",
             ),
-            code="qiec-program",
+            code="qiec-chain-entry",
         )
     passed, positional, row_statics, substitution = _scan_step_inputs(
-        elaborator, row_name, row_entry, signature, extent, scan, scope, state, node, {}
+        elaborator,
+        row_name,
+        row_entry,
+        signature,
+        extent,
+        scan,
+        scope,
+        state,
+        node,
+        tied,
     )
     # Each observation other than of the entry is one value per position,
     # which the scanning program takes as a sequence.
@@ -3249,7 +3432,7 @@ def _elaborate_gaussian_chain(
         )
     observed_locals = tuple(item for item in observed if item is not None)
     mentioned = _index_variables_in(
-        (local.type, *(item.type for item in (*passed, *observed_locals)))
+        (chained.type, *(item.type for item in (*passed, *observed_locals)))
     )
     telescope = tuple(
         binder for name_, binder in state.extents.items() if name_ in mentioned
@@ -3258,7 +3441,7 @@ def _elaborate_gaussian_chain(
         IndexVariable(name=binder.name, sort=binder.sort) for binder in telescope
     )
     visited = _helper_local(_CHAIN, "t", INT)
-    sequence = _helper_local(_CHAIN, "xs", local.type)
+    sequence = _helper_local(_CHAIN, "xs", chained.type)
     mean = _helper_local(_CHAIN, "mean", vector_type)
     covariance = _helper_local(_CHAIN, "covariance", matrix_type)
     observed_params = tuple(_helper_input(_CHAIN, item) for item in observed_locals)
@@ -3272,7 +3455,7 @@ def _elaborate_gaussian_chain(
         telescope=telescope,
         parameters=(
             INT,
-            local.type,
+            chained.type,
             vector_type,
             matrix_type,
             *(item.type for item in observed_params),
@@ -3548,7 +3731,7 @@ def _elaborate_gaussian_chain(
         static_arguments=statics,
         arguments=(
             LiteralValue(value=0, type=INT),
-            Var(local=local),
+            Var(local=chained),
             initial_mean,
             _literal_tensor(((0.0,) * width,) * width, matrix_type),
             *(Var(local=item) for item in observed_locals),
@@ -5539,10 +5722,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             has no readable shape.
         """
         self._template_objects(declaration, state)
-        # An extent of a pinned type that the program does not bind is
-        # open: its uses fix it, and the program's caller ties it.
+        # An extent of a pinned type or size that the program does not bind
+        # is open: its uses fix it, and the program's caller ties it.
         for name in sorted(
-            _index_variables_in(tuple(self._pinned_types.values()))
+            _index_variables_in(
+                (*self._pinned_types.values(), *self._pinned_sizes.values())
+            )
             - state.extents.keys()
         ):
             self._open_extent(name, state)
@@ -5574,17 +5759,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     )
                     continue
                 info = self._object_info(factor, declaration)
-                value = self._object_value(info, factor)
-                if value is not None:
-                    type_: TypeExpr = value
-                elif info.finite:
-                    type_ = INT
-                    if info.extent is not None:
-                        # A class-valued parameter indexes an input by its
-                        # object, as a class-valued step does.
-                        state.alphabets[name] = self._object_axis(factor, declaration)
-                else:
-                    type_ = REAL
+                type_ = self._object_element(info, factor) or REAL
+                self._report_element_parameter(name, info, type_, declaration)
                 if name in scanned:
                     type_ = self._sequence_type(name, type_, state)
                 self._declare_parameter(
@@ -5608,14 +5784,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     and info.width is not None
                 ):
                     type_ = tensor_type(info.coordinates, (_extent(info.width),))
-                elif info is not None and info.finite and name in scanned:
-                    type_ = INT
                 elif (
                     info is not None
-                    and info.declared_type is not None
                     and name in scanned
+                    and (element := self._object_element(info, factor)) is not None
                 ):
-                    type_ = self._declared_object_type(info.declared_type, factor)
+                    type_ = element
+                    self._report_element_parameter(name, info, type_, declaration)
                 else:
                     continue
                 if name in scanned:
@@ -5731,8 +5906,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         An object parameter ``K : FinSet`` is an object of the program's
         body whose extent is the index variable ``K`` of the nat sort,
         bound first in the computation's telescope so a call supplies
-        it as a static argument; a ``Space`` parameter is a real object
-        of that width. The bindings last while the program elaborates.
+        it as a static argument, unless a caller that runs the program at
+        values of one size fixes it there; a ``Space`` parameter is a real
+        object of that width. The bindings last while the program elaborates.
 
         Parameters
         ----------
@@ -5749,7 +5925,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """
         for binder in self._lower_telescope(declaration.binders):
             if isinstance(binder, IndexBinder):
-                state.extents[binder.name] = binder
+                size = self._pinned_sizes.get(binder.name)
+                if size is None:
+                    state.extents[binder.name] = binder
                 if binder.sort == NAT:
                     if self._binds_declared_object(binder.name):
                         self._fail(
@@ -5757,9 +5935,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                             f"static binder {binder.name!r} shadows an object",
                             code="qiec-program",
                         )
-                    variable = IndexVariable(name=binder.name, sort=NAT)
+                    extent = (
+                        IndexVariable(name=binder.name, sort=NAT)
+                        if size is None
+                        else _object_size(size)
+                    )
                     self._bind_program_object(
-                        binder.name, ObjectInfo(extent=variable, finite=True), state
+                        binder.name, ObjectInfo(extent=extent, finite=True), state
                     )
             else:
                 state.static_binders.append(binder)
@@ -5775,8 +5957,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     f"{declaration.name!r} shadows a declared object",
                     code="qiec-program",
                 )
-            variable = IndexVariable(name=parameter.name, sort=NAT)
-            state.extents[parameter.name] = IndexBinder(name=parameter.name, sort=NAT)
+            size = self._pinned_sizes.get(parameter.name)
+            if size is None:
+                state.extents[parameter.name] = IndexBinder(
+                    name=parameter.name, sort=NAT
+                )
+            variable = (
+                IndexVariable(name=parameter.name, sort=NAT)
+                if size is None
+                else _object_size(size)
+            )
             if parameter.universe == "Space":
                 info = ObjectInfo(extent=variable, width=variable, coordinates=REAL)
             else:
@@ -5900,6 +6090,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         " here but as ",
                         mention_type(existing.type),
                         " elsewhere",
+                        self._element_advice(name, type_, existing.type),
                     ),
                     code="qiec-program",
                 )
@@ -6059,7 +6250,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 INT,
                 Return(
                     value=self._extent_value(
-                        IndexVariable(name=parameter.name, sort=NAT),
+                        self._pinned_sizes.get(
+                            parameter.name,
+                            IndexVariable(name=parameter.name, sort=NAT),
+                        ),
                         scope.context(),
                         path,
                     )
@@ -6166,7 +6360,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         name = step.vars[0]
         state.current_site_cell[0] = name
-        state.pending_alphabet_cell[0] = None
         distribution = self._step_distribution(step, scope, state, name)
         self._bind_sample(step, name, distribution, scope, state)
 
@@ -6193,8 +6386,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state : _ProgramState
             The program's Random instance and accumulating site records.
         """
-        if state.pending_alphabet_cell[0] is not None:
-            state.alphabets[name] = state.pending_alphabet_cell[0]
         sampled = self._sampled_type(distribution)
         state.uses_random_cell[0] = True
         request = self._sample_request(
@@ -6222,6 +6413,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             Perform(request=request),
             step,
             ("programs", state.declaration.name, "sites", name, "reading"),
+            distribution,
         )
         plate = distribution.plate
         if len(plate.batch) == len(plate.event) == 1:
@@ -6241,8 +6433,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self: _Elaborator,
         step: SampleStep | ObserveStep | MarginalizeStep,
         scope: _Scope,
+        distribution: DistributionValue,
     ) -> DrawReading | None:
-        """The conversion reading a step's kernel draw at the kernel's codomain.
+        """The conversion reading a step's draw at the object naming its values.
+
+        A kernel's draw is read at the kernel's codomain (`draw_reading`),
+        and a class at the finite type its classes are named by
+        (`_class_element`).
 
         Parameters
         ----------
@@ -6260,6 +6457,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """
         if self._draws_law(step, scope):
             return None
+        element = self._class_element(step, distribution, scope)
+        if element is not None:
+            return class_reading(
+                _element_type(self._sampled_type(distribution)), element
+            )
         morphism = self._program_morphisms.get(step.morphism)
         if morphism is None or not isinstance(morphism.codomain, TypeName):
             return None
@@ -6269,6 +6471,226 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return None
         return draw_reading(record, info)
 
+    def _observed_type(
+        self: _Elaborator,
+        step: ObserveStep,
+        distribution: DistributionValue,
+        scope: _Scope,
+    ) -> TypeExpr:
+        """The type of the datum an observation reads.
+
+        Parameters
+        ----------
+        step : ObserveStep
+            The observation.
+        distribution : DistributionValue
+            The law it is scored under.
+        scope : _Scope
+            The scope.
+
+        Returns
+        -------
+        TypeExpr
+            The type of the law's draws, read at the object naming their
+            values.
+        """
+        sampled = self._sampled_type(distribution)
+        reading = self._draw_reading_of(step, scope, distribution)
+        return sampled if reading is None else with_element(sampled, reading.element)
+
+    def _class_support(
+        self: _Elaborator, step: SampleStep | ObserveStep | MarginalizeStep
+    ) -> tuple[str, TypeExpr] | None:
+        """The object a step names the classes of its draw by.
+
+        Parameters
+        ----------
+        step : SampleStep | ObserveStep | MarginalizeStep
+            A step that draws from a class family.
+
+        Returns
+        -------
+        tuple[str, TypeExpr] | None
+            The object as written and the type of its elements: the support
+            a ``marginalize`` step annotates, else the finite codomain of
+            the kernel drawn through. ``None`` when the step names neither.
+        """
+        named: ObjectExpr | None = None
+        if isinstance(step, MarginalizeStep):
+            named = step.index
+        if named is None:
+            morphism = self._program_morphisms.get(step.morphism)
+            named = None if morphism is None else morphism.codomain
+        if named is None:
+            return None
+        info = _object_expr_info(named, self._program_objects)
+        if info is None or info.coordinates is not None:
+            return None
+        element = self._object_element(info, step)
+        return None if element is None else (object_text(named), element)
+
+    def _class_axis(
+        self: _Elaborator,
+        record: DistributionFamily,
+        arguments: Sequence[tuple[str, Value]],
+        scope: _Scope,
+        node: object,
+    ) -> IndexTerm | None:
+        """The axis of a class family's parameter that weighs its classes.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family.
+        arguments : Sequence[tuple[str, Value]]
+            The lowered arguments.
+        scope : _Scope
+            The scope they are read in.
+        node : object
+            The source node.
+
+        Returns
+        -------
+        IndexTerm | None
+            The last axis of the parameter the family's record counts
+            classes by, or ``None`` for a family that draws no class.
+        """
+        for name, value in arguments:
+            if name not in record.class_count:
+                continue
+            shape = tensor_shape(self._value_type(value, scope.context(), node))
+            if shape is not None and shape[1]:
+                return shape[1][-1]
+        return None
+
+    def _class_element(
+        self: _Elaborator,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        distribution: DistributionValue,
+        scope: _Scope,
+    ) -> TypeExpr | None:
+        """The finite type whose elements a step's draw of a class is one of.
+
+        The type is that of the object the step names the classes by
+        (`_class_support`), else the finite type that names the class axis
+        of the family's parameter, else ``Fin K`` for its ``K`` entries.
+
+        Parameters
+        ----------
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        distribution : DistributionValue
+            The law it draws from.
+        scope : _Scope
+            The scope its parameters are read in.
+
+        Returns
+        -------
+        TypeExpr | None
+            The type, or ``None`` for a family that draws no class.
+        """
+        record = self.distribution_families[distribution.name]
+        if not record.class_count:
+            return None
+        support = self._class_support(step)
+        if support is not None:
+            return support[1]
+        axis = self._class_axis(record, distribution.arguments, scope, step)
+        if isinstance(axis, AxisExtent | AbstractAxisExtent):
+            return axis.axis
+        return _element_type(self._sampled_type(distribution))
+
+    def _element_advice(
+        self: _Elaborator, name: str, read: TypeExpr, elsewhere: TypeExpr
+    ) -> Phrase:
+        """Say how to give one type to a name read as a number and as an element.
+
+        Parameters
+        ----------
+        name : str
+            The program input.
+        read : TypeExpr
+            The type it is read at.
+        elsewhere : TypeExpr
+            The type it has.
+
+        Returns
+        -------
+        Phrase
+            The advice, empty unless one of the types holds integers and
+            the other elements of a finite type.
+        """
+        elements = _element_type(read), _element_type(elsewhere)
+        finite = [type_ for type_ in elements if type_ != INT]
+        if INT not in elements or not finite or self._element_count(finite[0]) is None:
+            return phrase()
+        return phrase(
+            f"; an integer is not an element of a finite type, so declare {name!r} at ",
+            mention_type(finite[0]),
+            ", or convert its positions with `from_int[",
+            mention_type(finite[0]),
+            f"]({name})`",
+        )
+
+    def _size_classes(
+        self: _Elaborator,
+        record: DistributionFamily,
+        arguments: list[tuple[str, Value]],
+        plate: PlateShape,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> tuple[list[tuple[str, Value]], PlateShape]:
+        """Hold a draw to one class per element of the object naming them.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family.
+        arguments : list[tuple[str, Value]]
+            The lowered arguments, whose class axis, when only data would
+            size it, takes the object's size.
+        plate : PlateShape
+            The distribution's plate.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        scope : _Scope
+            The scope.
+        state : _ProgramState
+            The program's accumulating state.
+
+        Returns
+        -------
+        tuple[list[tuple[str, Value]], PlateShape]
+            The arguments and plate at every extent fixed so far.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the step, if the object and the class axis differ in size.
+        """
+        axis = self._class_axis(record, arguments, scope, step)
+        support = None if axis is None else self._class_support(step)
+        if axis is None or support is None:
+            return arguments, plate
+        name, element = support
+        size = self._element_count(element)
+        assert size is not None, "the elements of an object of classes are counted"
+        classes = _size_of(axis)
+        if self._unify_extents([(classes, size)], scope, state):
+            return self._at_solved_extents(arguments, plate, state)
+        self._fail(
+            step,
+            phrase(
+                f"{record.name!r} draws one of ",
+                mention_size(self._resolved_extent(classes, state)),
+                f" classes here, and {name!r}, which names them, has ",
+                mention_size(self._resolved_extent(size, state)),
+                " elements",
+            ),
+            code="qiec-program",
+        )
+
     def _read_draw(
         self: _Elaborator,
         scope: _Scope,
@@ -6277,6 +6699,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         computation: Computation,
         step: SampleStep | MarginalizeStep,
         path: tuple[str | int, ...],
+        distribution: DistributionValue,
     ) -> Local:
         """Bind a step's draw, read at its kernel's codomain, to its name.
 
@@ -6300,13 +6723,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The step.
         path : tuple[str | int, ...]
             The structural path of the conversion.
+        distribution : DistributionValue
+            The law drawn from.
 
         Returns
         -------
         Local
             The binder of the name.
         """
-        reading = self._draw_reading_of(step, scope)
+        reading = self._draw_reading_of(step, scope, distribution)
         if reading is None:
             return self._bind_step(scope, name, sampled, computation, step)
         drawn = self._bind_step(scope, None, sampled, computation, step)
@@ -7023,20 +7448,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 code="qiec-program",
             )
         state.current_site_cell[0] = name
-        state.pending_alphabet_cell[0] = None
         distribution = self._step_distribution(
             step, scope, state, name, via=via, group=group
         )
         from quivers.qiec._distribution_axes import distribution_axes
 
+        entered = scope.lookup(name)
+        if entered is not None and self._unify_types(
+            entered.type, self._observed_type(step, distribution, scope), scope, state
+        ):
+            # An entry observed at every position has the type its sequence
+            # has, which fixes the extents only its table left open.
+            distribution = cast(
+                DistributionValue,
+                substitute_value(distribution, self._extent_substitution(state)),
+            )
         batch_axes, event_axes = distribution_axes(
             distribution, families=self.distribution_families
         )
-        sampled = self._sampled_type(distribution)
-        reading = self._draw_reading_of(step, scope)
-        observed_type = (
-            sampled if reading is None else with_element(sampled, reading.element)
-        )
+        reading = self._draw_reading_of(step, scope, distribution)
+        observed_type = self._observed_type(step, distribution, scope)
         if state.markov_row_cell[0] is not None and name == state.markov_entry_cell[0]:
             # The row of a marginalized chain's cell scores the entry it
             # reads as the observation its next state emits.
@@ -9456,13 +9887,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             split = tensor_shape(type_)
             if split is not None and name not in state.tables:
                 state.batch_shapes[name] = tuple(split[1])
-        for base, indices in free_gathers(scanned):
-            named = self._position_reads_named_axis(base, indices, scope, state)
-            if named is not None:
-                self._fail(node, named, code="qiec-axis")
-            mismatch = self._read_by_alphabets(base, indices, scope, state)
-            if mismatch is not None:
-                self._fail(node, mismatch, code="qiec-program")
+        for base, gathered in free_gathers(scanned):
+            self._size_read_axes(base, gathered, scope, state)
         statics = (*state.static_binders, *state.extents.values())
         path = ("programs", state.declaration.name, "lets")
         # A function value a collection operation applies is a traversal,
@@ -10907,6 +11333,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         paired: _ReturnedFactor,
         info: ObjectInfo,
         fits: bool,
+        *,
+        counted: bool = False,
     ) -> None:
         """Tell the codomain observer, if any, about one compared factor.
 
@@ -10920,6 +11348,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The factor's shape.
         fits : bool
             Whether the value is a table of the factor's values.
+        counted : bool
+            Whether the two are compared by their number of elements alone.
         """
         observer = CODOMAIN_OBSERVER.get()
         if observer is None:
@@ -10962,6 +11392,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 ),
                 number=width,
                 fits=fits,
+                counted=counted,
             )
         )
 
@@ -11063,6 +11494,39 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         return None
 
+    def _report_element_parameter(
+        self: _Elaborator,
+        name: str,
+        info: ObjectInfo,
+        element: TypeExpr,
+        declaration: ProgramDecl,
+    ) -> None:
+        """Tell the observer, if any, about an element of a finite object.
+
+        Parameters
+        ----------
+        name : str
+            The domain parameter.
+        info : ObjectInfo
+            The shape of its object.
+        element : TypeExpr
+            The type of the object's elements.
+        declaration : ProgramDecl
+            The program.
+        """
+        observer = ELEMENT_PARAMETER_OBSERVER.get()
+        if observer is None or not info.finite:
+            return
+        observer(
+            ElementParameter(
+                program=declaration.name,
+                name=name,
+                type=element,
+                line=declaration.line,
+                col=declaration.col,
+            )
+        )
+
     def _object_element(
         self: _Elaborator,
         info: ObjectInfo,
@@ -11139,6 +11603,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         extent = fin_extent(element)
         if not isinstance(extent, IndexLiteral) or extent.value == info.extent:
             return
+        self._observe_codomain(declaration, paired, info, False, counted=True)
         size = extent.value
         held = self._object_element(info, declaration)
         assert held is not None
@@ -11501,7 +11966,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         factors: tuple[PlateAxis, ...] = ()
         grouping: tuple[str, ...] | None = None
         grouping_text = ""
-        support: PlateAxis | None = None
         if step.over is not None:
             group = self._axis(step.over, step)
             factors = (group,)
@@ -11528,7 +11992,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             record = self._marginal_family(step)
             axis = self._object_axis(step.index, step)
             if record is not None and _names_support(record, axis):
-                support = axis
+                pass
             elif record is not None and record.event_rank == 0 and _enumerable(record):
                 group = axis
                 factors = (axis,)
@@ -11569,7 +12033,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         code="qiec-program",
                     )
         state.current_site_cell[0] = latent_name
-        state.pending_alphabet_cell[0] = None
         distribution = self._step_distribution(
             step,
             inner,
@@ -11582,13 +12045,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 else (outer_group, projection)
             ),
         )
-        if state.pending_alphabet_cell[0] is not None:
-            classes = state.pending_alphabet_cell[0]
-            state.alphabets[latent_name] = (
-                classes
-                if support is None
-                else PlateAxis(name=support.name, size=classes.size)
-            )
         record = self.distribution_families[distribution.name]
         if not _enumerable(record):
             # Nothing finite to sum over: the latent is drawn once per
@@ -11646,7 +12102,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 event=distribution.plate.event,
             )
         )
-        reading = self._draw_reading_of(step, scope)
+        reading = self._draw_reading_of(step, scope, distribution)
         if reading is None:
             latent = Local(name=latent_name, type=sampled)
             inner.locals[latent_name] = latent
@@ -11772,7 +12228,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 code="qiec-program",
             )
         state.current_site_cell[0] = step.var
-        state.pending_alphabet_cell[0] = None
         prior = self._step_distribution(step, scope, state, step.var)
         (label,) = draw.vars
         path = ("programs", state.declaration.name, "sites", label, "distribution")
@@ -11780,6 +12235,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             prior, scope, step, path
         )
         latent = Local(name=step.var, type=latent_type)
+        position = Local(name=f"{step.var}$position", type=INT)
         component_scope = _Scope(outer=scope, locals={step.var: latent})
         locals_: list[LetBinding] = []
         for binding in bindings:
@@ -11795,7 +12251,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             component_scope.locals[binding.name] = local
             locals_.append(LetBinding(binder=local, value=value))
         state.current_site_cell[0] = label
-        state.pending_alphabet_cell[0] = None
         component = self._step_distribution(draw, component_scope, state, label)
         if (
             component.family != FAMILIES["Normal"].id
@@ -11826,11 +12281,22 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 result_type=component.result_type,
             )
         components_type = tensor_type(component.result_type, (extent,))
-        if latent_type == INT:
+        if latent_type != BOOL:
             components: Value = Comprehension(
-                binder=latent,
+                binder=position,
                 extent=extent,
-                body=component_body,
+                body=LetValue(
+                    bindings=(
+                        LetBinding(
+                            binder=latent,
+                            value=FromOrdinal(
+                                value=Var(local=position), result_type=latent_type
+                            ),
+                        ),
+                    ),
+                    body=component_body,
+                    result_type=component.result_type,
+                ),
                 result_type=components_type,
             )
         else:
@@ -11901,8 +12367,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the prior is outside the supported finite probability laws.
         """
         latent_type = self._sampled_type(prior)
+        element = self._class_element(step, prior, scope)
         matches_categorical = (
-            prior.family == FAMILIES["Categorical"].id and latent_type == INT
+            prior.family == FAMILIES["Categorical"].id
+            and element is not None
+            and tensor_shape(latent_type) is None
         )
         matches_bernoulli = (
             prior.family == FAMILIES["Bernoulli"].id and latent_type == BOOL
@@ -11976,7 +12445,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             argument = self._primitive(
                 "exp", (centered,), step, (*path, "prior-weights"), (extent,)
             )
-        return INT, extent, argument
+        assert element is not None, "a class draw is an element of a finite type"
+        return element, extent, argument
 
     def _hoist_draws(
         self: _Elaborator,
@@ -12148,6 +12618,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             Perform(request=request),
             step,
             ("programs", state.declaration.name, "sites", latent_name, "reading"),
+            distribution,
         )
         self._elaborate_steps(step.scope, scope, state)
 
@@ -12537,7 +13008,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
                 for name, value in arguments
             ]
-        arguments = self._widen_alphabet(record, morphism, arguments, scope, step)
+        arguments, plate = self._size_classes(
+            record, arguments, plate, step, scope, state
+        )
         statics = self._step_statics(record, step)
         arguments, plate = self._unify_event_shape(
             record, arguments, plate, scope, state, step, statics
@@ -12554,11 +13027,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 self._resolved_extent(size, state) for size in statics
             ),
         )
-        value = value.with_(
-            result_type=self._read_at_codomain(
-                self._plated_type(value, scope, step), morphism, step, site
-            )
-        )
+        value = value.with_(result_type=self._plated_type(value, scope, step))
+        self._report_codomain_draw(record, step, site, value, scope, state)
         self._value_type(value, scope.context(), step)
         return value
 
@@ -12623,86 +13093,58 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for size in sizes
         )
 
-    def _read_at_codomain(
+    def _report_codomain_draw(
         self: _Elaborator,
-        sample_type: TypeExpr,
-        morphism: MorphismDecl | None,
-        node: SampleStep | ObserveStep | MarginalizeStep,
+        record: DistributionFamily,
+        step: SampleStep | ObserveStep | MarginalizeStep,
         site: str,
-    ) -> TypeExpr:
-        """A kernel draw's type, read at the kernel's codomain.
-
-        A kernel whose family names a class count and whose codomain is a
-        finite set of ``K`` elements draws elements of ``Fin K``
-        (`read_as_classes`). The draw claims that reading, and the checker
-        holds the construction to the count of classes its arguments state
-        (`class_reading`), so a claim at a codomain of another size is
-        refused there. The declaration was checked to have the reading
-        (`_refuse_unread_kernel_supports`): a literal class vector has one
-        entry per element, and a learned head has one logit per element.
-        Every other draw keeps its family's own sample type, and one whose
-        values a conversion reads at the codomain is converted where its
-        name is bound (`_read_draw`).
+        distribution: DistributionValue,
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> None:
+        """Tell the observer, if any, about a draw bound at another type.
 
         Parameters
         ----------
-        sample_type : TypeExpr
-            The construction's ``Sampleable`` type in the family's own
-            element.
-        morphism : MorphismDecl | None
-            The declared morphism the step draws through, if any.
-        node : SampleStep | ObserveStep | MarginalizeStep
+        record : DistributionFamily
+            The family drawn from.
+        step : SampleStep | ObserveStep | MarginalizeStep
             The step.
         site : str
-            The name the step binds, reported to `CODOMAIN_DRAW_OBSERVER`
-            when the draw is read at another type.
-
-        Returns
-        -------
-        TypeExpr
-            The ``Sampleable`` type of the draw.
-
-        Raises
-        ------
-        ValueError
-            If a family whose record names a class count draws no integer
-            position, which the registry's validation refuses.
+            The name the step binds.
+        distribution : DistributionValue
+            The law at the site.
+        scope : _Scope
+            The scope the step is read in.
+        state : _ProgramState
+            The program's accumulating state.
         """
-        if morphism is None or not isinstance(morphism.codomain, TypeName):
-            return sample_type
-        record = self._kernel_family(morphism)
-        info = self._program_objects.get(morphism.codomain.name)
-        if record is None or info is None:
-            return sample_type
-        reading = sample_type
-        if (
-            record.class_count
-            and info.finite
-            and info.declared_type is None
-            and info.extent is not None
-        ):
-            reading = read_as_classes(sample_type, _extent(info.extent))
-        elif draw_reading(record, info) is None:
-            return sample_type
         observer = CODOMAIN_DRAW_OBSERVER.get()
-        state = self._program_state
-        if observer is not None and state is not None:
-            observer(
-                CodomainDraw(
-                    program=state.declaration.name,
-                    binder=site,
-                    step_line=node.line,
-                    step_col=node.col,
-                    binder_line=None,
-                    binder_col=None,
-                    morphism=node.morphism,
-                    element=record.element,
-                    extent=info.extent
-                    if info.finite and isinstance(info.extent, int)
-                    else None,
-                )
+        if observer is None:
+            return
+        reading = self._draw_reading_of(step, scope, distribution)
+        if reading is not None:
+            read = reading.element
+        elif record.class_count:
+            read = _element_type(self._sampled_type(distribution))
+        else:
+            return
+        count = self._element_count(read)
+        observer(
+            CodomainDraw(
+                program=state.declaration.name,
+                binder=site,
+                step_line=step.line,
+                step_col=step.col,
+                binder_line=None,
+                binder_col=None,
+                kind=_STEP_KINDS[type(step)],
+                morphism=step.morphism,
+                element=record.element,
+                read=read,
+                extent=int(count.value) if isinstance(count, IndexLiteral) else None,
             )
-        return reading
+        )
 
     def _draws_law(
         self: _Elaborator,
@@ -13227,6 +13669,30 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 f"family {record.name!r} has incompatible parameter/event extents",
                 code="qiec-program",
             )
+        return self._at_solved_extents(arguments, plate, state)
+
+    def _at_solved_extents(
+        self: _Elaborator,
+        arguments: list[tuple[str, Value]],
+        plate: PlateShape,
+        state: _ProgramState,
+    ) -> tuple[list[tuple[str, Value]], PlateShape]:
+        """A distribution's arguments and plate at the open extents fixed so far.
+
+        Parameters
+        ----------
+        arguments : list[tuple[str, Value]]
+            The lowered arguments.
+        plate : PlateShape
+            The distribution's plate.
+        state : _ProgramState
+            The program's accumulating state.
+
+        Returns
+        -------
+        tuple[list[tuple[str, Value]], PlateShape]
+            Both with every fixed extent in place of its name.
+        """
         if not state.extent_solution:
             return arguments, plate
         substitution = self._extent_substitution(state)
@@ -13270,11 +13736,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for name, argument in value.arguments
         }
         try:
-            return _plated_sample_type(
+            own = _plated_sample_type(
                 value, record, argument_types, families=self.distribution_families
             )
         except KernelError as error:
             self._fail_kernel(node, error, fallback="qiec-program")
+        return class_sample_type(record, argument_types, own) or own
 
     def _sampled_type(self, distribution: DistributionValue) -> TypeExpr:
         """The type a distribution's draws have.
@@ -13825,8 +14292,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         group : PlateAxis | None
             The grouping axis in force.
         morphism : MorphismDecl | None
-            The morphism drawn through, whose codomain widens a class
-            alphabet.
+            The morphism drawn through, whose codomain names the classes
+            of a class family.
 
         Returns
         -------
@@ -15034,6 +15501,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for left, right in pairs
         ]
         ground = []
+        axes: dict[str, AxisExtent] = {}
         for left, right in resolved:
             if isinstance(left, IndexLiteral):
                 left, right = right, left
@@ -15043,6 +15511,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 and _index_variables_in((left,)) <= state.open_extents
             ):
                 ground.append((left, int(right.value)))
+                # An open extent that meets an axis over a type is that
+                # axis: the joint solve fixes its size with the rest, and
+                # the type stays.
+                if isinstance(left, IndexVariable) and isinstance(right, AxisExtent):
+                    axes[left.name] = right
         try:
             inferred = infer_index_extents(ground)
         except ValueError, TypeError:
@@ -15052,7 +15525,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             fixed = StaticSubstitution(
                 types=(),
                 indices=tuple(
-                    (name, IndexLiteral(value=value, sort=NAT))
+                    (name, axes.get(name, IndexLiteral(value=value, sort=NAT)))
                     for name, value in inferred.items()
                 ),
                 effects=(),
@@ -15131,18 +15604,20 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             Whether the types are equal once their open extents are
             fixed: tensors of one element and rank whose extents unify.
         """
-        left_shape = tensor_shape(left)
-        right_shape = tensor_shape(right)
-        if (
-            left_shape is None
-            or right_shape is None
-            or left_shape[0] != right_shape[0]
-            or len(left_shape[1]) != len(right_shape[1])
-        ):
+        left_shape = tensor_shape(left) or (left, ())
+        right_shape = tensor_shape(right) or (right, ())
+        if len(left_shape[1]) != len(right_shape[1]):
             return False
-        return self._unify_extents(
-            list(zip(left_shape[1], right_shape[1], strict=True)), scope, state
-        )
+        pairs = list(zip(left_shape[1], right_shape[1], strict=True))
+        if left_shape[0] != right_shape[0]:
+            left_size, right_size = (
+                fin_extent(left_shape[0]),
+                fin_extent(right_shape[0]),
+            )
+            if left_size is None or right_size is None:
+                return False
+            pairs.append((left_size, right_size))
+        return self._unify_extents(pairs, scope, state)
 
     def _extent_substitution(
         self: _Elaborator, state: _ProgramState
@@ -15166,7 +15641,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     def _apply_extent_solution(
         self: _Elaborator, scope: _Scope, state: _ProgramState
     ) -> None:
-        """Retype every name bound so far at the fixed extents.
+        """Retype every name and object bound so far at the fixed extents.
 
         Parameters
         ----------
@@ -15183,219 +15658,103 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 if fixed != local.type:
                     current.locals[name] = Local(name=local.name, type=fixed)
             current = current.outer
+        # An object the telescope binds has a size of the program that runs
+        # this one when the values it is run at fix it.
+        for name in state.template_objects:
+            info = self._program_objects[name]
+            if not isinstance(info.extent, int | None):
+                self._program_objects[name] = info.with_(
+                    extent=_object_size(substitute_index(info.extent, substitution))
+                )
 
-    def _position_reads_named_axis(
+    def _size_read_axes(
         self: _Elaborator,
         base: str,
-        indices: tuple[str | None, ...],
+        indices: tuple[GatherIndex, ...],
         scope: _Scope,
         state: _ProgramState,
-    ) -> Phrase | None:
-        """Refuse a class-valued name's position where no positional axis is left.
+    ) -> None:
+        """Fix the open axes of a tensor that elements of finite types read.
 
-        A class-valued name (a finite domain parameter, a class-valued
-        draw, a marginalized latent) holds its element as a position, an
-        ``Int``, which selects the first free positional axis, as every
-        ``Int`` index does; an index of another type selects the first
-        free axis over its type. When the axes left to such a name are all
-        named by finite types, as declared or as the program that scans
-        this one binds the tensor, the name selects none of them.
+        An index selects an axis of its type, as the selection itself does
+        (`_position_by_type`): an element of ``Fin n`` the first free
+        positional axis of ``n`` entries, an element of any other finite
+        type the first free axis over that type. An element of ``Fin n``
+        that finds no such axis fixes the first free open one to ``n``. A
+        position ``int(x)`` reads the first free positional axis, which it
+        fixes, when it is open, to the size of the type of ``x``.
+
+        The axes are fixed only as far as the selections are known here: an
+        index that is not a name in scope ends the reading.
 
         Parameters
         ----------
         base : str
             The name read.
-        indices : tuple[str | None, ...]
-            The name of each index, outermost first, or ``None`` for an
-            index that is not a name in scope.
-        scope : _Scope
-            The scope.
-        state : _ProgramState
-            The program's accumulating state, holding each class-valued
-            name's object.
-
-        Returns
-        -------
-        Phrase | None
-            The refusal at the first class-valued name left no positional
-            axis, for the caller to locate at its node; ``None`` when every
-            such name selects an axis, or an index's selection is not known
-            here (the selection itself then decides it).
-        """
-        local = scope.lookup(base)
-        shape = tensor_shape(local.type) if local is not None else None
-        if local is None or shape is None:
-            return None
-        dimensions = tuple(shape[1])
-        named = (AxisExtent, AbstractAxisExtent)
-        free = list(range(len(dimensions)))
-        for index in indices:
-            reader = scope.lookup(index) if index is not None else None
-            if reader is None:
-                return None
-            extent = fin_extent(reader.type)
-            if reader.type == INT:
-                chosen = next(
-                    (
-                        place
-                        for place in free
-                        if not isinstance(dimensions[place], named)
-                    ),
-                    None,
-                )
-            elif extent is not None:
-                chosen = next(
-                    (
-                        place
-                        for place in free
-                        if not isinstance(dimensions[place], named)
-                        and dimensions[place] == extent
-                    ),
-                    None,
-                )
-            else:
-                chosen = next(
-                    (
-                        place
-                        for place in free
-                        if isinstance(dimension := dimensions[place], named)
-                        and dimension.axis == reader.type
-                    ),
-                    None,
-                )
-            if chosen is not None:
-                free.remove(chosen)
-                continue
-            if reader.type != INT or index not in state.alphabets or not free:
-                return None
-            bound = base in self._pinned_types
-            return phrase(
-                f"{index!r} holds its element as a position, an Int, which "
-                f"selects a positional axis only, and the axes of {base!r} left "
-                f"for it are named: {base!r} is ",
-                mention_type(local.type),
-                *((", as the program that scans this one binds it",) if bound else ()),
-                f". A program reads {base!r} by position when {base!r} is a datum "
-                "of that program itself, written undeclared, so the axis "
-                f"{index!r} reads is positional, sized by the object {index!r} "
-                f"ranges over: run this program on its own and give it {base!r} "
-                "as its data",
-                *(
-                    (", rather than reading it through the program that scans it",)
-                    if bound
-                    else ()
-                ),
-            )
-        return None
-
-    def _read_by_alphabets(
-        self: _Elaborator,
-        base: str,
-        indices: tuple[str | None, ...],
-        scope: _Scope,
-        state: _ProgramState,
-    ) -> Phrase | None:
-        """Size each axis of a tensor that a class-valued name reads.
-
-        A name whose values range over an object (a finite domain
-        parameter, a class-valued draw, a marginalized latent) indexes a
-        tensor by that object, so the axis it reads has the object's
-        extent. An open extent of the axis, or of the object, is fixed to
-        the other. Two literal extents must be equal. An axis and an
-        object of which neither is open, nor both literal, involve a
-        static binder, which the binding that instantiates it relates.
-
-        Parameters
-        ----------
-        base : str
-            The name read.
-        indices : tuple[str | None, ...]
-            The name of each index, outermost first, or ``None`` for an
-            index that is not a name in scope.
+        indices : tuple[GatherIndex, ...]
+            Each index, outermost first.
         scope : _Scope
             The scope, whose bindings take the fixed extents.
         state : _ProgramState
-            The program's accumulating state, holding each class-valued
-            name's object.
-
-        Returns
-        -------
-        Phrase | None
-            The refusal of the first axis read by an index of an object
-            whose extent differs from the object's, for the caller to
-            locate at its node; ``None`` when every axis agrees.
+            The program's accumulating state.
         """
         local = scope.lookup(base)
         shape = tensor_shape(local.type) if local is not None else None
         if shape is None:
-            return None
-        for position, (axis, index) in enumerate(zip(shape[1], indices)):
-            if index is None or scope.lookup(index) is None:
-                continue
-            alphabet = state.alphabets.get(index)
-            if alphabet is None:
-                continue
-            self._alphabet_reads.setdefault(state.declaration.name, {})[
-                (base, position)
-            ] = (index, alphabet.name)
-            extent = self._resolved_extent(axis, state)
-            size = self._resolved_extent(alphabet.size, state)
-            if self._is_open_extent(extent, state) or self._is_open_extent(size, state):
-                agrees = self._unify_extents([(extent, size)], scope, state)
-            elif isinstance(extent, IndexLiteral) and isinstance(size, IndexLiteral):
-                agrees = extent.value == size.value
-            elif (literal := self._binder_extent(extent, size, state)) is not None:
-                binder, value = literal
-                known = self._binder_extents.setdefault(
-                    state.declaration.name, {}
-                ).setdefault(binder, value)
-                agrees = known.value == value.value
-            else:
-                continue
-            if not agrees:
-                return phrase(
-                    f"{base!r} is read at axis {position} by {index!r}, an index "
-                    f"of {alphabet.name!r}, whose extent is ",
-                    mention_static(size),
-                    f", but that axis of {base!r} has extent ",
-                    mention_static(extent),
+            return
+        named = (AxisExtent, AbstractAxisExtent)
+        free = list(range(len(shape[1])))
+        for index in indices:
+            reader = scope.lookup(index.name) if index.name is not None else None
+            if reader is None or index.name is None:
+                return
+            axes = {
+                place: self._resolved_extent(shape[1][place], state) for place in free
+            }
+            positional = [
+                place for place, axis in axes.items() if not isinstance(axis, named)
+            ]
+            read = _element_type(reader.type)
+            size = self._element_count(read)
+            extent = fin_extent(read)
+            if index.position or read == INT:
+                chosen = positional[0] if positional else None
+            elif extent is not None:
+                chosen = next(
+                    (
+                        place
+                        for place in positional
+                        if axes[place] == self._resolved_extent(extent, state)
+                    ),
+                    next(
+                        (
+                            place
+                            for place in positional
+                            if self._is_open_extent(axes[place], state)
+                        ),
+                        None,
+                    ),
                 )
-        return None
-
-    @staticmethod
-    def _binder_extent(
-        extent: IndexTerm, size: IndexTerm, state: _ProgramState
-    ) -> tuple[str, IndexLiteral] | None:
-        """The literal extent a read gives a static binder of the program.
-
-        Parameters
-        ----------
-        extent : IndexTerm
-            The extent of the axis read.
-        size : IndexTerm
-            The extent of the index's object.
-        state : _ProgramState
-            The program's accumulating state, which binds its static
-            binders.
-
-        Returns
-        -------
-        tuple[str, IndexLiteral] | None
-            The binder and the literal when one side is a static binder of
-            the program and the other a literal; ``None`` otherwise.
-        """
-        binders = {binder.name for binder in state.static_binders} | (
-            state.extents.keys() - state.open_extents
-        )
-        for variable, literal in ((size, extent), (extent, size)):
-            if (
-                isinstance(variable, IndexVariable)
-                and variable.identity is None
-                and variable.name in binders
-                and isinstance(literal, IndexLiteral)
-            ):
-                return variable.name, literal
-        return None
+            else:
+                chosen = next(
+                    (
+                        place
+                        for place, axis in axes.items()
+                        if isinstance(axis, named) and axis.axis == read
+                    ),
+                    None,
+                )
+            if chosen is None:
+                return
+            free.remove(chosen)
+            if size is None or isinstance(axes[chosen], named):
+                continue
+            self._index_reads.setdefault(state.declaration.name, {})[(base, chosen)] = (
+                index.name,
+                render_static(read),
+            )
+            if self._is_open_extent(axes[chosen], state):
+                self._unify_extents([(axes[chosen], size)], scope, state)
 
     @staticmethod
     def _is_open_extent(term: IndexTerm, state: _ProgramState) -> bool:
@@ -15432,8 +15791,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """Lower ``base[i][j]`` as the let expression ``base[i][j]`` is lowered.
 
         The base is declared as an input first when no step binds it, and
-        its indices are held to the alphabets of the steps that bind them;
-        the selection itself is the let expression's, so an index selects
+        its open axes take the sizes of the types of its indices; the selection itself is the let expression's, so an index selects
         the same axis in a draw argument as in a ``let``.
 
         Parameters
@@ -15459,8 +15817,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Raises
         ------
         QiecDiagnosticError
-            If an index is unbound, the base is unbound and its alphabet
-            cannot be read off the index, the base is not a tensor, or the
+            If an index is unbound, the base is unbound and its first index
+            is not an element of a finite type, the base is not a tensor, or the
             selection is one a ``let`` refuses.
         """
         line = int(getattr(node, "line", 0))
@@ -15481,28 +15839,30 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     f"index {index!r} of {base!r} is not bound by a step",
                     code="qiec-program",
                 )
+        gathered = tuple(gather_index(index) for index in written)
         source = scope.lookup(base)
         pinned = self._pinned_types.get(base) if source is None else None
         if pinned is not None:
             source = self._declare_parameter(base, pinned, "data", scope, state, node)
         if source is None:
-            alphabet = state.alphabets.get(indices[0])
-            if alphabet is None:
+            reader = scope.lookup(indices[0])
+            size = (
+                None
+                if reader is None
+                else self._element_count(_element_type(reader.type))
+            )
+            if size is None:
                 self._fail(
                     node,
-                    f"input {base!r} is indexed by {indices[0]!r}, whose alphabet is "
-                    "unknown; index it by a class-valued step",
+                    f"input {base!r} is indexed by {indices[0]!r}, which is not an "
+                    "element of a finite type and gives the axis no size; declare "
+                    f"{base!r} in the program's header",
                     code="qiec-program",
                 )
             source = self._declare_parameter(
-                base, tensor_type(element, (alphabet.size,)), "data", scope, state, node
+                base, tensor_type(element, (size,)), "data", scope, state, node
             )
-        named = self._position_reads_named_axis(base, tuple(indices), scope, state)
-        if named is not None:
-            self._fail(node, named, code="qiec-axis")
-        mismatch = self._read_by_alphabets(base, tuple(indices), scope, state)
-        if mismatch is not None:
-            self._fail(node, mismatch, code="qiec-program")
+        self._size_read_axes(base, gathered, scope, state)
         source = scope.lookup(base)
         assert source is not None
         if tensor_shape(source.type) is None:
@@ -16525,20 +16885,31 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         index_type = tensor_type(INT, (rows,))
         entries: list[Value] = []
-        for name in via:
+        for name, factor in zip(via, factors, strict=True):
             bound = scope.lookup(name)
-            if bound is not None and bound.type != index_type:
+            info = self._program_objects.get(factor.name)
+            element = (
+                None if info is None else self._object_element(info, node)
+            ) or fin_type(factor.size)
+            if bound is not None and bound.type not in (
+                index_type,
+                tensor_type(element, (rows,)),
+            ):
                 self._fail(
                     node,
                     phrase(
                         f"index map {name!r} is bound by a step at ",
                         mention_type(bound.type),
-                        ", not an Int tensor over the rows",
+                        ", not a tensor over the rows of ",
+                        mention_type(element),
+                        " or of Int",
                     ),
                     code="qiec-program",
                 )
             if bound is not None:
                 entry: Value = Var(local=bound)
+                if bound.type != index_type:
+                    entry = Ordinal(value=entry, axis=element, result_type=index_type)
             else:
                 parameter = self._declare_parameter(
                     name, index_type, "index_map", scope, state, node, axes=(rows_name,)
@@ -16587,60 +16958,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 shape=(rows,),
             )
         return flat
-
-    def _widen_alphabet(
-        self: _Elaborator,
-        record: DistributionFamily,
-        morphism: MorphismDecl | None,
-        arguments: list[tuple[str, Value]],
-        scope: _Scope,
-        step: object,
-    ) -> list[tuple[str, Value]]:
-        """Record a class-index draw's alphabet for the steps indexing by it.
-
-        Parameters
-        ----------
-        record : DistributionFamily
-            The family.
-        morphism : MorphismDecl | None
-            The morphism drawn through, whose finite codomain names the
-            alphabet.
-        arguments : list[tuple[str, Value]]
-            The lowered arguments, whose probability vector's length
-            names it otherwise.
-        scope : _Scope
-            The scope.
-        step : object
-            The step.
-
-        Returns
-        -------
-        list[tuple[str, Value]]
-            The arguments, unchanged.
-        """
-        del step
-        if not record.class_count:
-            return arguments
-        state = self._program_state
-        assert state is not None
-        for name, value in arguments:
-            if name not in record.class_count:
-                continue
-            shape = tensor_shape(self._value_type(value, scope.context(), None))
-            if shape is not None and shape[1]:
-                state.pending_alphabet_cell[0] = PlateAxis(
-                    name="classes", size=shape[1][-1]
-                )
-        if morphism is not None and isinstance(morphism.codomain, TypeName):
-            info = self._program_objects.get(morphism.codomain.name)
-            if info is not None and info.finite and info.extent is not None:
-                state.pending_alphabet_cell[0] = PlateAxis(
-                    name=morphism.codomain.name, size=_extent(info.extent)
-                )
-        return arguments
-
-    # ------------------------------------------------------------------
-    # structured and mapped morphisms
 
     def _conditional_map(
         self: _Elaborator, morphism: MorphismDecl, family: str
@@ -17584,6 +17901,48 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             factors.append((factor.name, rows))
         return tuple(factors) or None
 
+    def _domain_element(
+        self: _Elaborator,
+        factor: str,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+    ) -> TypeExpr:
+        """The type of the elements of a finite factor of a kernel's domain.
+
+        Parameters
+        ----------
+        factor : str
+            The factor's object, from `_finite_domain`.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step that draws through the kernel.
+
+        Returns
+        -------
+        TypeExpr
+            The object's element type (`_object_element`).
+        """
+        element = self._object_element(self._program_objects[factor], step)
+        assert element is not None, "a finite factor of known size has elements"
+        return element
+
+    @staticmethod
+    def _domain_position(local: Local) -> Value:
+        """The row of a kernel's table a value of its domain names.
+
+        Parameters
+        ----------
+        local : Local
+            A name bound to an element of a finite type, or to its position.
+
+        Returns
+        -------
+        Value
+            The position, an ``Int``.
+        """
+        read = Var(local=local)
+        if local.type == INT:
+            return read
+        return Ordinal(value=read, axis=local.type, result_type=INT)
+
     def _product_index(
         self: _Elaborator,
         finite: tuple[tuple[str, int], ...],
@@ -17610,12 +17969,21 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The domain input itself over one factor; over several, the
             entry of the row-major grid of row numbers at the inputs.
         """
-        locals_ = [
-            self._declare_parameter(factor.lower(), INT, "domain", scope, state, step)
+        rows = [
+            self._domain_position(
+                self._declare_parameter(
+                    factor.lower(),
+                    self._domain_element(factor, step),
+                    "domain",
+                    scope,
+                    state,
+                    step,
+                )
+            )
             for factor, _ in finite
         ]
-        if len(locals_) == 1:
-            return Var(local=locals_[0])
+        if len(rows) == 1:
+            return rows[0]
         sizes = [size for _, size in finite]
 
         def grid(depth: int, base: int) -> Value:
@@ -17646,11 +18014,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
 
         value = grid(0, 0)
-        for depth, local in enumerate(locals_):
+        for depth, row in enumerate(rows):
             rest = sizes[depth + 1 :]
             value = Gather(
                 value=value,
-                index=Var(local=local),
+                index=row,
                 result_type=tensor_type(INT, tuple(_extent(n) for n in rest))
                 if rest
                 else INT,
@@ -17673,7 +18041,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         element of the domain and one column per raw row of its heads; a
         product of finite objects has one row per tuple of elements, in
         row-major order. Over one finite object, the step's one argument
-        names the row: a bound ``Int``, a name of the program's domain, or,
+        names the row: a bound element of the object or its ``Int``
+        position, a name of the program's domain, or,
         under a plate, an ``Int`` tensor with one element per position,
         which reads a row per position. Without an argument the program's
         domain inputs, one per factor, name the row.
@@ -17721,18 +18090,21 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     f"{argument.kind} argument",
                     code="qiec-program",
                 )
+            element = (
+                self._domain_element(finite[0][0], step) if len(finite) == 1 else INT
+            )
             local = scope.lookup(argument.text)
             if local is None:
                 if argument.text in self._domain_names(state.declaration):
                     local = self._declare_parameter(
-                        argument.text, INT, "domain", scope, state, step
+                        argument.text, element, "domain", scope, state, step
                     )
                 elif rows_axis is not None:
                     # An unbound index under a plate is a data input
                     # with one element of the domain per position.
                     local = self._declare_parameter(
                         argument.text,
-                        tensor_type(INT, (rows_axis.size,)),
+                        tensor_type(element, (rows_axis.size,)),
                         "data",
                         scope,
                         state,
@@ -17745,19 +18117,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         code="qiec-program",
                     )
             shape = tensor_shape(local.type)
-            if local.type == INT:
-                index_value = Var(local=local)
+            if local.type in (INT, element):
+                index_value = self._domain_position(local)
             elif (
                 shape is not None
-                and shape[0] == INT
+                and shape[0] in (INT, element)
                 and rows_axis is not None
                 and len(shape[1]) == 1
                 and shape[1][0] == rows_axis.size
             ):
                 batched = True
                 index_value = Gather(
-                    value=Var(local=local), index=Var(local=row), result_type=INT
+                    value=Var(local=local), index=Var(local=row), result_type=shape[0]
                 )
+                if shape[0] != INT:
+                    index_value = Ordinal(
+                        value=index_value, axis=shape[0], result_type=INT
+                    )
             else:
                 self._fail(
                     step,
@@ -18063,11 +18439,6 @@ class _ProgramState(QiecModel):
         Owned one-element cell.
         Whether any step calls a deduction, which reads its learned
         weights through the module's ``params`` instance.
-    alphabets
-        The class alphabet of each class-valued step, by step name.
-    pending_alphabet_cell
-        Owned one-element cell.
-        The alphabet the step being elaborated draws from, if any.
     current_site_cell
         Owned one-element cell.
         The name of the step being elaborated.
@@ -18158,12 +18529,6 @@ class _ProgramState(QiecModel):
     )
     uses_params_cell: list[bool] = dx.field(
         default_factory=lambda: [False], opaque=True, extras=OPAQUE_BY_IDENTITY
-    )
-    alphabets: dict[str, PlateAxis] = dx.field(
-        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
-    )
-    pending_alphabet_cell: list[PlateAxis | None] = dx.field(
-        default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     current_site_cell: list[str] = dx.field(
         default_factory=lambda: [""], opaque=True, extras=OPAQUE_BY_IDENTITY
@@ -18442,6 +18807,42 @@ def _extent(size: int | IndexTerm) -> IndexTerm:
     if isinstance(size, int):
         return IndexLiteral(value=size, sort=NAT)
     return size
+
+
+def _size_of(axis: IndexTerm) -> IndexTerm:
+    """The number of entries along an axis.
+
+    Parameters
+    ----------
+    axis : IndexTerm
+        A tensor axis, named by a finite type or positional.
+
+    Returns
+    -------
+    IndexTerm
+        The size, with no name.
+    """
+    return (
+        dimension_size(axis)
+        if isinstance(axis, AxisExtent | AbstractAxisExtent)
+        else axis
+    )
+
+
+def _object_size(size: IndexTerm) -> int | IndexTerm:
+    """A size as an object records its extent.
+
+    Parameters
+    ----------
+    size : IndexTerm
+        A term of the nat sort.
+
+    Returns
+    -------
+    int | IndexTerm
+        The number a literal is, or the term itself.
+    """
+    return int(size.value) if isinstance(size, IndexLiteral) else size
 
 
 def _mentions_type_binders(type_: TypeExpr, declaration: ProgramDecl) -> bool:

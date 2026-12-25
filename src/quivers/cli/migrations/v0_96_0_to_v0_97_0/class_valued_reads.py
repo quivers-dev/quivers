@@ -432,7 +432,7 @@ program step_cell[Saccade : Nat, State : Nat](k, z_prev) : Saccade * State -> St
 
 define step_chain = scan(step_cell, init=start)
 
-program stepped_chain[Saccade : Nat](start : Real[Fin 2], logits : Real[Fin Saccade, Fin 2, Fin 2]) : Visit -> Visit
+program stepped_chain[Saccade : Nat](start : Real[Fin 2], logits : Real[Fin Saccade, Fin 2, Fin 2]) : Saccade -> Visit
     let path <- apply step_chain [logits, start]
     let total = sum(start)
     return total

@@ -170,6 +170,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-arrow",
         "qiec-bijector",
         "qiec-capability",
+        "qiec-chain-entry",
         "qiec-collection:filter:arguments",
         "qiec-cumulative",
         "qiec-declared-law",
@@ -478,9 +479,7 @@ def analyze_module(
         if compile_categorical:
             compiler._compile_exports()
     except CompileError as error:
-        compile_error = error.with_message(
-            written_refusal(error, module.spellings)
-        )
+        compile_error = error.with_message(written_refusal(error, module.spellings))
         env = {}
     # A program gap is one diagnostic at its step: the compile error when
     # compiling stopped at it, and a QIEC diagnostic otherwise.

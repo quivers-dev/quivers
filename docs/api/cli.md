@@ -71,6 +71,8 @@ Diagnostic codes:
 - `qiec-reverse-shape`: a computation or carrier given to single-shot reverse
   differentiation lies outside the fragment the transform accepts.
 - `qiec-index`: an index expression has the wrong sort or constructor shape.
+- `qiec-chain-entry`: a marginalized chain runs over a sequence whose entries are
+  not of the type its cell reads.
 - `qiec-row`: an effect row violates instance identity, unification, or a
   `lacks` constraint.
 - `qiec-coverage`: indexed case branches are incomplete, duplicated, or not

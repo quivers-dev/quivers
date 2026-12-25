@@ -11,6 +11,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from typing import Protocol, runtime_checkable
 
+import didactic.api as dx
+
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.ast_nodes.axes import LetExprReduction, LetExprTabulation
 from quivers.dsl.ast_nodes.holes import LetExprHole
@@ -385,15 +387,60 @@ def free_let_names(
     return tuple(found)
 
 
+class GatherIndex(dx.Model):
+    """One index of a subscript, as far as it is a name in scope.
+
+    Parameters
+    ----------
+    name
+        The name the index reads, or ``None`` for any other expression.
+    position
+        Whether the index is the name's position, written ``int(name)``.
+    """
+
+    name: str | None = None
+    position: bool = False
+
+
+def gather_index(
+    index: surface.LetExprNode, bound: frozenset[str] = frozenset()
+) -> GatherIndex:
+    """Read an index as a name in scope or a name's position.
+
+    Parameters
+    ----------
+    index : LetExprNode
+        The index.
+    bound : frozenset of str
+        The names bound around it, which are not in the program's scope.
+
+    Returns
+    -------
+    GatherIndex
+        The name of ``x`` and of ``int(x)``; no name for another index.
+    """
+    if (
+        isinstance(index, surface.LetExprCall)
+        and index.func == "int"
+        and len(index.args) == 1
+    ):
+        inner = gather_index(index.args[0], bound)
+        return inner if inner.position else inner.with_(position=True)
+    if isinstance(index, surface.LetExprVar) and index.name not in bound:
+        return GatherIndex(name=index.name)
+    return GatherIndex()
+
+
 def free_gathers(
     expr: surface.LetExprNode,
-) -> tuple[tuple[str, tuple[str | None, ...]], ...]:
+) -> tuple[tuple[str, tuple[GatherIndex, ...]], ...]:
     """Return the free names an expression subscripts, with their free indices.
 
     A subscript chain ``t[i, j][k]`` reads the free name ``t`` at the
-    flattened indices ``(i, j, k)``. An index that is a free name is given
-    by that name; any other index, or a name a lambda, factor, tabulation,
-    reduction or case branch binds around the subscript, is ``None``. A
+    flattened indices ``(i, j, k)``. An index that is a free name, or its
+    position ``int(i)``, is given by that name (`gather_index`); any other
+    index, or a name a lambda, factor, tabulation, reduction or case branch
+    binds around the subscript, has none. A
     chain whose base is bound inside the expression, or is not a name, is
     not listed, though the subscripts in its indices are.
 
@@ -404,7 +451,7 @@ def free_gathers(
 
     Returns
     -------
-    tuple[tuple[str, tuple[str | None, ...]], ...]
+    tuple[tuple[str, tuple[GatherIndex, ...]], ...]
         Each subscript chain over a free name, in document order, with the
         name and one entry per index.
 
@@ -413,7 +460,7 @@ def free_gathers(
     TypeError
         If the scan reaches an unsupported let-expression variant.
     """
-    found: list[tuple[str, tuple[str | None, ...]]] = []
+    found: list[tuple[str, tuple[GatherIndex, ...]]] = []
 
     def visit(node: surface.LetExprNode, local_bound: frozenset[str]) -> None:
         if isinstance(node, surface.LetExprIndex):
@@ -430,13 +477,7 @@ def free_gathers(
                 found.append(
                     (
                         array.name,
-                        tuple(
-                            index.name
-                            if isinstance(index, surface.LetExprVar)
-                            and index.name not in local_bound
-                            else None
-                            for index in indices
-                        ),
+                        tuple(gather_index(index, local_bound) for index in indices),
                     )
                 )
             else:

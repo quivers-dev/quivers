@@ -350,12 +350,34 @@ def test_two_symbolic_extents_are_not_apart() -> None:
     )
 
 
-def test_a_tensor_of_elements_of_fin_is_refused_naming_int() -> None:
-    _refused(
+def test_a_tensor_of_elements_gathers_entrywise() -> None:
+    source = (
         "define f(m : Real[Fin 3], ks : (Fin 3)[Fin 2]) : Real[Fin 2] !{} =\n"
-        "    return m[ks]\n",
-        r"gathers entrywise through `int\(\.\.\.\)`",
+        "    return m[ks]\n"
+        "define g() : Real[Fin 2] !{} =\n"
+        "    f([0.5, -1.0, 2.0], [2, 0])\n"
     )
+    assert _tensor(_run(source, "g")).tolist() == [2.0, 0.5]
+
+
+@pytest.mark.parametrize(
+    ("parameters", "selection"),
+    [
+        ("m : Real[Fin 2, Bool], ks : Bool[Fin 4], i : Fin 2", "m[ks, i]"),
+        ("m : Real[Fin 2, Bool], ks : Bool[Fin 4], i : Fin 2", "m[i, ks]"),
+        ("m : Real[Fin 2, Bool], ks : Bool[Fin 4]", "m[ks]"),
+        ("m : Real[Fin 2, Fin 3], ks : (Fin 3)[Fin 4], i : Fin 2", "m[ks, i]"),
+        ("m : Real[Fin 2, Fin 3], ks : (Fin 3)[Fin 4]", "m[ks]"),
+    ],
+)
+def test_a_tensor_of_elements_keeps_the_order_of_the_axes(
+    parameters: str, selection: str
+) -> None:
+    source = f"define f({parameters}) : Real[Fin 4] !{{}} =\n    return {selection}\n"
+    if selection == "m[i, ks]":
+        loads(source)
+        return
+    _refused(source, "gathers entrywise along the axes in their order")
 
 
 def test_a_refused_selection_is_observed_without_positions() -> None:

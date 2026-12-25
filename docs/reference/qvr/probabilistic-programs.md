@@ -81,7 +81,7 @@ program p : Row -> Val
 export p
 ```
 
-The class codes `z` are integers, not values of `Real 1`. An object of a value type takes values
+The classes `z` are elements of `Fin 3`, not values of `Real 1`. An object of a value type takes values
 no coordinate space holds, such as flags (`object Flags : Bool`) or the proof rows of a
 deduction:
 
@@ -536,23 +536,14 @@ type is inferred from the name's uses:
 | combined entry by entry with a value of known shape, as in `x * resid` | that value's shape |
 | read by a `let` that a plated `sample`, `observe`, or `marginalize` step consumes, when the surrounding types determine one batch axis | a vector over that axis |
 | used as an index, or gathered from in an index position as in `E[tokens[q], k]` | a tensor of `Int` |
+| observed under `Categorical`, as in `observe x : Row <- Categorical(probs=w)` | one class per row, an element of the type that names the classes ([below](#classes-are-elements)) |
 | none of the above | a scalar `Real`, or `Int` for an index |
 
 An *open extent* is an axis length left unspecified by the object declaration.
 The run infers it from the data ([open input extents](#open-input-extents)).
 
-A *class-valued* name ranges over an object: a finite domain parameter, as `k` in
-`program p(k, ...) : Position * ...`, a marginalized latent, as `z` in
-`marginalize z : Class <- ...`, or a class-valued draw. Such a name indexes a tensor by its object,
-as an index of a finite type does an axis over the type ([finite axes](finite-axes.md)), so the
-axis it reads has the object's extent. In `let level = levels[z]` with `z : Class` and
-`object Class : FinSet 2`, the data input `levels` is `Real[Fin 2]`, and a datum of another length
-is refused when it is given. An axis that the object's extent cannot equal is refused at the read,
-naming the tensor, the index, and the object: a parameter `levels : Real[Fin 5]` read as `levels[z]`
-gives "'levels' is read at axis 0 by 'z', an index of 'Class', whose extent is 2, but that axis of
-'levels' has extent 5". An object that is a static binder of a scan cell takes its extent from the
-tensors the scanning program passes, as [marginalized chains](#marginalized-chains) describe. The *batch axes* of a draw index its
-independent copies, and its *event axes* belong to one joint value [@pyroTensorShapes].
+The *batch axes* of a draw index its independent copies, and its *event axes* belong to one joint
+value [@pyroTensorShapes].
 
 The rule applies to `let` and `score` expressions alike. A data input that a reduction or a rowwise
 operation consumes, but whose shape no use fixes, as in `score s = sum(weight)`, is refused at the
@@ -597,6 +588,39 @@ fiber over a group is the set of rows in that group. The `via=` option of a grou
 Pure collection expressions such as `map` stay on the right of `=`. An effectful `traverse` is
 computation syntax, stays on the right of `<-`, and joins the called computation's effects to the
 program's row ([finite collection expressions](collection-expressions.qvr.md)).
+
+### Classes are elements
+
+A finite domain parameter, as `k` in `program p(k, ...) : Position * ...`, a latent marginalized over
+`Categorical`, as `z` in `marginalize z : Class <- Categorical(probs=w)`, and a draw from `Categorical` each hold an element of a finite type. The type is found as follows:
+
+| The name | Its type |
+| --- | --- |
+| a domain parameter at the finite object `X` | the elements of `X`: `Fin K` for `FinSet K`, and `X` itself for an enumerated object such as `{low, high}` |
+| a latent `marginalize z : X <- Categorical(...)`, or a draw from a kernel with codomain `X` | the elements of `X` |
+| any other such draw whose parameter has a named class axis, as `w : Real[S]` in `Categorical(probs=w)` | `S` |
+| any other such draw | `Fin K`, where `K` is the number of entries on the parameter's class axis |
+
+In `let z : Row <- sample Categorical(probs=w)` the annotation `Row` is the plate, so `z` holds one
+such element per row. A step whose object and parameter disagree on the number of classes is refused:
+`marginalize z : Class <- Categorical(probs=[0.2, 0.3, 0.5])` with `object Class : FinSet 2` gives
+"'Categorical' draws one of 3 classes here, and 'Class', which names them, has 2 elements".
+
+An element indexes a tensor by its type ([finite axes](finite-axes.md)), so the axis it reads has the
+type's extent. In `let level = levels[z]` with `z : Class` and `object Class : FinSet 2`, the data
+input `levels` is `Real[Fin 2]`, and a datum of another length is refused when it is given. A
+parameter `levels : Real[Fin 5]` read as `levels[z]` is refused at the read: "an index of type Fin 2
+selects none of this tensor's axes [Fin 5]". A static binder of a scan cell takes its extent
+from the tensors the scanning program passes, as [marginalized chains](#marginalized-chains) describe.
+
+An element is not a number. Its position, counted from zero, is `int(z)`, so a level that grows with
+the class is `real(int(z))`, and `real(z)` is refused. `from_int[Fin 3](k)` is the element at the
+position `k`. The two convert whole tensors as well, entry by entry. Observed data declared in the
+header are declared at the element type, as `x : (Fin 3)[Fin Row]`, and the host gives them as
+integers from zero. A program whose codomain is an object of `Int` returns `int(z)`.
+
+An outcome of `OrderedLogistic` or `OrderedProbit` is an `Int`, the level counted from zero, and
+`from_int[Fin 5](x)` reads it as an element.
 
 ## Fixed and conditional families
 
@@ -1028,8 +1052,8 @@ The values of the latent are the elements of its declared index object, here the
 probability argument takes (a sampled simplex, a literal, or a `let`). A latent declared without an
 index object takes its number of values from the width of its probability argument, and a target
 refuses the block with `marginalize:unknown-cardinality:<family>` when neither fixes the number.
-Inside the block the latent is an integer in that range, so `real(z + 1)` is 1 at the first value on
-every target.
+Inside the block the latent is [an element](#classes-are-elements) of the object, and `int(z)` is its
+position in that range, so `real(int(z) + 1)` is 1 at the first value on every target.
 
 A family with a fixed set of atoms has no values for the index object to name. In
 `marginalize z : Row <- Bernoulli(probs=p)` the object indexes the latent, so there is one `z` per
@@ -1415,13 +1439,14 @@ under a handler that keeps one weight per state. Gradients reach every parameter
    cell, as in `program cell[S : Nat](x_t, z_prev) : X * S -> S`; over a binder, the number of
    states is the length of the first state's distribution, which the scanning program gives at
    any extent, its own static binder included. A finite entry object `X`, a declared `FinSet` or
-   a static binder of the cell, makes the entry a class-valued name: a table the cell reads by it,
+   a static binder of the cell, makes the entry an [element](#classes-are-elements) of `X`: a table the cell reads by it,
    as `logits[k, z_prev]` in `program cell[X : Nat, S : Nat](k, z_prev) : X * S -> S`, is read over
    `X` at that axis, and the previous state reads its axis over `S`. The tables the scanning
    program passes then fix a binder `X`, as the first state's distribution fixes `S`, and a table
    passed at an extent that differs from the one the cell reads it at is refused at the apply step,
-   naming the table, the entry, and its object. The entry's value is an `Int`, the position of the
-   element it reads, so `int(k)` and arithmetic on it are unchanged. A binder `X` that no table
+   naming the table, the entry, and its object. The scanning program's own domain names the entries it
+   passes, so it is declared at the same object: `program run[X : Nat](...) : X -> Out` for the cell
+   above. A binder `X` that no table
    the cell reads by the entry fixes is refused, as any static binder the scanning program does
    not fix is. The block holds `let` steps, observations of one
    value per position, and `score` steps. An observation named after the entry, as

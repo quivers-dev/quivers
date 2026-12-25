@@ -17,7 +17,12 @@ import torch
 
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
-from quivers.dsl.program_elaboration import CODOMAIN_DRAW_OBSERVER, CodomainDraw
+from quivers.dsl.program_elaboration import (
+    CODOMAIN_DRAW_OBSERVER,
+    ELEMENT_PARAMETER_OBSERVER,
+    CodomainDraw,
+    ElementParameter,
+)
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec import (
@@ -39,7 +44,19 @@ from quivers.qiec.families import FAMILIES
 from quivers.qiec.identifiers import SourceOrigin
 from quivers.qiec.kinds import NAT
 from quivers.qiec.program_runtime import run_program
-from quivers.qiec.types import BOOL, IndexLiteral, TypeExpr, fin_type
+from quivers.qiec.types import (
+    BOOL,
+    IndexLiteral,
+    TypeApplication,
+    TypeExpr,
+    fin_type,
+)
+
+
+def _fin(count: int) -> TypeExpr:
+    """``Fin count``."""
+    return fin_type(IndexLiteral(value=count, sort=NAT))
+
 
 _HEAD = (
     "object In : Real 2\n"
@@ -96,13 +113,13 @@ def test_a_class_kernel_s_draw_is_an_element_of_fin_k() -> None:
     )
 
 
-def test_an_inline_class_draw_keeps_its_integer_type() -> None:
-    """Control: a class drawn in a program step is an `Int`."""
+def test_the_position_of_an_inline_class_draw_is_an_integer() -> None:
     loads(
         _HEAD
         + "program prog : In -> Codes\n"
         + "    let x <- sample Categorical(probs=[0.25, 0.25, 0.25, 0.25])\n"
-        + "    return x\n"
+        + "    let position = int(x)\n"
+        + "    return position\n"
         + "export prog\n"
     )
 
@@ -278,19 +295,21 @@ def test_each_retyped_draw_is_reported_to_the_codomain_draw_observer() -> None:
             step_col=4,
             binder_line=None,
             binder_col=None,
+            kind="sample",
             morphism="kernel",
             element=INT,
+            read=_fin(4),
             extent=4,
         )
     ]
 
 
 @pytest.mark.parametrize(
-    ("family", "codomain", "element"),
-    [("Bernoulli", "Two", BOOL), ("Poisson", "Line", INT)],
+    ("family", "codomain", "element", "read"),
+    [("Bernoulli", "Two", BOOL, _fin(2)), ("Poisson", "Line", INT, REAL)],
 )
 def test_a_converted_draw_is_reported_with_its_family_s_element(
-    family: str, codomain: str, element: TypeExpr
+    family: str, codomain: str, element: TypeExpr, read: TypeExpr
 ) -> None:
     seen: list[CodomainDraw] = []
     token = CODOMAIN_DRAW_OBSERVER.set(seen.append)
@@ -298,24 +317,68 @@ def test_a_converted_draw_is_reported_with_its_family_s_element(
         loads(_program(f"morphism kernel : In -> {codomain} ~ {family}\n", codomain))
     finally:
         CODOMAIN_DRAW_OBSERVER.reset(token)
-    assert [(draw.binder, draw.element, draw.extent) for draw in seen] == [
-        ("x", element, 2 if codomain == "Two" else None)
+    assert [(draw.binder, draw.element, draw.read, draw.extent) for draw in seen] == [
+        ("x", element, read, 2 if codomain == "Two" else None)
     ]
 
 
 def test_a_draw_that_keeps_its_type_is_not_reported() -> None:
-    """Control: an inline class draw and a real kernel are not retyped."""
     seen: list[CodomainDraw] = []
     token = CODOMAIN_DRAW_OBSERVER.set(seen.append)
     try:
-        loads(
-            _HEAD
-            + "program prog : In -> Codes\n"
-            + "    let x <- sample Categorical(probs=[0.25, 0.25, 0.25, 0.25])\n"
-            + "    return x\n"
-            + "export prog\n"
-        )
         loads(_program("morphism kernel : In -> Line ~ Gamma\n", "Line"))
     finally:
         CODOMAIN_DRAW_OBSERVER.reset(token)
     assert seen == []
+
+
+CLASS_STEPS = """\
+object State : {low, high}
+object Codes : FinSet 3
+object Trial : FinSet 4
+object Out : Real 1
+program p(s, c, w) : State * Codes * Out -> Out
+    let q = [0.2, 0.8]
+    let x <- sample Categorical(probs=[0.2, 0.3, 0.5])
+    marginalize z : State <- Categorical(probs=q)
+        observe y : Trial <- Categorical(probs=q)
+    return w
+export p
+"""
+
+
+def test_every_step_that_draws_a_class_is_reported() -> None:
+    seen: list[CodomainDraw] = []
+    token = CODOMAIN_DRAW_OBSERVER.set(seen.append)
+    try:
+        loads(CLASS_STEPS)
+    finally:
+        CODOMAIN_DRAW_OBSERVER.reset(token)
+    assert [
+        (d.kind, d.binder, d.step_line, str(d.element), d.extent) for d in seen
+    ] == [
+        ("sample", "x", 7, str(INT), 3),
+        ("marginalize", "z", 8, str(INT), 2),
+        ("observe", "y", 9, str(INT), 2),
+    ]
+    sampled, marginalized, observed = (draw.read for draw in seen)
+    assert sampled == _fin(3)
+    assert observed == _fin(2)
+    assert isinstance(marginalized, TypeApplication)
+    assert marginalized.constructor.name == "State"
+
+
+def test_each_parameter_at_a_finite_object_is_reported() -> None:
+    seen: list[ElementParameter] = []
+    token = ELEMENT_PARAMETER_OBSERVER.set(seen.append)
+    try:
+        loads(CLASS_STEPS)
+    finally:
+        ELEMENT_PARAMETER_OBSERVER.reset(token)
+    assert [(item.program, item.name, item.line, item.col) for item in seen] == [
+        ("p", "s", 5, 0),
+        ("p", "c", 5, 0),
+    ]
+    assert isinstance(seen[0].type, TypeApplication)
+    assert seen[0].type.constructor.name == "State"
+    assert seen[1].type == _fin(3)
