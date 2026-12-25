@@ -733,6 +733,57 @@ def _option(
     )
 
 
+def _text_ambiguity(graph: _Graph, index: int) -> str | None:
+    """Why a variable's text has more than one reading, if it has.
+
+    Parameters
+    ----------
+    graph : _Graph
+        The graph's layout.
+    index : int
+        The variable's position.
+
+    Returns
+    -------
+    str | None
+        The alphabet and a text it reads twice, or ``None`` when every text
+        over the alphabet has at most one reading.
+    """
+    collision = ambiguous_spelling(graph.symbols[index])
+    if collision is None:
+        return None
+    first, second = collision
+    return (
+        f"over {graph.alphabet_names[index]!r}, whose symbols are not uniquely "
+        f"decodable: {''.join(first)!r} reads as {render_spelling(first)} and "
+        f"as {render_spelling(second)}"
+    )
+
+
+def refuse_ambiguous_word_text(elaborator: _Elaborator) -> None:
+    """Refuse each variable's text constructor its alphabet gives no one reading.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        An elaborator whose module's word constructors are declared.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a string graph is refused.
+    """
+    for name, graph in _graphs(elaborator).items():
+        for index, variable in enumerate(graph.variables):
+            ambiguity = _text_ambiguity(graph, index)
+            if ambiguity is not None:
+                read, split, _ = (member_name(name, variable, role) for role in _ROLES)
+                elaborator.refused_constructors[elaborator.constructors[read].id] = (
+                    f"{read} reads text {ambiguity}; "
+                    f"write the word's symbols with {split}"
+                )
+
+
 def _declare_word(
     elaborator: _Elaborator, name: str, graph: _Graph, index: int, variable: str
 ) -> None:
@@ -798,18 +849,8 @@ def _declare_word(
     )
     elaborator.families[family_name] = family
     elaborator.registry.register_family(family)
-    collision = ambiguous_spelling(graph.symbols[index])
-    if collision is not None:
-        first, second = collision
-        ambiguity = (
-            f"over {graph.alphabet_names[index]!r}, whose symbols are not uniquely "
-            f"decodable: {''.join(first)!r} reads as {render_spelling(first)} and "
-            f"as {render_spelling(second)}"
-        )
-        elaborator.refused_constructors[constructors[0].id] = (
-            f"{constructor_names[0]} reads text {ambiguity}; "
-            f"write the word's symbols with {constructor_names[1]}"
-        )
+    ambiguity = _text_ambiguity(graph, index)
+    if ambiguity is not None:
         option = member_name(name, variable, "option")
         elaborator.refused_computations[option] = (
             f"{option} reads text as {constructor_names[0]} does, {ambiguity}; "
@@ -1283,5 +1324,6 @@ __all__ = [
     "declare_string_graph_queries",
     "declare_string_graph_words",
     "generating_string_graphs",
+    "refuse_ambiguous_word_text",
     "string_graph_members",
 ]

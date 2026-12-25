@@ -10,6 +10,8 @@ the reference machine runs as it runs any computation of the module.
 from __future__ import annotations
 
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl._string_graph_members import refuse_ambiguous_word_text
+from quivers.dsl._text_relation_scores import refuse_ambiguous_tape_text
 from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
 from quivers.qiec.checking import CheckContext, infer_computation
 from quivers.qiec.elimination import free_locals
@@ -37,7 +39,9 @@ def checked_elaborator(
     _Elaborator
         An elaborator whose registry, index sorts, families, constructors,
         effects, instances, handlers and computation signatures are the
-        module's.
+        module's. Its constructors carry the refusals the declarations
+        state: a literal outside the vocabulary of its field, and a text
+        that an alphabet reads in two ways.
     """
     elaborator = _Elaborator(
         QvrQiecSource(
@@ -58,6 +62,9 @@ def checked_elaborator(
         (item.name, elaborator.registry.computation(item.id))
         for item in module.computations
     )
+    elaborator._read_signatures()
+    refuse_ambiguous_tape_text(elaborator)
+    refuse_ambiguous_word_text(elaborator)
     return elaborator
 
 

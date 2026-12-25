@@ -148,18 +148,18 @@ def test_sum_agrees_with_a_definition_exactly_and_in_floating_point(
     [
         (
             'test "sum of two" =\n    let q = [1, 2]\n    expect sum(q, q) == 3 exactly\n',
-            "line 20, col 11: unknown builtin 'sum'",
+            "line 20, col 11: [qiec-primitive] unknown builtin 'sum'",
         ),
         (
             'test "an untyped argument" =\n'
-            "    let grid = [[1, 2], [3, 4]]\n"
+            "    let grid = [[1, 2], [3, true]]\n"
             "    expect sum(grid[0]) == 3\n",
             "the call `sum(grid[0])` passes `grid[0]`, whose type the test does "
             "not know, and is not supported in a property",
         ),
         (
             'test "an untyped record" =\n'
-            "    let rows = [skewed(1), skewed(2)]\n"
+            "    let rows = [skewed(1), 2]\n"
             "    let r = rows[0]\n"
             "    expect r.left == 1 exactly\n",
             "the projection `r.left` reads 'r', whose binding states no type, and "

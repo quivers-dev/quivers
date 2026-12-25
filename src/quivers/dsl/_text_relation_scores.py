@@ -855,6 +855,49 @@ def check_relation_contracts(elaborator: _Elaborator) -> None:
             )
 
 
+def _tape_alphabets(relation: TextRelation | _AbstractRelation) -> tuple[str, ...]:
+    """The alphabet of each tape of a text relation.
+
+    Parameters
+    ----------
+    relation : TextRelation | _AbstractRelation
+        The relation.
+
+    Returns
+    -------
+    tuple[str, ...]
+        One alphabet's name per tape, in order.
+    """
+    if isinstance(relation, _AbstractRelation):
+        return relation.layout.tapes
+    return tuple(tape.alphabet.name for tape in relation_layout(relation.spec).tapes)
+
+
+def refuse_ambiguous_tape_text(elaborator: _Elaborator) -> None:
+    """Refuse each tape's text constructor its alphabet gives no one reading.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        An elaborator whose module's tape constructors are declared.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a relation is refused.
+    """
+    relations = {**_relations(elaborator), **_abstract_relations(elaborator)}
+    for name, relation in relations.items():
+        for index, alphabet in enumerate(_tape_alphabets(relation)):
+            read = member_name(name, f"tape{index}")
+            refusal = _raw_text_refusal(
+                elaborator, alphabet, read, member_name(name, f"tape{index}_split")
+            )
+            if refusal is not None:
+                constructor = elaborator.constructors[read]
+                elaborator.refused_constructors[constructor.id] = refusal
+
+
 def declare_text_relation_words(elaborator: _Elaborator) -> None:
     """Declare the observation families and records of every text relation.
 
@@ -869,14 +912,8 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
         elaborator._program_instance(RANDOM_INSTANCE, "Random")
     sequence = std_list(elaborator)
     for name, relation in relations.items():
-        if isinstance(relation, _AbstractRelation):
-            declaration = relation.declaration
-            alphabet_names = relation.layout.tapes
-        else:
-            declaration = relation.declaration
-            alphabet_names = tuple(
-                tape.alphabet.name for tape in relation_layout(relation.spec).tapes
-            )
+        declaration = relation.declaration
+        alphabet_names = _tape_alphabets(relation)
         if sequence is None:
             for index in range(len(alphabet_names)):
                 reads = member_name(name, f"tape{index}_symbols")
@@ -935,11 +972,6 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
             )
             elaborator.families[family_name] = family
             elaborator.registry.register_family(family)
-            refusal = _raw_text_refusal(
-                elaborator, alphabet, constructor_names[0], constructor_names[1]
-            )
-            if refusal is not None:
-                elaborator.refused_constructors[constructors[0].id] = refusal
             for constructor in constructors:
                 elaborator.constructors[constructor.name] = constructor
                 elaborator.registry.register_constructor(constructor)

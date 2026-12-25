@@ -441,22 +441,7 @@ class _StructuralElaboration:
         _StructuralSignature
             Its families and generated operations.
         """
-        try:
-            runtime = _signature_from_declaration(declaration)
-        except CompileError as error:
-            self._fail(
-                error if error.line else declaration, error.message, code="qiec-kind"
-            )
-        constants = self._constant_types(declaration, runtime)
-        try:
-            families = signature_families(runtime, self.source.module_name, constants)
-            families.registry
-        except CompileError as error:
-            self._fail(
-                error if error.line else declaration, error.message, code="qiec-kind"
-            )
-        except (SignatureFamilyError, ValueError) as error:
-            self._fail(declaration, str(error), code="qiec-kind")
+        runtime, families = self._signature_families(declaration)
         for family in families.families.values():
             if family.name in self.families:
                 self._fail(
@@ -540,6 +525,65 @@ class _StructuralElaboration:
             normalizer_refusal=normalizer_refusal,
             theory=theory,
         )
+
+    def _signature_families(
+        self: _Elaborator, declaration: surface.SyntaxDecl
+    ) -> tuple[Signature, SignatureFamilies]:
+        """The signature a syntax declares, and its sorts as families.
+
+        Parameters
+        ----------
+        declaration : surface.SyntaxDecl
+            The syntax.
+
+        Returns
+        -------
+        tuple[Signature, SignatureFamilies]
+            The signature, and its families with the variable constructors
+            each field binds and the vocabulary each field is closed by.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-kind`` if the declaration is not a signature.
+        """
+        try:
+            runtime = _signature_from_declaration(declaration)
+        except CompileError as error:
+            self._fail(
+                error if error.line else declaration, error.message, code="qiec-kind"
+            )
+        constants = self._constant_types(declaration, runtime)
+        try:
+            families = signature_families(runtime, self.source.module_name, constants)
+            families.registry
+        except CompileError as error:
+            self._fail(
+                error if error.line else declaration, error.message, code="qiec-kind"
+            )
+        except (SignatureFamilyError, ValueError) as error:
+            self._fail(declaration, str(error), code="qiec-kind")
+        return runtime, families
+
+    def _read_signatures(self: _Elaborator) -> None:
+        """Read what a checked module's syntaxes say of their constructors.
+
+        The variable constructors each field binds and the vocabulary that
+        closes a field are part of the syntax, and a checked module keeps
+        its families alone.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a declaration is not a signature.
+        """
+        for statement in self.statements:
+            if isinstance(statement, surface.SyntaxDecl):
+                _, families = self._signature_families(statement)
+                self.constructor_bindings.update(families.bindings)
+                self.vocabulary_checks.update(
+                    dict.fromkeys(families.vocabulary_fields, families)
+                )
 
     def _constant_types(
         self: _Elaborator, declaration: surface.SyntaxDecl, runtime: Signature

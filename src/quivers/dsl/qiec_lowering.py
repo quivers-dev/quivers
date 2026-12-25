@@ -174,11 +174,13 @@ from quivers.dsl._relation_scores import declare_relation_scores, lower_relation
 from quivers.dsl._string_graph_members import (
     declare_string_graph_queries,
     declare_string_graph_words,
+    refuse_ambiguous_word_text,
 )
 from quivers.dsl._text_relation_scores import (
     check_relation_contracts,
     declare_text_relation_queries,
     declare_text_relation_words,
+    refuse_ambiguous_tape_text,
 )
 from quivers.dsl._packed_boolean_outcomes import (
     check_packed_boolean_bodies,
@@ -3548,6 +3550,8 @@ class _Elaborator(
         check_relation_contracts(self)
         declare_text_relation_words(self)
         declare_string_graph_words(self)
+        refuse_ambiguous_tape_text(self)
+        refuse_ambiguous_word_text(self)
         self._declare_computation_signatures()
         declare_laws(self)
         interpretations = declare_interpretations(self, scoped_interpretations)
