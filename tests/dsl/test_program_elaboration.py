@@ -1165,14 +1165,15 @@ def test_a_product_group_checks_each_coordinate_before_flattening(
     ("loc", "message"),
     [
         ("mu[s]", "product index coordinate is outside"),
-        ("0.0", "expected a positive input"),
+        ("0.0", "Normal scale must be a finite positive real number"),
     ],
 )
 def test_product_map_validation_runs_only_at_its_first_consumer(
     loc: str, message: str
 ) -> None:
+    # A literal negative scale is rejected before either map can run.
     source = NESTED_PROJECTED.replace(
-        "loc=mu[s], scale=sigma[s]", f"loc={loc}, scale=-1.0"
+        "loc=mu[s], scale=sigma[s]", f"loc={loc}, scale=-sigma[0]"
     )
     data = dict(_PRODUCT_GROUP_DATA, item_idx=(8, 0, 1, 1))
     with pytest.raises(EvaluationError, match=message):
