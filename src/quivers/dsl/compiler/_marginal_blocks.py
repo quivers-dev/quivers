@@ -2394,6 +2394,9 @@ class EnumeratedObservation(ValueModel):
         without a plate.
     array_shape : tuple[int, ...]
         The extents of the independent array each row holds.
+    entry_rows : bool
+        Whether the parameters are given one row per entry of every row's
+        array, rather than one row per observation row.
     index_map : str or None
         The index map from rows to units; ``None`` when each row is its
         own unit, or every row belongs to the one unit.
@@ -2422,6 +2425,7 @@ class EnumeratedObservation(ValueModel):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     array_shape: tuple[int, ...] = ()
+    entry_rows: bool = False
     index_map: str | None = None
     unit_names: frozenset[str] = frozenset()
     latent_names: frozenset[str] = frozenset()
@@ -2471,6 +2475,7 @@ class EnumeratedObservation(ValueModel):
             self.family,
             self.placeholder if response is None else response,
             array_shape=self.array_shape,
+            entry_rows=self.entry_rows,
         )
 
     def kept_rows(self, conditions: RunConditions) -> torch.Tensor | None:
@@ -2615,7 +2620,7 @@ class EnumeratedObservation(ValueModel):
         weights = self.weights if powers else None
         if kept is not None:
             return self._kept_scores(env, theta, response, weights, kept)
-        if weights is None and self.event is None:
+        if weights is None and self.event is None and not self.array_shape:
             score = self.family.log_prob(theta, response)
         else:
             declared = self.declared(response)
@@ -2691,10 +2696,10 @@ class EnumeratedObservation(ValueModel):
         response = response.index_select(0, active.to(response.device))
         arrays = tuple(torch.arange(extent) for extent in self.array_shape)
         roles = self.roles(env)
-        if theta.dim() and int(theta.shape[0]) not in (
-            1,
-            int(declared.response.shape[0]),
-        ):
+        given = int(declared.response.shape[0]) * (
+            math.prod(self.array_shape) if self.entry_rows else 1
+        )
+        if theta.dim() and int(theta.shape[0]) not in (1, given):
             # A shared parameter without a row axis.
             theta = theta.unsqueeze(0)
         score = (

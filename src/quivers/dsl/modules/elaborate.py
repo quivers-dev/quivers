@@ -104,6 +104,8 @@ from quivers.dsl.ast_nodes import (
     ObserveStep,
     ProgramDecl,
     ProgramSpec,
+    DistributionSpec,
+    QiecDistributionDecl,
     ProgramStep,
     QiecEffectRow,
     QiecReturnComputation,
@@ -257,6 +259,7 @@ MODULE_LANGUAGE_KINDS = frozenset(
         "computation_spec",
         "deduction_spec",
         "program_spec",
+        "distribution_spec",
         "module_spec",
         "signature_include",
     }
@@ -280,6 +283,7 @@ _SPECIFICATION_FORMS: Mapping[str, ItemForm] = {
     "computation_spec": "value",
     "deduction_spec": "deduction",
     "program_spec": "program",
+    "distribution_spec": "distribution",
     "module_spec": "module",
 }
 """The statements that state a signature item by its kind, type, or header."""
@@ -289,6 +293,7 @@ _SPECIFICATION_WHATS: Mapping[str, str] = {
     "computation_spec": "a computation without a body",
     "deduction_spec": "a deduction without rules",
     "program_spec": "a program without a body",
+    "distribution_spec": "a distribution without a density",
     "module_spec": "a module without a body",
 }
 """The specification statements a module body refuses, as people read them."""
@@ -979,6 +984,7 @@ ItemForm: TypeAlias = Literal[
     "value",
     "deduction",
     "program",
+    "distribution",
     "morphism",
     "module",
     "member",
@@ -1558,8 +1564,8 @@ class Witness:
 
     Parameters
     ----------
-    statements : a computation, interpretation, relation, or tuple of statements
-        The module boundary's realized computation or relation, an
+    statements : a computation, interpretation, relation, distribution, or tuple of statements
+        The module boundary's realized computation, relation or distribution, an
         interpretation at a functor's argument, or the declarations a
         program item's witness consists of.
     message : str
@@ -1573,12 +1579,17 @@ class Witness:
         statements: QiecComputationDecl
         | QiecInterpretationDecl
         | RelationSpec
+        | DistributionSpec
         | tuple[QiecComputationDecl | ProgramDecl, ...],
         message: str,
         location: SourceLocation,
     ) -> None:
         self.statements: tuple[
-            QiecComputationDecl | QiecInterpretationDecl | RelationSpec | ProgramDecl,
+            QiecComputationDecl
+            | QiecInterpretationDecl
+            | RelationSpec
+            | DistributionSpec
+            | ProgramDecl,
             ...,
         ] = statements if isinstance(statements, tuple) else (statements,)
         self.message = message
@@ -7174,6 +7185,15 @@ class ModuleSystem:
                 raise TypeError(f"program item {item.name!r} walked to {spec.kind}")
             self._match_program(item, spec, symbol, declared, prefix, location, probe)
             return
+        if item.form == "distribution":
+            if not isinstance(spec, DistributionSpec):
+                raise TypeError(
+                    f"distribution item {item.name!r} walked to {spec.kind}"
+                )
+            self._match_distribution(
+                item, spec, symbol, declared, prefix, location, probe
+            )
+            return
         if item.form == "morphism":
             if not isinstance(spec, MorphismDecl) or not isinstance(
                 declared, MorphismDecl
@@ -7420,6 +7440,112 @@ class ModuleSystem:
                 (returns, program),
                 f"{prefix}: program {item.name!r} does not return a value of the "
                 "specified type",
+                location,
+            )
+        )
+
+    def _match_distribution(
+        self,
+        item: SignatureItem,
+        spec: DistributionSpec,
+        symbol: Symbol,
+        declared: Statement,
+        prefix: str,
+        location: SourceLocation,
+        probe: ModuleIdentity,
+    ) -> None:
+        """Check a module's distribution against a signature's distribution item.
+
+        The parameters must have the specified names in the specified order,
+        since a draw may give an argument by name. The distribution must
+        have a ``log_density`` and every member the specification lists; each
+        is witnessed by a computation that calls it at the specified type
+        and row. The support and the constraints are compared by the
+        contracts the two headers declare.
+
+        Parameters
+        ----------
+        item : SignatureItem
+            The item.
+        spec : DistributionSpec
+            Its walked specification.
+        symbol : Symbol
+            The module's declaration of it.
+        declared : Statement
+            That declaration, walked.
+        prefix : str
+            The mismatch message's opening.
+        location : SourceLocation
+            Where the match is required.
+        probe : ModuleIdentity
+            The transparent sealing the match is checked through.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-mismatch`` for a declaration that is not a
+            distribution, another telescope or parameter list, or a missing
+            member.
+        """
+        callee = self.realize(symbol, "checking")
+        if not isinstance(
+            declared, QiecDistributionDecl | DistributionSpec
+        ) or not isinstance(callee, NamedRealization):
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: {item.name!r} is not a distribution",
+                location,
+            )
+        if _kinds(spec.binders) != _kinds(declared.binders):
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: distribution {item.name!r} has "
+                f"{len(declared.binders)} static binder(s) and the signature "
+                f"specifies {len(spec.binders)}, or their kinds differ",
+                location,
+            )
+        names = tuple(parameter.name for parameter in spec.parameters)
+        found = tuple(parameter.name for parameter in declared.parameters)
+        if names != found:
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: distribution {item.name!r} takes the parameters "
+                f"({', '.join(found)}), and the signature specifies "
+                f"({', '.join(names)})",
+                location,
+            )
+        members = _specified_members(spec)
+        provided = {member.name for member in _declared_member_headers(declared)}
+        required = ", ".join(repr(member.name) for member in members)
+        for member in members:
+            if member.name not in provided:
+                raise module_error(
+                    "signature-mismatch",
+                    f"{prefix}: distribution {item.name!r} has no member "
+                    f"{member.name!r}; the signature requires {required}"
+                    + ("" if spec.members else " alone, as its header lists no member"),
+                    location,
+                )
+        witness_name = flat_name(probe, item.name)
+        for member in members:
+            self.witnesses.append(
+                Witness(
+                    _member_call(
+                        spec,
+                        member,
+                        member_name(witness_name, member.name),
+                        member_name(callee.name, member.name),
+                    ),
+                    f"{prefix}: member {member.name!r} of distribution "
+                    f"{item.name!r} does not have the specified type and effect row",
+                    location,
+                )
+            )
+        self.witnesses.append(
+            Witness(
+                spec.with_(name=witness_name, realization=callee.name),
+                f"{prefix}: distribution {item.name!r} has another support or "
+                "another parameter constraint than the signature specifies",
                 location,
             )
         )
@@ -11216,7 +11342,109 @@ def _postulated(statement: Statement) -> tuple[str, ...]:
         return (statement.name + PROGRAM_VALUE,)
     if isinstance(statement, QiecComputationSpec):
         return (statement.name,)
+    if isinstance(statement, DistributionSpec):
+        return tuple(
+            member_name(statement.name, member.name)
+            for member in _specified_members(statement)
+        )
     return ()
+
+
+def _specified_members(spec: DistributionSpec) -> tuple[QiecComputationSpec, ...]:
+    """The members a distribution's specification requires.
+
+    Parameters
+    ----------
+    spec : DistributionSpec
+        The specification.
+
+    Returns
+    -------
+    tuple[QiecComputationSpec, ...]
+        The members it lists, after the ``log_density`` every distribution
+        has when it does not list one.
+    """
+    if any(member.name == "log_density" for member in spec.members):
+        return spec.members
+    taken = {parameter.name for parameter in spec.parameters}
+    value = "value"
+    while value in taken:
+        value += "'"
+    density = QiecComputationSpec(
+        name="log_density",
+        parameters=(QiecValueParameter(name=value, type_expr=spec.result_type),),
+        result_type=QiecTypeName(name="Real"),
+        effects=QiecEffectRow(),
+        line=spec.line,
+        col=spec.col,
+    )
+    return (density, *spec.members)
+
+
+def _declared_member_headers(
+    declared: QiecDistributionDecl | DistributionSpec,
+) -> tuple[QiecComputationDecl | QiecComputationSpec, ...]:
+    """The members a distribution is known to have.
+
+    Parameters
+    ----------
+    declared : QiecDistributionDecl | DistributionSpec
+        The distribution, declared in full or known by its specification.
+
+    Returns
+    -------
+    tuple[QiecComputationDecl | QiecComputationSpec, ...]
+        Its members.
+    """
+    if isinstance(declared, DistributionSpec):
+        return _specified_members(declared)
+    return declared.members
+
+
+def _member_call(
+    spec: DistributionSpec, member: QiecComputationSpec, name: str, callee: str
+) -> QiecComputationDecl:
+    """A computation of a member's specified type that calls a computation.
+
+    Parameters
+    ----------
+    spec : DistributionSpec
+        The specification of the member's distribution, whose binders and
+        parameters every member takes before its own.
+    member : QiecComputationSpec
+        The member.
+    name : str
+        The computation's name.
+    callee : str
+        The computation it calls, at the same arguments.
+
+    Returns
+    -------
+    QiecComputationDecl
+        The computation.
+    """
+    binders = (*spec.binders, *member.binders)
+    parameters = (*spec.parameters, *member.parameters)
+    return QiecComputationDecl(
+        name=name,
+        binders=binders,
+        parameters=parameters,
+        result_type=member.result_type,
+        effects=member.effects,
+        body=QiecCallComputation(
+            callee=callee,
+            static_arguments=tuple(
+                QiecTypeName(name=binder) for binder in _binder_names(binders)
+            ),
+            arguments=tuple(
+                LetExprVar(name=parameter.name) for parameter in parameters
+            ),
+            line=member.line,
+            col=member.col,
+        ),
+        line=member.line,
+        col=member.col,
+    )
 
 
 def _program_skolem(spec: ProgramSpec) -> tuple[Statement, ...]:
@@ -11392,6 +11620,28 @@ def _skolem(statement: Statement) -> Statement:
                     line=statement.line,
                     col=statement.col,
                 ),
+            ),
+            line=statement.line,
+            col=statement.col,
+        )
+    if isinstance(statement, DistributionSpec):
+        # Each member calls itself, so it is typed as specified and never
+        # run; a member's computation takes the header's binders and
+        # parameters, which the declaration gives every member.
+        return QiecDistributionDecl(
+            name=statement.name,
+            binders=statement.binders,
+            parameters=statement.parameters,
+            result_type=statement.result_type,
+            options=statement.options,
+            members=tuple(
+                _member_call(
+                    statement,
+                    member,
+                    member.name,
+                    member_name(statement.name, member.name),
+                ).with_(binders=member.binders, parameters=member.parameters)
+                for member in _specified_members(statement)
             ),
             line=statement.line,
             col=statement.col,

@@ -24,7 +24,7 @@ from __future__ import annotations
 import didactic.api as dx
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from math import prod
@@ -68,6 +68,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
     ExprIdent,
     LetExprBinOp,
     LetExprCall,
@@ -145,6 +146,7 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.checking import (
+    _parameter_expectation,
     _plated_sample_type,
     CheckContext,
     ComputationSignature,
@@ -376,6 +378,8 @@ from quivers.dsl.pure_builtins import (
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.ast_nodes.program_steps import plain_indices
 from quivers.dsl.draw_value_calls import (
+    NotAValue,
+    applied_argument,
     argument_expression,
     is_value_call,
 )
@@ -1957,14 +1961,27 @@ def _gathered_tables(steps: Sequence[ProgramStep]) -> dict[str, int]:
         for step in body:
             if isinstance(step, MarginalizeStep):
                 visit(step.scope)
+            expressions: list[LetExprNode] = []
             if isinstance(step, SampleStep | ObserveStep | MarginalizeStep):
                 for argument in step.args or ():
-                    whole.update(_argument_names(argument))
-            if not isinstance(step, LetStep | ScoreStep):
-                continue
+                    written = (
+                        argument.value
+                        if isinstance(argument, DrawArgNamed)
+                        else argument
+                    )
+                    if isinstance(written, DrawArgIndex) and is_value_call(written):
+                        # An argument that computes its index is lowered as
+                        # the let expression it writes.
+                        expressions.append(argument_expression(written))
+                    else:
+                        whole.update(_argument_names(argument))
+            elif isinstance(step, LetStep | ScoreStep):
+                expressions.append(step.value)
             gathered: dict[str, int] = {}
             reads: dict[str, int] = {}
-            for node in walk_let_expr(step.value):
+            for node in (
+                node for expression in expressions for node in walk_let_expr(expression)
+            ):
                 if isinstance(node, LetExprVar):
                     reads[node.name] = reads.get(node.name, 0) + 1
                 if not isinstance(node, LetExprIndex):
@@ -4401,6 +4418,8 @@ def _argument_names(argument: DrawArg) -> list[str]:
             argument.name,
             *(name for index in argument.indices for name in free_let_names(index)),
         ]
+    if isinstance(argument, DrawArgValue):
+        return list(free_let_names(argument.value))
     if isinstance(argument, DrawArgList):
         return [name for item in argument.items for name in _argument_names(item)]
     if isinstance(argument, DrawArgDist):
@@ -12934,10 +12953,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if record.measure:
             # A measure family denotes a measure of any mass, which the
             # step normalizes at its boundary: the construction itself is
-            # unplated, and the normalization carries the step's plate.
+            # unplated, and the normalization carries the step's plate. The
+            # clause's axes are the law's own or independent copies of it, so
+            # the construction is read at the other axes alone.
+            named = self._clause_axes(step, plate)
+            outer = plate.batch[: len(plate.batch) - len(named) + len(plate.event)]
             positions = tuple(
                 (axis, Local(name=f"__measure_coordinate_{i}", type=INT))
-                for i, axis in enumerate(plate.batch)
+                for i, axis in enumerate(outer)
             )
             inner_scope = (
                 _Scope(
@@ -12957,6 +12980,21 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             # conditional measure at each declared batch coordinate rather
             # than making a vector-valued inner event and replicating it again.
             inner_type = self._value_type(inner, inner_scope.context(), step)
+            plate = self._named_law_axes(step, plate, outer, named, inner_type)
+            if outer and plate.batch + plate.event != outer:
+                # The law has no axis of its own. Its copies along the clause
+                # are drawn together at each element of the outer plate, so
+                # that a parameter is read at that element alone.
+                copies = self._normalized_law(
+                    inner,
+                    PlateShape(batch=named),
+                    inner_scope,
+                    ("programs", state.declaration.name, "sites", site, "copies"),
+                    step,
+                )
+                inner = copies
+                inner_type = copies.result_type
+                plate = PlateShape(batch=outer)
             if positions:
                 scope.referenced.update(inner_scope.referenced - scope.locals.keys())
             dimensions = ()
@@ -12968,24 +13006,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     body=inner,
                     result_type=tensor_type(inner_type, dimensions),
                 )
-            normalize = self.distribution_families["Normalize"]
             path = ("programs", state.declaration.name, "sites", site, "distribution")
-            provisional = DistributionValue(
-                family=normalize.id,
-                name=normalize.name,
-                arguments=(("base", inner),),
-                result_type=sampleable_type(REAL),
-                origin=_origin_at(self, path, "distribution", step),
-                plate=plate,
-            )
-            value = DistributionValue(
-                family=normalize.id,
-                name=normalize.name,
-                arguments=(("base", inner),),
-                result_type=self._plated_type(provisional, scope, step),
-                origin=provisional.origin,
-                plate=plate,
-            )
+            value = self._normalized_law(inner, plate, scope, path, step)
             self._value_type(value, scope.context(), step)
             return value
         if morphism is not None and self._conditional_map(morphism, record.name):
@@ -13015,6 +13037,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         arguments, plate = self._unify_event_shape(
             record, arguments, plate, scope, state, step, statics
         )
+        self._refuse_unnamed_axes(record, step, plate, arguments, scope)
         path = ("programs", state.declaration.name, "sites", site, "distribution")
         value = DistributionValue(
             family=record.id,
@@ -13031,6 +13054,139 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._report_codomain_draw(record, step, site, value, scope, state)
         self._value_type(value, scope.context(), step)
         return value
+
+    def _normalized_law(
+        self: _Elaborator,
+        base: Value,
+        plate: PlateShape,
+        scope: _Scope,
+        path: tuple[str, ...],
+        step: SampleStep | ObserveStep | MarginalizeStep,
+    ) -> DistributionValue:
+        """The probability law of a measure, drawn over a plate.
+
+        Parameters
+        ----------
+        base : Value
+            The measure, or one for each element of the plate's batch.
+        plate : PlateShape
+            The plate.
+        scope : _Scope
+            The scope the measure is written in.
+        path : tuple[str, ...]
+            The origin path of the construction.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+
+        Returns
+        -------
+        DistributionValue
+            The normalization of the measure at the plate.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the kernel rejects the construction.
+        """
+        normalize = self.distribution_families["Normalize"]
+        provisional = DistributionValue(
+            family=normalize.id,
+            name=normalize.name,
+            arguments=(("base", base),),
+            result_type=sampleable_type(REAL),
+            origin=_origin_at(self, path, "distribution", step),
+            plate=plate,
+        )
+        return provisional.with_(
+            result_type=self._plated_type(provisional, scope, step)
+        )
+
+    def _clause_axes(
+        self: _Elaborator,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        plate: PlateShape,
+    ) -> tuple[PlateAxis, ...]:
+        """The axes a step's ``over`` clause gives its plate, in order.
+
+        Parameters
+        ----------
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        plate : PlateShape
+            The plate read off the step, whose last axes are the clause's.
+
+        Returns
+        -------
+        tuple[PlateAxis, ...]
+            The axes, empty for a step with no clause.
+        """
+        if isinstance(step, MarginalizeStep) or not (over := _step_over(step)):
+            return plate.event
+        return (*plate.batch, *plate.event)[-len(over) :]
+
+    def _named_law_axes(
+        self: _Elaborator,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        plate: PlateShape,
+        outer: tuple[PlateAxis, ...],
+        named: tuple[PlateAxis, ...],
+        law: TypeExpr,
+    ) -> PlateShape:
+        """Read a clause's axes as the ones the drawn law already has.
+
+        A law such as ``Independent(base=Normal(loc=u))`` with ``u`` over
+        ``B`` has the axis ``B`` itself. ``[over=B]`` names that axis, as it
+        names the axis of a parameter of a scalar family, and adds none. A
+        law with no axis of its own is drawn once per element of the clause's.
+
+        Parameters
+        ----------
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        plate : PlateShape
+            The plate read off the step.
+        outer : tuple[PlateAxis, ...]
+            The plate's axes before the clause's.
+        named : tuple[PlateAxis, ...]
+            The clause's axes.
+        law : TypeExpr
+            The ``Sampleable`` type of the law at one element of the batch.
+
+        Returns
+        -------
+        PlateShape
+            The plate, without the clause's axes when the law has them.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the law's axes are not the ones the clause names.
+        """
+        assert isinstance(law, TypeApplication)
+        shape = tensor_shape(cast(TypeExpr, law.arguments[0]))
+        if not named or shape is None or not shape[1]:
+            return plate
+        sizes = tuple(axis.size for axis in named)
+        if tuple(shape[1]) != sizes:
+            draw = (
+                step.var if isinstance(step, MarginalizeStep) else ", ".join(step.vars)
+            )
+            own, stated = (
+                joined([mention_static(size) for size in extents], " x ")
+                for extents in (shape[1], sizes)
+            )
+            self._fail(
+                step,
+                phrase(
+                    f"the law drawn at {draw!r} has axes of ",
+                    *own,
+                    " entries, and its `over` clause names axes of ",
+                    *stated,
+                    "; name the law's own axes, or omit the clause",
+                ),
+                code="qiec-distribution",
+            )
+        return PlateShape(batch=outer, event=())
 
     def _binds_statics(self: _Elaborator, name: str) -> bool:
         """Whether a name is a declared distribution with static binders.
@@ -14107,24 +14263,161 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     if isinstance(step, MarginalizeStep)
                     else ", ".join(step.vars)
                 )
-                first_pieces, second_pieces = (
-                    joined([mention_static(axis.size) for axis in extent], " x ")
-                    for extent in (axes, found)
+                first, second = (
+                    tuple(axis.size for axis in extent) for extent in (axes, found)
                 )
+                shorter, longer = sorted((first, second), key=len)
                 self._fail(
                     step,
                     phrase(
-                        f"{record.name} draw of {draw!r} reads parameters of ",
-                        *first_pieces,
+                        f"{record.name} draw of {draw!r} reads parameters over axes of ",
+                        *self._extents(first),
                         " and ",
-                        *second_pieces,
-                        " entries, which do not broadcast to one extent",
+                        *self._extents(second),
+                        " entries, and has no clause that names the draw's axes",
+                        *(
+                            (
+                                "; write ",
+                                *self._clause_over(
+                                    longer, before_event=record.event_rank > 0
+                                ),
+                            )
+                            if longer[len(longer) - len(shorter) :] == shorter
+                            else (
+                                "; no clause fits both, since a parameter's axes "
+                                "are the last of the draw's",
+                            )
+                        ),
                     ),
                     code="qiec-program",
                 )
         if axes is None:
             return plate
         return PlateShape(batch=axes, event=())
+
+    def _refuse_unnamed_axes(
+        self: _Elaborator,
+        record: DistributionFamily,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        plate: PlateShape,
+        arguments: list[tuple[str, Value]],
+        scope: _Scope,
+    ) -> None:
+        """Refuse a plated draw whose parameter has axes nothing names.
+
+        A parameter of a plated draw ranges over the last of the draw's
+        axes. One with other axes needs them named by an ``over`` clause.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        plate : PlateShape
+            The draw's plate.
+        arguments : list[tuple[str, Value]]
+            The lowered arguments.
+        scope : _Scope
+            The scope.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the step has no ``over`` clause and a parameter has axes the
+            plate does not end with.
+        """
+        if (
+            isinstance(step, MarginalizeStep)
+            or _step_over(step)
+            or (isinstance(step, ObserveStep) and (step.via or step.via_axes))
+        ):
+            return
+        axes = tuple(axis.size for axis in plate.batch)
+        if not axes:
+            return
+        parameters = {parameter.name: parameter for parameter in record.parameters}
+        for name, value in arguments:
+            type_ = self._value_type(value, scope.context(), step)
+            shape = tensor_shape(type_)
+            if shape is None or name not in parameters:
+                continue
+            batch = tuple(shape[1][: len(shape[1]) - parameters[name].rank])
+            if not batch or (
+                _parameter_expectation(
+                    parameters[name], type_, plate, event_rank=record.event_rank
+                )
+                is None
+            ):
+                continue
+            extra = batch[len(axes) :] if batch[: len(axes)] == axes else batch
+            self._fail(
+                step,
+                phrase(
+                    f"parameter {name!r} of {record.name!r} has axes of ",
+                    *self._extents(batch),
+                    " entries, and the draw is over a plate of ",
+                    *self._extents(axes),
+                    "; name the axes of ",
+                    *self._extents(extra),
+                    " entries with ",
+                    *self._clause_over(extra, before_event=record.event_rank > 0),
+                ),
+                code="qiec-distribution",
+            )
+
+    @staticmethod
+    def _extents(sizes: Iterable[IndexTerm]) -> tuple[str | Mention, ...]:
+        """The pieces of a phrase that gives the extents of several axes.
+
+        Parameters
+        ----------
+        sizes : Iterable[IndexTerm]
+            The extents, outermost first.
+
+        Returns
+        -------
+        tuple[str | Mention, ...]
+            The extents, separated by a multiplication sign.
+        """
+        return joined([mention_static(size) for size in sizes], " x ")
+
+    def _clause_over(
+        self: _Elaborator, sizes: tuple[IndexTerm, ...], *, before_event: bool = False
+    ) -> tuple[str | Mention, ...]:
+        """The pieces of a phrase that gives the ``over`` clause for some axes.
+
+        Parameters
+        ----------
+        sizes : tuple[IndexTerm, ...]
+            The extents of the axes, outermost first.
+        before_event : bool
+            Whether the clause goes on to name the variate's own axes.
+
+        Returns
+        -------
+        tuple[str | Mention, ...]
+            The clause itself when each extent is that of one declared
+            object alone, else its description.
+        """
+        named = [
+            [
+                name
+                for name, info in self._program_objects.items()
+                if info.extent is not None and _extent(info.extent) == size
+            ]
+            for size in sizes
+        ]
+        if before_event or any(len(names) != 1 for names in named):
+            return (
+                "an `over` clause that names axes of ",
+                *self._extents(sizes),
+                " entries",
+                *((" and then the variate's own",) if before_event else ()),
+            )
+        over = [names[0] for names in named]
+        written = over[0] if len(over) == 1 else f"[{', '.join(over)}]"
+        return (f"`[over={written}]`",)
 
     def _axis(self: _Elaborator, name: str, node: object) -> PlateAxis:
         """A plate axis named by an object with a known extent.
@@ -14680,7 +14973,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                                     | DrawArgIndex
                                     | DrawArgList
                                     | DrawArgDist
-                                    | DrawArgScalar,
+                                    | DrawArgScalar
+                                    | DrawArgValue,
                                 )
                                 else [argument]
                                 if isinstance(argument, str)
@@ -15196,6 +15490,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return self._indexed_argument(
                 argument.name, plain_indices(argument), element, scope, state, node
             )
+        if isinstance(argument, DrawArgValue):
+            return self._let_value(argument.value, scope, state, node)
         if isinstance(argument, DrawArgList) and constraint == "sampleable":
             return self._distribution_list(argument, scope, state, node)
         if isinstance(argument, DrawArgList):
@@ -15203,14 +15499,30 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if isinstance(argument, DrawArgDist):
             if constraint == "sampleable":
                 return self._nested_distribution(argument, scope, state, node)
-            if not is_value_call(argument):
+            try:
+                applied = applied_argument(
+                    argument,
+                    lambda name: (
+                        name not in self.distribution_families
+                        and (
+                            name in self.computation_signatures
+                            or name in self._lambda_macros
+                            or scope.lookup(name) is not None
+                        )
+                    ),
+                )
+                value = argument_expression(applied)
+            except NotAValue as error:
                 self._fail(
                     node,
-                    f"a nested distribution {argument.family!r} fills a parameter "
-                    "that takes a value",
+                    f"a nested distribution {error.called!r} fills a parameter "
+                    "that takes a value"
+                    if error.called in self.distribution_families
+                    else f"{error.called!r}, called in a draw's argument, is no "
+                    "builtin, computation or function in scope",
                     code="qiec-program",
                 )
-            return self._let_value(argument_expression(argument), scope, state, node)
+            return self._let_value(value, scope, state, node)
         text = str(argument)
         if _is_number_text(text):
             return _literal(
@@ -15790,8 +16102,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     ) -> Value:
         """Lower ``base[i][j]`` as the let expression ``base[i][j]`` is lowered.
 
-        The base is declared as an input first when no step binds it, and
-        its open axes take the sizes of the types of its indices; the selection itself is the let expression's, so an index selects
+        An undeclared input has one axis per index. A finite element
+        determines its axis size. A position leaves that extent to the
+        input's other uses or its data. The selection itself reads
         the same axis in a draw argument as in a ``let``.
 
         Parameters
@@ -15817,8 +16130,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Raises
         ------
         QiecDiagnosticError
-            If an index is unbound, the base is unbound and its first index
-            is not an element of a finite type, the base is not a tensor, or the
+            If an index is unbound, the base is not a tensor, or the
             selection is one a ``let`` refuses.
         """
         line = int(getattr(node, "line", 0))
@@ -15845,22 +16157,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if pinned is not None:
             source = self._declare_parameter(base, pinned, "data", scope, state, node)
         if source is None:
-            reader = scope.lookup(indices[0])
-            size = (
-                None
-                if reader is None
-                else self._element_count(_element_type(reader.type))
-            )
-            if size is None:
-                self._fail(
-                    node,
-                    f"input {base!r} is indexed by {indices[0]!r}, which is not an "
-                    "element of a finite type and gives the axis no size; declare "
-                    f"{base!r} in the program's header",
-                    code="qiec-program",
-                )
+            extents = self._open_extents(base, len(indices), state)
             source = self._declare_parameter(
-                base, tensor_type(element, (size,)), "data", scope, state, node
+                base, tensor_type(element, extents), "data", scope, state, node
             )
         self._size_read_axes(base, gathered, scope, state)
         source = scope.lookup(base)
@@ -15999,7 +16298,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if consumed > len(axes) or tuple(shape[1][:consumed]) != axes[-consumed:]:
             self._fail(
                 node,
-                f"{label} has batch axes that do not follow the declared plate",
+                phrase(
+                    f"{label} has axes of ",
+                    *self._extents(shape[1][:consumed]),
+                    " entries, and the law it is inside is read at each element of "
+                    "a plate of ",
+                    *self._extents(axes),
+                    "; to draw the law over axes of its own, write it as the base "
+                    "of `Independent`",
+                ),
                 code="qiec-distribution",
             )
         for _, position in positions[-consumed:]:
@@ -19198,6 +19505,8 @@ def _draw_dependencies(step: SampleStep) -> set[str]:
             names.add(argument.name)
             for index in argument.indices:
                 names.update(free_let_names(index))
+        elif isinstance(argument, DrawArgValue):
+            names.update(free_let_names(argument.value))
         elif isinstance(argument, DrawArgDist | DrawArgList):
             for item in (
                 argument.args if isinstance(argument, DrawArgDist) else argument.items

@@ -14,9 +14,15 @@ import torch
 import torch.distributions as td
 
 from quivers.continuous.families import ConditionalNormal
-from quivers.continuous.morphisms import SampledComposition
+from quivers.continuous.morphisms import (
+    FanOutMorphism,
+    ProductContinuousMorphism,
+    SampledComposition,
+)
+from quivers.continuous.programs import Draw, MonadicProgram
 from quivers.continuous.scan import ScanMorphism
 from quivers.continuous.spaces import Euclidean, ProductSpace
+from quivers.dsl import loads
 
 _INPUT = Euclidean(name="Input", dim=2)
 _HIDDEN = Euclidean(name="Hidden", dim=3)
@@ -131,3 +137,61 @@ def test_a_scan_pushes_coordinates_to_the_final_state_of_their_trajectory() -> N
     torch.testing.assert_close(scan.push_base(x, base), states[:, -1])
     torch.testing.assert_close(final, states[:, -1])
     torch.testing.assert_close(density, _transition_density(scan, x, states))
+
+
+def test_a_scan_over_a_program_cell_has_no_density() -> None:
+    """The scan answers for its cell, alone and as the end of a chain."""
+    kernel = _scan()
+    domain = ProductSpace(components=(_INPUT, _HIDDEN))
+    transition = ConditionalNormal(domain, _HIDDEN)
+    scan = ScanMorphism(
+        MonadicProgram(
+            domain,
+            _HIDDEN,
+            steps=[Draw(names=("state",), morphism=transition)],
+            return_vars=("state",),
+        )
+    )
+    assert kernel.has_conditional_density()
+    assert not scan.has_conditional_density()
+    x = torch.randn(2, 4, 2)
+    trajectory = scan.rsample_trajectory(x)
+    with pytest.raises(ValueError) as failure:
+        scan.log_prob(x, trajectory)
+    assert str(failure.value) == (
+        "ScanMorphism.log_prob: MonadicProgram has no conditional density, so "
+        "the scan's trajectory cannot be scored. Scan the cell inside a program "
+        "and score the program's own draws."
+    )
+    embed = ConditionalNormal(_INPUT, _INPUT)
+    chain = SampledComposition(embed, scan)
+    with pytest.raises(ValueError, match="has no conditional density"):
+        chain.log_prob(x[:, 0], trajectory[:, :1])
+    for whole, part in (
+        (chain, SampledComposition(embed, kernel)),
+        (
+            ProductContinuousMorphism(embed, scan),
+            ProductContinuousMorphism(embed, kernel),
+        ),
+        (FanOutMorphism([embed, scan]), FanOutMorphism([embed, kernel])),
+    ):
+        assert not whole.has_conditional_density()
+        assert part.has_conditional_density()
+
+
+@pytest.mark.parametrize("chain", ["scan(cell)", "embed >> scan(cell)"])
+def test_an_exported_scan_over_a_program_is_not_scored(chain: str) -> None:
+    """The program's score refuses rather than leaving the scan out."""
+    program = loads(f"""
+object In : Real 1
+object Val : Real 1
+morphism embed : In -> In ~ Normal
+program cell(u, before) : In * Val -> Val
+    let mean = 0.5 * before + u
+    let state <- sample Normal(loc=mean, scale=0.4)
+    return state
+define run = {chain}
+export run
+""")
+    with pytest.raises(ValueError, match="has no conditional density"):
+        program.log_prob(torch.randn(2, 1), torch.randn(2, 1))

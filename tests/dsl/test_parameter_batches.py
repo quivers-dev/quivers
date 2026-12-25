@@ -278,7 +278,7 @@ def test_a_categorical_draws_one_class_per_row_of_its_probabilities() -> None:
 
 
 def test_parameters_whose_batches_differ_are_refused_at_the_draw() -> None:
-    """Batches that do not broadcast to one extent are refused with the draw's line."""
+    """Batches that no one clause fits are refused with the draw's line."""
     covariances = f"[{IDENTITY}, {IDENTITY}, {IDENTITY}]"
     source = _source(
         "    let m = [[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]\n"
@@ -286,6 +286,6 @@ def test_parameters_whose_batches_differ_are_refused_at_the_draw() -> None:
     )
     with pytest.raises(
         QiecDiagnosticError,
-        match=r":6:4: .*reads parameters of 2 and 3 entries, which do not broadcast",
+        match=r":6:4: .*reads parameters over axes of 2 and 3 entries, .*no clause fits both",
     ):
         loads(source)

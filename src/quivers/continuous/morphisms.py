@@ -22,7 +22,7 @@ from torch.distributions import constraints as _constraints
 from quivers.continuous.spaces import ContinuousSpace, Euclidean, ProductSpace
 from quivers.core.morphisms import Morphism, _require_finite
 from quivers.core.morphisms import Morphism as _CatMorphism
-from quivers.core.objects import SetObject
+from quivers.core.objects import CoproductSet, ProductSet, SetObject, ValueSet
 
 type BoundEvent = dict[str, torch.Tensor | float | int | None]
 """The recording and truncation roles of an observation at one run's
@@ -40,9 +40,66 @@ node at roughly seven standard deviations, far outside the region any
 finite point set resolves."""
 
 
+def _require_density(
+    composite: "ContinuousMorphism", part: "ContinuousMorphism | None"
+) -> None:
+    """Refuse to score a composite with a part that has no density.
+
+    Parameters
+    ----------
+    composite : ContinuousMorphism
+        The composition, product or fan.
+    part : ContinuousMorphism | None
+        The part its score cannot read, if any.
+
+    Raises
+    ------
+    ValueError
+        If there is such a part.
+    """
+    if part is None:
+        return
+    remedy = (
+        "It is a deterministic map: compare its value, "
+        "`point_mass_value`, with the output instead."
+        if part.is_point_mass
+        else "Bind it to a draw step of its own and score its own draws."
+    )
+    raise ValueError(
+        f"{type(composite).__name__}.log_prob: no density at the output in "
+        f"{composite.codomain!s}, since its part {type(part).__name__}, with "
+        f"values in {part.codomain!s}, has no conditional density. {remedy}"
+    )
+
+
 def _is_discrete(space: AnySpace) -> bool:
     """Check whether a space is discrete (SetObject)."""
     return isinstance(space, SetObject)
+
+
+def has_counting_measure(space: AnySpace) -> bool:
+    """Whether densities on a space are taken against counting measure.
+
+    A finite set and the integers have counting measure, and a continuous
+    space Lebesgue measure, or the volume of its manifold. A product or a sum
+    of spaces is counted when every part is.
+
+    Parameters
+    ----------
+    space : AnySpace
+        The space.
+
+    Returns
+    -------
+    bool
+        True for a finite set, for the integers, and for a product of such
+        spaces.
+    """
+    if isinstance(space, ProductSpace | ProductSet | CoproductSet):
+        return all(has_counting_measure(part) for part in space.components)
+    if isinstance(space, ValueSet):
+        return space.counted
+    return _is_discrete(space)
 
 
 def _next_power_of_two(count: int) -> int:
@@ -559,6 +616,29 @@ class ContinuousMorphism(nn.Module, ABC):
         del x
         return None
 
+    @property
+    def is_point_mass(self) -> bool:
+        """Whether the conditional law is a point mass at every input.
+
+        Such a morphism gives the point as
+        [`point_mass_value`][quivers.continuous.morphisms.ContinuousMorphism.point_mass_value].
+        """
+        return type(self).point_mass_value is not ContinuousMorphism.point_mass_value
+
+    def has_path_density(self) -> bool:
+        """Whether [`push_base_scored`][quivers.continuous.morphisms.ContinuousMorphism.push_base_scored]
+        can score the draw its coordinates select.
+
+        A point mass reads no coordinates, so it carries its value forward
+        and adds no term. Any other kernel scores its draw by its density.
+
+        Returns
+        -------
+        bool
+            True for a point mass and for a kernel with a density.
+        """
+        return self.is_point_mass or self.has_conditional_density()
+
     def base_dimension(self, x: torch.Tensor) -> int | None:
         """Standard-normal coordinates this kernel's reparameterization reads.
 
@@ -586,7 +666,7 @@ class ContinuousMorphism(nn.Module, ABC):
             no reparameterization to offer.
         """
         del x
-        if type(self).point_mass_value is not ContinuousMorphism.point_mass_value:
+        if self.is_point_mass:
             return 0
         return None
 
@@ -640,7 +720,8 @@ class ContinuousMorphism(nn.Module, ABC):
         the density is ``log_prob(x, value)``; a kernel whose draw
         carries more than its value, as a scan's trajectory carries
         every state before the final one, overrides this to score the
-        whole draw.
+        whole draw. A point mass has no coordinates to score, so its
+        value comes with zero.
 
         Parameters
         ----------
@@ -662,6 +743,10 @@ class ContinuousMorphism(nn.Module, ABC):
             If the morphism declares no reparameterization.
         """
         value = self.push_base(x, base)
+        if self.is_point_mass:
+            return value, torch.zeros(
+                value.shape[0], device=value.device, dtype=base.dtype
+            )
         return value, _reduce_to_batch(self.log_prob(x, value))
 
     def marginal_quadrature(
@@ -941,6 +1026,21 @@ class SampledComposition(ContinuousMorphism):
             return None
         return sum(dimensions)
 
+    def _unparameterized(self) -> ValueError:
+        """The refusal of coordinates a chain cannot read.
+
+        Returns
+        -------
+        ValueError
+            The error, naming the parts.
+        """
+        return ValueError(
+            f"SampledComposition.push_base: a factor of this chain "
+            f"declares no reparameterization, so the chain has "
+            f"none either. The factors are "
+            f"{[type(f).__name__ for f in self.factors]!r}."
+        )
+
     def push_base(self, x: torch.Tensor, base: torch.Tensor) -> torch.Tensor:
         """Thread the coordinates through the chain, factor by factor.
 
@@ -949,13 +1049,56 @@ class SampledComposition(ContinuousMorphism):
         """
         dimensions = chain_dimensions(self.factors, x)
         if dimensions is None:
-            raise ValueError(
-                f"SampledComposition.push_base: a factor of this chain "
-                f"declares no reparameterization, so the chain has "
-                f"none either. The factors are "
-                f"{[type(f).__name__ for f in self.factors]!r}."
-            )
+            raise self._unparameterized()
         return chain_push_base(self.factors, x, base, dimensions)
+
+    def has_path_density(self) -> bool:
+        """Whether every factor can score the draw its coordinates select.
+
+        Returns
+        -------
+        bool
+            True when each factor answers yes.
+        """
+        return all(factor.has_path_density() for factor in self.factors)
+
+    def push_base_scored(
+        self, x: torch.Tensor, base: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Thread the coordinates through the chain and score every draw.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Inputs. Shape ``(batch, *domain)``.
+        base : torch.Tensor
+            Standard-normal coordinates, one block per factor.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            The value at the chain's end and the joint log-density of the
+            factors' draws, shape ``(batch,)``.
+
+        Raises
+        ------
+        ValueError
+            If a factor declares no reparameterization, or cannot score its
+            draw.
+        """
+        dimensions = chain_dimensions(self.factors, x)
+        if dimensions is None:
+            raise self._unparameterized()
+        total = torch.zeros(x.shape[0], device=base.device, dtype=base.dtype)
+        current = x
+        offset = 0
+        for factor, dimension in zip(self.factors, dimensions, strict=True):
+            current, term = factor.push_base_scored(
+                current, base[:, offset : offset + dimension]
+            )
+            total = total + term
+            offset += dimension
+        return current, total
 
     def rsample(
         self, x: torch.Tensor, sample_shape: torch.Size = torch.Size()
@@ -996,6 +1139,37 @@ class SampledComposition(ContinuousMorphism):
                 z = z.reshape(*sample_shape, batch)
         return z
 
+    def has_conditional_density(self) -> bool:
+        """Whether the score can read every factor.
+
+        A finite intermediate is summed out, which reads the density of both
+        sides. Otherwise the factors before the last score the draws of the
+        reference path, and the last scores the output.
+
+        Returns
+        -------
+        bool
+            True when each factor can give what the score reads of it.
+        """
+        return self._unscored() is None
+
+    def _unscored(self) -> ContinuousMorphism | None:
+        """The first factor that cannot give what the score reads of it.
+
+        Returns
+        -------
+        ContinuousMorphism | None
+            The factor, or ``None`` when the score can read them all.
+        """
+        if isinstance(self.left.codomain, SetObject):
+            sides = (self.left, self.right)
+            return next((s for s in sides if not s.has_conditional_density()), None)
+        *prefix, last = self.factors
+        for factor in prefix:
+            if not factor.has_path_density():
+                return factor
+        return None if last.has_conditional_density() else last
+
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         """Log-probability of y given x through the composition.
 
@@ -1022,7 +1196,14 @@ class SampledComposition(ContinuousMorphism):
         -------
         torch.Tensor
             Log-probabilities. Shape (batch,).
+
+        Raises
+        ------
+        ValueError
+            If a factor has no density where the score reads one, or no
+            reparameterization to reach a reference path.
         """
+        _require_density(self, self._unscored())
         intermediate = self.left.codomain
         if isinstance(intermediate, SetObject):
             return self._log_prob_exact(x, y, intermediate)
@@ -1118,14 +1299,6 @@ class SampledComposition(ContinuousMorphism):
                     f"by factor, or give the factor a `base_dimension` "
                     f"/ `push_base` pair."
                 )
-            if not factor.has_conditional_density():
-                raise ValueError(
-                    f"SampledComposition.log_prob: "
-                    f"{type(factor).__name__} has no conditional "
-                    f"density, so its step of the chain cannot be "
-                    f"scored. Bind the intermediate to a draw step of "
-                    f"its own and score the factor's own draws."
-                )
             dtype = (
                 current.dtype
                 if current.is_floating_point()
@@ -1184,7 +1357,23 @@ class ProductContinuousMorphism(ContinuousMorphism):
             y_right = y_right.unsqueeze(-1)
         return torch.cat([y_left, y_right], dim=-1)
 
+    def has_conditional_density(self) -> bool:
+        """Whether every factor has a density, as the score reads them all.
+
+        Returns
+        -------
+        bool
+            True when each factor answers yes.
+        """
+        return (
+            self.left.has_conditional_density() and self.right.has_conditional_density()
+        )
+
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        parts = (self.left, self.right)
+        _require_density(
+            self, next((p for p in parts if not p.has_conditional_density()), None)
+        )
         x_left, x_right = self._split_input(x)
         y_left = y[..., : self._left_cod_dim]
         y_right = y[..., self._left_cod_dim :]
@@ -1226,6 +1415,64 @@ class ProductContinuousMorphism(ContinuousMorphism):
             )
         y_left = self.left.push_base(x_left, base[:, :left_dimension])
         y_right = self.right.push_base(x_right, base[:, left_dimension:])
+        return self._joined(y_left, y_right)
+
+    def has_path_density(self) -> bool:
+        """Whether both factors can score the draws their coordinates select.
+
+        Returns
+        -------
+        bool
+            True when each factor answers yes.
+        """
+        return self.left.has_path_density() and self.right.has_path_density()
+
+    def push_base_scored(
+        self, x: torch.Tensor, base: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Push each factor's coordinates and add the scores of the draws.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Inputs. Shape ``(batch, *domain)``.
+        base : torch.Tensor
+            Standard-normal coordinates, the left factor's block first.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            The concatenated values and the draws' joint log-density, shape
+            ``(batch,)``.
+
+        Raises
+        ------
+        ValueError
+            If a factor declares no reparameterization, or cannot score its
+            draw.
+        """
+        x_left, x_right = self._split_input(x)
+        split = self.left.base_dimension(self._split_input(dimension_probe(x))[0])
+        y_left, left = self.left.push_base_scored(x_left, base[:, :split])
+        y_right, right = self.right.push_base_scored(x_right, base[:, split:])
+        return self._joined(y_left, y_right), left + right
+
+    @staticmethod
+    def _joined(y_left: torch.Tensor, y_right: torch.Tensor) -> torch.Tensor:
+        """Concatenate the factors' values along the feature axis.
+
+        Parameters
+        ----------
+        y_left : torch.Tensor
+            The left factor's value.
+        y_right : torch.Tensor
+            The right factor's value.
+
+        Returns
+        -------
+        torch.Tensor
+            The product's value.
+        """
         if y_left.dim() < y_right.dim():
             y_left = y_left.unsqueeze(-1)
         elif y_right.dim() < y_left.dim():
@@ -1354,6 +1601,21 @@ class FanOutMorphism(ContinuousMorphism):
             return None
         return sum(dimensions)
 
+    def _unparameterized(self) -> ValueError:
+        """The refusal of coordinates a fan cannot read.
+
+        Returns
+        -------
+        ValueError
+            The error, naming the parts.
+        """
+        return ValueError(
+            "FanOutMorphism.push_base: component(s) "
+            f"{[type(c).__name__ for c in self._components]!r} "
+            "declare no reparameterization, so the fan has none "
+            "either."
+        )
+
     def push_base(self, x: torch.Tensor, base: torch.Tensor) -> torch.Tensor:
         """Push each component's own coordinate block through it.
 
@@ -1363,12 +1625,7 @@ class FanOutMorphism(ContinuousMorphism):
         """
         dimensions = self._component_dimensions(x)
         if dimensions is None:
-            raise ValueError(
-                "FanOutMorphism.push_base: component(s) "
-                f"{[type(c).__name__ for c in self._components]!r} "
-                "declare no reparameterization, so the fan has none "
-                "either."
-            )
+            raise self._unparameterized()
         outs = []
         offset = 0
         for comp, dimension in zip(self._components, dimensions):
@@ -1380,6 +1637,71 @@ class FanOutMorphism(ContinuousMorphism):
             outs.append(y)
             offset += dimension
         return torch.cat(outs, dim=-1)
+
+    def has_path_density(self) -> bool:
+        """Whether every component can score the draw its coordinates select.
+
+        Returns
+        -------
+        bool
+            True when each component answers yes.
+        """
+        return all(
+            cast(ContinuousMorphism, component).has_path_density()
+            for component in self._components
+        )
+
+    def push_base_scored(
+        self, x: torch.Tensor, base: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Push each component's coordinates and add the scores of the draws.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Inputs, which every component reads. Shape ``(batch, *domain)``.
+        base : torch.Tensor
+            Standard-normal coordinates, one block per component.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            The concatenated values and the draws' joint log-density, shape
+            ``(batch,)``.
+
+        Raises
+        ------
+        ValueError
+            If a component declares no reparameterization, or cannot score
+            its draw.
+        """
+        dimensions = self._component_dimensions(x)
+        if dimensions is None:
+            raise self._unparameterized()
+        total = torch.zeros(x.shape[0], device=base.device, dtype=base.dtype)
+        outs = []
+        offset = 0
+        for component, dimension in zip(self._components, dimensions, strict=True):
+            y, term = cast(ContinuousMorphism, component).push_base_scored(
+                x, base[:, offset : offset + dimension]
+            )
+            outs.append(y.unsqueeze(-1) if y.dim() == 1 else y)
+            total = total + term
+            offset += dimension
+        return torch.cat(outs, dim=-1), total
+
+    def has_conditional_density(self) -> bool:
+        """Whether every component has a density, as the score reads them all.
+
+        Returns
+        -------
+        bool
+            True when each component answers yes.
+        """
+        return all(
+            cast(ContinuousMorphism, component).has_conditional_density()
+            for component in self._components
+        )
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         """Log-probability: sum of component log-probs.
@@ -1396,6 +1718,11 @@ class FanOutMorphism(ContinuousMorphism):
         torch.Tensor
             Sum of log-probabilities. Shape ``(batch,)``.
         """
+        components = [cast(ContinuousMorphism, c) for c in self._components]
+        _require_density(
+            self,
+            next((c for c in components if not c.has_conditional_density()), None),
+        )
         lp = torch.zeros(x.shape[0], device=x.device)
         offset = 0
         for comp_mod, d in zip(self._components, self._cod_dims):

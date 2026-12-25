@@ -14,9 +14,15 @@ from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
+    LetExprBool,
+    LetExprCall,
+    LetExprIndex,
     LetExprLiteral,
     LetExprNode,
     LetExprTuple,
+    LetExprUnaryOp,
+    LetExprUnit,
     LetExprVar,
     LetStep,
     MarginalizeStep,
@@ -53,7 +59,73 @@ from quivers.dsl.parser.qiec import _walk_type as _walk_qiec_type
 
 
 def _walk_draw_arg(t: _Tree, vid: str) -> DrawArg:
-    """Walk a family argument into a `DrawArg`.
+    """Walk an argument of a draw step into a `DrawArg`.
+
+    An argument is a value expression, positional or named. A name, a
+    number, a list, an entry of a named table and a call each have a form of
+    their own, whose parts are walked in turn: the call may be of a
+    distribution, which the parse does not tell from any other call. Any
+    other expression walks to a `DrawArgValue`, and parentheses group.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse.
+    vid : str
+        The argument's vertex.
+
+    Returns
+    -------
+    DrawArg
+        The argument.
+
+    Raises
+    ------
+    ParseError
+        If the vertex is no value expression, or lacks a field the grammar
+        requires.
+    """
+    k = t.kind(vid)
+    line, col = t.line_col(vid)
+    if k == "let_named_argument":
+        return DrawArgNamed(
+            parameter=t.text(_required_field(t, vid, "name")),
+            value=_walk_draw_arg(t, _required_field(t, vid, "value")),
+            line=line,
+            col=col,
+        )
+    if k == "let_paren":
+        return _walk_draw_arg(t, t.positional(vid)[0])
+    if k == "let_list":
+        return DrawArgList(
+            items=tuple(_walk_draw_arg(t, item) for item in t.positional(vid))
+        )
+    expression = _walk_let_arith(t, vid)
+    match expression:
+        case LetExprVar():
+            return DrawArgName(text=expression.name)
+        case LetExprBool():
+            return DrawArgName(text="true" if expression.value else "false")
+        case LetExprUnit():
+            return DrawArgName(text="unit")
+        case LetExprLiteral():
+            return DrawArgScalar(value=expression.value)
+        case LetExprUnaryOp(op="-", operand=LetExprLiteral() as literal):
+            return DrawArgScalar(value=-literal.value)
+        case LetExprIndex(array=LetExprVar() as table):
+            return DrawArgIndex(
+                name=table.name, indices=expression.indices, line=line, col=col
+            )
+        case LetExprCall():
+            return DrawArgDist(
+                family=expression.func,
+                args=tuple(_walk_draw_arg(t, item) for item in t.fields(vid, "args")),
+            )
+    return DrawArgValue(value=expression, line=line, col=col)
+
+
+def _walk_initializer_arg(t: _Tree, vid: str) -> DrawArg:
+    """Walk an argument of a morphism's initializer into a `DrawArg`.
 
     An identifier walks to a `DrawArgName`, a numeric literal to a
     `DrawArgScalar`, a list literal to a `DrawArgList` and a nested
@@ -87,7 +159,7 @@ def _walk_draw_arg(t: _Tree, vid: str) -> DrawArg:
         line, col = t.line_col(vid)
         return DrawArgNamed(
             parameter=t.text(pv),
-            value=_walk_draw_arg(t, vv),
+            value=_walk_initializer_arg(t, vv),
             line=line,
             col=col,
         )
@@ -113,16 +185,16 @@ def _walk_draw_arg(t: _Tree, vid: str) -> DrawArg:
         if fv is None:
             raise ParseError(f"family_call_arg malformed at {vid}")
         family = t.text(fv)
-        args = tuple(_walk_draw_arg(t, av) for av in t.fields(vid, "args"))
+        args = tuple(_walk_initializer_arg(t, av) for av in t.fields(vid, "args"))
         return DrawArgDist(family=family, args=args)
     if k == "list_arg":
         items = tuple(
-            _walk_draw_arg(t, cv)
+            _walk_initializer_arg(t, cv)
             for cv in t.positional(vid)
             if t.kind(cv) not in ("[", "]", ",")
         )
         return DrawArgList(items=items)
-    raise ParseError(f"unexpected draw arg kind: {k}")
+    raise ParseError(f"unexpected initializer argument kind: {k}")
 
 
 def _walk_program_step(t: _Tree, vid: str) -> ProgramStep:

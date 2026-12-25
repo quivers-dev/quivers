@@ -107,7 +107,7 @@ from quivers.dsl.parser.semirings import (
     walk_semiring_decl,
 )
 from quivers.dsl.parser.program_steps import (
-    _walk_draw_arg,
+    _walk_initializer_arg,
     _walk_program_param,
     _walk_program_step,
     _walk_return_step,
@@ -503,7 +503,7 @@ def _walk_morphism_init_family(t: _Tree, vid: str) -> MorphismInitFamily:
         raise ParseError(f"morphism_init_family missing family at {vid}")
     return MorphismInitFamily(
         family=t.text(family_vid),
-        args=tuple(_walk_draw_arg(t, a) for a in t.fields(vid, "args")),
+        args=tuple(_walk_initializer_arg(t, a) for a in t.fields(vid, "args")),
         line=line,
         col=col,
     )

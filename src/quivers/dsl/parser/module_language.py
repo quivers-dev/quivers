@@ -15,6 +15,7 @@ from quivers.dsl.ast_nodes import Module, Statement
 from quivers.dsl.ast_nodes.module_language import (
     AlphabetSpec,
     DeductionSpec,
+    DistributionSpec,
     ImplicitDecl,
     LawDecl,
     ModuleApplication,
@@ -40,6 +41,7 @@ from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_let_arith
 from quivers.dsl.parser.expressions import _walk_type as _walk_object_type
+from quivers.dsl.parser.options import _walk_option_block
 from quivers.dsl.parser.semirings import walk_deduction_semiring
 from quivers.dsl.parser.qiec import (
     _docs,
@@ -61,6 +63,7 @@ MODULE_LANGUAGE_KINDS = frozenset(
         "relation_spec",
         "family_spec",
         "computation_spec",
+        "distribution_spec",
         "deduction_spec",
         "module_spec",
         "signature_include",
@@ -358,6 +361,35 @@ def walk_module_language_statement(
             ),
             result_type=_walk_type(t, _required_field(t, vid, "result")),
             effects=_walk_effect_row(t, _required_field(t, vid, "row")),
+            docs=_docs(t, vid),
+            line=line,
+            col=col,
+        )
+    if kind == "distribution_spec":
+        for item in t.fields(vid, "parameters"):
+            if t.kind(item) in _MODULE_PARAMETER_KINDS:
+                item_line, item_col = t.line_col(item)
+                raise ParseError(
+                    f"line {item_line}, col {item_col}: a distribution specified in "
+                    "a signature takes no module parameter; specify the module "
+                    "as an item of the signature instead"
+                )
+        options = t.field(vid, "options")
+        return DistributionSpec(
+            name=_field_text(t, vid, "name"),
+            binders=_walk_telescope_field(t, vid, "binders"),
+            parameters=tuple(
+                _walk_value_parameter(t, item) for item in t.fields(vid, "parameters")
+            ),
+            result_type=_walk_type(t, _required_field(t, vid, "result")),
+            options=_walk_option_block(t, options) if options is not None else (),
+            members=tuple(
+                cast(
+                    QiecComputationSpec,
+                    walk_module_language_statement(t, member, walk_body),
+                )
+                for member in t.fields(vid, "members")
+            ),
             docs=_docs(t, vid),
             line=line,
             col=col,

@@ -415,8 +415,8 @@ class ScanMorphism(ContinuousMorphism):
         ValueError
             If the cell declares no reparameterization.
         """
-        trajectory = self.trajectory_from_base(x, base)
-        return self._value(trajectory), self.log_prob(x, trajectory)
+        trajectory, density = self._run_from_base(x, base, scored=True)
+        return self._value(trajectory), density
 
     def trajectory_from_base(self, x: torch.Tensor, base: torch.Tensor) -> torch.Tensor:
         """Every state the recurrence reaches on supplied coordinates.
@@ -441,6 +441,34 @@ class ScanMorphism(ContinuousMorphism):
         ValueError
             If the cell declares no reparameterization.
         """
+        return self._run_from_base(x, base, scored=False)[0]
+
+    def _run_from_base(
+        self, x: torch.Tensor, base: torch.Tensor, *, scored: bool
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Run the recurrence on supplied coordinates.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Input sequence, in either layout `_as_sequence` reads.
+        base : torch.Tensor
+            Standard-normal coordinates, one cell's block per position.
+        scored : bool
+            Whether to score each position's draw.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            Every state, in input order, and the sum of the draws'
+            log-densities, which is zero when they are not scored.
+
+        Raises
+        ------
+        ValueError
+            If the cell declares no reparameterization, or cannot score its
+            draw.
+        """
         seq = self._as_sequence(x)
         step = self._step_dimension(seq)
         if step is None:
@@ -451,13 +479,19 @@ class ScanMorphism(ContinuousMorphism):
             )
         batch, seq_len, _ = seq.shape
         h = self._initial_state(batch, seq)
+        total = torch.zeros(batch, device=seq.device, dtype=h.dtype)
         states: dict[int, torch.Tensor] = {}
         for index, t in enumerate(self._order(seq_len)):
             cell_input = torch.cat([seq[:, t, :], h], dim=-1)
             block = base[:, index * step : (index + 1) * step]
-            h = self._flatten_cell_output(self._cell.push_base(cell_input, block))
+            if scored:
+                value, term = self._cell.push_base_scored(cell_input, block)
+                total = total + term
+            else:
+                value = self._cell.push_base(cell_input, block)
+            h = self._flatten_cell_output(value)
             states[t] = h
-        return torch.stack([states[t] for t in range(seq_len)], dim=1)
+        return torch.stack([states[t] for t in range(seq_len)], dim=1), total
 
     def rsample_trajectory(self, x: torch.Tensor) -> torch.Tensor:
         """Draw the recurrence's whole trajectory.
@@ -554,6 +588,26 @@ class ScanMorphism(ContinuousMorphism):
             )
         return x.reshape(x.shape[0], width // self._input_dim, self._input_dim)
 
+    def has_conditional_density(self) -> bool:
+        """Whether the cell has a density, and with it the trajectory.
+
+        Returns
+        -------
+        bool
+            The cell's own answer.
+        """
+        return self._cell.has_conditional_density()
+
+    def has_path_density(self) -> bool:
+        """Whether the cell can score the draw its coordinates select.
+
+        Returns
+        -------
+        bool
+            The cell's own answer.
+        """
+        return self._cell.has_path_density()
+
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         """Log-density of a supplied trajectory.
 
@@ -579,8 +633,6 @@ class ScanMorphism(ContinuousMorphism):
         by later transitions, roughly an order of magnitude per step, so
         numerical comparisons should use the same cell implementation.
 
-        A cell with no conditional density contributes zero.
-
         Parameters
         ----------
         x : torch.Tensor
@@ -601,8 +653,21 @@ class ScanMorphism(ContinuousMorphism):
         Raises
         ------
         ValueError
-            If ``y`` does not hold one state per position of ``x``.
+            If ``y`` does not hold one state per position of ``x``, or the
+            cell has no conditional density.
         """
+        if not self.has_conditional_density():
+            remedy = (
+                "The recurrence is a deterministic map: read its states with "
+                "`rsample_trajectory`."
+                if self._cell.is_point_mass
+                else "Scan the cell inside a program and score the program's own draws."
+            )
+            raise ValueError(
+                f"ScanMorphism.log_prob: {type(self._cell).__name__} has no "
+                f"conditional density, so the scan's trajectory cannot be "
+                f"scored. {remedy}"
+            )
         seq = self._as_sequence(x)
         batch, seq_len, _ = seq.shape
         if y.numel() != batch * seq_len * self._hidden_dim:
@@ -614,9 +679,6 @@ class ScanMorphism(ContinuousMorphism):
                 f"density the scan computes. Pass the trajectory, as "
                 f"rsample_trajectory draws it."
             )
-        if not self._cell.has_conditional_density():
-            dtype = seq.dtype if seq.is_floating_point() else torch.get_default_dtype()
-            return torch.zeros(batch, device=seq.device, dtype=dtype)
         return self.log_joint(seq, y)
 
     def log_joint(

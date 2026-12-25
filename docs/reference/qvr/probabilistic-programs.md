@@ -209,7 +209,9 @@ export batched
 
 Here `x` is a `Real[3]` of independent normals, and `w` is a `2 x 3` array that holds one point of
 the 3-simplex per row of `c`, scored as the sum of the rows' densities. Arguments whose batches
-differ are refused at the draw, since they do not broadcast to one extent.
+differ are refused at the draw unless an `over` clause names the draw's axes. With
+`u : Real[Fin A, Fin B]` and `s : Real[Fin B]`, `Normal(loc=u, scale=s) [over=[A, B]]` reads `s` at
+the position along `B`, since the axes an argument has are the last of the draw's.
 
 ### A draw's shape
 

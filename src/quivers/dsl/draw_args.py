@@ -33,6 +33,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
 )
 from quivers.dsl.ast_nodes.program_steps import plain_indices
 from quivers.dsl.family_schemas import (
@@ -235,6 +236,8 @@ def argument_text(arg: DrawArg) -> str:
         return arg.text
     if isinstance(arg, DrawArgIndex):
         return f"{arg.name}[{', '.join(let_expr_to_source(i) for i in arg.indices)}]"
+    if isinstance(arg, DrawArgValue):
+        return let_expr_to_source(arg.value)
     if isinstance(arg, DrawArgList):
         return "[" + ", ".join(argument_text(item) for item in arg.items) + "]"
     if isinstance(arg, DrawArgDist):

@@ -81,6 +81,7 @@ from quivers.dsl.ast_nodes.module_language import (
     ModulePath,
     ModuleSeal,
     ModuleSpec,
+    DistributionSpec,
     ProgramSpec,
     QiecComputationSpec,
     QiecFamilySpec,
@@ -261,6 +262,7 @@ from quivers.dsl.ast_nodes.program_steps import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
     DrawStep,
     GroupedBodyObserveStep,
     GroupedLatentInitStep,
@@ -1456,6 +1458,8 @@ def _emit_draw_arg(arg: DrawArg) -> str:
         rendered = f"{arg.name}[" + ", ".join(map(_emit_let_expr, arg.indices)) + "]"
     elif isinstance(arg, DrawArgScalar):
         rendered = _emit_number(arg.value)
+    elif isinstance(arg, DrawArgValue):
+        rendered = _emit_let_expr(arg.value)
     elif isinstance(arg, DrawArgDist):
         rendered = (
             f"{arg.family}(" + ", ".join(_emit_draw_arg(a) for a in arg.args) + ")"
@@ -2978,13 +2982,13 @@ def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:
 
 
 def _emit_qiec_law_decl(
-    decl: QiecDistributionDecl | QiecBijectorDecl, indent: int
+    decl: QiecDistributionDecl | DistributionSpec | QiecBijectorDecl, indent: int
 ) -> str:
     """Emit a declared distribution or bijector and its computations.
 
     Parameters
     ----------
-    decl : QiecDistributionDecl or QiecBijectorDecl
+    decl : QiecDistributionDecl, DistributionSpec, or QiecBijectorDecl
         The declaration and its members.
     indent : int
         The indentation level of the declaration.
@@ -2994,7 +2998,7 @@ def _emit_qiec_law_decl(
     str
         The declaration in canonical QVR syntax.
     """
-    if isinstance(decl, QiecDistributionDecl):
+    if isinstance(decl, QiecDistributionDecl | DistributionSpec):
         keyword, result = "distribution", decl.result_type
     else:
         keyword = "bijector"
@@ -3008,7 +3012,12 @@ def _emit_qiec_law_decl(
     )
     return "\n".join(
         [_with_docs(decl.docs, indent, head)]
-        + [_emit_qiec_computation_decl(member, indent + 1) for member in decl.members]
+        + [
+            _emit_statement(member, indent + 1)
+            if isinstance(member, QiecComputationSpec)
+            else _emit_qiec_computation_decl(member, indent + 1)
+            for member in decl.members
+        ]
     )
 
 
@@ -3182,6 +3191,8 @@ def _emit_module_language(stmt: Statement, indent: int) -> str:
             f"define {stmt.name}{_emit_qiec_telescope(stmt.binders)}({parameters}) : "
             f"{_emit_qiec_type(stmt.result_type)} {_emit_qiec_row(stmt.effects)}",
         )
+    if isinstance(stmt, DistributionSpec):
+        return _emit_qiec_law_decl(stmt, indent)
     if isinstance(stmt, ProgramSpec):
         head = _emit_program_header(stmt)
         return _with_docs(

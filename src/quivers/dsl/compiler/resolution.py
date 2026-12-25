@@ -48,7 +48,9 @@ from quivers.qiec.axes import FiniteAxisError, axis_elements, axis_size
 from quivers.qiec.axis_data import ModuleDeclarations
 from quivers.qiec.index_sort_types import finite_index_sort, index_sort_family
 from quivers.qiec.types import (
+    INT,
     REAL,
+    STRING,
     AxisType,
     IndexLiteral,
     TypeApplication,
@@ -270,7 +272,7 @@ class _ResolutionMixin:
         try:
             elements = axis_elements(type_, ModuleDeclarations(self.qiec_module))
         except FiniteAxisError:
-            return ValueSet(name=name, type_name=shown)
+            return ValueSet(name=name, type_name=shown, counted=type_ in (INT, STRING))
         return EnumSet(name=shown, elements=tuple(item.label for item in elements))
 
     def _value_type(self, name: str) -> TypeExpr | None:

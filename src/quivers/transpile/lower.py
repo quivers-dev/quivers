@@ -35,6 +35,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
     Expr,
     ExprIdent,
     LetStep,
@@ -1086,6 +1087,8 @@ def _names_in_raw_arg(arg: DrawArg | str | float) -> list[str]:
         return _names_in_atom_text(arg.text)
     if isinstance(arg, DrawArgIndex):
         return _names_in_atom_text(encode_index(arg))
+    if isinstance(arg, DrawArgValue):
+        return list(free_vars_in_let(arg.value))
     if isinstance(arg, DrawArgDist):
         dist_names: list[str] = []
         for a in arg.args:
@@ -1684,6 +1687,15 @@ def _raw_to_ir_for_sentinel(raw: DrawArg | str | float) -> IRArg:
         return _atom_text_for_sentinel(raw.text)
     if isinstance(raw, DrawArgIndex):
         return _atom_text_for_sentinel(encode_index(raw))
+    if isinstance(raw, DrawArgValue):
+        raise UnsupportedConstruct(
+            "qvr-lower",
+            [
+                f"value-expression-arg:{type(raw.value).__name__}: an argument "
+                "written as a value expression is not representable in this "
+                "backend's IR"
+            ],
+        )
     if isinstance(raw, DrawArgDist):
         raise UnsupportedConstruct(
             "qvr-lower",

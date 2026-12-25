@@ -113,6 +113,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("computation_spec", "name"): "computation",
     ("deduction_spec", "name"): "deduction",
     ("program_spec", "name"): "program",
+    ("distribution_spec", "name"): "distribution",
     ("module_spec", "name"): "module",
     ("module_decl", "name"): "module",
     ("theory_decl", "name"): "theory",
@@ -635,6 +636,7 @@ WHOLE_SCOPES: dict[str, frozenset[str]] = {
     "notation_production": frozenset({"items"}),
     "computation_decl": frozenset({"binders", "parameters"}),
     "distribution_decl": frozenset({"binders", "parameters"}),
+    "distribution_spec": frozenset({"binders", "parameters"}),
     "bijector_decl": frozenset({"binders", "parameters"}),
     "typed_hole_decl": frozenset({"binders", "parameters"}),
     "handler_decl": frozenset({"binders", "parameters"}),
@@ -1728,6 +1730,7 @@ class _Walk:
                 return False
             if edge == "members" and above_kind in (
                 "distribution_decl",
+                "distribution_spec",
                 "bijector_decl",
             ):
                 return False

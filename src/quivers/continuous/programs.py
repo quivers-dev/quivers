@@ -259,6 +259,25 @@ def _runs_a_scan(morphism: ContinuousMorphism | Morphism) -> bool:
     return False
 
 
+def _is_deterministic(morphism: ContinuousMorphism | Morphism) -> bool:
+    """Whether a morphism's law is a point mass at every input.
+
+    Parameters
+    ----------
+    morphism : ContinuousMorphism | Morphism
+        A draw's morphism.
+
+    Returns
+    -------
+    bool
+        ``True`` for a deterministic map, and for a composition of such maps
+        alone.
+    """
+    if isinstance(morphism, SampledComposition):
+        return all(_is_deterministic(factor) for factor in morphism.factors)
+    return isinstance(morphism, ContinuousMorphism) and morphism.is_point_mass
+
+
 def _check_call(step: Call) -> MonadicProgram:
     """Check a call step's callee against its arguments.
 
@@ -638,6 +657,13 @@ class MonadicProgram(ContinuousMorphism):
                         f"{step.kind} {step.names[0]!r} draws from a scan; "
                         f"bind it with a Scan step, which runs the step's "
                         f"sites as sites of this program"
+                    )
+                if _is_deterministic(step.morphism):
+                    raise ValueError(
+                        f"{step.kind} {step.names[0]!r} draws from "
+                        f"{type(step.morphism).__name__}, a deterministic map, "
+                        f"whose value is no random variable; bind the value with "
+                        f"a Let step"
                     )
                 # A backend-agnostic `Morphism` registers through its
                 # parameter container, which keeps the morphism under
