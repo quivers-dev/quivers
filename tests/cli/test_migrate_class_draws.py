@@ -334,7 +334,11 @@ program p : Resp -> Val
     return w
 export p
 """
-    migrated = _migrated(text)
+    result = hop.migrate_unit(MigrationUnit.of((("main.qvr", text.encode()),)))
+    migrated = result.files[0].source.decode()
+    (note,) = result.notes
+    assert note.line == 7
+    assert "removed `Resp` from `c`" in note.message
     assert "marginalize c <- Categorical" in migrated
     assert "observe y : Resp" in migrated
     assert _migrated(migrated) == migrated

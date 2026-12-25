@@ -365,14 +365,12 @@ def _inconsistent_class_count(
         start, end = view.span(var)[1], view.span(index)[1]
         if view.source[start : view.span(index)[0]].strip() != b":":
             continue
-        context.note(
-            line,
-            col,
-            f"removed ` : {view.text(index)}` from `{view.text(var)}`. "
+        reason = (
+            f"removed `{view.text(index)}` from `{view.text(var)}`. "
             "v0.97.0 used the number of Categorical weights, which differs "
-            "from the number of elements in this annotation",
+            "from the number of elements in this annotation"
         )
-        return [Edit(start=start, end=end, replacement="")]
+        return [Edit(start=start, end=end, replacement="", note=reason)]
     return []
 
 
