@@ -118,6 +118,12 @@ cause = "it is no entry point of its module"
 reason = "The cell receives its scores and centers through stepped_chain, whose scan marginalizes the two states."
 
 [[uncompared]]
+file = "embedded/tests/dsl/test_impossible_chain_records_line_15_0.qvr"
+program = "cell"
+cause = "it is no entry point of its module"
+reason = "The marginalized scan in law binds the transition and emission tables. The comparison runs both law.path_chain_row and law with those tables."
+
+[[uncompared]]
 file = "embedded/tests/dsl/test_marginalized_chain_static_states_line_287_1.qvr"
 program = "switch_step"
 cause = "it is no entry point of its module"
