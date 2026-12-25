@@ -522,6 +522,31 @@ def test_an_application_in_a_functor_is_checked_at_its_bound() -> None:
     assert error.diagnostic.location.line == _line(source, "module Inner")
 
 
+def test_generic_code_has_the_effects_of_every_clause() -> None:
+    """A clause for an extension's rule performs at the arguments that have
+    the rule, so the fold's row at the parameter lists its effects. Mutation
+    caught: a row read from the bound's own rules, which lets a pure caller
+    pass at the functor and fail at an argument."""
+    asking = (
+        "\neffect Ask\n    ask : Int -> Int\n\ninstance asking : Ask\n"
+        + SIZES.replace(
+            "define both(m : Int, n : Int) : Int !{} =\n        return m + n + 100",
+            "define both(m : Int, n : Int) : Int !{asking} =\n"
+            "        let asked <- perform asking.ask(m)\n        return asked + n",
+        )
+    )
+    error = _refusal(CALCULI + asking)
+    assert isinstance(error, QiecDiagnosticError)
+    assert "has effect row !{asking : Ask}, not declared row !{}" in str(error)
+    _check(
+        CALCULI
+        + asking.replace(
+            "facts : K.WeightedItems) : Int !{}",
+            "facts : K.WeightedItems) : Int !{asking}",
+        )
+    )
+
+
 def test_a_rule_over_items_of_every_form_takes_one_clause() -> None:
     """The premise ``X`` ranges over terms and over each judgment with a
     position slot, so the rule has a node for each. Mutation caught: a slot

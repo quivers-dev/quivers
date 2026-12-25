@@ -313,6 +313,11 @@ class KernelError(TypeError):
     operand : TypeExpr or None
         For a rejected operand, at a position that needs its values or
         operations known, its type; None for any other rejection.
+    argument : tuple[ComputationId, int] or None
+        For a rejected argument of a call, the computation called and the
+        argument's position, counted from zero; None for any other
+        rejection. The kernel knows a parameter by its position alone, so
+        the reporter names it as the declaration does.
     """
 
     def __init__(
@@ -323,6 +328,7 @@ class KernelError(TypeError):
         expected: TypeExpr | None = None,
         actual: TypeExpr | None = None,
         operand: TypeExpr | None = None,
+        argument: tuple[ComputationId, int] | None = None,
     ) -> None:
         self.phrase = message if isinstance(message, Phrase) else None
         self.message = message if isinstance(message, str) else message.render()
@@ -331,6 +337,7 @@ class KernelError(TypeError):
         self.expected = expected
         self.actual = actual
         self.operand = operand
+        self.argument = argument
 
 
 def type_mismatch(
@@ -339,6 +346,7 @@ def type_mismatch(
     *,
     expected: TypeExpr,
     actual: TypeExpr,
+    argument: tuple[ComputationId, int] | None = None,
 ) -> KernelError:
     """The rejection of a value whose type is not the one its position takes.
 
@@ -352,13 +360,18 @@ def type_mismatch(
         The type the position requires.
     actual : TypeExpr
         The type the position was given.
+    argument : tuple[ComputationId, int] or None
+        The computation called and the argument's position, when the value
+        is an argument of a call.
 
     Returns
     -------
     KernelError
         The rejection, carrying both types.
     """
-    return KernelError(message, code, expected=expected, actual=actual)
+    return KernelError(
+        message, code, expected=expected, actual=actual, argument=argument
+    )
 
 
 class StaticScope(QiecModel):
@@ -5961,6 +5974,7 @@ def _infer_call(
                 "qiec-call",
                 expected=expected,
                 actual=actual,
+                argument=(call.callee, position),
             )
     result = substitute_type(signature.result, substitution)
     effects = substitute_row(signature.effects, substitution)

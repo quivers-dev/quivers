@@ -204,13 +204,18 @@ test "imported" =
 
 
 def test_a_case_of_the_wrong_type_is_refused_with_no_deduction() -> None:
-    """Generic code is checked at the bound, at the call."""
+    """Generic code is checked at the bound, at the call, and the refusal
+    names the case's constructor. Mutation caught: the case named by its
+    position alone, or by another constructor."""
     wrong = SIZE.replace(
         "define leaf(a : Formula) : Int !{} =\n        return 1",
         'define leaf(a : Formula) : String !{} =\n        return ""',
     )
     error = _refusal(CALCULI + wrong)
-    assert "argument 3: expected Formula -> Int, got Formula -> String" in str(error)
+    assert (
+        "argument 3: expected Formula -> Int, got Formula -> String, for its "
+        "parameter 'case_hyp'" in str(error)
+    )
     short = SIZE.replace("leaf, both, other, x)", "leaf, both, x)")
     assert "supplies 6 argument(s); the declaration takes 7" in str(
         _refusal(CALCULI + short)
@@ -237,6 +242,19 @@ def test_a_signature_that_derives_no_fold_has_none() -> None:
     assert error.code == "module-abstraction"
     assert "K.Item.fold.Core is not a member of the bound" in str(error)
     assert "folds with" not in str(error)
+
+
+def test_a_deduction_has_no_fold_of_a_signature_that_derives_none() -> None:
+    """Mutation caught: the fold defined for whatever signature a program
+    names."""
+    text = CALCULI.replace("Core deriving (Fold)", "Core") + DIRECT.replace(
+        "define direct(x : More.Item) : Int !{} =\n"
+        "    More.Item.fold[Int](nothing, up, judged, free, extra, leaf, both, tag, x)\n",
+        "",
+    )
+    with pytest.raises((CompileError, ModuleError, QiecDiagnosticError)) as raised:
+        _outcomes(text, {})
+    assert "More.Item.fold.Core" in str(raised.value)
 
 
 TWO = """import std.semiring

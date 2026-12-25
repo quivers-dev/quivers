@@ -41,6 +41,7 @@ from quivers._values import (
 )
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl._fold_cases import fold_case
 from quivers.dsl.emit import _emit_object_expr
 from quivers.dsl.static_arguments import StaticIndexError, static_as_index
 from quivers.dsl._import_scope import ImportScope, ScopedNames, in_own_module
@@ -132,6 +133,7 @@ from quivers.qiec.phrases import (
     Mention,
     Phrase,
     joined,
+    mention_name,
     mention_row,
     mention_size,
     mention_static,
@@ -13399,6 +13401,40 @@ class _Elaborator(
             column=getattr(node, "col", None),
         )
 
+    def _parameter_note(
+        self, callee: ComputationId, position: int
+    ) -> tuple[str | Mention, ...]:
+        """What a refused argument of a call is for, as its reader wrote it.
+
+        Parameters
+        ----------
+        callee : ComputationId
+            The computation.
+        position : int
+            The parameter's position, counted from zero.
+
+        Returns
+        -------
+        tuple[str | Mention, ...]
+            The constructor a derived fold takes the argument for, or the
+            parameter's name in the computation's declaration; nothing for
+            a computation no declaration of the program states, such as one
+            of a deduction.
+        """
+        case = fold_case(callee, position, self.registry)
+        if case is not None:
+            return (
+                ", for the case of constructor ",
+                mention_name(case.name, quoted=True),
+            )
+        name = self.registry.computation(callee).name
+        for statement in self.statements:
+            if isinstance(statement, surface.QiecComputationDecl) and (
+                statement.name == name
+            ):
+                return (f", for its parameter {statement.parameters[position].name!r}",)
+        return ()
+
     def _fail_kernel(
         self,
         node: object,
@@ -13431,9 +13467,12 @@ class _Elaborator(
             Always.
         """
         if isinstance(error, KernelError | KernelTypeError):
+            message = error.message if error.phrase is None else error.phrase
+            if isinstance(error, KernelError) and error.argument is not None:
+                message = phrase(message, *self._parameter_note(*error.argument))
             self._fail(
                 node,
-                error.message if error.phrase is None else error.phrase,
+                message,
                 code=error.code,
                 expected=error.expected,
                 actual=error.actual,

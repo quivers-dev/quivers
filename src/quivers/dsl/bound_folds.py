@@ -63,6 +63,9 @@ FOLD_MEMBER = "fold"
 PROBE_SUFFIX = "#items"
 """What names a signature composed alone: a deduction no source can write."""
 
+CASE_PREFIX = "case_"
+"""What a case's parameter is named by, before its constructor's name."""
+
 CARRIER = "R"
 """The static binder of a fold's result type."""
 
@@ -155,7 +158,8 @@ def fold_parameters(
     Returns
     -------
     tuple[QiecValueParameter, ...]
-        A function per case, ``other``, and the item ``x``.
+        A function per case, named by its constructor (``case_node``),
+        ``other``, and the item ``x``.
     """
     carrier = QiecTypeName(name=CARRIER)
 
@@ -179,12 +183,12 @@ def fold_parameters(
     return (
         *(
             QiecValueParameter(
-                name=f"algebra{index}",
+                name=CASE_PREFIX + local_segment(case.symbol),
                 type_expr=QiecFunctionType(
                     parameter=fields(case.sorts), result=carrier
                 ),
             )
-            for index, case in enumerate(cases)
+            for case in cases
         ),
         QiecValueParameter(
             name="other", type_expr=QiecFunctionType(parameter=item, result=carrier)
