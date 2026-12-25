@@ -82,6 +82,7 @@ from tests.cli.release_values.program_inputs import (
     InputStyle,
     program_inputs,
     program_plans,
+    scan_extents,
     type_input,
 )
 from tests.cli.release_values.read_programs import ProgramReader
@@ -1245,6 +1246,42 @@ program exact : Token -> Weight
     expected = weights["Loop.lex.0"] - torch.log1p(-r.exp())
     assert float(decode(first.value)) == pytest.approx(float(expected))
     assert compare_program(old, reader.repeated(old, 60))[0] == "agrees"
+
+
+def test_a_scan_uses_its_own_specialized_cell_table_extent() -> None:
+    text = """object Input : FinSet 2
+object Out : Real 1
+program cell[n : Nat](t : Real[Fin n]) : Input -> Out
+    let x = sum(t)
+    return x
+"""
+    cell = _entry(text)
+    bound = _entry(text.replace("[n : Nat]", "").replace("Fin n", "Fin 2"))
+    called = bound.with_(name="cell__in_walk_final")
+    assert scan_extents(cell, [cell, called]) == {"n": 2}
+    other = _entry(text.replace("[n : Nat]", "").replace("Fin n", "Fin 3"))
+    assert scan_extents(cell, [called, other.with_(name="cell__in_run_last")]) == {}
+
+
+def test_replay_infers_an_additional_open_axis_from_the_same_data() -> None:
+    text = """object Input : FinSet 2
+object Out : Real 1
+program totals[m : Nat, n : Nat](a : Real[Fin m], b : Real[Fin n]) : Input -> Out
+    let s = sum(a) + sum(b)
+    return s
+"""
+    module = loads(text).qiec
+    assert module is not None
+    reader = ProgramReader(module, _LAWS, Path("unused"), ())
+    before = RunRecord(
+        style="fixed first axis",
+        seed=0,
+        statics={"n": "2"},
+        inputs={"a": "[1.0, 1.0, 1.0]", "b": "[1.0, 1.0]"},
+    )
+    after = reader.run(module.entries[0], before, repeat=True)
+    assert not after.failure
+    assert float(decode(after.value)) == 5
 
 
 def test_deduction_input_uses_the_declared_lexicon() -> None:

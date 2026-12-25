@@ -54,6 +54,7 @@ from tests.cli.release_values.program_inputs import (
     program_inputs,
     program_plans,
     program_statics,
+    scan_extents,
 )
 from tests.cli.release_values.records import (
     Decoded,
@@ -419,7 +420,10 @@ class ProgramReader:
         declarations = ModuleDeclarations(self._module)
         try:
             with time_limit(seconds):
+                fixed = scan_extents(entry, self._module.entries)
                 for place, style in enumerate(program_plans(entry)):
+                    if fixed:
+                        style = style.with_(extents={**style.extents, **fixed})
                     if accepted and place >= len(STYLES):
                         break
                     given = program_inputs(
@@ -604,11 +608,16 @@ class ProgramReader:
                         self._module,
                         entry.name,
                         data=data,
+                        # Migration can expose a previously fixed axis.
+                        # A partial list is illegal. Let invoke_entry infer
+                        # all the extents from the recorded arrays then.
                         static_arguments=[
                             f"{name}={given}"
                             for name, given in run.statics.items()
                             if name in open_names
-                        ],
+                        ]
+                        if open_names <= run.statics.keys()
+                        else [],
                         seed=run.seed,
                         distributions=backend,
                         observer=sites,
