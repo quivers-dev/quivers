@@ -1,0 +1,63 @@
+=======================
+Reindexed proof interpretation
+=======================
+
+#! Assign a semantic type to each category.
+index map Meaning : Scale.Term -> Ty
+    NP => E
+    Fwd(result, argument) => Arr(argument, result)
+
+interpret meaning [reindex=Meaning] : Scale -> Expr(Dyn(x3))
+    axiom jo_entry = jo_meaning
+    rule forward_application = apply_right
+
+---
+
+(source_file
+  (index_map_decl
+    (doc_comment_group (doc_comment))
+    (identifier)
+    (qiec_user_index_sort (identifier))
+    (qiec_user_index_sort (identifier))
+    (qiec_index_map_clause (identifier) (qiec_index_name (identifier)))
+    (qiec_index_map_clause
+      (identifier)
+      (identifier)
+      (identifier)
+      (qiec_index_application
+        (identifier)
+        (qiec_index_name (identifier))
+        (qiec_index_name (identifier)))))
+  (interpretation_decl
+    (identifier)
+    (option_block (option_entry (identifier) (identifier)))
+    (identifier)
+    (qiec_type_application
+      (identifier)
+      (qiec_index_application (identifier) (qiec_index_name (identifier))))
+    (interpretation_clause (interpretation_clause_kind) (identifier) (identifier))
+    (interpretation_clause (interpretation_clause_kind) (identifier) (identifier))))
+
+=======================
+Named lexical entries with and without a logical form
+=======================
+
+lexicon Names for Categories
+    "jo" : NP #[entry=jo_word]
+    "kim" : NP = kim #[entry=kim_word]
+
+---
+
+(source_file
+  (lexicon_decl
+    (identifier)
+    (identifier)
+    (lexicon_entry
+      (string)
+      (object_atom (identifier))
+      (lexicon_pragma (pragma_entry (identifier) (identifier))))
+    (lexicon_entry
+      (string)
+      (object_atom (identifier))
+      (let_var (identifier))
+      (lexicon_pragma (pragma_entry (identifier) (identifier))))))
