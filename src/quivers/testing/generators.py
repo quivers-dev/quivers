@@ -669,9 +669,6 @@ class FamilyGenerator:
     arbitrary : NamedComputation | None
         The module's ``F__arbitrary(size : Int) : F`` computation, which
         draws values in place of the structural generator when present.
-    table : FamilyTable | None
-        The generators of the family instances reached from one type, this
-        one's among them; a table of its own when not given.
     """
 
     def __init__(
@@ -680,7 +677,6 @@ class FamilyGenerator:
         type_: TypeApplication,
         evaluator: TermEvaluator,
         arbitrary: NamedComputation | None = None,
-        table: FamilyTable | None = None,
     ) -> None:
         if not family.closed:
             raise GenerationError(
@@ -696,8 +692,8 @@ class FamilyGenerator:
         self.type_ = type_
         self.evaluator = evaluator
         self.arbitrary = arbitrary
-        self.table = FamilyTable(evaluator) if table is None else table
-        self.table.generators[type_] = self
+        self._table = _FamilyTable(evaluator)
+        self._table.generators[type_] = self
         by_id = {
             constructor.id: constructor for constructor in evaluator.module.constructors
         }
@@ -735,7 +731,7 @@ class FamilyGenerator:
             Per field, the number of values it holds of this family or of
             one mutually recursive with it.
         """
-        group = self.table.group(self.type_)
+        group = self._table.group(self.type_)
         return tuple(
             sum(instance in group for instance in _instances(field_type))
             for field_type in self.field_types[constructor.name]
@@ -743,7 +739,7 @@ class FamilyGenerator:
 
     def _height(self, constructor: ConstructorDecl) -> float:
         """The least height of a value a constructor builds, infinite if it has none."""
-        height = self.table.constructor_height(self.type_, constructor.name)
+        height = self._table.constructor_height(self.type_, constructor.name)
         return math.inf if height is None else height
 
     def _productive(self) -> list[ConstructorDecl]:
@@ -783,7 +779,7 @@ class FamilyGenerator:
         cached = self._fields.get(constructor.name)
         if cached is None:
             cached = tuple(
-                generator_for(field_type, self.evaluator, self.table)
+                self._table.generator_for(field_type)
                 for field_type in self.field_types[constructor.name]
             )
             self._fields[constructor.name] = cached
@@ -1003,12 +999,12 @@ class FamilyGenerator:
         elif isinstance(value, RuntimeConstructor):
             if value.result_type == self.type_:
                 yield value
-            elif value.result_type in self.table.group(self.type_):
+            elif value.result_type in self._table.group(self.type_):
                 for item in value.fields:
                     yield from self._nearest(item)
 
 
-class FamilyTable:
+class _FamilyTable:
     """The family instances reached from one type, with their generators.
 
     Families may be mutually recursive, so the generators of their
@@ -1075,12 +1071,76 @@ class FamilyTable:
         family = self.family(type_)
         if family is None:
             return None
-        return FamilyGenerator(
-            family,
-            type_,
-            self.evaluator,
-            _arbitrary(self.evaluator, family, type_),
-            self,
+        made = FamilyGenerator(
+            family, type_, self.evaluator, _arbitrary(self.evaluator, family, type_)
+        )
+        made._table = self
+        self.generators[type_] = made
+        return made
+
+    def generator_for(self, type_: TypeExpr) -> Generator:
+        """The generator of a closed type's values.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type.
+
+        Returns
+        -------
+        Generator
+            The generator, each family instance in it this table's.
+
+        Raises
+        ------
+        GenerationError
+            If the type has none: a function type, an opaque or indexed family,
+            a family that holds ever larger instances of itself, a record with an
+            open row, or a tensor of unknown shape.
+        """
+        if type_ == BOOL:
+            return BoolGenerator()
+        if type_ == UNIT:
+            return UnitGenerator()
+        if type_ == INT:
+            return IntGenerator()
+        if type_ in (REAL, LOG_WEIGHT):
+            return RealGenerator()
+        if type_ == STRING:
+            return StringGenerator()
+        shape = tensor_shape(type_)
+        if shape is not None:
+            dimensions = static_shape(type_)
+            if dimensions is None:
+                raise GenerationError("a tensor variable needs a literal shape")
+            element = self.generator_for(shape[0])
+            count = math.prod(dimensions)
+            flat = ProductGenerator([element] * count)
+            return _Reshaped(flat, dimensions)
+        if isinstance(type_, RecordType):
+            if type_.row.tail is not None:
+                raise GenerationError(
+                    "a record with an open row has no generated values"
+                )
+            return RecordGenerator(
+                type_,
+                [self.generator_for(field.type) for field in type_.row.fields],
+                self.evaluator,
+            )
+        if isinstance(type_, TypeApplication):
+            if type_.constructor.name.startswith("Product"):
+                components: list[Generator] = []
+                for argument in type_.arguments:
+                    component = type_argument(argument)
+                    if component is None:
+                        raise GenerationError("a product's components are types")
+                    components.append(self.generator_for(component))
+                return ProductGenerator(components)
+            generator = self.generator(type_)
+            if generator is not None:
+                return generator
+        raise GenerationError(
+            f"no values are generated for the type {render_static(type_)}"
         )
 
     def _constructors(
@@ -1401,11 +1461,7 @@ def _arbitrary(
     return None
 
 
-def generator_for(
-    type_: TypeExpr,
-    evaluator: TermEvaluator,
-    table: FamilyTable | None = None,
-) -> Generator:
+def generator_for(type_: TypeExpr, evaluator: TermEvaluator) -> Generator:
     """The generator of a closed type's values.
 
     Parameters
@@ -1415,9 +1471,6 @@ def generator_for(
     evaluator : TermEvaluator
         The module the type's families are declared in, and the run's
         settings.
-    table : FamilyTable | None
-        The generators of the family instances already reached; a new table
-        when not given.
 
     Returns
     -------
@@ -1428,51 +1481,10 @@ def generator_for(
     ------
     GenerationError
         If the type has none: a function type, an opaque or indexed family,
-        a family that holds ever larger instances of itself, a record with an open row, or a tensor of unknown shape.
+        a family that holds ever larger instances of itself, a record with an
+        open row, or a tensor of unknown shape.
     """
-    if type_ == BOOL:
-        return BoolGenerator()
-    if type_ == UNIT:
-        return UnitGenerator()
-    if type_ == INT:
-        return IntGenerator()
-    if type_ in (REAL, LOG_WEIGHT):
-        return RealGenerator()
-    if type_ == STRING:
-        return StringGenerator()
-    table = FamilyTable(evaluator) if table is None else table
-    shape = tensor_shape(type_)
-    if shape is not None:
-        dimensions = static_shape(type_)
-        if dimensions is None:
-            raise GenerationError("a tensor variable needs a literal shape")
-        element = generator_for(shape[0], evaluator, table)
-        count = math.prod(dimensions)
-        flat = ProductGenerator([element] * count)
-        return _Reshaped(flat, dimensions)
-    if isinstance(type_, RecordType):
-        if type_.row.tail is not None:
-            raise GenerationError("a record with an open row has no generated values")
-        return RecordGenerator(
-            type_,
-            [generator_for(field.type, evaluator, table) for field in type_.row.fields],
-            evaluator,
-        )
-    if isinstance(type_, TypeApplication):
-        if type_.constructor.name.startswith("Product"):
-            components: list[Generator] = []
-            for argument in type_.arguments:
-                component = type_argument(argument)
-                if component is None:
-                    raise GenerationError("a product's components are types")
-                components.append(generator_for(component, evaluator, table))
-            return ProductGenerator(components)
-        generator = table.generator(type_)
-        if generator is not None:
-            return generator
-    raise GenerationError(
-        f"no values are generated for the type {render_static(type_)}"
-    )
+    return _FamilyTable(evaluator).generator_for(type_)
 
 
 class _Reshaped:
