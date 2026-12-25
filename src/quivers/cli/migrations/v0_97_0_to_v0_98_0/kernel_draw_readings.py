@@ -435,6 +435,11 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
         observed at two types.
     """
     checked = context.unit.checked(context.path)
+    # Casting a cell's index to Int would erase the extent mismatch that
+    # the chain-entry collector refuses. Keep it visible through the last
+    # round even when another feature still edits the file.
+    if checked.failure_code == "qiec-chain-entry":
+        return []
     if changes := _inconsistent_class_count(view, context, checked):
         return changes
     observed = selections(view, checked)

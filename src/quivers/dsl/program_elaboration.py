@@ -2337,6 +2337,8 @@ def _scan_step_inputs(
     state: _ProgramState,
     node: LetStep,
     tied: Mapping[str, IndexTerm],
+    *,
+    chain_entry: str | None = None,
 ) -> tuple[list[Local], list[bool], tuple[StaticArgument, ...], StaticSubstitution]:
     """The inputs a scan passes its step after the entry and the state.
 
@@ -2366,6 +2368,9 @@ def _scan_step_inputs(
         Extents of the step the scan fixes apart from its inputs, as a
         marginalized chain fixes the number of states by the first
         state's distribution.
+    chain_entry
+        The cell's entry binder for a marginalized chain. Reading a table
+        by that binder constrains the scanning program's domain.
 
     Returns
     -------
@@ -2500,7 +2505,11 @@ def _scan_step_inputs(
                     f" at axis {position}, but the cell {scan.step!r} ",
                     *reason_pieces,
                 ),
-                code="qiec-program",
+                code=(
+                    "qiec-chain-entry"
+                    if read is not None and read[0] == chain_entry
+                    else "qiec-program"
+                ),
             )
     unresolved = [
         binder.name for binder in signature.telescope if binder.name not in extents
@@ -2936,6 +2945,7 @@ def _elaborate_marginal_chain(
         state,
         node,
         tied,
+        chain_entry=cell.entry,
     )
     table_type = substitute_type(signature.result, substitution)
     table_shape = tensor_shape(table_type)
@@ -3477,6 +3487,7 @@ def _elaborate_gaussian_chain(
         state,
         node,
         tied,
+        chain_entry=cell.entry,
     )
     # The row's types are the cell's; the scanning program reads them with
     # the cell's static binders fixed by what it passes.

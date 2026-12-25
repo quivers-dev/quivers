@@ -565,3 +565,41 @@ def test_a_returned_draw_is_noted_where_its_kind_changes(
     value = loads(source).run("prog", data=data, sites={"x": site}, seed=0).value
     assert _entries(value)[0] == target
     assert _kinds(value)[0] is type(target)
+
+
+def test_an_integer_cast_cannot_hide_a_scan_entry_extent_mismatch() -> None:
+    """The cell reads a table of size Step, so its entry must index Step."""
+    source = b"""object Tick : Real 1
+object State : Real 1
+object Visit : FinSet 1
+
+program g_step[Step : Nat](k, s_prev) : Step * State -> State
+    let d = drift[k]
+    let center = s_prev + d
+    marginalize s : State <- Normal(loc=center, scale=0.5)
+        observe y <- Normal(loc=s, scale=0.3)
+    return s
+
+define chain = scan(g_step, init=s0)
+
+program walk[Step : Nat](drift : Real[Fin Step], s0 : Real[Fin 1]) : Visit -> Tick
+    let path <- apply chain [drift, s0]
+    let w <- sample Normal(loc=0.0, scale=1.0)
+    return w
+
+export walk
+"""
+    with pytest.raises(MigrationError, match="give the program the domain"):
+        hop.migrate(source)
+    fixed = hop.migrate(source.replace(b"Visit -> Tick", b"Step -> Tick"))
+    run = loads(fixed.decode()).run(
+        "walk",
+        data={
+            "step": [0, 1, 2],
+            "drift": [0.2, -0.1, 0.4],
+            "s0": [0.05],
+            "y": [[0.1], [0.3], [0.2]],
+        },
+        sites={"w": 0.0},
+    )
+    assert run.log_joint is not None and torch.isfinite(run.log_joint)

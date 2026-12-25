@@ -268,7 +268,7 @@ def test_a_chain_over_another_object_than_its_cell_reads_is_refused() -> None:
     )
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(source).qiec
-    assert str(raised.value).startswith("<source>:16:4: [qiec-program] ")
+    assert str(raised.value).startswith("<source>:16:4: [qiec-chain-entry] ")
     assert (
         "the scan passes 'logits' with extent Saccade at axis 0, but the cell "
         "'step_cell' reads it by 'k', an index of 'Fin 1', whose extent is 1"
