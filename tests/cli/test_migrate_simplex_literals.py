@@ -277,3 +277,80 @@ export mixture
         scores.sum(0) + (weights / weights.sum()).log(), 0
     )
     torch.testing.assert_close(torch.as_tensor(run.log_joint), expected)
+
+
+FORWARDED = """import std.weights as Weights
+
+object Trial : FinSet 1
+
+program respond(cells : Real[Fin 2], bin : Fin 2) : Trial -> Trial
+    let position = int(bin)
+    observe bin <- Categorical(probs=cells)
+    return position
+
+define weighed(cells : Real[Fin 2], bin : Int) : Int * LogWeight !{} =
+    handle score with Weights.weigh[Int] in
+        respond(cells, from_int[Fin 2](bin))
+
+define weight(i : Int) : Real !{} =
+    return real(i) * 0.25
+
+define mass(bin : Int) : Real !{} =
+    let cells <- traverse([1, 2], i -> weight(i))
+    let run <- weighed(cells, bin)
+    return exp(weight_value(run[1])) * sum(cells)
+"""
+
+
+def test_traversed_weights_are_normalized_only_at_the_forwarding_call() -> None:
+    """The score uses the conditional mass, and the multiplier keeps the total."""
+    migrated = hop.migrate(FORWARDED.encode())
+    assert migrated.decode() == FORWARDED.replace(
+        "weighed(cells, bin)", "weighed(normalize(cells), bin)"
+    )
+    assert hop.migrate(migrated) == migrated
+    scored = loads(migrated.decode())
+    for index, expected in enumerate((0.25, 0.5)):
+        assert float(scored.run("mass", index).value) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "    let cells = [-1.0, -2.0]",
+        "    let cells = [0.0, 0.0]",
+        "    let cells = [0.25, 0.75]",
+    ],
+)
+def test_a_forwarding_call_does_not_reinterpret_a_literal(
+    tmp_path: Path, replacement: str
+) -> None:
+    text = FORWARDED.replace(
+        "    let cells <- traverse([1, 2], i -> weight(i))", replacement
+    )
+    assert (
+        _normalized(tmp_path / "forward.qvr", text, CheckedFile(observations=()))
+        == text
+    )
+
+
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        (
+            "    let position = int(bin)",
+            "    let total = sum(cells)\n    let position = int(bin)",
+        ),
+        ("    handle score", "    let total = sum(cells)\n    handle score"),
+        ("    let run <-", "    let cells = [0.25, 0.75]\n    let run <-"),
+        ("Categorical(probs=cells)", "Categorical(logits=cells)"),
+    ],
+)
+def test_forwarding_stops_at_a_second_use_shadowing_or_a_different_parameter(
+    tmp_path: Path, before: str, after: str
+) -> None:
+    text = FORWARDED.replace(before, after)
+    assert (
+        _normalized(tmp_path / "forward.qvr", text, CheckedFile(observations=()))
+        == text
+    )
