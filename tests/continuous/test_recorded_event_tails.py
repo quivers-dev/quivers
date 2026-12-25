@@ -581,6 +581,20 @@ def test_small_shape_negative_binomial_tails_near_certain_success(success, shape
         _close([log_sf[index].item()], [float(mp.log(sf))], 1e-11)
 
 
+@pytest.mark.parametrize(
+    ("tails", "args"),
+    [(log_student_t_tails, (3.0, 0.0)), (log_von_mises_tails, (0.0,))],
+)
+def test_invalid_tail_parameters_reject_a_position_and_nan_data_raise(tails, args):
+    given = tuple(torch.tensor(value) for value in args)
+    with pytest.raises(ValueError, match="positive finite") as parameter:
+        tails(*given, torch.tensor(math.inf), torch.tensor(0.5))
+    assert rejects_position(parameter.value)
+    with pytest.raises(ValueError, match="non-NaN point") as datum:
+        tails(*given, torch.tensor(1.0), torch.tensor(math.nan))
+    assert not rejects_position(datum.value)
+
+
 def test_divergent_parameters_are_rejected_sampler_positions():
     with pytest.raises(ValueError, match="NaN or positive infinity") as caught:
         event_log_prob(
