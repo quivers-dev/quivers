@@ -26,7 +26,6 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.axes import erase_axes
 
 from quivers.continuous.program_steps import (
     Call as CallStep,
@@ -1656,7 +1655,7 @@ def _refuse_untensored_outputs(program: MonadicProgram) -> None:
         If an output's checked type has no tensor form.
     """
     for name, type_ in program.host_output_types:
-        if number_kind(erase_axes(type_)) is not None:
+        if number_kind(type_) is not None:
             continue
         rendered = render_static(type_)
         raise TypeError(

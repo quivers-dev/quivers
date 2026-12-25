@@ -1892,7 +1892,7 @@ class CallLowering:
         self.program = program
         self.typed_module = module
         self.local_types = _local_types(_program_computation(module, program))
-        module = first_order_module(module)
+        module = first_order_module(module, elements=False)
         self.module = module
         self.families = {
             **FAMILIES,
@@ -1903,7 +1903,7 @@ class CallLowering:
         )
         self.cards = cards
         self.occupied = occupied
-        self.computations = Callees(discharge_module(module), module)
+        self.computations = Callees(discharge_module(module, elements=False), module)
         self.entries = {item.name: item for item in module.entries}
         self.owner = _program_computation(module, program)
         self.checked_body: Computation | None = (

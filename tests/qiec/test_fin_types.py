@@ -42,6 +42,7 @@ from quivers.qiec.canonical import tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.substitution import StaticSubstitution, substitute_type
 from quivers.qiec.evaluator import EvaluationError
+from quivers.qiec.terms import Local, Var
 from quivers.qiec.types import (
     add_indices,
     fin_type,
@@ -218,8 +219,12 @@ def test_the_first_order_boundary_selects_a_projected_position_from_the_position
     three = fin_type(_literal(3))
     element = FromOrdinal(value=LiteralValue(value=2, type=INT), result_type=three)
     erased = erase_axes(Ordinal(value=element, axis=three, result_type=INT))
-    assert isinstance(erased, Gather)
-    assert erased.result_type == INT
+    assert erased == LiteralValue(value=2, type=INT)
+    place = Local(name="k", type=INT)
+    projected = FromOrdinal(value=Var(local=place), result_type=three)
+    gathered = erase_axes(Ordinal(value=projected, axis=three, result_type=INT))
+    assert isinstance(gathered, Gather)
+    assert gathered.result_type == INT
     assert int(Evaluator().evaluate(Return(value=erased))) == 2  # type: ignore[arg-type]
     outside = erase_axes(
         FromOrdinal(value=LiteralValue(value=3, type=INT), result_type=three)

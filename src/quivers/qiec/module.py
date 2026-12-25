@@ -30,7 +30,8 @@ from quivers.qiec.checking import (
 )
 from quivers.qiec.holes import holes_in
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
-from quivers.qiec.axes import FiniteAxisError, is_axis_erased, registration_order
+from quivers.qiec.axes import FiniteAxisError, registration_order
+from quivers.qiec.erasure import is_axis_erased
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,

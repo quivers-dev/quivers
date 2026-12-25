@@ -163,7 +163,7 @@ def test_from_int_decodes_a_closed_finite_type() -> None:
     source = "define f(k : Int) : Bool !{} =\n    return from_int[Bool](k)\n"
     assert bool(_tensor(_run(source, "f", 1)).item()) is True
     assert bool(_tensor(_run(source, "f", 0)).item()) is False
-    with pytest.raises(ExecutionFailure, match="a position is outside Fin 2"):
+    with pytest.raises(ExecutionFailure, match="a position is outside Bool"):
         _run(source, "f", 2)
 
 
@@ -171,7 +171,7 @@ def test_from_int_onto_an_abstract_type_is_checked_at_each_instance() -> None:
     """The functor body types the projection; its instance decodes and checks it."""
     first = _run(VOCABULARY, "main", 2)
     assert getattr(first, "constructor", None) is not None
-    with pytest.raises(ExecutionFailure, match="a position is outside Fin 3"):
+    with pytest.raises(ExecutionFailure, match="a position is outside Word"):
         _run(VOCABULARY, "main", 3)
 
 

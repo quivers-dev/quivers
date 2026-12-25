@@ -145,7 +145,6 @@ from quivers.qiec.types import (
     fin_type,
     multiply_indices,
     product_type,
-    size_atoms,
     sum_summands,
     sum_type,
 )
@@ -708,6 +707,12 @@ class _AxisElaboration:
                     node.result_type
                 ):
                     written = reads(node.condition, positional)
+                    if written is not None:
+                        return written
+                if isinstance(node, FromOrdinal) and not self._uniform_element(
+                    node.result_type
+                ):
+                    written = reads(node.value, positional)
                     if written is not None:
                         return written
                 if isinstance(node, tuple):
@@ -1592,21 +1597,12 @@ class _AxisElaboration:
                 code="qiec-axis",
                 operand=position_type,
             )
-        if fin_extent(target) is not None:
-            return FromOrdinal(value=position, result_type=target)
-        try:
-            dimension = axis_extent(target, self._declaration_tables())
-        except FiniteAxisError as error:
-            self._fail(written, error.message, code=error.code)
-        if isinstance(dimension, AbstractAxisExtent) and size_atoms(dimension.size):
-            return FromOrdinal(value=position, result_type=target)
-        positions = fin_type(dimension_size(dimension))
-        checked = Ordinal(
-            value=FromOrdinal(value=position, result_type=positions),
-            axis=positions,
-            result_type=INT,
-        )
-        return self._decode_element(target, checked, authored, path)
+        if fin_extent(target) is None:
+            try:
+                axis_extent(target, self._declaration_tables())
+            except FiniteAxisError as error:
+                self._fail(written, error.message, code=error.code)
+        return FromOrdinal(value=position, result_type=target)
 
     def _injection(
         self: _Elaborator,

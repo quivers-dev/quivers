@@ -6,10 +6,13 @@ the sizes of the summands before it plus the position of ``x``, so
 ``argmax`` over an axis ``Real[A + B]`` returns one. A case analysis takes
 one branch per summand, written ``inj[k](a) =>``. The reference machine
 runs these values, the exact machine agrees with it, and a compiled
-runtime, the QIEC IR and every transpile target refuse them by name.
+runtime refuses them by name. The QIEC IR and the transpile targets hold
+an element of a finite sum as its position.
 """
 
 from __future__ import annotations
+
+import re
 
 import pytest
 import torch
@@ -49,7 +52,7 @@ from quivers.qiec.terms import (
 from quivers.qiec.types import BOOL, INT, fin_type, sum_type
 from quivers.qiec.types import IndexLiteral, TypeExpr
 from quivers.qiec.kinds import NAT
-from quivers.transpile import UnsupportedConstruct, transpile
+from quivers.transpile import transpile
 from quivers.transpile.qiec_ir import project_for_target
 
 COLORS = """\
@@ -248,10 +251,25 @@ def test_an_ill_formed_injection_or_case_is_refused_where_it_is_written(
         assert (refused.value.line, refused.value.column) == location
 
 
-def test_axis_erasure_keeps_sum_values_for_the_reference_machine() -> None:
-    first = first_order_module(Compiler(parse(SUMS)).qiec_module)
+def test_axis_erasure_holds_a_finite_sum_value_as_its_position() -> None:
+    module = Compiler(parse(SUMS)).qiec_module
+    first = first_order_module(module)
     kinds = {type(node) for node in nodes(first)}
-    assert SumInjection in kinds and SumCase in kinds
+    assert SumInjection not in kinds and SumCase not in kinds
+    for name, size in (("position_of_color", 3), ("position_of_truth", 2)):
+        for position in range(size):
+            argument = (
+                torch.tensor(position)
+                if name == "position_of_color"
+                else torch.tensor(bool(position))
+            )
+            before, after = (
+                run_named(held, name, (argument,)).value for held in (module, first)
+            )
+            assert isinstance(before, torch.Tensor)
+            assert isinstance(after, torch.Tensor)
+            offset = 0 if name == "position_of_color" else 3
+            assert int(before) == int(after) == offset + position
 
 
 def test_the_compiled_runtime_refuses_an_element_of_a_sum() -> None:
@@ -259,11 +277,9 @@ def test_the_compiled_runtime_refuses_an_element_of_a_sum() -> None:
         loads(SUMS).compile_tensor("tensor_injection")
 
 
-def test_the_qiec_ir_has_no_form_for_an_element_of_a_sum() -> None:
+def test_the_qiec_ir_carries_an_element_of_a_sum() -> None:
     first = first_order_module(Compiler(parse(SUMS)).qiec_module)
-    with pytest.raises(UnsupportedConstruct) as refused:
-        project_for_target(first, discharge_module(first), "pyro")
-    assert refused.value.kinds == ["qiec:capability:positional-sum-value:module"]
+    assert project_for_target(first, discharge_module(first), "pyro")
 
 
 PROGRAM = (
@@ -302,15 +318,15 @@ def test_a_let_bound_argmax_over_a_sum_runs_compiles_and_transpiles(
     transpile(parse(source), target="pyro")
 
 
-def test_a_transpile_target_refuses_an_element_of_a_sum_by_name() -> None:
+def test_a_transpile_target_reads_an_element_of_a_sum_as_its_position() -> None:
     source = PROGRAM.replace(
         "    let total = {use}\n",
         "    let c = (inj[1](true) : Color + Bool)\n"
         "    let total = real(int(c)) + h[best]\n",
     )
-    with pytest.raises(UnsupportedConstruct) as refused:
-        transpile(parse(source), target="pyro")
-    assert refused.value.kinds == ["qiec:expression:SumInjection:p"]
+    rendered = transpile(parse(source), target="pyro")
+    # inj[1](true) follows the three colors and false
+    assert re.search(r"\bc = 4\b", str(rendered))
 
 
 SUM = sum_type(fin_type(IndexLiteral(value=2, sort=NAT)), BOOL)

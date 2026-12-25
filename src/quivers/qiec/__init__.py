@@ -694,6 +694,7 @@ if TYPE_CHECKING:
         eliminate_finite,
         eliminate_finite_source,
     )
+    from quivers.qiec.erasure import erase_axes, is_axis_erased
     from quivers.qiec.effects import (
         ArgumentDef,
         ComputationType,
@@ -1412,7 +1413,6 @@ if TYPE_CHECKING:
         element_label,
         element_at,
         element_ordinal,
-        erase_axes,
         family_of,
         int_apart,
         closed_axis,
@@ -2743,6 +2743,7 @@ __all__ += [
     "element_at",
     "element_ordinal",
     "erase_axes",
+    "is_axis_erased",
     "family_of",
     "int_apart",
     "closed_axis",

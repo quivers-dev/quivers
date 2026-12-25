@@ -21,7 +21,7 @@ import weakref
 import pytest
 
 from quivers.dsl import Compiler, parse
-from quivers.qiec.axes import erase_axes, is_axis_erased
+from quivers.qiec.erasure import erase_axes, is_axis_erased
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.checking import KernelError
 from quivers.qiec.elimination import first_order_module, nodes, rewrite

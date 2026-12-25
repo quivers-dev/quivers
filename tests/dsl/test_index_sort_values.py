@@ -20,7 +20,8 @@ import torch
 from quivers.cli import main
 from quivers.dsl import Compiler, loads, parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.qiec.axes import axis_elements, axis_size, erase_axes
+from quivers.qiec.axes import axis_elements, axis_size
+from quivers.qiec.erasure import erase_axes
 from quivers.qiec.axis_data import ModuleDeclarations
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.content_hash import alpha_hash
@@ -354,7 +355,7 @@ def test_erasure_reads_an_index_sort_axis_as_an_enumerated_objects() -> None:
     sort_element, sort_dimension = erased(DIRECTIONS)
     object_element, object_dimension = erased(enumerated)
     assert sort_dimension == object_dimension == IndexLiteral(value=2, sort=NAT)
-    assert sort_element == object_element == "Dir"
+    assert sort_element == object_element == "Int"
 
 
 STATIC = (

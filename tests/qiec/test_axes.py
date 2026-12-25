@@ -37,18 +37,24 @@ from quivers.qiec import (
     render_static,
     tensor_axes,
 )
-from quivers.qiec import axes as axes_module
+from quivers.qiec import erasure as erasure_module
 from quivers.qiec.canonical import tensor_type
+from quivers.qiec.index_sort_types import index_sort_family, index_sort_type
 from quivers.qiec.kinds import NAT, UserIndexSort
 from quivers.qiec.phrases import phrase
 from quivers.qiec.types import size_atom
 
 
-class _NoDeclarations:
-    """Declarations with no families: enough for builtin and structural types."""
+EVIDENCE_SORT = UserIndexSort(name="Evidence", constructors=("Answered", "Predict"))
+EVIDENCE_FAMILY = index_sort_family(EVIDENCE_SORT)
+EVIDENCE = index_sort_type(EVIDENCE_SORT)
 
-    families: dict = {}
-    constructors: dict = {}
+
+class _Declarations:
+    """Declarations of one index sort's elements, beside the builtin types."""
+
+    families: dict = {EVIDENCE_FAMILY.family.id: EVIDENCE_FAMILY.family}
+    constructors: dict = {item.id: item for item in EVIDENCE_FAMILY.constructors}
 
 
 WORLD = RecordType(
@@ -59,7 +65,6 @@ WORLD = RecordType(
         )
     )
 )
-EVIDENCE = UserIndexSort(name="Evidence", constructors=("Answered", "Predict"))
 SOURCE = """record World {linguist : Bool, knows : Bool}
 
 define normalize(t : Real[World]) : Real[World] !{} =
@@ -69,7 +74,7 @@ define normalize(t : Real[World]) : Real[World] !{} =
 
 
 def test_elements_follow_the_canonical_order_of_their_type() -> None:
-    labels = [element.label for element in axis_elements(WORLD, _NoDeclarations())]
+    labels = [element.label for element in axis_elements(WORLD, _Declarations())]
     assert labels == [
         "{knows = false, linguist = false}",
         "{knows = false, linguist = true}",
@@ -77,11 +82,11 @@ def test_elements_follow_the_canonical_order_of_their_type() -> None:
         "{knows = true, linguist = true}",
     ]
     pair = product_type(BOOL, UNIT)
-    assert [e.label for e in axis_elements(pair, _NoDeclarations())] == [
+    assert [e.label for e in axis_elements(pair, _Declarations())] == [
         "(false, unit)",
         "(true, unit)",
     ]
-    assert [e.label for e in axis_elements(EVIDENCE, _NoDeclarations())] == [
+    assert [e.label for e in axis_elements(EVIDENCE, _Declarations())] == [
         "Answered",
         "Predict",
     ]
@@ -92,7 +97,7 @@ def test_elements_follow_the_canonical_order_of_their_type() -> None:
     [WORLD, product_type(BOOL, product_type(BOOL, BOOL)), EVIDENCE, BOOL, UNIT],
 )
 def test_ordinals_invert_the_enumeration(axis: object) -> None:
-    registry = _NoDeclarations()
+    registry = _Declarations()
     elements = axis_elements(axis, registry)  # type: ignore[arg-type]
     assert len(elements) == axis_cardinality(axis, registry)  # type: ignore[arg-type]
     assert [
@@ -101,23 +106,23 @@ def test_ordinals_invert_the_enumeration(axis: object) -> None:
     ] == list(range(len(elements)))
 
 
-def test_an_infinite_or_recursive_axis_is_refused_with_its_reason() -> None:
+def test_an_infinite_axis_is_refused_with_its_reason() -> None:
     with pytest.raises(FiniteAxisError, match="Real cannot index a tensor axis"):
-        axis_cardinality(REAL, _NoDeclarations())
+        axis_cardinality(REAL, _Declarations())
     recursive = UserIndexSort(name="Nat", constructors=("Z", "S"), arities=(0, 1))
-    with pytest.raises(FiniteAxisError, match="recursive"):
-        axis_cardinality(recursive, _NoDeclarations())
+    with pytest.raises(ValueError, match="the index sort 'Nat' is not finite"):
+        index_sort_type(recursive)
 
 
 def test_an_extent_other_than_the_cardinality_is_refused() -> None:
-    check_axis_extent(axis_extent(WORLD, _NoDeclarations()), _NoDeclarations())
+    check_axis_extent(axis_extent(WORLD, _Declarations()), _Declarations())
     wrong = AxisExtent(value=3, sort=NAT, axis=WORLD)
     with pytest.raises(FiniteAxisError, match="has 4 elements, not the claimed"):
-        check_axis_extent(wrong, _NoDeclarations())
+        check_axis_extent(wrong, _Declarations())
 
 
 def test_named_axes_differ_from_positional_axes_of_one_extent() -> None:
-    named = tensor_type(REAL, (axis_extent(WORLD, _NoDeclarations()),))
+    named = tensor_type(REAL, (axis_extent(WORLD, _Declarations()),))
     positional = tensor_type(REAL, (IndexLiteral(value=4, sort=NAT),))
     assert named != positional
     assert render_static(named) == "Real[{knows : Bool, linguist : Bool}]"
@@ -135,9 +140,9 @@ def _abstract(name: str) -> AbstractAxisExtent:
 def test_tensor_axes_follow_the_written_order() -> None:
     three = IndexLiteral(value=3, sort=NAT)
     two = IndexLiteral(value=2, sort=NAT)
-    world = axis_extent(WORLD, _NoDeclarations())
-    evidence = axis_extent(EVIDENCE, _NoDeclarations())
-    axes = tensor_axes((three, world, two, evidence), _NoDeclarations())
+    world = axis_extent(WORLD, _Declarations())
+    evidence = axis_extent(EVIDENCE, _Declarations())
+    axes = tensor_axes((three, world, two, evidence), _Declarations())
     assert [axis.name for axis in axes] == [
         "Fin 3",
         "{knows : Bool, linguist : Bool}",
@@ -149,8 +154,8 @@ def test_tensor_axes_follow_the_written_order() -> None:
 
 
 def test_apartness_holds_only_where_no_realization_equates_two_axes() -> None:
-    world = axis_extent(WORLD, _NoDeclarations())
-    evidence = axis_extent(EVIDENCE, _NoDeclarations())
+    world = axis_extent(WORLD, _Declarations())
+    evidence = axis_extent(EVIDENCE, _Declarations())
     three = IndexLiteral(value=3, sort=NAT)
     two = IndexLiteral(value=2, sort=NAT)
     n = IndexVariable(name="n", sort=NAT)
@@ -172,8 +177,8 @@ def test_apartness_holds_only_where_no_realization_equates_two_axes() -> None:
 
 
 def test_the_transpose_note_names_the_permutation() -> None:
-    world = axis_extent(WORLD, _NoDeclarations()).with_(label="World")
-    evidence = axis_extent(EVIDENCE, _NoDeclarations())
+    world = axis_extent(WORLD, _Declarations()).with_(label="World")
+    evidence = axis_extent(EVIDENCE, _Declarations())
     three = IndexLiteral(value=3, sort=NAT)
     have = tensor_type(REAL, (evidence, world, three))
     want = tensor_type(REAL, (three, evidence, world))
@@ -216,9 +221,9 @@ def test_a_module_without_named_axes_is_its_own_erasure() -> None:
 
 def test_the_cache_forgets_collected_modules() -> None:
     module = Compiler(parse(SOURCE)).qiec_module
-    key = id(module)
+    key = (id(module), True)
     erase_axes(module)
-    assert key in axes_module._ERASED
+    assert key in erasure_module._ERASED
     del module
     gc.collect()
-    assert key not in axes_module._ERASED
+    assert key not in erasure_module._ERASED

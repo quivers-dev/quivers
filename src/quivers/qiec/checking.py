@@ -54,6 +54,7 @@ from quivers.qiec.coverage import (
     refine_branch,
     solve_equations,
 )
+from quivers.qiec.erasure import erase_axes
 from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
 from quivers.qiec.index_sort_types import finite_index_sort, index_sort_type
 from quivers.qiec.identifiers import (
@@ -190,7 +191,6 @@ from quivers.qiec.axes import (
     FiniteAxisError,
     axis_size,
     check_axes,
-    erase_axes,
     permuted_axes_note,
 )
 from quivers.qiec.canonical import (
@@ -3859,7 +3859,7 @@ def infer_value(
         # claims have forgotten the axis names and finite types a rule
         # still derives from erased operands: the sum a join of positional
         # axes ranges over, or the Fin s a position belongs to.
-        actual = erase_axes(derived) if registry.axis_erased else derived
+        actual = erase_axes(derived, registry) if registry.axis_erased else derived
         if context.converts(value.result_type, actual):
             return actual
         if context.converts(value.result_type, _first_order_record(actual)):

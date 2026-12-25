@@ -17,6 +17,8 @@ without importing the planner's elaboration machinery.
 from __future__ import annotations
 
 import re
+
+import torch
 from collections.abc import Collection, Hashable, Iterator, Mapping
 from math import prod
 from functools import cached_property
@@ -61,7 +63,8 @@ from quivers.qiec.discharge import (
 from quivers.qiec.identifiers import ComputationId, SourceOrigin
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.module import NamedComputation, QiecModule
-from quivers.qiec.primitives import primitive
+from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.primitives import IMPLEMENTATIONS, primitive
 from quivers.qiec.effects import EffectRequest
 from quivers.qiec.loops import LoopRefused, compiled_type, loop_free_names
 from quivers.qiec.serialization import dumps as serialized
@@ -121,6 +124,7 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.types import (
     COMPLEX,
+    BOOL,
     INT,
     REAL,
     UNIT,
@@ -1778,6 +1782,54 @@ def _bound_names(term: Computation | Value) -> set[str]:
     return found
 
 
+def settled(value: Value) -> Value:
+    """A value, computed where integers and flags known in place fix it.
+
+    An element of a finite type is held as its ordinal, so a branch on an
+    element known where it is analyzed is a comparison of known integers.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    Value
+        The literal, when the value applies total primitives, or a division
+        by a nonzero integer, to literals of ``Int`` and ``Bool``; otherwise
+        the value itself.
+    """
+    if not isinstance(value, PrimitiveApplication) or value.result_type not in (
+        INT,
+        BOOL,
+    ):
+        return value
+    arguments = tuple(settled(argument) for argument in value.arguments)
+    known = [
+        argument.value
+        for argument in arguments
+        if isinstance(argument, LiteralValue)
+        and argument.type in (INT, BOOL)
+        and isinstance(argument.value, int)
+    ]
+    if len(known) != len(arguments):
+        return value
+    divides = value.name in ("div_int", "mod_int") and known[1] != 0
+    if not (primitive(value.name).total or divides):
+        return value
+    computed = IMPLEMENTATIONS[value.name](
+        NumberDomain(), *(torch.tensor(item) for item in known)
+    )
+    if not isinstance(computed, torch.Tensor):
+        return value
+    number = computed.item()
+    return LiteralValue(
+        value=bool(number) if value.result_type == BOOL else int(number),
+        type=value.result_type,
+    )
+
+
 def _total_value(value: Value) -> bool:
     """Prove eager evaluation safe using the closed primitive domain contracts.
 
@@ -2029,6 +2081,12 @@ def computation_value(
             )
             continue
         value = _step_value(first, scope, node.binder.type, owner, computations, active)
+        if isinstance(value, LiteralValue) and value.type in (INT, BOOL):
+            # A known position or flag decides the branches the rest of the
+            # body takes on it, so it is read in place.
+            scope[node.binder] = value
+            node = node.then
+            continue
         known = _known_function(value)
         held = (
             _held_data(
@@ -2834,7 +2892,7 @@ def _step_value(
         )
     if isinstance(term, Return):
         return _kernel_bodies(
-            replace_locals(term.value, replaced),
+            settled(replace_locals(term.value, replaced)),
             replaced,
             owner,
             computations,
@@ -2874,7 +2932,16 @@ def _step_value(
             result_type=term.result_type,
         )
     if isinstance(term, If):
-        condition = replace_locals(term.condition, replaced)
+        condition = settled(replace_locals(term.condition, replaced))
+        if isinstance(condition, LiteralValue):
+            return computation_value(
+                term.then if condition.value else term.otherwise,
+                replaced,
+                result_type,
+                owner,
+                computations,
+                active,
+            )
         then = computation_value(
             term.then, replaced, result_type, owner, computations, active
         )

@@ -143,12 +143,12 @@ from quivers.continuous.declared_bijections import declared_bijector_catalog_ent
 from quivers.continuous.declared_laws import DeclaredLawFactory
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
-from quivers.qiec.axes import erase_axes
 from quivers.qiec.elimination import nodes
 from quivers.qiec.terms import FromOrdinal, Ordinal, PlateAxis
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.axes import product_components
-from quivers.qiec.types import IndexLiteral, TypeExpr
+from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.types import IndexLiteral, TypeExpr, fin_extent
 from quivers.qiec.entries import EntryPoint, entry_point, entry_points
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
 from quivers.qiec.module import declaration_registry
@@ -669,8 +669,17 @@ class Compiler(
             item for item in module.computations if item.id == entry.computation
         )
         return any(
-            isinstance(node, Ordinal | FromOrdinal)
-            for node in nodes(erase_axes(computation.body))
+            (isinstance(node, Ordinal) and fin_extent(node.axis) is None)
+            or (
+                isinstance(node, FromOrdinal)
+                and fin_extent(
+                    node.result_type
+                    if (shape := tensor_shape(node.result_type)) is None
+                    else shape[0]
+                )
+                is None
+            )
+            for node in nodes(computation.body)
         )
 
     def _has_checked_arrow_operations(self, program: str) -> bool:

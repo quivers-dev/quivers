@@ -3,9 +3,8 @@
 ``int(v)`` is the position of ``v`` in its type's order and ``t[v]`` reads
 the entry at that position, for a value of every finite type: a closed
 family, a product, a record, an abstract alphabet once a module realizes
-it. A run-time value whose type has an alternative in it is read by the
-core ordinal, which the reference machine runs and which axis erasure
-keeps; a compiled runtime refuses it by name. ``argmax``, ``argmin``,
+it. Axis erasure holds a run-time value of a closed family as its position,
+so the QIEC IR and the transpile targets read it as an integer. ``argmax``, ``argmin``,
 ``argsort`` and the ``indices`` of ``topk`` return elements of the axis
 they reduce, held as their positions whatever the axis's kind, so
 ``int(argmax(x))`` is the position as before on every machine.
@@ -151,7 +150,7 @@ def test_the_position_of_an_element_decoded_at_each_entry_is_refused() -> None:
     assert "int(j)" in raised.value.message
 
 
-def test_axis_erasure_keeps_the_position_of_a_named_type() -> None:
+def test_axis_erasure_reads_the_position_of_a_named_type_as_a_number() -> None:
     module = Compiler(
         parse(
             SHADES + "define f(k : Int) : Int !{} =\n"
@@ -159,8 +158,12 @@ def test_axis_erasure_keeps_the_position_of_a_named_type() -> None:
             "    return int(s)\n"
         )
     ).qiec_module
+    assert any(isinstance(node, Ordinal) for node in nodes(module))
     erased = erase_axes(module)
-    assert any(isinstance(node, Ordinal) for node in nodes(erased))
+    assert not any(isinstance(node, Ordinal) for node in nodes(erased))
+    for position in range(3):
+        value = run_named(erased, "f", (torch.tensor(position),)).value
+        assert _int(value) == position
 
 
 PROGRAM = (
@@ -188,16 +191,17 @@ def test_the_position_of_an_order_statistic_over_a_named_axis_is_first_order() -
     assert "argmax" in str(getattr(rendered, "source", rendered))
 
 
-def test_a_run_time_element_of_a_family_has_no_target_form() -> None:
+def test_a_run_time_element_of_a_family_is_a_position_in_a_target() -> None:
     source = PROGRAM.replace(
         "{use}", "h[from_int[Color](int(argmax(h)))] + real(int(argmax(h)))"
     )
-    with pytest.raises(UnsupportedConstruct) as refused:
-        transpile(parse(source), target="pyro")
-    assert refused.value.kinds == ["qiec:expression:Ordinal:p"]
+    rendered = transpile(parse(source), target="pyro")
+    text = str(getattr(rendered, "source", rendered))
+    assert "argmax" in text
+    assert "Color" not in text
 
 
-def test_the_qiec_ir_has_no_form_for_the_position_of_a_named_type() -> None:
+def test_the_qiec_ir_carries_the_position_of_a_named_type() -> None:
     module = Compiler(
         parse(
             SHADES + "define f(k : Int) : Int !{} =\n"
@@ -206,9 +210,7 @@ def test_the_qiec_ir_has_no_form_for_the_position_of_a_named_type() -> None:
         )
     ).qiec_module
     first = first_order_module(module)
-    with pytest.raises(UnsupportedConstruct) as refused:
-        project_for_target(first, discharge_module(first), "pyro")
-    assert refused.value.kinds == ["qiec:capability:named-type-position:module"]
+    assert project_for_target(first, discharge_module(first), "pyro")
 
 
 NAMED = (

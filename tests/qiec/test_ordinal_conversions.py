@@ -217,12 +217,15 @@ def test_a_position_of_the_size_of_a_type_projects_onto_it() -> None:
     )
 
 
-def test_the_first_order_boundary_keeps_the_ordinal_of_a_named_type() -> None:
+def test_a_node_erased_without_its_declarations_keeps_a_named_types_ordinal() -> None:
     word, _ = _bound("word", WORDS)
     position = Ordinal(value=word, axis=WORDS, result_type=INT)
     assert erase_axes(position) == position
     projected = FromOrdinal(value=LiteralValue(value=1, type=INT), result_type=BOOL)
-    assert erase_axes(projected) == projected
+    assert erase_axes(projected) == LiteralValue(value=True, type=BOOL)
+    outside = FromOrdinal(value=LiteralValue(value=2, type=INT), result_type=BOOL)
+    with pytest.raises(EvaluationError, match="outside"):
+        Evaluator().evaluate(Return(value=erase_axes(outside)))
 
 
 def test_the_reference_machine_does_not_run_the_ordinal_of_an_abstract_family() -> None:

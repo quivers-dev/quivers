@@ -3533,7 +3533,7 @@ def _has_shared_state_calls(computation: NamedComputation, tables: _Tables) -> b
 
 
 def discharge_module(
-    module: QiecModule, *, evidence_passing: bool = True
+    module: QiecModule, *, evidence_passing: bool = True, elements: bool = True
 ) -> DischargedModule:
     """Discharge the handlers of every computation of a module.
 
@@ -3553,6 +3553,9 @@ def discharge_module(
         Whether tail-resumptive handlers are compiled by evidence passing.
         Without it every handler goes through the steps that follow, which
         is how the two compilations are compared.
+    elements : bool
+        Whether an element of a finite family or sum becomes its position,
+        as `quivers.qiec.erasure.erase_axes` states.
 
     Returns
     -------
@@ -3562,7 +3565,10 @@ def discharge_module(
         obstacle per computation left as it is.
     """
     return _discharge_module(
-        module, share_pure_transitions=True, evidence_passing=evidence_passing
+        module,
+        share_pure_transitions=True,
+        evidence_passing=evidence_passing,
+        elements=elements,
     )
 
 
@@ -3571,6 +3577,7 @@ def _discharge_module(
     *,
     share_pure_transitions: bool,
     evidence_passing: bool = True,
+    elements: bool = True,
 ) -> DischargedModule:
     """Select shared native transitions or the existing bounded target projection.
 
@@ -3583,13 +3590,16 @@ def _discharge_module(
     evidence_passing : bool
         Whether tail-resumptive handlers are compiled by evidence passing
         first.
+    elements : bool
+        Whether an element of a finite family or sum becomes its position,
+        as `quivers.qiec.erasure.erase_axes` states.
 
     Returns
     -------
     DischargedModule
         The actual projection with its completed rewrites and refusals.
     """
-    module = first_order_module(module)
+    module = first_order_module(module, elements=elements)
     evidence = (
         pass_evidence(module) if evidence_passing else EvidencePassing(module=module)
     )
