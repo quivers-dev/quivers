@@ -254,7 +254,7 @@ def test_a_constraint_names_the_constructors_of_the_data_items_hold() -> None:
 @pytest.mark.parametrize(
     "term, message",
     [
-        ("a", "'a' is an atom, written where a Cat is expected"),
+        ("a", "'a' is an atom of sort Item, written where a Cat is expected"),
         ("Plain", "'Mode.Plain' is a constructor of Mode, written where"),
         ("Over(N, Plain)", "'Mode.Plain' is a constructor of Mode, written where"),
         ("Over", "takes 2 arguments and is written with none"),
