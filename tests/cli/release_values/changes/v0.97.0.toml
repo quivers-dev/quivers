@@ -66,6 +66,24 @@ reason = "The released tensor plan for prior >> likelihood redrew the intermedia
 changelog = "The tensor compiler now scores each intermediate draw in a composition of kernels at the value given for that site."
 
 [[uncompared]]
+file = "embedded/tests/dsl/test_marginal_block_let_extents_line_29_0.qvr"
+program = "switch_step"
+cause = "it is no entry point of its module"
+reason = "The switching program passes its transition and emission rows to the cell. Both switching.path_chain_row and switching run in the comparison."
+
+[[uncompared]]
+file = "embedded/tests/evidence/sources_line_160_2.qvr"
+program = "hmm_step"
+cause = "it is no entry point of its module"
+reason = "The cell reads the Dirichlet rows drawn in hmm. The comparison runs hmm.path_chain_row and hmm."
+
+[[uncompared]]
+file = "embedded/tests/qiec/test_enumeration_zero_prior_line_206_2.qvr"
+program = "hmm_step"
+cause = "it is no entry point of its module"
+reason = "The cell takes the transition matrix with structural zeros from hmm. The comparison runs hmm.path_chain_row and hmm."
+
+[[uncompared]]
 file = "docs/examples/source/hmm.qvr"
 program = "hmm_step"
 cause = "it is no entry point of its module"
