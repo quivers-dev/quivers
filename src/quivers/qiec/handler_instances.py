@@ -10,8 +10,9 @@ it handles. A handler that is generic in its answer type cannot inspect a
 value of that type, so it acts alike at every answer type, and any one
 instantiation of the answer binders checks all of them.
 
-`instantiate_handler` substitutes a saturating list of static arguments
-into every part of a handler. `handler_at_instance` solves the arguments
+`substitute_handler` applies a substitution to every part of a handler, and
+`instantiate_handler` does so for a saturating list of static arguments.
+`handler_at_instance` solves the arguments
 for one instance and one handled answer type, and refuses a handler whose
 effect application is not an instance of the instance's.
 """
@@ -20,7 +21,9 @@ from __future__ import annotations
 
 from quivers.qiec.effects import HandlerDef
 from quivers.qiec.identifiers import HandlerId
+from quivers.qiec.kinds import Telescope
 from quivers.qiec.substitution import (
+    StaticSubstitution,
     instantiate_telescope,
     substitute_computation,
     substitute_effect,
@@ -43,6 +46,69 @@ from quivers.qiec.types import (
 
 class HandlerInstantiationError(ValueError):
     """A handler cannot be instantiated at the instance it is held to."""
+
+
+def substitute_handler(
+    definition: HandlerDef, substitution: StaticSubstitution, telescope: Telescope
+) -> HandlerDef:
+    """Apply a static substitution to every part of a handler.
+
+    Parameters
+    ----------
+    definition : HandlerDef
+        The declared handler.
+    substitution : StaticSubstitution
+        The replacement of some of its binders or open effect rows.
+    telescope : Telescope
+        The binders the result abstracts over.
+
+    Returns
+    -------
+    HandlerDef
+        The handler over ``telescope``, with its interface, input, output,
+        introduced row, parameters, clause parameters and bodies, and
+        return clause substituted.
+    """
+    return_clause = definition.return_clause
+    return definition.with_(
+        effect=substitute_effect(definition.effect, substitution),
+        clauses=tuple(
+            clause.with_(
+                parameters=tuple(
+                    Local(
+                        name=local.name,
+                        type=substitute_type(local.type, substitution),
+                    )
+                    for local in clause.parameters
+                ),
+                body=(
+                    None
+                    if clause.body is None
+                    else substitute_computation(clause.body, substitution)
+                ),
+            )
+            for clause in definition.clauses
+        ),
+        input_type=substitute_type(definition.input_type, substitution),
+        output_type=substitute_type(definition.output_type, substitution),
+        introduced=substitute_row(definition.introduced, substitution),
+        parameters=tuple(
+            Local(name=local.name, type=substitute_type(local.type, substitution))
+            for local in definition.parameters
+        ),
+        telescope=telescope,
+        return_clause=(
+            None
+            if return_clause is None
+            else return_clause.with_(
+                binder=Local(
+                    name=return_clause.binder.name,
+                    type=substitute_type(return_clause.binder.type, substitution),
+                ),
+                body=substitute_computation(return_clause.body, substitution),
+            )
+        ),
+    )
 
 
 def instantiate_handler(
@@ -75,46 +141,7 @@ def instantiate_handler(
     substitution = instantiate_telescope(definition.telescope, arguments)
     if not definition.telescope:
         return definition
-    return_clause = definition.return_clause
-    return definition.with_(
-        effect=substitute_effect(definition.effect, substitution),
-        clauses=tuple(
-            clause.with_(
-                parameters=tuple(
-                    Local(
-                        name=local.name,
-                        type=substitute_type(local.type, substitution),
-                    )
-                    for local in clause.parameters
-                ),
-                body=(
-                    None
-                    if clause.body is None
-                    else substitute_computation(clause.body, substitution)
-                ),
-            )
-            for clause in definition.clauses
-        ),
-        input_type=substitute_type(definition.input_type, substitution),
-        output_type=substitute_type(definition.output_type, substitution),
-        introduced=substitute_row(definition.introduced, substitution),
-        parameters=tuple(
-            Local(name=local.name, type=substitute_type(local.type, substitution))
-            for local in definition.parameters
-        ),
-        telescope=(),
-        return_clause=(
-            None
-            if return_clause is None
-            else return_clause.with_(
-                binder=Local(
-                    name=return_clause.binder.name,
-                    type=substitute_type(return_clause.binder.type, substitution),
-                ),
-                body=substitute_computation(return_clause.body, substitution),
-            )
-        ),
-    )
+    return substitute_handler(definition, substitution, ())
 
 
 def _binder_variable(term: StaticArgument, binders: frozenset[str]) -> str | None:
