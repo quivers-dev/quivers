@@ -269,7 +269,8 @@ def test_categorical_literal_supports_both_named_parameterizations() -> None:
         actual = _trace_logjoint(
             f"""
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Class : FinSet 3
+program m : Resp -> Class
     observe y : Resp <- Categorical({parameter})
     return y
 export m
