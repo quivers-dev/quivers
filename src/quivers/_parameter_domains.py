@@ -15,6 +15,7 @@ factorization.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable, Mapping
 from functools import cache
 from types import MappingProxyType
@@ -299,6 +300,44 @@ _INTERVALS = frozenset(
 """Supports for which membership of both extrema implies membership throughout."""
 
 
+def _finite(entries: torch.Tensor) -> bool:
+    """Certify finiteness in one pass.
+
+    Parameters
+    ----------
+    entries : torch.Tensor
+        A contiguous batch of real numbers on the CPU.
+
+    Returns
+    -------
+    bool
+        A finite sum rules out both NaN and either infinity. Finite
+        entries can overflow the sum, so a nonfinite sum only asks
+        for the ordinary check.
+    """
+    return math.isfinite(entries.sum().item())
+
+
+def _positive_finite(entries: torch.Tensor) -> bool:
+    """Check the open positive half-line without constructing a mask.
+
+    Parameters
+    ----------
+    entries : torch.Tensor
+        A contiguous batch of real numbers on the CPU.
+
+    Returns
+    -------
+    bool
+        Whether the minimum is positive and the maximum finite.
+        Both reductions propagate NaNs.
+    """
+    return entries.amin().item() > 0 and math.isfinite(entries.amax().item())
+
+
+_CERTIFICATES = {"real": _finite, "positive": _positive_finite}
+
+
 def demand_parameter(
     value: torch.Tensor,
     family: str,
@@ -361,7 +400,9 @@ def demand_parameter(
     else:
         with torch.no_grad():
             predicate = entrywise(constraint)
-            if constraint in _INTERVALS and mapped_interval(value, predicate):
+            if constraint in _INTERVALS and mapped_interval(
+                value, predicate, _CERTIFICATES.get(constraint)
+            ):
                 return
             member = predicate(value)
     (reject_unless if rejects else demand)(

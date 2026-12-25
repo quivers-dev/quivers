@@ -83,6 +83,7 @@ from torch.utils import _pytree as pytree
 
 from quivers._aten_graph import recording_aten
 from quivers._lazy import lazy_module
+from quivers._traced import physical_guard
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 
 if TYPE_CHECKING:
@@ -1865,21 +1866,22 @@ def _bulk_candidate(entries: torch.Tensor) -> bool:
     )
 
 
-def _bulk_extrema(value: torch.Tensor, *, both: bool = False) -> torch.Tensor | None:
-    """Read the minimum or both extrema beneath one implicit position axis.
+def _bulk_reduce(
+    value: torch.Tensor, reduction: Callable[[torch.Tensor], Result]
+) -> Result | None:
+    """Reduce a contiguous tensor beneath one implicit position axis.
 
     Parameters
     ----------
     value : torch.Tensor
         The entries at the mapped positions.
-    both : bool
-        Whether to read the maximum as well as the minimum.
+    reduction : callable
+        A check or reduction on all the entries.
 
     Returns
     -------
-    torch.Tensor or None
-        The minimum or the pair of extrema. Both reductions propagate
-        NaNs. Return None where the check must run per position.
+    Result or None
+        The result, or None where the check must run per position.
     """
     frame = _owner(value)
     if (
@@ -1893,15 +1895,14 @@ def _bulk_extrema(value: torch.Tensor, *, both: bool = False) -> torch.Tensor | 
     if _bulk_candidate(entries):
         with _beneath():
             if maybe_current_level() is None:
-                data = entries.detach()
-                if both:
-                    return torch.stack((data.amin(), data.amax()))
-                return data.amin()
+                return reduction(entries.detach())
     return None
 
 
 def mapped_interval(
-    value: torch.Tensor, member: Callable[[torch.Tensor], torch.Tensor]
+    value: torch.Tensor,
+    member: Callable[[torch.Tensor], torch.Tensor],
+    certify: Callable[[torch.Tensor], bool] | None = None,
 ) -> bool:
     """Certify an interval constraint for a single run or mapped positions.
 
@@ -1911,6 +1912,9 @@ def mapped_interval(
         The entries at each position.
     member : Callable[[torch.Tensor], torch.Tensor]
         The entrywise predicate of an interval. It must reject NaN.
+    certify : callable or None
+        A sufficient check on all entries. Its failure leaves the
+        ordinary interval check in force.
 
     Returns
     -------
@@ -1919,6 +1923,12 @@ def mapped_interval(
         caller checks each position, preserving its refusal and index.
         A recorded scalar read guards this decision on replay.
     """
+
+    def check(data: torch.Tensor) -> bool:
+        if certify is not None and physical_guard(data, certify):
+            return True
+        return bool(member(torch.stack((data.amin(), data.amax()))).all())
+
     # A single run can itself contain a long series. In this case there
     # is no mapped interpreter to pop. Keep the reductions visible to
     # replay so mutation or replacement invalidates the scalar guard.
@@ -1928,13 +1938,8 @@ def mapped_interval(
         and maybe_current_level() is None
         and not torch.compiler.is_compiling()
     ):
-        data = value.detach()
-        return bool(member(torch.stack((data.amin(), data.amax()))).all())
-    bounds = _bulk_extrema(value, both=True)
-    if bounds is None:
-        return False
-    with _beneath():
-        return bool(member(bounds).all())
+        return check(value.detach())
+    return _bulk_reduce(value, check) is True
 
 
 def mapped_positive(value: torch.Tensor) -> bool:
@@ -1951,7 +1956,7 @@ def mapped_positive(value: torch.Tensor) -> bool:
         True when the minimum is positive. Otherwise the caller checks
         each position separately.
     """
-    minimum = _bulk_extrema(value)
+    minimum = _bulk_reduce(value, torch.amin)
     if minimum is None:
         return False
     with _beneath():
@@ -1978,7 +1983,7 @@ def check_mapped_real(value: torch.Tensor, error: Callable[[], Exception]) -> bo
     frame = _owner(value)
     if frame is None or frame.explicit:
         return False
-    minimum = _bulk_extrema(value)
+    minimum = _bulk_reduce(value, torch.amin)
     if minimum is not None:
         with _beneath():
             # The ATen recorder guards scalar reads from tensors.
