@@ -74,6 +74,22 @@ def fixture_git(directory, arguments, stdin=None):
                 return "\n".join(
                     sorted(tag.decode() for tag in porcelain.tag_list(repo))
                 )
+            case ["tag", "-am", message, name]:
+                porcelain.tag_create(
+                    repo, name, annotated=True, message=message, sign=False
+                )
+            case ["ls-remote", "--tags", "origin"]:
+                url = repo.get_config().get((b"remote", b"origin"), b"url").decode()
+                lines = []
+                with Repo(local_path(url)) as remote:
+                    for name in sorted(porcelain.tag_list(remote)):
+                        ref = b"refs/tags/" + name
+                        oid = remote.refs[ref]
+                        lines.append(oid + b"\t" + ref)
+                        peeled = remote.get_peeled(ref)
+                        if peeled != oid:
+                            lines.append(peeled + b"\t" + ref + b"^{}")
+                return b"\n".join(lines).decode()
             case ["tag", "-f", name, spec]:
                 repo.refs[b"refs/tags/" + name.encode()] = resolve(repo, spec).id
             case ["tag", name]:

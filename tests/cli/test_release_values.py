@@ -646,18 +646,24 @@ def test_another_release_than_the_named_one_is_refused(
 
 def test_the_previous_release_is_tagged_on_another_commit(tmp_path: Path) -> None:
     """A release the chain names early, and the one checked out, are passed over."""
+    from tests.packages._support import git
+
     origin, clone = tmp_path / "origin", tmp_path / "clone"
-    git = ["git", "-c", "user.name=a", "-c", "user.email=a@example.org"]
-    git += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
-    subprocess.run([*git, "init", "-q", str(origin)], check=True)
+    origin.mkdir()
+    git(origin, "init", "-q")
+    git(origin, "config", "user.name", "a")
+    git(origin, "config", "user.email", "a@example.org")
+    git(origin, "config", "commit.gpgsign", "false")
+    git(origin, "config", "tag.gpgsign", "false")
+    expected = {}
     for name in ("v0.9.0", "v0.10.0"):
-        commit = ["commit", "-q", "--allow-empty", "-m", name]
-        subprocess.run([*git, "-C", str(origin), *commit], check=True)
-        subprocess.run([*git, "-C", str(origin), "tag", "-am", name, name], check=True)
-    subprocess.run([*git, "-C", str(origin), "tag", "notes"], check=True)
-    subprocess.run([*git, "clone", "-q", str(origin), str(clone)], check=True)
+        git(origin, "commit", "-q", "--allow-empty", "-m", name)
+        expected[name] = git(origin, "rev-parse", "HEAD")
+        git(origin, "tag", "-am", name, name)
+    git(origin, "tag", "notes")
+    git(tmp_path, "clone", "-q", str(origin), str(clone))
     tags = release_tags(clone)
-    assert set(tags) == {"v0.9.0", "v0.10.0"}
+    assert tags == expected
     chain = ("v0.9.0", "v0.10.0", "v0.11.0", "HEAD")
     assert latest_release(chain, tags, "another") == "v0.10.0"
     assert latest_release(chain, tags, tags["v0.10.0"]) == "v0.9.0"

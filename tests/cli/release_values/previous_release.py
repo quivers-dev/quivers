@@ -11,6 +11,7 @@ is compared with the release before it.
 from __future__ import annotations
 
 import subprocess
+import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -57,12 +58,17 @@ def release_tags(repository: Path) -> dict[str, str]:
     subprocess.CalledProcessError
         If the remote does not answer.
     """
-    listed = subprocess.run(
-        ["git", "-C", str(repository), "ls-remote", "--tags", "origin"],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=True,
-    ).stdout
+    if sys.platform == "emscripten":
+        from tests.packages._support import git
+
+        listed = git(repository, "ls-remote", "--tags", "origin")
+    else:
+        listed = subprocess.run(
+            ["git", "-C", str(repository), "ls-remote", "--tags", "origin"],
+            stdout=subprocess.PIPE,
+            text=True,
+            check=True,
+        ).stdout
     tags: dict[str, str] = {}
     # An annotated tag is listed twice, its commit second and marked ``^{}``.
     for line in listed.splitlines():
