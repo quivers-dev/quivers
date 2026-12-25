@@ -18,7 +18,7 @@ import pytest
 from quivers.dsl import loads
 from quivers.qiec._schematic_search import Binders, Unifier, metavariable
 from quivers.qiec.entries import invoke_entry
-from quivers.qiec.kinds import Scope, UserIndexSort
+from quivers.qiec.kinds import BinderDepths, UserIndexSort
 
 SORT = UserIndexSort(
     name="Term",
@@ -32,12 +32,12 @@ SORT = UserIndexSort(
 X, Y = metavariable(0), metavariable(1)
 
 
-def _unifier(levels: dict[int, Scope], given_up: list[None]) -> Unifier:
+def _unifier(levels: dict[int, BinderDepths], given_up: list[None]) -> Unifier:
     """An empty unifier over two metavariables.
 
     Parameters
     ----------
-    levels : dict of int to Scope
+    levels : dict of int to BinderDepths
         Their levels.
     given_up : list of None
         Extended each time the unifier gives a binding up.
