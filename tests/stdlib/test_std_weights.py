@@ -253,7 +253,7 @@ define misplaced() : Real * LogWeight !{} =
     handle random with weights.weigh in
         draw()
 """
-    with pytest.raises(QiecDiagnosticError, match="std.weights:weigh") as caught:
+    with pytest.raises(QiecDiagnosticError, match="handler 'weights.weigh'") as caught:
         loads(source)
     assert caught.value.code == "qiec-kind"
 
