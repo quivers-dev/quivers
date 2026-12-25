@@ -200,7 +200,7 @@ reads each goal item as a value that `reading` accepts, and
 returns the normal form as a term. We compare each normal form with a
 term that we construct independently. A bound variable records its sort
 and its index among the binders of that sort. Here every binder has sort
-`std.syntax.lambda:Term`, and index zero refers to the innermost binder.
+`Term`, and index zero refers to the innermost binder.
 
 ```python
 import itertools
@@ -220,7 +220,7 @@ ded = program.deductions["QScope"]
 const = lambda name: ("Const", name, ("Unknown", name))
 app = lambda f, a: ("App", f, a)
 lam = lambda body: ("Lam", body)
-TERM_SORT = "std.syntax.lambda:Term"
+TERM_SORT = "Term"
 var = lambda index: ("BoundVar", TERM_SORT, index)
 
 
