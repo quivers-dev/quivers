@@ -183,6 +183,41 @@ def test_branch_on_data_follows_new_data() -> None:
     )
 
 
+@pytest.mark.parametrize("dtype", [torch.float64, torch.complex128])
+def test_cpu_truth_guards_distinguish_nan_and_infinity(dtype: torch.dtype) -> None:
+    """The self-comparison accepts infinity and the finite guard rejects it."""
+
+    def classify(values: torch.Tensor) -> torch.Tensor:
+        if not bool(torch._is_all_true(values == values)):
+            return torch.tensor(0)
+        if not bool(torch.isfinite(values.sum())):
+            return torch.tensor(1)
+        return torch.tensor(2)
+
+    cache, owner = GraphCache(), _Owner()
+    for n in (0.0, torch.inf, torch.nan, -torch.inf, 1.0):
+        values = torch.tensor([n, 1.0], dtype=dtype)
+        if dtype.is_complex:
+            values = torch.complex(torch.zeros_like(values.real), values.real)
+        assert _call(cache, owner, classify, values).item() == classify(values).item()
+
+
+def test_cpu_truth_guards_keep_their_tensor_when_another_call_reads_it() -> None:
+    """A scalar used for both branching and arithmetic retains its tensor layout."""
+
+    def choose(values: torch.Tensor) -> torch.Tensor:
+        equal = torch._is_all_true(values == values)
+        finite = torch.isfinite(values.sum())
+        if bool(equal) and bool(finite):
+            return torch.stack((equal, finite))
+        return torch.stack((finite, equal))
+
+    cache, owner = GraphCache(), _Owner()
+    for n in (0.0, 2.0, torch.inf, torch.nan, 1.0):
+        values = torch.tensor([n, 2.0])
+        assert torch.equal(_call(cache, owner, choose, values), choose(values))
+
+
 def test_overwritten_factor_loses_its_cholesky_proof() -> None:
     """A write can change a traced factor's constraint from true to false."""
 

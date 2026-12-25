@@ -45,6 +45,7 @@ the function, which raises the same error or returns the right value.
 
 from __future__ import annotations
 
+import cmath
 import math
 import re
 import threading
@@ -2223,6 +2224,103 @@ _TENSOR_PAIR_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), ([av][0-9]
 _LAST_AXIS_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), -1\)")
 
 
+_UNARY_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+)\)")
+
+
+def _host_finite(value: torch.Tensor) -> bool | torch.Tensor:
+    """Read the finiteness of one host scalar, retaining nested tensor guards.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The scalar tested.
+
+    Returns
+    -------
+    bool or torch.Tensor
+        The same truth that the generated branch would read.
+    """
+    if torch._C._len_torch_dispatch_stack() or torch.overrides.has_torch_function_unary(
+        value
+    ):
+        return torch.isfinite(value)
+    return cmath.isfinite(value.item())
+
+
+def _host_self_equal(value: torch.Tensor) -> bool | torch.Tensor:
+    """Check reflexivity on every entry without allocating an equality mask.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The operand on both sides of the comparison.
+
+    Returns
+    -------
+    bool or torch.Tensor
+        Whether every entry equals itself, false in the presence of a NaN.
+    """
+    if torch._C._len_torch_dispatch_stack() or torch.overrides.has_torch_function_unary(
+        value
+    ):
+        return torch._is_all_true(value == value)
+    return torch.equal(value, value)
+
+
+def _lower_host_truths(recorder: _Recorder, roots: set[str]) -> None:
+    """Lower isolated scalar truth checks to one direct host read.
+
+    A boolean that escapes, has a tensor consumer, or joins a stacked
+    guard must retain its tensor representation. An enclosing capture
+    must also see the original tensor computation to record its guard.
+
+    Parameters
+    ----------
+    recorder : _Recorder
+        The recorder whose truth checks are rewritten.
+    roots : set[str]
+        Names read by the result or a guard.
+    """
+    if (
+        recorder.physical
+        or not 0 < len(recorder.truths) <= 8
+        or not all(host for _, _, host in recorder.truths)
+    ):
+        return
+    isolated = {name for name, _, _ in recorder.truths} - recorder.uses
+    isolated.difference_update(_base(name) for name, _ in recorder.guards)
+    uses = Counter(name for line in recorder.lines for name in line.uses)
+    for index, line in enumerate(recorder.lines):
+        if line.effect or line.target not in isolated or uses[line.target]:
+            continue
+        unary = _UNARY_CALL.fullmatch(line.code)
+        if unary is None:
+            continue
+        operator = recorder.namespace[unary[2]]
+        operand = unary[3]
+        if operator is torch.isfinite:
+            check = _host_finite
+        elif operator is torch._is_all_true and index:
+            previous = recorder.lines[index - 1]
+            pair = _TENSOR_PAIR_CALL.fullmatch(previous.code)
+            if (
+                previous.effect
+                or previous.target != operand
+                or operand in roots
+                or uses[operand] != 1
+                or pair is None
+                or pair[3] != pair[4]
+                or recorder.namespace[pair[2]] is not torch.Tensor.__eq__
+            ):
+                continue
+            operand = pair[3]
+            check = _host_self_equal
+        else:
+            continue
+        line.code = f"{line.target} = {recorder.constant(check)}({operand})"
+        line.uses = {operand}
+
+
 def _fuse_squared_product_means(
     recorder: _Recorder, roots: set[str], exposed: frozenset[int]
 ) -> None:
@@ -2605,6 +2703,7 @@ def trace(
     given = _memories(pytree.tree_leaves(result))
     constants = _memories(list(recorder.namespace.values()))
     exposed = _memories(inputs) | given | constants
+    _lower_host_truths(recorder, roots)
     _fuse_squared_product_means(recorder, roots, exposed)
     lines = _sum_scalars_before_viewing(recorder, _live(recorder.lines, roots), roots)
     steady, rest = _steady(
