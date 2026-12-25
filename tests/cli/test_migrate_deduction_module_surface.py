@@ -23,6 +23,7 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0 import (
     bound_interpretations,
     deduction_functors,
     generated_field_types,
+    signature_folds,
     structural_step_families,
 )
 from tests.cli._migration_support import parse_at
@@ -32,6 +33,7 @@ FEATURES = (
     bound_interpretations.FEATURE,
     deduction_functors.FEATURE,
     generated_field_types.FEATURE,
+    signature_folds.FEATURE,
     structural_step_families.FEATURE,
 )
 

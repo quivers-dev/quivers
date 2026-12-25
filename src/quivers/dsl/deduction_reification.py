@@ -64,6 +64,7 @@ it elaborates and checks like hand-written code.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 
 import didactic.api as dx
@@ -162,6 +163,27 @@ def is_fixed_sort(sort: str) -> bool:
         ``True`` for ``int``, ``item`` and a data sort.
     """
     return sort in ("int", "item") or sort_data_key(sort) is not None
+
+
+def _sort_segment(sort: str) -> str:
+    """A slot sort as part of an identifier.
+
+    Parameters
+    ----------
+    sort : str
+        ``"int"``, ``"item"``, or a data sort.
+
+    Returns
+    -------
+    str
+        The sort, each character no identifier holds written as its code
+        point between underscores, so ``data Formula`` is
+        ``data_20_Formula`` and two sorts never share a spelling.
+    """
+    key = sort_data_key(sort)
+    if key is None:
+        return sort
+    return re.sub(r"[^A-Za-z0-9]", lambda found: f"_{ord(found[0]):x}_", sort)
 
 
 def _is_label(symbol: str) -> bool:
@@ -774,13 +796,21 @@ def core_instantiation(
                     deduction.col,
                 )
         if len(given) > len(classes):
-            unconstrained.append("_".join((symbol, *given[len(classes) :])))
+            unconstrained.append(
+                "_".join((symbol, *map(_sort_segment, given[len(classes) :])))
+            )
     if not assignment and not unconstrained:
         return core.name
     ordered = sorted(assignment, key=lambda name: int(name.removeprefix("slot")))
     return member_name(
         core.name,
-        "_".join(("at", *(assignment[name] for name in ordered), *unconstrained)),
+        "_".join(
+            (
+                "at",
+                *(_sort_segment(assignment[name]) for name in ordered),
+                *unconstrained,
+            )
+        ),
     )
 
 

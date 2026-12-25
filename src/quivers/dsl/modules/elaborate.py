@@ -52,7 +52,6 @@ from quivers.dsl.ast_nodes import (
     DeductionBound,
     DeductionDecl,
     DeductionView,
-    DeductionExtension,
     DataSlot,
     DeductionItemConstructor,
     DeductionSignatureDecl,
@@ -114,6 +113,15 @@ from quivers.dsl.ast_nodes import (
     SemiringDecl,
 )
 from quivers.dsl._bound_certificates import SlotNames, certificate_slots
+from quivers.dsl.bound_folds import (
+    CARRIER,
+    FOLD_MEMBER,
+    fold_cases,
+    fold_name,
+    fold_parameters,
+    has_fold,
+    signature_probe,
+)
 from quivers.dsl.compiler._deduction_presentation import DeductionPresentationError
 from quivers.dsl.compiler._options import get_program_effects
 from quivers.dsl.compiler._prelude import CompileError
@@ -1891,6 +1899,9 @@ class ModuleSystem:
         # its interface states it.
         self._covered: dict[tuple[ModuleIdentity, str], tuple[str, ...]] = {}
         self._slot_names: dict[NestedModule, SlotNames] = {}
+        # The signatures whose folds generic code names below each deduction
+        # parameter's items, by local name.
+        self._written_folds: dict[ModuleIdentity, set[str]] = {}
         # Where each functor application is first written.
         self._sites: dict[ModuleIdentity, SourceLocation] = {}
         self.laws: list[LawObligation] = []
@@ -4020,12 +4031,7 @@ class ModuleSystem:
                 "",
             )
             assert context is not None
-            deduction = DeductionDecl(
-                name=signature.name + "#items",
-                domain=TypeName(name=signature.name),
-                codomain=TypeName(name=signature.name),
-                extends=(DeductionExtension(name=signature.name),),
-            )
+            deduction = signature_probe(signature.name)
         else:
             context, vid = declared
             tree = self.tree(context.region)
@@ -4636,6 +4642,26 @@ class ModuleSystem:
             raise TypeError(f"unknown member type {type_!r}")
 
         members: list[Statement] = []
+        folds = self._bound_folds(module)
+        for name in sorted(self._written_folds.get(module, ())):
+            alone = self._composed(folds[name])
+            members.append(
+                _skolem(
+                    QiecComputationSpec(
+                        name=fold_name(family, name),
+                        binders=(
+                            QiecTypeBinder(name=CARRIER, binder_kind=QiecTypeKind()),
+                        ),
+                        parameters=fold_parameters(
+                            fold_cases(alone),
+                            item,
+                            {data.key: data.type for data in alone.data},
+                        ),
+                        result_type=QiecTypeName(name=CARRIER),
+                        effects=QiecEffectRow(),
+                    )
+                )
+            )
         for member in provided:
             name = flat_name(module, member.name)
             if member.kind == "computation":
@@ -6971,6 +6997,34 @@ class ModuleSystem:
             members=resolution.members,
         )
 
+    def _bound_folds(self, module: ModuleIdentity) -> dict[str, NestedModule]:
+        """The folds generic code may name below a deduction parameter's items.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            The parameter.
+
+        Returns
+        -------
+        dict[str, NestedModule]
+            Each signature of the bound that derives a fold, by its local
+            name, which ``K.Item.fold.S`` writes. A name two of them share
+            is absent: it says neither.
+        """
+        signature = self.known_signature(module)
+        if signature is None or signature.deduction is None:
+            return {}
+        core = signature.identity
+        assert isinstance(core, NestedModule)
+        named: dict[str, list[NestedModule]] = {}
+        for part in self.deduction_closure(core):
+            declared = self._walked(part, "deduction_signature")
+            assert isinstance(declared, DeductionSignatureDecl)
+            if has_fold(declared.deriving):
+                named.setdefault(part.name, []).append(part)
+        return {name: parts[0] for name, parts in named.items() if len(parts) == 1}
+
     def _refuse_derived_member(
         self, symbol: Symbol, path: tuple[str, ...], location: SourceLocation
     ) -> None:
@@ -7040,6 +7094,11 @@ class ModuleSystem:
                 location,
             )
         if item.form == "items":
+            folds = self._bound_folds(symbol.module)
+            if len(path) == 2 and path[0] == FOLD_MEMBER and path[1] in folds:
+                self._written_folds.setdefault(symbol.module, set()).add(path[1])
+                return
+            stated = [f"{family}.{FOLD_MEMBER}.{name}" for name in folds]
             raise module_error(
                 "module-abstraction",
                 f"{member} is not a member of the bound {bound.display}: the bound "
@@ -7048,7 +7107,13 @@ class ModuleSystem:
                 "with one case per constructor, is declared with each deduction; "
                 "a generic operation cases on the item, with a case for each "
                 "constructor the bound names and a case (`_ =>`) for the items it "
-                "does not name",
+                "does not name"
+                + (
+                    f", or folds with {_listed(stated)}, which has the cases of the "
+                    "signature it names and one for every other item"
+                    if stated
+                    else ""
+                ),
                 location,
             )
         raise module_error(

@@ -137,6 +137,13 @@ from quivers.dsl.deduction_data import (
     data_families,
     rule_variable_keys,
 )
+from quivers.dsl.bound_folds import (
+    fold_cases,
+    fold_definition,
+    signature_folds,
+    signature_probe,
+    written_folds,
+)
 from quivers.dsl.deduction_reification import ReificationError, reify_cores
 from quivers.dsl.let_expr_traversal import (
     free_let_callees,
@@ -1566,9 +1573,75 @@ def compose_deductions(module: Module) -> Module:
     if not any(_needs_composition(statement) for statement in module.statements):
         return _described(module)
     try:
-        return reify_cores(_described(assemble_deductions(module)))
+        written = written_folds(module)
+        if not written:
+            return reify_cores(_described(assemble_deductions(module)))
+        # The cases of a signature's fold are those its own rules and
+        # declarations fix, so each is composed alone beside the deductions.
+        probes = {
+            statement.name: signature_probe(statement.name)
+            for statement in module.statements
+            if isinstance(statement, DeductionSignatureDecl)
+        }
+        composed = _described(
+            assemble_deductions(
+                module.with_(statements=(*module.statements, *probes.values()))
+            )
+        )
+        return reify_cores(_with_signature_folds(composed, probes, written))
     except ReificationError as error:
         raise CompositionError(str(error), error.line, error.col) from error
+
+
+def _with_signature_folds(
+    module: Module, probes: Mapping[str, DeductionDecl], written: frozenset[str]
+) -> Module:
+    """Define each fold a module writes of a deduction with a signature's cases.
+
+    Parameters
+    ----------
+    module : Module
+        The composed module, its signatures composed alone among its
+        deductions.
+    probes : Mapping[str, DeductionDecl]
+        Each signature as the deduction that composes it, by name.
+    written : frozenset[str]
+        The names the module writes that may name such a fold.
+
+    Returns
+    -------
+    Module
+        The module without the signatures' own deductions, each written
+        fold defined after its deduction.
+
+    Raises
+    ------
+    ReificationError
+        If a written fold names two signatures.
+    """
+    names = {probe.name: signature for signature, probe in probes.items()}
+    alone = {
+        names[statement.name]: statement
+        for statement in module.statements
+        if isinstance(statement, DeductionDecl) and statement.name in names
+    }
+    statements: list[Statement] = []
+    for statement in module.statements:
+        if isinstance(statement, DeductionDecl) and statement.name in names:
+            continue
+        statements.append(statement)
+        if isinstance(statement, DeductionDecl):
+            for name, core in signature_folds(statement, written).items():
+                signature = alone[core.name]
+                statements.append(
+                    fold_definition(
+                        name,
+                        statement,
+                        fold_cases(signature),
+                        {data.key: data.type for data in signature.data},
+                    )
+                )
+    return module.with_(statements=tuple(statements))
 
 
 def assemble_deductions(module: Module) -> Module:

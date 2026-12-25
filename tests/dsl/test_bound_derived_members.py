@@ -75,7 +75,8 @@ REFUSAL = (
     "extension adds, and a member derived for Item, such as a fold with one case "
     "per constructor, is declared with each deduction; a generic operation cases "
     "on the item, with a case for each constructor the bound names and a case "
-    "(`_ =>`) for the items it does not name"
+    "(`_ =>`) for the items it does not name, or folds with K.Item.fold.Core, "
+    "which has the cases of the signature it names and one for every other item"
 )
 
 FOLD_LINE = (
