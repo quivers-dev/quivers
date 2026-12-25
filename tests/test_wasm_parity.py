@@ -202,6 +202,49 @@ def test_comparison_uses_only_the_assigned_host(monkeypatch, tmp_path):
     assert "--network=none" in argv
 
 
+def test_language_probe_reads_node_from_stdin(monkeypatch):
+    from tests.transpile import _docker, _tools
+
+    def probe(request):
+        assert request["args"] == ["-"]
+        assert request["files"] == {}
+        assert request["input"] == "console.log(42)"
+        return json.dumps(dict(returncode=0, stdout="42", stderr="", files={}))
+
+    monkeypatch.setattr(_docker, "_measure_target", probe)
+    result = _tools._language(
+        ["node", "-"],
+        input="console.log(42)",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout == "42"
+
+
+def test_a_refused_position_is_distinct_from_a_broken_probe(tmp_path, monkeypatch):
+    import subprocess
+
+    from tests.transpile import _docker, _container
+
+    script = Path(_docker.__file__).parent / "probes" / "_scripts" / "numpyro.py"
+    (tmp_path / "probe.py").write_bytes(script.read_bytes())
+
+    def measure(request):
+        return json.dumps(_container.measure(request, ["numpyro"]))
+
+    monkeypatch.setattr(_docker, "_measure_target", measure)
+    for status, error in [(1, RuntimeError), (125, subprocess.CalledProcessError)]:
+
+        def run(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, status, "", "bad position")
+
+        monkeypatch.setattr(_container.subprocess, "run", run)
+        with pytest.raises(error):
+            _docker._comparison("panproto-test-numpyro", script, tmp_path, "py", 10)
+        assert not (tmp_path / "result.json").exists()
+
+
 def test_language_probe_keeps_jags_data_and_outputs_together(tmp_path, monkeypatch):
     from tests.transpile import _docker, _tools
     from tests.transpile._container import measure

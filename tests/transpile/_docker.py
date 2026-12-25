@@ -147,8 +147,14 @@ def _comparison(image, script, scratch, extension, timeout):
         },
     }
     raw = _measure_target(request)
+    result = json.loads(raw)
+    if isinstance(result, dict) and result.get("probe_exit") == 1:
+        raise RuntimeError(
+            f"probe container {image!r} exited 1\n"
+            f"stdout: {result['stdout']}\nstderr: {result['stderr']}"
+        )
     (scratch / "result.json").write_text(raw)
-    return json.loads(raw)
+    return result
 
 
 def probe_available(tag: str) -> bool:

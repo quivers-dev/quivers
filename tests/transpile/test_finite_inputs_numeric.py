@@ -41,7 +41,7 @@ def _joints(
         The log densities.
     """
     image, extension, script = _BACKENDS_WITH_IMAGES[backend]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     # BUGS and JAGS reject any input absent from the emitted graph.
     # Only the object case uses w and none of the three reads r.
