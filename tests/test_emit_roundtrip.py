@@ -194,6 +194,9 @@ define g = f >> f
     "deriving_decl": r"""
 deriving (Ord, Hash) for Term
 """,
+    "distribution_spec": r"""
+distribution Shifted(loc : Real, scale : Real) [scale=positive] : Real
+""",
     "distribution_decl": r"""
 distribution Shifted(loc : Real, scale : Real) [scale=positive] : Real
     define log_density(y : Real) : Real !{} =

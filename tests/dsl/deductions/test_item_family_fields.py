@@ -359,6 +359,6 @@ def test_a_name_no_deduction_declares_is_refused_at_the_field(name: str) -> None
     prefix = CORE + DEDUCTION
     text = prefix + f"family Bad : Type\n    constructor Row : Int, {name} -> Bad\n"
     error = _refusal(text)
-    assert error.code == "qiec-kind"
+    assert error.code == "qiec-unbound"
     assert f"unknown or unsaturated type {name!r}" in error.message
     assert (error.line, error.column) == (prefix.count("\n") + 2, 27)
