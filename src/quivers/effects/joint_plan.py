@@ -261,6 +261,7 @@ class _Evaluation:
         "fixed",
         "events",
         "scores",
+        "scored",
         "total",
         "positions",
         "extents",
@@ -287,6 +288,8 @@ class _Evaluation:
         ] = []
         # The contributions of each score step, by the step's position.
         self.scores: dict[int, list[torch.Tensor]] = {}
+        # The sites that contributed: one an intervention fixes does not.
+        self.scored: set[str] = set()
         # The accumulator's running total, folded as the machine folds it.
         self.total: object = 0.0
         # The iteration each enclosing loop is at, outermost first: a
@@ -614,6 +617,7 @@ class _Sample(_Instruction):
             )
         weight = log_prob(value)
         state.total = _ADD(state.total, weight)
+        state.scored.add(self.label)
         state.slots[self.target] = value
         state.events.append(
             ("site", None, (self.label, torch.as_tensor(weight)), index)
@@ -1374,6 +1378,9 @@ class JointPlan:
             Each binding's density, shape ``(1,)``, and their sum.
         """
         densities: dict[str, torch.Tensor] = {}
+        # The entries that contributed to the run's accumulator. A step that
+        # did not has no density: its entry is a zero, no term of the total.
+        scored = set(state.scored)
         for kind, step, payload, _index in state.events:
             if kind == "site":
                 assert isinstance(payload, tuple)
@@ -1391,16 +1398,19 @@ class JointPlan:
                 # contributes no density.
                 continue
             assert isinstance(payload, torch.Tensor)
-            if step.kind == "score":
-                contributions = state.scores.get(step.position, [])
-                if contributions:
-                    density = contributions[0]
-                    for item in contributions[1:]:
-                        density = density + item
-                else:
-                    density = torch.zeros_like(payload)
+            contributions = state.scores.get(step.position, [])
+            if contributions:
+                density = contributions[0]
+                for item in contributions[1:]:
+                    density = density + item
+                scored.add(step.spec.name)
             else:
-                density = torch.zeros((), device=payload.device)
+                density = (
+                    torch.zeros_like(payload)
+                    if step.kind == "score"
+                    else torch.zeros((), device=payload.device)
+                )
+                scored.discard(step.spec.name)
             densities[step.spec.name] = density
         # A density of one entry is its own sum, and the first addend of the
         # total is its own sum with zero: both are read as they are, which
@@ -1410,7 +1420,7 @@ class JointPlan:
             label: (density if density.numel() == 1 else density.sum()).reshape(1)
             for label, density in densities.items()
         }
-        addends = iter(per_run.values())
+        addends = (density for label, density in per_run.items() if label in scored)
         total = next(addends, None)
         if total is None:
             return per_run, torch.zeros(1, device=device)

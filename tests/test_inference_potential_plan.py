@@ -31,7 +31,7 @@ from __future__ import annotations
 import copy
 import math
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 import pytest
 import torch
@@ -44,7 +44,9 @@ from quivers.core import FinSet, Unit
 from quivers.dsl import loads
 from quivers.effects import interpreter
 from quivers.effects import joint_plan
+from quivers.effects import do
 from quivers.effects.base import EffectHandler, Installation, RunContext
+from quivers.effects.do import DoHandler
 from quivers.effects.joint_plan import JointPlan, JointPlans, prepare_joint
 from quivers.inference import ELBO, SVI, AutoDAIS, AutoNormalGuide
 from quivers.inference.mcmc import (
@@ -713,3 +715,162 @@ def test_a_copy_prepares_its_own_plans() -> None:
     assert torch.equal(value, copied_value) and torch.equal(grad, copied_grad)
     assert duplicate._plans.prepared == 1
     assert math.isfinite(float(value))
+
+
+def _summed(lets: str) -> MonadicProgram:
+    """Two draws and an observation, with lets among them."""
+    return loads(
+        "object One : FinSet 1\nobject Values : Real 1\n"
+        "program rows : One -> Values\n"
+        + lets
+        + "    let m = a + b\n    observe y <- Normal(loc=m, scale=0.5)\n"
+        "    return y\nexport rows\n"
+    ).morphism
+
+
+_DRAWS = "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
+_SECOND = "    let b <- sample Normal(loc=a, scale=1.0)\n"
+
+
+def _additions(value: torch.Tensor) -> int:
+    """How many additions a value's gradient goes back through."""
+    seen: set[object] = set()
+    pending = [value.grad_fn]
+    count = 0
+    while pending:
+        node = pending.pop()
+        if node is None or node in seen:
+            continue
+        seen.add(node)
+        count += type(node).__name__ == "AddBackward0"
+        pending.extend(parent for parent, _ in node.next_functions)
+    return count
+
+
+def _summed_density(program: MonadicProgram, *handlers: DoHandler) -> torch.Tensor:
+    """A program's density at fixed values, equal to the reference machine's."""
+    generator = torch.Generator().manual_seed(3)
+    values = {
+        name: torch.randn(1, generator=generator).requires_grad_() for name in "ab"
+    }
+    values["y"] = torch.randn(1, generator=generator)
+    x = torch.zeros(1, dtype=torch.long)
+    with ExitStack() as stack:
+        for handler in handlers:
+            stack.enter_context(handler)
+        planned = program.log_joint(x, dict(values))
+        with _Inert():
+            assert torch.equal(planned, program.log_joint(x, dict(values)))
+    return planned
+
+
+@pytest.mark.parametrize(
+    "lets",
+    [
+        "    let c = 2.0\n" + _DRAWS + _SECOND,
+        _DRAWS + "    let c = 2.0 * a\n    let d = exp(c)\n" + _SECOND,
+        _DRAWS + _SECOND + "    let c = a * b\n",
+    ],
+    ids=["first", "between", "last"],
+)
+def test_a_let_adds_nothing_to_the_density(lets: str) -> None:
+    plain = _summed_density(_summed(_DRAWS + _SECOND))
+    value = _summed_density(_summed(lets))
+    assert torch.equal(value, plain)
+    assert _additions(value) == _additions(plain)
+
+
+def test_a_fixed_site_adds_nothing_to_the_density() -> None:
+    program = _summed(_DRAWS + _SECOND)
+    free = _summed_density(program)
+    fixed = _summed_density(program, do({"a": torch.tensor([0.3])}))
+    # neither the site's density nor a zero in its place is a term
+    assert _additions(fixed) == _additions(free) - 1
+
+
+_ONLY_LETS = """
+object One : FinSet 1
+object Wide : FinSet 5
+object C : Real 1
+program p(w : Real[Fin Wide]) : One -> C
+    let d = w * 2.0
+    let e = sum(d)
+    return e
+export p
+"""
+
+_WIDE_LET = """
+object One : FinSet 1
+object Wide : FinSet 5
+object C : Real 1
+program p(w : Real[Fin Wide]) : One -> C
+    let wide = w * 2.0
+    let c <- sample Normal(loc=0.0, scale=2.0)
+    return c
+export p
+"""
+
+
+@pytest.mark.parametrize("runs", [1, 3])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize(
+    ("source", "names"),
+    [(_ONLY_LETS, ()), (_WIDE_LET, ("c",))],
+    ids=["nothing scored", "a let wider than every term"],
+)
+def test_the_total_keeps_its_shape_dtype_and_device(
+    source: str, names: tuple[str, ...], runs: int, dtype: torch.dtype
+) -> None:
+    program = loads(source).morphism
+    x = torch.zeros(runs, dtype=torch.long)
+    values = {name: torch.full((runs, 1), 0.7) for name in names}
+    values["w"] = torch.ones(5, dtype=dtype)
+    planned = program.log_joint(x, dict(values))
+    with _Inert():
+        machine = program.log_joint(x, dict(values))
+    assert planned.shape == (runs,)
+    assert planned.dtype == machine.dtype
+    assert planned.device == machine.device
+    assert torch.equal(planned, machine)
+
+
+def test_a_latent_read_only_by_a_let_keeps_the_gradient_of_its_own_density() -> None:
+    program = _summed(_DRAWS + _SECOND + "    let c = a * b\n")
+    values = {name: torch.tensor([0.4], requires_grad=True) for name in "ab"}
+    observed = {"y": torch.tensor([0.1])}
+    x = torch.zeros(1, dtype=torch.long)
+    planned = torch.autograd.grad(
+        program.log_joint(x, {**values, **observed}).sum(), list(values.values())
+    )
+    with _Inert():
+        machine = torch.autograd.grad(
+            program.log_joint(x, {**values, **observed}).sum(), list(values.values())
+        )
+    assert all(torch.equal(a, b) for a, b in zip(planned, machine, strict=True))
+
+
+def test_a_parameter_read_only_by_a_let_has_the_machine_s_gradient() -> None:
+    rate = torch.nn.Parameter(torch.tensor([0.5]))
+    program = MonadicProgram(
+        Unit,
+        _REAL,
+        steps=[
+            Draw(names=("a",), morphism=make_fixed_normal(0.0, 1.0, _REAL)),
+            Let(name="d", value=reading(lambda env: env["a"] * rate, ("a",))),
+        ],
+        return_vars=("a",),
+    )
+    latent = torch.tensor([[0.4]], requires_grad=True)
+
+    def gradients() -> tuple[torch.Tensor | None, ...]:
+        density = program.log_joint(_X, {"a": latent})
+        return torch.autograd.grad(density.sum(), (latent, rate), allow_unused=True)
+
+    planned = gradients()
+    with _Inert():
+        machine = gradients()
+    assert planned[0] is not None
+    for ours, theirs in zip(planned, machine, strict=True):
+        assert (ours is None) == (theirs is None)
+        if ours is not None and theirs is not None:
+            assert torch.equal(ours, theirs)
