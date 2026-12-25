@@ -99,6 +99,14 @@ class RunRecord(dx.Model):
         or empty.
     constraint
         The constraint that value does not satisfy, or empty.
+    compiled
+        The log joint density of the runtime inference uses, at the same
+        inputs and draws, as JSON text.
+    runtime
+        That runtime: ``compiled`` for a tensor program, ``checked`` for the
+        checked computation, or empty where there is no density.
+    uncompiled
+        Why that runtime gives no density, or empty.
     """
 
     style: str
@@ -111,6 +119,9 @@ class RunRecord(dx.Model):
     failure: str = ""
     outside: str = ""
     constraint: str = ""
+    compiled: str = "null"
+    runtime: str = ""
+    uncompiled: str = ""
 
 
 class ProgramRecord(dx.Model):

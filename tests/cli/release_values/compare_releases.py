@@ -7,6 +7,14 @@ synthesized inputs, keeps the values it draws, migrates the directory, runs
 the migrated programs at the working release on the same inputs and draws, and
 compares the returned values and the log joint densities.
 
+A program has a density on the reference machine and one in the runtime that
+inference uses, a tensor program where the compiler makes one. The second is
+compared between the releases as the first is, and at each release with the
+first. The two are one density by definition, so a program whose runtimes
+disagree at the working release fails, and no entry accepts it. Where they
+disagree at the previous release the report says so. A program without the
+second density is counted in the class of the reason.
+
     PYTHONPATH=. python -m tests.cli.release_values.compare_releases \
         --previous OTHER_ENVIRONMENT/bin/python --from v0.97.0 DIRECTORY
 
@@ -50,6 +58,7 @@ from pathlib import Path
 
 import didactic.api as dx
 
+from tests.cli.release_values.compiled_densities import REFUSED
 from tests.cli.release_values.migrate_programs import (
     MigratedUnit,
     MigrationJob,
@@ -88,8 +97,16 @@ OUTSIDE = "previous release accepted an input outside the law's domain"
 """The class of a program that the previous release ran on an input which the
 working release refuses or answers otherwise."""
 
+DISAGREES = "the runtimes disagree at the working release"
+DISAGREED = "the runtimes disagreed at the previous release"
+"""The classes of a program with two different log joint densities."""
+
 TOLERANCE = 1e-12
-"""The relative distance allowed between two reals of the reference machine."""
+"""The relative distance allowed between two reals, at two releases or in the
+two runtimes of one."""
+
+CHANGELOG = REPOSITORY / "CHANGELOG.md"
+"""The file whose sentences an entry of `CHANGES` can name."""
 
 SOURCES = (".qvr", ".qvr.md")
 """The endings of the files read."""
@@ -207,6 +224,16 @@ class Finding(dx.Model):
         that the previous release accepted, by the constraint.
     listed
         Whether a reviewer accepted that there is no comparison.
+    disagrees
+        How the runtime inference uses disagrees with the reference machine at
+        the working release, or empty.
+    disagreed
+        How the two disagreed at the previous release, or empty.
+    runtime
+        The runtime inference uses for the program at the working release, or
+        empty where it gives no density.
+    uncompiled
+        Why it gives none, or empty.
     """
 
     path: str
@@ -217,6 +244,10 @@ class Finding(dx.Model):
     row: str = ""
     outside: dict[str, str] = dx.field(default_factory=dict)
     listed: bool = False
+    disagrees: str = ""
+    disagreed: str = ""
+    runtime: str = ""
+    uncompiled: str = ""
 
 
 def source_files(root: Path) -> tuple[str, ...]:
@@ -795,6 +826,7 @@ def compare_file(
     for program in before.programs:
         other = repeated.get(program.name)
         outcome, detail = compare_program(program, other)
+        runs = other.runs if other is not None else ()
         yield Finding(
             path=before.path,
             program=program.name,
@@ -802,6 +834,10 @@ def compare_file(
             detail=detail,
             cause=NOT_RUN if outcome == "not compared" else "",
             outside=accepted_outside(program, other) if other is not None else {},
+            disagrees=runtimes_disagree(runs),
+            disagreed=runtimes_disagree(program.runs),
+            runtime=next((run.runtime for run in runs if run.runtime), ""),
+            uncompiled=next((run.uncompiled for run in runs if run.uncompiled), ""),
         )
 
 
@@ -854,7 +890,9 @@ def run_difference(before: RunRecord, after: RunRecord) -> str:
     -------
     str
         The working release's refusal, or the first difference of the values
-        or the log joint densities, or empty.
+        or the log joint densities, on the reference machine and then in the
+        runtime inference uses, or empty. A density in that runtime that only
+        the previous release gives is a difference.
     """
     return (
         after.failure
@@ -862,7 +900,56 @@ def run_difference(before: RunRecord, after: RunRecord) -> str:
         or difference(before.log_joint, after.log_joint, tolerance=TOLERANCE).replace(
             "the value", "the log joint density"
         )
+        or compiled_difference(before, after)
     )
+
+
+def compiled_difference(before: RunRecord, after: RunRecord) -> str:
+    """How the density of the runtime inference uses differs at two releases.
+
+    Parameters
+    ----------
+    before : RunRecord
+        The run at the previous release.
+    after : RunRecord
+        The same run at the working release.
+
+    Returns
+    -------
+    str
+        The difference, or empty. A run without the density at the previous
+        release has none.
+    """
+    if not before.runtime:
+        return ""
+    if not after.runtime:
+        return f"it has no {before.runtime} log joint density: {after.uncompiled}"
+    found = difference(before.compiled, after.compiled, tolerance=TOLERANCE)
+    return found.replace("the value", f"the {after.runtime} log joint density")
+
+
+def runtimes_disagree(runs: Iterable[RunRecord]) -> str:
+    """How the runtime inference uses disagrees with the reference machine.
+
+    Parameters
+    ----------
+    runs : Iterable[RunRecord]
+        The runs of one program at one release.
+
+    Returns
+    -------
+    str
+        The first disagreement of the two log joint densities, or empty. A
+        run without either density has none.
+    """
+    for run in runs:
+        if run.failure or not run.runtime:
+            continue
+        found = difference(run.log_joint, run.compiled, tolerance=TOLERANCE)
+        if found:
+            found = found.replace("the value", f"the {run.runtime} log joint density")
+            return f"{found} on the machine (inputs {run.style}; seed {run.seed})"
+    return ""
 
 
 def accepted_outside(before: ProgramRecord, after: ProgramRecord) -> dict[str, str]:
@@ -984,8 +1071,10 @@ def report(findings: Sequence[Finding]) -> str:
     Returns
     -------
     str
-        One line for each program that does not agree and each input outside
-        a law's domain, then the number of each outcome and of each class.
+        One line for each program that does not agree, each input outside a
+        law's domain, each program whose runtimes disagree, and each program
+        its runtime refuses to score, then the number of each outcome and of
+        each class.
     """
     lines = [
         f"{item.outcome}: {item.path} {item.program}: {item.detail}"
@@ -997,6 +1086,17 @@ def report(findings: Sequence[Finding]) -> str:
         for item in findings
         for detail in item.outside.values()
     ]
+    lines += [
+        f"{said}: {item.path} {item.program}: {detail}"
+        for said, name in ((DISAGREES, "disagrees"), (DISAGREED, "disagreed"))
+        for item in findings
+        if (detail := getattr(item, name))
+    ]
+    lines += [
+        f"no density: {item.path} {item.program}: {item.uncompiled}"
+        for item in findings
+        if item.uncompiled.startswith(REFUSED)
+    ]
     outcomes = Counter(finding.outcome for finding in findings)
     classes = Counter(
         f"{finding.cause}{', as listed' if finding.listed else ''}"
@@ -1004,6 +1104,13 @@ def report(findings: Sequence[Finding]) -> str:
         if finding.cause
     )
     classes[OUTSIDE] += sum(bool(finding.outside) for finding in findings)
+    classes[DISAGREES] += sum(bool(finding.disagrees) for finding in findings)
+    classes[DISAGREED] += sum(bool(finding.disagreed) for finding in findings)
+    for item in findings:
+        if item.runtime:
+            classes[f"scored by the {item.runtime} runtime"] += 1
+        elif item.uncompiled:
+            classes[f"no density, since {item.uncompiled.split(':')[0]}"] += 1
     counts = [", ".join(f"{k}: {v}" for k, v in sorted(outcomes.items()))]
     counts += [f"  {k}: {v}" for k, v in sorted(classes.items()) if v]
     return "\n".join([*lines, *counts])
@@ -1111,7 +1218,37 @@ class Accepted(dx.Model):
     uncompared: tuple[Uncompared, ...] = ()
 
 
-def accepted(revision: str, directory: Path = CHANGES) -> Accepted:
+def later_notes(revision: str, changelog: str) -> str:
+    """The part of a CHANGELOG about what came after a release.
+
+    Parameters
+    ----------
+    revision : str
+        The release, such as ``v0.97.0``.
+    changelog : str
+        The CHANGELOG's text.
+
+    Returns
+    -------
+    str
+        What stands above the release's heading, with each run of white space
+        as one space, so that the breaking of a line does not matter.
+
+    Raises
+    ------
+    ValueError
+        If the CHANGELOG has no heading for the release.
+    """
+    heading = re.compile(rf"^## \[?{re.escape(revision.removeprefix('v'))}\b", re.M)
+    found = heading.search(changelog)
+    if found is None:
+        raise ValueError(f"the CHANGELOG has no heading for {revision}")
+    return " ".join(changelog[: found.start()].split())
+
+
+def accepted(
+    revision: str, directory: Path = CHANGES, changelog: str | None = None
+) -> Accepted:
     """What was accepted of the comparison with a release.
 
     Parameters
@@ -1120,6 +1257,8 @@ def accepted(revision: str, directory: Path = CHANGES) -> Accepted:
         The release.
     directory : Path
         The directory with a file for each release.
+    changelog : str or None
+        The CHANGELOG's text; the repository's when ``None``.
 
     Returns
     -------
@@ -1129,8 +1268,9 @@ def accepted(revision: str, directory: Path = CHANGES) -> Accepted:
     Raises
     ------
     ValueError
-        If an entry gives no reason, names a row that the migration lacks, or
-        is there twice.
+        If an entry gives no reason, names a row that the migration lacks or a
+        sentence that the CHANGELOG lacks above the release's heading, or is
+        there twice.
     """
     file = directory / f"{revision}.toml"
     if not file.is_file():
@@ -1146,6 +1286,13 @@ def accepted(revision: str, directory: Path = CHANGES) -> Accepted:
             raise ValueError(
                 f"{file.name}: a change names a row or a CHANGELOG sentence: {change}"
             )
+        if change.changelog.strip():
+            notes = CHANGELOG.read_text() if changelog is None else changelog
+            if " ".join(change.changelog.split()) not in later_notes(revision, notes):
+                raise ValueError(
+                    f"{file.name}: the CHANGELOG has no such sentence after "
+                    f"{revision}: {change}"
+                )
     for entry in (*given.change, *given.domain, *given.uncompared):
         optional = {"program"}
         if isinstance(entry, Change):
@@ -1514,7 +1661,8 @@ def failed(findings: Iterable[Finding]) -> list[Finding]:
     Returns
     -------
     list[Finding]
-        Those of programs that differ, of what was not finished, and of the
+        Those of programs that differ or whose runtimes disagree at the
+        working release, of what was not finished, and of the
         programs with no comparison that neither the previous release nor a
         row of the migration refuses and that are not listed.
     """
@@ -1522,6 +1670,7 @@ def failed(findings: Iterable[Finding]) -> list[Finding]:
         item
         for item in findings
         if item.outcome in ("differs", "unfinished")
+        or item.disagrees
         or (
             item.outcome == "not compared"
             and item.cause not in (REFUSED_BEFORE, REFUSED_BY_ROW)

@@ -33,6 +33,14 @@ from quivers.qiec.distributions import (
 from quivers.qiec.entries import HostValue, invoke_entry
 from quivers.qiec.module import QiecModule
 from quivers.qiec.programs import ProgramEntry
+from tests.cli.release_values.compiled_densities import (
+    GENERATED,
+    REFUSED,
+    CompiledProgram,
+    DrawnSites,
+    NoDensity,
+    site_labels,
+)
 from tests.cli.release_values.law_domains import Laws, family_laws, outside_domain
 from tests.cli.release_values.program_inputs import (
     STYLES,
@@ -339,10 +347,20 @@ class ProgramReader:
     laws : Laws
         The constraints of the library's families. The families the module
         states itself keep the constraints it gives them.
+    path : Path
+        The module's file.
+    declared : Sequence[str]
+        The programs its text declares.
     """
 
-    def __init__(self, module: QiecModule, laws: Laws) -> None:
+    def __init__(
+        self, module: QiecModule, laws: Laws, path: Path, declared: Sequence[str]
+    ) -> None:
         self._module = module
+        self._path = path
+        self._declared = frozenset(declared)
+        self._labels = site_labels(module)
+        self._compiled: dict[str, CompiledProgram] = {}
         stated = {family.name: family for family in module.distribution_families}
         self._laws = {**family_laws(stated), **laws}
         self._constructors = {
@@ -482,6 +500,7 @@ class ProgramReader:
             else RecordingBackend(installed, self._constructors, self._laws)
         )
         open_names = {binder.name for binder in entry.telescope}
+        sites = DrawnSites(self._labels)
         try:
             done = invoke_entry(
                 self._module,
@@ -494,13 +513,14 @@ class ProgramReader:
                 ],
                 seed=run.seed,
                 distributions=backend,
+                observer=sites,
             )
             if len(backend.draws) < len(run.draws):
                 raise DrawMismatch(
                     f"it draws {len(backend.draws)} of the {len(run.draws)} "
                     "recorded values"
                 )
-            return run.with_(
+            ran = run.with_(
                 draws=tuple(backend.draws),
                 outside=backend.outside,
                 constraint=backend.constraint,
@@ -509,6 +529,46 @@ class ProgramReader:
             )
         except Exception as error:  # noqa: BLE001 - every refusal is reported
             return run.with_(failure=failure_text(error))
+        return self.compiled(entry, ran, sites.names)
+
+    def compiled(
+        self, entry: ProgramEntry, run: RunRecord, names: Sequence[str]
+    ) -> RunRecord:
+        """Score a run in the runtime that inference uses.
+
+        Parameters
+        ----------
+        entry : ProgramEntry
+            The program.
+        run : RunRecord
+            The run, as the reference machine made it.
+        names : Sequence[str]
+            The site of each of its draws.
+
+        Returns
+        -------
+        RunRecord
+            The run with that runtime's density, or with why it gives none.
+
+        Raises
+        ------
+        OutOfTime
+            If the time allowed ends during the run.
+        """
+        if entry.name not in self._declared:
+            return run.with_(runtime="", compiled="null", uncompiled=GENERATED)
+        program = self._compiled.setdefault(
+            entry.name, CompiledProgram(self._path, entry)
+        )
+        try:
+            runtime, density = program.density(run, names)
+        except NoDensity as error:
+            reason = str(error)
+        except Exception as error:  # noqa: BLE001 - every refusal is reported
+            reason = f"{REFUSED}: {failure_text(error)}"
+        else:
+            return run.with_(runtime=runtime, compiled=density, uncompiled="")
+        return run.with_(runtime="", compiled="null", uncompiled=reason)
 
 
 def host_data(value: Decoded) -> HostValue:
@@ -564,7 +624,7 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
         return FileRecord(path=file.path, reason=str(error), unfinished=True)
     except Exception as error:  # noqa: BLE001 - every refusal is reported
         return FileRecord(path=file.path, reason=failure_text(error))
-    reader = ProgramReader(module, job.laws)
+    reader = ProgramReader(module, job.laws, path, declared)
     if job.repeat:
         programs = [reader.repeated(record, job.seconds) for record in file.programs]
     else:

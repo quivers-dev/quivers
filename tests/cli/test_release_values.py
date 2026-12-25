@@ -209,10 +209,13 @@ def test_each_difference_is_reported(findings: dict[str, Finding], name: str) ->
 def test_a_program_without_a_comparison_is_listed(findings: dict[str, Finding]) -> None:
     text = report(list(findings.values()))
     assert "not compared: template.qvr applied: " in text
-    assert text.endswith(
-        "agrees: 1, differs: 8, not compared: 3\n"
-        f"  {NO_COUNTERPART}: 1\n  {NOT_RUN}: 1\n  {REFUSED_BEFORE}: 1"
-    )
+    for line in (
+        "agrees: 1, differs: 8, not compared: 3",
+        f"  {NO_COUNTERPART}: 1",
+        f"  {NOT_RUN}: 1",
+        f"  {REFUSED_BEFORE}: 1",
+    ):
+        assert line in text.splitlines()
 
 
 def test_a_control_that_does_not_differ_is_unseen() -> None:
@@ -328,7 +331,7 @@ def test_time_that_ends_is_no_refusal_of_the_program(
     monkeypatch.setattr(read_programs, "invoke_entry", endless)
     module = loads(_HALVED).qiec
     assert module is not None
-    record = ProgramReader(module, {}).fresh(module.entries[0], 1)
+    record = ProgramReader(module, {}, Path("unused"), ()).fresh(module.entries[0], 1)
     assert record.unfinished and record.reason == "it exceeded 1 seconds"
     assert not record.runs
 
@@ -463,7 +466,7 @@ def test_inputs_inside_every_law_are_found_together() -> None:
     entry = _entry(_MIXTURE)
     module = loads(_MIXTURE).qiec
     assert module is not None
-    record = ProgramReader(module, _LAWS).fresh(entry, 60)
+    record = ProgramReader(module, _LAWS, Path("unused"), ()).fresh(entry, 60)
     assert record.runs and not any(run.outside for run in record.runs), record.reason
     assert {run.constraint for run in record.aside} <= {"simplex", "positive_definite"}
 
@@ -493,7 +496,7 @@ def test_inputs_inside_the_law_are_preferred(
     monkeypatch.setattr(ProgramReader, "run", run)
     module = loads(_CHOICE).qiec
     assert module is not None
-    record = ProgramReader(module, {}).fresh(module.entries[0], 60)
+    record = ProgramReader(module, {}, Path("unused"), ()).fresh(module.entries[0], 60)
     assert record.runs and all(bool(run.outside) == always for run in record.runs)
     assert [run.constraint for run in record.aside] == ([] if always else ["simplex"])
 
@@ -522,7 +525,7 @@ def test_data_is_labeled_by_the_coordinates_of_its_axes() -> None:
         "coords": {"Subject": ["Ann", "Bo"]},
         "data": [0.375, 0.625],
     }
-    assert ProgramReader(module, _LAWS).fresh(entry, 60).runs
+    assert ProgramReader(module, _LAWS, Path("unused"), ()).fresh(entry, 60).runs
 
 
 _OPEN = """object Out : Real 1
@@ -761,7 +764,11 @@ def test_an_accepted_entry_names_a_row_and_a_reason(tmp_path: Path) -> None:
         fields = {name: str(getattr(entry, name)) for name in entry.model_dump()}
         lines = [f"{name} = {text!r}\n" for name, text in {**fields, **given}.items()]
         (tmp_path / "v0.97.0.toml").write_text(f"[[{kind}]]\n" + "".join(lines))
-        return accepted("v0.97.0", tmp_path)
+        return accepted(
+            "v0.97.0",
+            tmp_path,
+            changelog="## 0.98.0\nThe compiled runtime reads the axis\nit is given.\n## 0.97.0\n",
+        )
 
     assert written("change", _CHANGE).change == (_CHANGE,)
     assert written("domain", _DOMAIN).domain == (_DOMAIN,)
@@ -776,6 +783,8 @@ def test_an_accepted_entry_names_a_row_and_a_reason(tmp_path: Path) -> None:
     sentence = "The compiled runtime reads the axis it is given."
     (told,) = written("change", _CHANGE, row="", changelog=sentence).change
     assert told.told() == f"CHANGELOG: {sentence}"
+    with pytest.raises(ValueError, match="no such sentence"):
+        written("change", _CHANGE, row="", changelog="Unmentioned")
     for given in ({"row": ""}, {"changelog": sentence}):
         with pytest.raises(ValueError, match="names a row or a CHANGELOG sentence"):
             written("change", _CHANGE, **given)
@@ -969,3 +978,37 @@ program p(n : Nat, b : Bool, i : Fin 4, r : {a : Real, k : Int}, m : Real[Fin 2,
 def test_a_type_without_a_synthesized_value_is_named() -> None:
     with pytest.raises(InputError, match="no value of Unit is synthesized"):
         type_input(UNIT, STYLES[0], {})
+
+
+def test_a_tensor_runtime_scores_the_draws_over_the_last_axis() -> None:
+    path = compare_releases.CONTROLS / "v0.97.0" / "last_axis_parameters.qvr"
+    module = loads(path.read_text()).qiec
+    assert module is not None
+    (entry,) = module.entries
+    record = ProgramReader(module, _LAWS, path, [entry.name]).fresh(entry, 60)
+    assert record.runs, record.reason
+    for run in record.runs:
+        assert run.runtime == "compiled", run.uncompiled
+        assert not difference(run.log_joint, run.compiled, tolerance=1e-12)
+
+
+def test_a_change_cannot_excuse_a_current_runtime_disagreement() -> None:
+    good = RunRecord(
+        style="one", seed=1, log_joint="-1.0", compiled="-1.0", runtime="compiled"
+    )
+    bad = good.with_(compiled="-2.0")
+    assert not compare_releases.compiled_difference(good, good)
+    assert "compiled log joint density" in compare_releases.compiled_difference(
+        good, bad
+    )
+    assert "no compiled log joint density" in compare_releases.compiled_difference(
+        good, good.with_(runtime="", uncompiled="a refusal")
+    )
+    assert not compare_releases.runtimes_disagree([good])
+    problem = compare_releases.runtimes_disagree([bad])
+    assert "compiled log joint density" in problem
+    finding = Finding(path="a.qvr", program="p", outcome="agrees", disagrees=problem)
+    assert failed([finding]) == [finding]
+    old = finding.with_(disagrees="", disagreed=problem)
+    assert not failed([old])
+    assert problem in report([old])
