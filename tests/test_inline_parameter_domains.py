@@ -202,5 +202,8 @@ export score_normal
         program.log_joint(run, values)
     values["y"].zero_()
     values["noise"].zero_()
-    with pytest.raises(ValueError, match="greater than zero"):
+    with pytest.raises(
+        ValueError,
+        match="at site 'y', Normal scale must be a finite positive real number",
+    ):
         program.log_joint(run, values)
