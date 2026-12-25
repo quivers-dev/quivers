@@ -131,6 +131,7 @@ def _download(url: str) -> bytes:
             if not delay or error.code not in (429, 500, 502, 503, 504):
                 raise
             error.close()
+            print(f"HTTP {error.code} for {url}, retrying in {delay}s", flush=True)
             sleep(delay)
     raise AssertionError("the final request must return or raise")
 

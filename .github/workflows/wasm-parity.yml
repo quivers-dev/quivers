@@ -41,6 +41,11 @@ jobs:
         with:
           extras: arcweight,data,dev,diagnostics,docs,formulas,layers,lsp,repl,targets
           tools: node
+      - name: Verify pinned worker and test archives
+        run: |
+          PYTHONPATH=tools/torch-wasm python -c '
+          import build
+          build.fetch(build.ROOT / ".venv/torch-wasm-cache", offline=False, test=True)'
       - name: Resolve the gallery and collect native tests
         id: inventory
         run: |
