@@ -48,6 +48,15 @@ matrix constraint is a property of the tensor as a whole, which a constant
 tensor does not meet in general, so a single number never fills it."""
 
 
+SCALAR_FILLABLE_CONSTRAINTS = ENTRYWISE_CONSTRAINTS | {"category_logits"}
+"""Constraints under which a number can fill a tensor of known extents.
+
+Every finite log weight fills a row of identical category logits. Its
+membership test still checks the whole row since only some of the entries
+may be negative infinity.
+"""
+
+
 def _variables(term: IndexTerm) -> tuple[IndexVariable, ...]:
     """Collect nominal variables from a dimension.
 

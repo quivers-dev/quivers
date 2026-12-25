@@ -11835,7 +11835,9 @@ class _ProgramsMixin:
                     col,
                 )
             return Simplex(name=f"_{var_names[0]}", dim=sim_dim)
-        elif family == "OneHotCategorical":
+        elif family == "OneHotCategorical" or (
+            family == "Multinomial" and event_size is not None
+        ):
             values = argument_by_name.get("probs", argument_by_name.get("logits"))
             width = (
                 len(values.items)
