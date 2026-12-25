@@ -32,13 +32,14 @@ another run.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from fractions import Fraction
 from numbers import Complex, Integral, Rational, Real
 from typing import cast
 
 import torch
 
+from quivers._values import HeldValue
 from quivers.qiec._json import JsonValue
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
@@ -131,6 +132,199 @@ def _json(value: object) -> str:
     if isinstance(value, list | tuple):
         return "an array"
     return repr(value)
+
+
+def host_array(value: object, path: str, expected: str) -> tuple[object, ...]:
+    """Read the entries of a host array, before its type gives their number.
+
+    Parameters
+    ----------
+    value : object
+        The host value: any iterable but a mapping.
+    path : str
+        The value's path, for refusals.
+    expected : str
+        What the value is read as.
+
+    Returns
+    -------
+    tuple[object, ...]
+        The entries, as given.
+
+    Raises
+    ------
+    HostValueError
+        If the value has no entries to read in order.
+    """
+    if isinstance(value, Iterable) and not isinstance(value, Mapping):
+        try:
+            return tuple(value)
+        except TypeError:
+            # a tensor or array without axes is iterable by class alone
+            pass
+    raise HostValueError(path, expected, f"{_json(value)} is not an array")
+
+
+def host_observations[V](observations: Mapping[str, V] | None) -> dict[str, V]:
+    """Read the values a program is run with, by the names it gives them.
+
+    Every entry that takes observations reads them here, so a value that
+    is no mapping of names is refused the same way by each. What a name's
+    value may be is the entry's to say.
+
+    Parameters
+    ----------
+    observations : Mapping[str, V] or None
+        The values by name, or None for no values.
+
+    Returns
+    -------
+    dict[str, V]
+        A new mapping of the values.
+
+    Raises
+    ------
+    HostValueError
+        If the observations are not a mapping keyed by strings.
+    """
+    if observations is None:
+        return {}
+    _hold_to_names(observations, "$observations", "values by name")
+    return dict(observations)
+
+
+def host_mapping[V](
+    value: object, path: str, expected: str, read: Callable[[object, str], V]
+) -> dict[str, V]:
+    """Read a host object that gives values by name.
+
+    Parameters
+    ----------
+    value : object
+        The host value.
+    path : str
+        The value's path, for refusals.
+    expected : str
+        What the value is read as.
+    read : Callable[[object, str], V]
+        Reads one value, given its path.
+
+    Returns
+    -------
+    dict[str, V]
+        The values read, by name.
+
+    Raises
+    ------
+    HostValueError
+        If the value is not a mapping, a key is not a string, or a value
+        does not read.
+    """
+    named = _hold_to_names(value, path, expected)
+    return {name: read(item, f"{path}.{name}") for name, item in named.items()}
+
+
+def _hold_to_names(value: object, path: str, expected: str) -> Mapping[str, object]:
+    """Hold a host value to a mapping keyed by strings.
+
+    Parameters
+    ----------
+    value : object
+        The host value.
+    path : str
+        The value's path, for refusals.
+    expected : str
+        What the value is read as.
+
+    Returns
+    -------
+    Mapping[str, object]
+        The value.
+
+    Raises
+    ------
+    HostValueError
+        If it is not a mapping, or a key is not a string.
+    """
+    if not isinstance(value, Mapping):
+        raise HostValueError(path, expected, f"{_json(value)} is not an object")
+    for name in value:
+        if not isinstance(name, str):
+            raise HostValueError(path, expected, f"the key {name!r} is not a name")
+    return value
+
+
+def host_name(value: object, path: str) -> str:
+    """Read a name.
+
+    Parameters
+    ----------
+    value : object
+        The host value.
+    path : str
+        The value's path, for refusals.
+
+    Returns
+    -------
+    str
+        The name.
+
+    Raises
+    ------
+    HostValueError
+        If the value is not a string.
+    """
+    if not isinstance(value, str):
+        raise HostValueError(path, "a name", f"{_json(value)} is not a string")
+    return value
+
+
+def host_weighted_items(
+    value: object, path: str
+) -> list[tuple[tuple[HeldValue, ...], torch.Tensor]]:
+    """Read the items a deduction starts from, each with its weight.
+
+    Parameters
+    ----------
+    value : object
+        The host value: an iterable of pairs of an item, which is a tuple,
+        and a tensor.
+    path : str
+        The value's path, for refusals.
+
+    Returns
+    -------
+    list[tuple[tuple[HeldValue, ...], torch.Tensor]]
+        The items and weights, in order.
+
+    Raises
+    ------
+    HostValueError
+        If the value is not such an iterable.
+    """
+    expected = "pairs of an item and its weight"
+    found: list[tuple[tuple[HeldValue, ...], torch.Tensor]] = []
+    for index, entry in enumerate(host_array(value, path, expected)):
+        where = f"{path}[{index}]"
+        if not isinstance(entry, list | tuple) or len(entry) != 2:
+            raise HostValueError(
+                where,
+                "an item and its weight",
+                f"{_json(entry)} is not a pair"
+                if not isinstance(entry, list | tuple)
+                else f"an array of {len(entry)} is not a pair",
+            )
+        item, weight = entry
+        if not isinstance(item, tuple):
+            raise HostValueError(
+                f"{where}[0]", "an item", f"{_json(item)} is not a tuple"
+            )
+        if not isinstance(weight, torch.Tensor):
+            raise HostValueError(
+                f"{where}[1]", "a weight", f"{_json(weight)} is not a tensor"
+            )
+        found.append((item, weight))
+    return found
 
 
 def _tensor_reads_as(item: torch.Tensor, kind: str) -> bool:

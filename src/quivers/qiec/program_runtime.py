@@ -45,6 +45,7 @@ from quivers.qiec.execution import (
     RuntimeProvider,
     RuntimeSelection,
     TraceObserver,
+    host_entries,
     run_named,
 )
 from quivers.qiec.distributions import DistributionBackend
@@ -1411,13 +1412,14 @@ def run_deduction(
         raise ValueError(f"deduction {name!r} takes its axioms and their weights")
     extended, wrapper_name = _deduction_wrapper(module, computation)
     if takes_tokens:
-        assert tokens is not None
-        arguments: tuple[object, ...] = (tuple(tokens),)
-        extent = len(tokens)
+        given: tuple[object, ...] = (tokens,)
     else:
-        assert axioms is not None and axiom_weights is not None
-        arguments = (tuple(axioms), tuple(axiom_weights))
-        extent = len(axioms)
+        given = (axioms, axiom_weights)
+    arguments = tuple(
+        host_entries(computation, parameter.name, value)
+        for parameter, value in zip(computation.parameters, given, strict=True)
+    )
+    extent = len(arguments[0])
     binder = computation.telescope[0]
     assert isinstance(binder, IndexBinder)
     configured: dict[str, object] = {}

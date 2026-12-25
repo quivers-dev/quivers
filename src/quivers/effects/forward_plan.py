@@ -95,6 +95,7 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
+from quivers.qiec.host_values import host_observations
 from quivers.qiec.types import TypeExpr
 
 type ForwardSignature = tuple[JointSignature, tuple[int, ...]]
@@ -1303,7 +1304,7 @@ def sample_program(
     ForwardOutput
         The program's return value, with ``sample_shape`` in front.
     """
-    given = dict(observations or {})
+    given = host_observations(observations)
     values = {
         name: value for name, value in given.items() if isinstance(value, torch.Tensor)
     }

@@ -7,8 +7,10 @@ the canonical algorithmic specializations.
 
 from __future__ import annotations
 
+import pytest
 import torch
 
+from quivers.qiec.host_values import HostValueError
 from quivers.stochastic.agenda import (
     AgendaResult,
     ChartView,
@@ -449,3 +451,37 @@ class TestDeductionSystem:
         assert len(r.goal_items) == 1
         item, _ = r.goal_items[0]
         assert item == ("b",)
+
+
+class _Untouched(FIFOAgenda):
+    """An agenda that no refused run may push to."""
+
+    def push(self, item, weight):
+        raise AssertionError(f"the run started with {item!r}")
+
+
+@pytest.mark.parametrize(
+    ("axioms", "message"),
+    [
+        (3, r"\$axioms: 3 is not an array"),
+        ({"a": 1}, r"\$axioms: .* is not an array"),
+        ("ab", r"\$axioms\[0\]: .a. is not a pair"),
+        ([(("A",), torch.zeros(()), 1)], r"\$axioms\[0\]: an array of 3"),
+        ([("A", torch.zeros(()))], r"\$axioms\[0\]\[0\]: .A. is not a tuple"),
+        (
+            [(("A",), torch.zeros(())), (("B",), 0.5)],
+            r"\$axioms\[1\]\[1\]: 0\.5 is not a tensor",
+        ),
+    ],
+)
+def test_axioms_that_are_no_weighted_items_are_refused_before_the_run(axioms, message):
+    """The refusal names the entry, and no axiom reaches the agenda."""
+    with pytest.raises(HostValueError, match=message):
+        run_agenda(axioms, [], semiring=LOG_PROB, agenda=_Untouched())
+
+
+def test_axioms_are_read_from_a_generator_once():
+    """An iterator of axioms runs as a list of them does."""
+    pairs = [(("A",), torch.tensor(0.0)), (("B",), torch.tensor(-1.0))]
+    chart = run_agenda(iter(pairs), [], semiring=LOG_PROB).chart
+    assert dict(chart.items()) == dict(pairs)

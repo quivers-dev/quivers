@@ -16,6 +16,7 @@ from quivers.effects.checked_program import CheckedProgram
 from quivers.effects.interpreter import run_repeated
 from quivers.effects.observation_scoring import observation_scoring
 from quivers.effects.trace_handler import TraceHandler
+from quivers.qiec.host_values import host_observations
 from quivers.inference.mcmc.driver import MCMC, MCMCResult
 
 if TYPE_CHECKING:
@@ -187,7 +188,7 @@ def prior_draws(
     if method != "ancestral" and not isinstance(method, MCMC):
         raise TypeError("prior method must be 'ancestral' or a configured MCMC driver")
     _require_one_run(input, "prior_draws")
-    data = dict(observations or {})
+    data = host_observations(observations)
     with observation_scoring(False):
         if isinstance(method, MCMC):
             return method.run(project_prior_sites(model), input, data)

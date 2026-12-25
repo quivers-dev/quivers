@@ -30,6 +30,7 @@ from quivers.effects.interpreter import _cached_kernel, _split_observations
 from quivers.effects.program_module import scanned_sites
 from quivers.effects.trace_handler import TraceHandler
 from quivers.effects.trace_types import SampleSite, Trace
+from quivers.qiec.host_values import host_observations
 from quivers.qiec.evaluator import UnusedObservationsError
 
 
@@ -136,12 +137,14 @@ def _replay_trace(
 
     Raises
     ------
+    HostValueError
+        If the observations are not a mapping keyed by names.
     ValueError
         If a stacked value is given alongside one of its occurrences or
         if an explicitly addressed occurrence is never reached.
     """
     scanned = scanned_sites(program)
-    values: dict[str, GivenValue] = dict(observations)
+    values: dict[str, GivenValue] = host_observations(observations)
     occurrences = {}
     stacked = {}
     for name, value in latents.items():

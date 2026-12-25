@@ -41,6 +41,7 @@ from quivers.effects.base import _handler_stack
 from quivers.effects.program_module import INPUT_NAME, program_kernel
 from quivers.inference.trace import Trace, trace
 from quivers.qiec import validate_module
+from quivers.qiec.host_values import HostValueError
 
 
 @pytest.fixture(autouse=True)
@@ -455,6 +456,33 @@ class TestCollapseHandler:
 
     def test_collapse_factory(self) -> None:
         assert isinstance(collapse({"z": "y"}), CollapseHandler)
+
+    @pytest.mark.parametrize(
+        ("pairs", "message"),
+        [
+            ([("z", "y")], r"\$pairs: .* is not an object"),
+            (3, r"\$pairs: 3 is not an object"),
+            ({"z": 1}, r"\$pairs\.z: 1 is not a string"),
+            ({1: "y"}, r"\$pairs: the key 1 is not a name"),
+        ],
+    )
+    def test_pairs_that_are_no_mapping_of_names_are_refused(self, pairs, message):
+        with pytest.raises(HostValueError, match=message):
+            collapse(pairs)
+
+    @pytest.mark.parametrize(
+        ("observations", "message"),
+        [
+            (("y", 0.5), r"\$observations: .* is not an object"),
+            ({0: 0.5}, r"\$observations: the key 0 is not a name"),
+        ],
+    )
+    def test_observations_that_are_no_mapping_of_names_are_refused(
+        self, observations, message
+    ):
+        model = _simple_program()
+        with collapse({"z": "y"}), pytest.raises(HostValueError, match=message):
+            trace(model, _batch(2), observations=observations)
 
 
 class TestFactoriesReturnHandlers:

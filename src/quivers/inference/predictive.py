@@ -23,6 +23,7 @@ from quivers.inference.guides import Guide
 from quivers.inference.mcmc.driver import MCMCResult
 from quivers.inference.prior import PriorDraws
 from quivers.inference.trace import Trace, _replay_trace
+from quivers.qiec.host_values import host_observations
 from quivers.effects.observation_scoring import observation_scoring
 
 if TYPE_CHECKING:
@@ -133,7 +134,7 @@ def posterior_expectations(
     if mc_samples is not None:
         sample_count(mc_samples)
     shape = draw_count(posterior, num_samples)
-    values = dict(observations or {})
+    values = host_observations(observations)
     draws = constrained_draws(posterior, x, num_samples=num_samples, seed=seed)
     declared_shapes = {}
     if model.input_contract is not None:

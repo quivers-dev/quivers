@@ -93,6 +93,7 @@ from quivers.qiec.deduction_outcomes import (
 )
 from quivers.qiec.host_values import (
     HostValueError,
+    host_array,
     host_sum,
     typed_host_value,
 )
@@ -3746,6 +3747,79 @@ def _host_parameter(computation: NamedComputation, name: str, entry: HostEntry) 
     return f"argument {position} ({name})"
 
 
+def _refuse_host_value(
+    computation: NamedComputation,
+    name: str,
+    type_: TypeExpr,
+    error: HostValueError,
+    entry: HostEntry,
+) -> NoReturn:
+    """Refuse a host value that does not read at a parameter's type.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The entry's computation.
+    name : str
+        The parameter's name.
+    type_ : TypeExpr
+        The type it was read at.
+    error : HostValueError
+        What did not read, and where in the value.
+    entry : HostEntry
+        What the entry is, as the refusal names it.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-argument`` at the entry's origin.
+    """
+    _fail(
+        "qiec-run-argument",
+        f"{_host_parameter(computation, name, entry)} does not inhabit "
+        f"{_render_type(type_)}: {error.path} does not read as {error.expected}: "
+        f"{error.detail}",
+        computation.name,
+        computation.origin,
+    )
+
+
+def host_entries(
+    computation: NamedComputation, name: str, value: object
+) -> tuple[object, ...]:
+    """Read the entries of a host array whose length fixes an extent.
+
+    An entry over ``String[Fin n]`` for a static ``n`` takes ``n`` from the
+    array it is run on, so the array is read before the type is closed.
+    `host_argument` then reads the entries at the closed type.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The entry's computation, which names and locates a refusal.
+    name : str
+        The parameter's name.
+    value : object
+        The host value.
+
+    Returns
+    -------
+    tuple[object, ...]
+        The entries, as given.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-argument`` at the entry's origin, when the
+        value is not an array.
+    """
+    type_ = next(item.type for item in computation.parameters if item.name == name)
+    try:
+        return host_array(value, f"${name}", _render_type(type_))
+    except HostValueError as error:
+        _refuse_host_value(computation, name, type_, error, "computation")
+
+
 def host_argument(
     computation: NamedComputation,
     name: str,
@@ -3810,13 +3884,7 @@ def host_argument(
         try:
             read = typed_host_value(registry, type_, value, f"${name}", numbers)
         except HostValueError as error:
-            _fail(
-                "qiec-run-argument",
-                f"{phrase} does not inhabit {rendered}: {error.path} does not "
-                f"read as {error.expected}: {error.detail}",
-                computation.name,
-                computation.origin,
-            )
+            _refuse_host_value(computation, name, type_, error, entry)
     held = machine_value(type_, read, numbers)
     validator = validator_for(type_)
     if validator is None:

@@ -102,7 +102,11 @@ from quivers.qiec.builtins import (
 )
 from quivers.qiec.effects import EffectRequest, EffectRow, HandlerDef
 from quivers.qiec.execution import host_argument
-from quivers.qiec.host_values import HostValueError, typed_host_value
+from quivers.qiec.host_values import (
+    HostValueError,
+    host_observations,
+    typed_host_value,
+)
 from quivers.qiec.axes import product_components
 from quivers.qiec.numbers import NumberDomain, NumberKind, host_index, number_kind
 from quivers.qiec.evaluator import (
@@ -686,6 +690,8 @@ def _split_observations[V: GivenValue](
 
     Raises
     ------
+    HostValueError
+        If the observations are not a mapping keyed by names.
     ValueError
         If an observation names one variable of a destructuring draw or
         one occurrence of a scanned site, lays a scanned site's values out
@@ -705,7 +711,7 @@ def _split_observations[V: GivenValue](
     sites: dict[str, torch.Tensor] = {}
     supplied: dict[str, torch.Tensor] = {}
     data: dict[str, V] = {}
-    for name, value in observations.items():
+    for name, value in host_observations(observations).items():
         base, at, occurrence = name.rpartition("@")
         if name in computed:
             supplied[name] = _given_tensor(name, value, "a let binding")
@@ -2927,7 +2933,7 @@ def run_repeated(
     if isinstance(program, CheckedProgram):
         rows = x if x.dim() else x.reshape(1)
         runs = rows.shape[0]
-        given = dict(observations or {})
+        given = host_observations(observations)
         if repeats != 1:
             given, per_run = run_layout(program, given, runs)
             given = {

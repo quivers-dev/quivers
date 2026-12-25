@@ -123,6 +123,7 @@ from quivers.qiec.terms import (
     Local,
     Var,
 )
+from quivers.qiec.host_values import host_observations
 from quivers.qiec.types import STRING, IndexTerm, StaticArgument, TypeExpr
 
 RUN = "__checked_run"
@@ -1368,7 +1369,7 @@ class CheckedProgram(MonadicProgram):
         TypeError
             If the program returns a value that is not a tensor.
         """
-        given = dict(observations or {})
+        given = host_observations(observations)
         if not sample_shape:
             replayed = self._pure_forward(x, given)
             if replayed is not None:
