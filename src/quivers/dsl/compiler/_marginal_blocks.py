@@ -953,7 +953,7 @@ class GroupedObservation(ValueModel):
                 }
             )
         if self.crosses:
-            distribution = self._builder._dist_builder(
+            distribution = self._builder.build(
                 self._class_parameters(parts, row_parts, rows)
             )
             # Singleton axes after the rows make the response, which does
@@ -1033,7 +1033,7 @@ class GroupedObservation(ValueModel):
             # Row-only arguments keep their rows even when an intermediate
             # let has no checked plate width: their resolved values reach
             # the builder, which never reads their rows as shared features.
-            distribution = self._builder._dist_builder(self._shared_parameters(parts))
+            distribution = self._builder.build(self._shared_parameters(parts))
             target = self._typed(response, parts)
             while target.dim() < len(distribution.batch_shape) + len(
                 distribution.event_shape
@@ -1067,7 +1067,7 @@ class GroupedObservation(ValueModel):
             A law with one batch axis, the rows; independent coordinates
             of a row are its event.
         """
-        law = self._builder._dist_builder(parameters)
+        law = self._builder.build(parameters)
         axes = len(law.batch_shape)
         if roles is not None:
             law = truncated_law(law, _aligned_roles(roles, rows, axes, axes))

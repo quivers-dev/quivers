@@ -280,6 +280,10 @@ class DistributionFamily(ValueModel):
         position among those classes; empty otherwise. Such a family is
         read at a finite set of that many elements: its sample is then an
         element of ``Fin K``, held as the same position.
+    conditions
+        The names of the relations the parameters satisfy together, beside
+        each parameter's own constraint: a truncation's low endpoint is
+        below its high one.
     """
 
     name: str
@@ -303,6 +307,7 @@ class DistributionFamily(ValueModel):
     measure: bool = False
     mass_parameter: str | None = None
     class_count: tuple[str, ...] = ()
+    conditions: tuple[str, ...] = ()
     shape_signature: FamilyShapeSignature | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -606,12 +611,13 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         parameters=(
             FamilyParameter(name="loc", constraint="real", rank=0),
             FamilyParameter(name="scale", constraint="positive", rank=0),
-            FamilyParameter(name="low", constraint="real", rank=0),
-            FamilyParameter(name="high", constraint="real", rank=0),
+            FamilyParameter(name="low", constraint="extended_real", rank=0),
+            FamilyParameter(name="high", constraint="extended_real", rank=0),
         ),
         support="real",
         element=REAL,
         event_rank=0,
+        conditions=("increasing_endpoints",),
         event_sources=(),
         discrete=False,
         reparameterizable=True,
@@ -1633,6 +1639,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         support="dependent",
         element=REAL,
         event_rank=0,
+        conditions=("increasing_endpoints",),
         event_sources=(),
         discrete=False,
         reparameterizable=True,
@@ -1744,12 +1751,13 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
                 name="cov_factor", constraint="real", rank=2, event_dims=(0, None)
             ),
             FamilyParameter(
-                name="cov_diag", constraint="positive", rank=1, event_dims=(0,)
+                name="cov_diag", constraint="nonnegative", rank=1, event_dims=(0,)
             ),
         ),
         support="real",
         element=REAL,
         event_rank=1,
+        conditions=("low_rank_covariance",),
         event_sources=("loc",),
         discrete=False,
         reparameterizable=True,
@@ -2197,7 +2205,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         name="VonMises",
         parameters=(
             FamilyParameter(name="loc", constraint="real", rank=0),
-            FamilyParameter(name="concentration", constraint="positive", rank=0),
+            FamilyParameter(name="concentration", constraint="nonnegative", rank=0),
         ),
         support="real",
         element=REAL,
@@ -2423,12 +2431,13 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         name="Truncated",
         parameters=(
             FamilyParameter(name="base", constraint="sampleable", rank=0),
-            FamilyParameter(name="low", constraint="real", rank=0),
-            FamilyParameter(name="high", constraint="real", rank=0),
+            FamilyParameter(name="low", constraint="extended_real", rank=0),
+            FamilyParameter(name="high", constraint="extended_real", rank=0),
         ),
         support="real",
         element=REAL,
         event_rank=0,
+        conditions=("increasing_endpoints",),
         event_sources=(),
         discrete=False,
         reparameterizable=False,
@@ -2579,14 +2588,15 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         measure=True,
         parameters=(
             FamilyParameter(name="base", constraint="sampleable", rank=0),
-            FamilyParameter(name="low", constraint="real", rank=0),
-            FamilyParameter(name="high", constraint="real", rank=0),
+            FamilyParameter(name="low", constraint="extended_real", rank=0),
+            FamilyParameter(name="high", constraint="extended_real", rank=0),
             FamilyParameter(name="lower_closed", constraint="boolean", rank=0),
             FamilyParameter(name="upper_closed", constraint="boolean", rank=0),
         ),
         support="dependent",
         element=REAL,
         event_rank=0,
+        conditions=("nondecreasing_endpoints",),
         event_sources=(),
         discrete=False,
         reparameterizable=False,

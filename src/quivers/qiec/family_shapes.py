@@ -28,6 +28,7 @@ ENTRYWISE_CONSTRAINTS: frozenset[str] = frozenset(
     {
         "boolean",
         "complex",
+        "extended_real",
         "nonnegative",
         "nonnegative_integer",
         "numeric",

@@ -52,11 +52,11 @@ Higham, N. J. (2002). *Accuracy and Stability of Numerical Algorithms*,
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
 from fractions import Fraction
 
 import torch
 
+from quivers._domain_errors import ParameterDomainError
 from quivers._positions import demand, depends_on_position
 from quivers.core.exact import RationalTensor
 
@@ -148,7 +148,7 @@ def simplex_sum_bound(count: int, roundoff: Fraction) -> Fraction:
 
 def _off_simplex(
     family: str, parameter: str, total: Fraction | float | None, bound: str
-) -> ValueError:
+) -> ParameterDomainError:
     """The refusal of a vector off the simplex.
 
     Parameters
@@ -166,7 +166,7 @@ def _off_simplex(
 
     Returns
     -------
-    ValueError
+    ParameterDomainError
         The error.
     """
     summed = (
@@ -174,7 +174,7 @@ def _off_simplex(
         if total is None
         else f"its entries sum to {total}, which"
     )
-    return ValueError(
+    return ParameterDomainError(
         f"{family} {parameter} must be a point of the probability simplex: "
         f"{summed} differs from one by more than {bound}; "
         f"pass unnormalized weights as logits, or divide them by their sum"
@@ -213,14 +213,18 @@ def demand_simplex(
         finite nonnegative number, or a row's sum is off the simplex.
     """
     if value.ndim < 1 or value.shape[-1] == 0:
-        raise ValueError(f"{family} {parameter} needs a nonempty trailing axis")
+        raise ParameterDomainError(
+            f"{family} {parameter} needs a nonempty trailing axis"
+        )
     if isinstance(value, RationalTensor):
         entries = value.entries
         rows = entries.reshape(-1, entries.shape[-1])
         for row in rows:
             points: list[Fraction] = [Fraction(item) for item in row]
             if any(item < 0 for item in points):
-                raise ValueError(f"{family} {parameter} must have nonnegative entries")
+                raise ParameterDomainError(
+                    f"{family} {parameter} must have nonnegative entries"
+                )
             total = sum(points, Fraction(0))
             if total != 1:
                 raise _off_simplex(family, parameter, total, "zero")
@@ -229,8 +233,9 @@ def demand_simplex(
         detached = value.detach()
         demand(
             torch.isfinite(detached) & (detached >= 0),
-            lambda: ValueError(
-                f"{family} {parameter} must have finite nonnegative entries"
+            lambda: ParameterDomainError(
+                f"{family} {parameter} must be a point of the probability "
+                "simplex, and has an entry that is not a finite nonnegative number"
             ),
         )
         bound = simplex_sum_bound(
@@ -252,40 +257,6 @@ def demand_simplex(
                 f"{float(bound):.3g}",
             ),
         )
-
-
-def demand_simplex_arguments(
-    family: str,
-    constraints: Iterable[tuple[str, str]],
-    arguments: Mapping[str, object],
-) -> None:
-    """Refuse every argument of a simplex-constrained parameter that is off it.
-
-    Parameters
-    ----------
-    family : str
-        The family.
-    constraints : Iterable[tuple[str, str]]
-        Each parameter's name and its registry constraint.
-    arguments : Mapping[str, object]
-        The arguments given, by parameter name.
-
-    Raises
-    ------
-    ValueError
-        If an argument of a ``simplex`` parameter is not a tensor, or is
-        not a point of the simplex on its trailing axis.
-    """
-    for name, constraint in constraints:
-        if constraint != "simplex" or name not in arguments:
-            continue
-        value = arguments[name]
-        if not isinstance(value, torch.Tensor):
-            raise ValueError(
-                f"{family} {name} must be a vector of numbers, not "
-                f"{type(value).__name__}"
-            )
-        demand_simplex(value, family, name)
 
 
 __all__: list[str] = []

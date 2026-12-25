@@ -104,11 +104,7 @@ from quivers.qiec.canonical import (
 from quivers.qiec.builtins import BUILTIN_EFFECTS
 from quivers.qiec.bijectors import find_bijector
 from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
-from quivers.dsl.literal_simplex import (
-    SIMPLEX_CODE,
-    expression_literal_rows,
-    off_simplex,
-)
+from quivers.dsl.static_parameters import refused_argument, refused_arguments
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec._closed_interpretation_binding import ClosedInterpretationBinding
 from quivers.qiec._packed_boolean_interpretation import (
@@ -8289,42 +8285,6 @@ class _Elaborator(
         except (KeyError, TypeError) as error:
             self._fail(authored, str(error), code="qiec-distribution")
 
-    def _refuse_literal_off_simplex(
-        self,
-        authored: surface.LetExprCall,
-        parameter: FamilyParameter,
-        argument: surface.LetExprList,
-    ) -> None:
-        """Refuse a written probability vector that is not on the simplex.
-
-        A literal vector given for a ``simplex`` parameter is judged
-        exactly (`quivers.dsl.literal_simplex`); a computed one is checked
-        when the program runs.
-
-        Parameters
-        ----------
-        authored : surface.LetExprCall
-            The family application.
-        parameter : FamilyParameter
-            The parameter the argument is given for.
-        argument : surface.LetExprList
-            The written vector.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            ``qiec-simplex``, at the vector, if it has a negative entry or
-            a row whose sum is not one.
-        """
-        if parameter.constraint != "simplex":
-            return
-        rows = expression_literal_rows(argument)
-        refusal = (
-            None if rows is None else off_simplex(authored.func, parameter.name, rows)
-        )
-        if refusal is not None:
-            self._fail(argument, refusal, code=SIMPLEX_CODE)
-
     def _lower_family_application(
         self,
         authored: surface.LetExprCall,
@@ -8455,7 +8415,6 @@ class _Elaborator(
             elif (parameter.rank > 0 or reserve is not None and numeric) and isinstance(
                 argument, surface.LetExprList
             ):
-                self._refuse_literal_off_simplex(authored, parameter, argument)
                 value: Value = self._lower_tensor_literal(
                     argument,
                     scope,
@@ -8480,6 +8439,11 @@ class _Elaborator(
                     )
                     else None,
                 )
+            refusal = refused_argument(
+                authored.func, authored.arg_names[position], parameter, value
+            )
+            if refusal is not None:
+                self._fail(argument, refusal.message, code=refusal.code)
             arguments.append((parameter.name, value))
             if reserve is not None and not record.compositional:
                 shape = tensor_shape(self._value_type(value, context, argument))
@@ -8512,6 +8476,14 @@ class _Elaborator(
                     ),
                 ),
             )
+        refusal = refused_arguments(authored.func, record.conditions, dict(arguments))
+        if refusal is not None:
+            place = next(
+                argument
+                for parameter, argument in zip(parameters, authored.args, strict=True)
+                if parameter.name == refusal.parameter
+            )
+            self._fail(place, refusal.message, code=refusal.code)
         # Use the same sample-carrier and dependent-shape rules as the kernel.
         value = DistributionValue(
             family=record.id,

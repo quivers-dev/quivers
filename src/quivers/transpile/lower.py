@@ -1353,7 +1353,11 @@ def _make_sentinel(
     expected_shapes = _expected_arg_shapes(meta, len(args), arg_names)
     record = FAMILIES.get(meta.qvr_name)
     positive = (
-        frozenset(p.name for p in record.parameters if p.constraint == "positive")
+        frozenset(
+            p.name
+            for p in record.parameters
+            if p.constraint in ("positive", "nonnegative")
+        )
         if record is not None
         else frozenset()
     )

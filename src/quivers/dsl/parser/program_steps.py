@@ -98,7 +98,9 @@ def _walk_draw_arg(t: _Tree, vid: str) -> DrawArg:
         return _walk_draw_arg(t, t.positional(vid)[0])
     if k == "let_list":
         return DrawArgList(
-            items=tuple(_walk_draw_arg(t, item) for item in t.positional(vid))
+            items=tuple(_walk_draw_arg(t, item) for item in t.positional(vid)),
+            line=line,
+            col=col,
         )
     expression = _walk_let_arith(t, vid)
     match expression:
@@ -193,7 +195,8 @@ def _walk_initializer_arg(t: _Tree, vid: str) -> DrawArg:
             for cv in t.positional(vid)
             if t.kind(cv) not in ("[", "]", ",")
         )
-        return DrawArgList(items=items)
+        line, col = t.line_col(vid)
+        return DrawArgList(items=items, line=line, col=col)
     raise ParseError(f"unexpected initializer argument kind: {k}")
 
 

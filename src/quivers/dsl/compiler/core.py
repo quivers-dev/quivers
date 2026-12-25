@@ -72,6 +72,7 @@ from quivers.dsl.structure_terms import (
     structured_module,
 )
 from quivers.dsl.program_elaboration import LEARNED_KERNEL_FAMILIES
+from quivers.dsl.static_parameters import check_initializers
 from quivers.dsl.compiler._prelude import (
     CompileError,
     ProgramGapError,
@@ -304,6 +305,7 @@ class Compiler(
         self._members = tuple(members)
         self._distribution_families = families if families is not None else FAMILIES
         _check_named_law_calls(module, self._distribution_families, file_path)
+        check_initializers(module, self._distribution_families, file_path)
         try:
             validate_model_binds(module)
         except ModelBindError as error:

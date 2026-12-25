@@ -309,10 +309,15 @@ from quivers.structural.decoder import decoder_draw_message
 from quivers.structural.encoder import encoder_draw_message
 from quivers.dsl.draw_args import (
     bind_family_arguments,
-    is_literal,
     kernel_argument_refusal,
 )
-from quivers.dsl.literal_simplex import SIMPLEX_CODE, draw_literal_rows, off_simplex
+from quivers.dsl.static_parameters import (
+    SIMPLEX_CODE,
+    StaticRefusal,
+    refused_argument,
+    refused_arguments,
+    written_value,
+)
 from quivers.continuous.family_spec import FAMILY_REGISTRY, KernelTransform
 from quivers.core._util import EPS
 from quivers.dsl.kernel_heads import (
@@ -14655,7 +14660,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 f"parameters ({', '.join(record.parameter_names)})",
                 code="qiec-program",
             )
-        return self._lower_family_parameters(
+        lowered = self._lower_family_parameters(
             record,
             list(zip(record.parameters, raw, strict=False)),
             step,
@@ -14665,6 +14670,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             via,
             group,
         )
+        self._refuse_static_arguments(
+            record, record.name, tuple(raw), lowered.arguments, step
+        )
+        return lowered
 
     def _named_family_arguments(
         self: _Elaborator,
@@ -14713,7 +14722,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         except TypeError as error:
             self._fail(step, str(error), code="qiec-program")
-        self._refuse_literals_off_simplex(record, surface_family, tuple(raw), bound)
 
         pairs: list[tuple[FamilyParameter, DrawArg | str | float | _Spread]] = []
         for parameter_name, source_argument in bound:
@@ -14729,6 +14737,17 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     f"{', '.join(record.parameter_names)}",
                     code="qiec-program",
                 )
+            # A plate mismatch may prevent lowering the argument altogether.
+            # Check a written matrix row by row before assigning its axes.
+            if (
+                parameter.constraint == "simplex"
+                and isinstance(source_argument, DrawArgList)
+                and any(isinstance(item, DrawArgList) for item in source_argument.items)
+                and (value := written_value(source_argument)) is not None
+            ):
+                self._refuse_static_arguments(
+                    record, surface_family, tuple(raw), ((parameter.name, value),), step
+                )
             argument: DrawArg | str | float | _Spread = source_argument
             if len(bound) == 1:
                 bundled = self._bundle_vector_argument(
@@ -14736,23 +14755,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
                 argument = bundled[0]
             pairs.append((parameter, argument))
-        return self._lower_family_parameters(
+        lowered = self._lower_family_parameters(
             record, pairs, step, plate, scope, state, via, group
         )
+        self._refuse_static_arguments(
+            record, surface_family, tuple(raw), lowered.arguments, step
+        )
+        return lowered
 
-    def _refuse_literals_off_simplex(
+    def _refuse_static_arguments(
         self: _Elaborator,
         record: DistributionFamily,
         surface_family: str,
-        raw: tuple[DrawArg, ...],
-        bound: tuple[tuple[str, DrawArg], ...],
+        raw: tuple[DrawArg | str | float | _Spread, ...],
+        arguments: tuple[tuple[str, Value], ...],
+        node: object,
     ) -> None:
-        """Refuse a written probability vector that is not on the simplex.
-
-        A parameter whose constraint is ``simplex`` takes a point of the
-        probability simplex, and a vector written as literals is judged
-        exactly (`quivers.dsl.literal_simplex`). A vector the program
-        computes is checked when it runs.
+        """Refuse arguments whose fixed values name no law of the family.
 
         Parameters
         ----------
@@ -14760,45 +14779,54 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The family.
         surface_family : str
             The family as written.
-        raw : tuple[DrawArg, ...]
-            The arguments as written, for their locations.
-        bound : tuple[tuple[str, DrawArg], ...]
-            The arguments bound to the family's parameters.
+        raw : tuple[DrawArg | str | float | _Spread, ...]
+            The arguments as written, for their locations and names.
+        arguments : tuple[tuple[str, Value], ...]
+            The lowered arguments, by the record's parameter names.
+        node : object
+            The draw or application, where no argument has a location.
 
         Raises
         ------
         QiecDiagnosticError
-            ``qiec-simplex``, at the argument, if a literal vector has a
-            negative entry or a row whose sum is not one.
+            ``qiec-simplex`` or ``qiec-parameter``, at the argument, if one
+            is outside its parameter's set or a relation the record states
+            fails (`quivers.dsl.static_parameters`).
         """
-        for parameter_name, value in bound:
-            if not isinstance(value, DrawArgList) or not is_literal(value):
-                continue
-            try:
-                parameter = _semantic_family_parameter(
-                    record, parameter_name, surface_family
-                )
-            except KeyError:
-                continue
-            if parameter.constraint != "simplex":
-                continue
-            rows = draw_literal_rows(value)
-            refusal = (
-                None
-                if rows is None
-                else off_simplex(surface_family, parameter_name, rows)
+        written = {
+            _semantic_family_parameter(
+                record, item.parameter, surface_family
+            ).name: item
+            for item in raw
+            if isinstance(item, DrawArgNamed)
+        }
+        refusal: StaticRefusal | None = None
+        place: object = node
+        for name, value in arguments:
+            source = written.get(name)
+            refusal = refused_argument(
+                surface_family,
+                name if source is None else source.parameter,
+                record.parameter(name),
+                value,
             )
             if refusal is not None:
-                written = next(
-                    (
-                        item
-                        for item in raw
-                        if isinstance(item, DrawArgNamed)
-                        and item.parameter == parameter_name
-                    ),
-                    value,
-                )
-                self._fail(written, refusal, code=SIMPLEX_CODE)
+                if source is not None:
+                    place = (
+                        source.value
+                        if refusal.code == SIMPLEX_CODE
+                        and getattr(source.value, "line", 0)
+                        else source
+                    )
+                break
+        if refusal is None:
+            refusal = refused_arguments(
+                surface_family, record.conditions, dict(arguments)
+            )
+            if refusal is not None:
+                place = written.get(refusal.parameter, node)
+        if refusal is not None:
+            self._fail(place, refusal.message, code=refusal.code)
 
     def _lower_family_parameters(
         self: _Elaborator,
@@ -16635,7 +16663,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         except TypeError as error:
             self._fail(node, str(error), code="qiec-program")
-        self._refuse_literals_off_simplex(record, argument.family, argument.args, bound)
         reserve = reserved_batch_ndims
         if record.name == "Independent":
             from quivers._independent import independent_ndims
@@ -16753,6 +16780,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             arguments = self._nested_spread(
                 record, arguments, spread, positions, reserve, scope, state, node
             )
+        self._refuse_static_arguments(
+            record, argument.family, argument.args, tuple(arguments), node
+        )
         intrinsic_plate = PlateShape(
             batch=tuple(
                 PlateAxis(name=f"__independent_batch_{i}", size=extent)
@@ -16766,7 +16796,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             result_type=sampleable_type(REAL),
             origin=_origin_at(
                 self,
-                ("programs", state.declaration.name, "nested", argument.family),
+                (
+                    "programs",
+                    state.declaration.name,
+                    "sites",
+                    state.current_site_cell[0],
+                    "nested",
+                    argument.family,
+                ),
                 "distribution",
                 node,
             ),
@@ -16978,7 +17015,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             except TypeError as error:
                 self._fail(node, str(error), code="qiec-program")
-            self._refuse_literals_off_simplex(record, init.family, init.args, bound)
             arguments = []
             for parameter_name, parameter_argument in bound:
                 parameter = _semantic_family_parameter(
@@ -17009,6 +17045,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     record.parameters, resolved.args or (), strict=False
                 )
             ]
+        self._refuse_static_arguments(
+            record,
+            record.name if init is None else init.family,
+            () if init is None else init.args,
+            tuple(arguments),
+            node,
+        )
         provisional = DistributionValue(
             family=record.id,
             name=record.name,

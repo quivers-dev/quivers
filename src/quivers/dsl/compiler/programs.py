@@ -71,6 +71,7 @@ from quivers.dsl.program_elaboration import (
 )
 
 from quivers.continuous.inline import (
+    MixedInlineDistribution,
     UnsizedParameterError,
     get_inline_param_names,
     literal_dtype_for,
@@ -9746,6 +9747,8 @@ class _ProgramsMixin:
                         f"{len(draw.args)} were given"
                     )
                 raise CompileError(detail, draw.line, draw.col) from exc
+            if isinstance(morph, MixedInlineDistribution):
+                morph.site = draw.vars[0]
             return (morph, var_args)
         registry = _get_family_registry()
         if draw.morphism in registry:

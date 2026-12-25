@@ -196,7 +196,7 @@ def _desugar_arg(arg: DrawArg) -> DrawArg:
                 return DrawArgDist(family=new_family, args=new_args)
         return DrawArgDist(family=arg.family, args=inner_args)
     if isinstance(arg, DrawArgList):
-        return DrawArgList(items=tuple(_desugar_arg(item) for item in arg.items))
+        return arg.with_(items=tuple(_desugar_arg(item) for item in arg.items))
     return arg
 
 

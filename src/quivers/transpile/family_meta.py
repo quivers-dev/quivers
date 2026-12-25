@@ -15,6 +15,7 @@ import didactic.api as dx
 import torch
 import torch.distributions as td
 
+from quivers.continuous._low_rank_normal import LowRankMultivariateNormal
 from quivers.continuous._closed_probability import ClosedGeometric
 import torch.distributions.constraints as c
 from torch.distributions.distribution import Distribution
@@ -1158,7 +1159,7 @@ FAMILY_META: dict[str, FamilyMeta] = {
     "LowRankMVN": FamilyMeta(
         qvr_name="LowRankMVN",
         event_rank=1,
-        distribution_class=td.LowRankMultivariateNormal,
+        distribution_class=LowRankMultivariateNormal,
         quivers_class=ConditionalLowRankMVN,
         target_names={
             "numpyro": "LowRankMultivariateNormal",

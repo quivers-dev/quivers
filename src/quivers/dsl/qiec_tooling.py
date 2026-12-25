@@ -214,6 +214,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-row-open",
         "qiec-row-overlap",
         "qiec-run-argument",
+        "qiec-parameter",
         "qiec-run-arity",
         "qiec-run-cache",
         "qiec-run-computation",
