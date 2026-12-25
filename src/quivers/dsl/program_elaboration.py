@@ -104,9 +104,12 @@ from quivers.dsl.ast_nodes import (
     ReturnStep,
     QiecAnnotatedValue,
     QiecCallComputation,
+    QiecConstructorValue,
     QiecComputation,
     QiecTypeApplication,
     QiecTypeExpr,
+    QiecFinType,
+    QiecProductType,
     QiecTypeName,
     QiecValueParameter,
     QiecIndexApplication,
@@ -130,7 +133,7 @@ from quivers.dsl.ast_nodes import (
     ObjectOfType,
     TypeOfValues,
 )
-from quivers.qiec.axes import dimension_size, product_components
+from quivers.qiec.axes import axis_dimension, dimension_size, product_components
 from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.kernel_application import (
     kernel_result_type,
@@ -210,7 +213,9 @@ from quivers.qiec.substitution import (
     substitute_type,
     substitute_value,
 )
+from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.terms import (
+    ConditionalValue,
     FieldProjection,
     KernelOptionValue,
     Projection,
@@ -254,6 +259,7 @@ from quivers.qiec.index_arithmetic import infer_index_extents, solve_extent
 from quivers.qiec.types import (
     axis_name,
     AbstractAxisExtent,
+    AxisType,
     BOOL,
     add_indices,
     multiply_indices,
@@ -294,6 +300,8 @@ from quivers.dsl.composite_lets import (
 from quivers.dsl.family_schemas import PARAMETER_ALIASES
 from quivers.dsl.let_expr_traversal import (
     GatherIndex,
+    call_binding_name,
+    positional_application,
     free_gathers,
     gather_index,
     free_let_callees,
@@ -343,7 +351,7 @@ from quivers.dsl._bijections import (
     lower_bijection_chain,
 )
 from quivers.dsl.program_templates import (
-    INLINED_SEPARATOR,
+    inlined_member_name,
     TemplateError,
     TemplateBindings,
     draw_argument_expression,
@@ -359,7 +367,7 @@ from quivers.dsl.program_templates import (
     template_bindings,
     written_statics,
 )
-from quivers.dsl._symbol_families import finite_element_type
+from quivers.dsl._symbol_families import enumerated_object, finite_element_type
 from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl._codomain_readings import (
     ORDERED_VALUES,
@@ -393,9 +401,13 @@ from quivers.dsl.markov_chains import (
     affine_functions,
     chain_cells,
     chain_messages,
+    CHAIN_NAMESPACE,
+    chain_helper,
     chain_row_program,
+    gaussian_row,
     gaussian_chain,
     markov_cell,
+    module_computations,
 )
 from quivers.dsl.sequence_functions import (
     _SequenceFunctionElaboration,
@@ -596,8 +608,7 @@ def marginal_helper_name(program: str, latent: str) -> str:
         The member ``program.latent_marginal``, or ``program.x.z_marginal``
         for an inlined latent, one member per inlining.
     """
-    *binders, local = latent.split(INLINED_SEPARATOR)
-    return member_name(program, *binders, f"{local}_marginal")
+    return inlined_member_name(program, latent, "marginal")
 
 
 class ObjectInfo(QiecModel):
@@ -2307,7 +2318,13 @@ def _scan_step_inputs(
     # scanning program passes or from a fresh input of its own.
     # A literal a table the step reads gives one of its binders fixes the
     # binder, as the passed tables do.
+    module_extents = elaborator._module_extents(state)
     extents: dict[str, IndexTerm] = {
+        **{
+            binder.name: IndexVariable(name=binder.name, sort=binder.sort)
+            for binder in signature.telescope
+            if binder.name in module_extents
+        },
         **tied,
     }
     passed: list[Local] = []
@@ -2526,7 +2543,7 @@ def _refuse_unread_scan_bindings(elaborator: _Elaborator, state: _ProgramState) 
             )
 
 
-_CHAIN = "$chain"
+_CHAIN = CHAIN_NAMESPACE
 """The namespace of the names a marginalized chain's elaboration generates."""
 
 _SCAN = "$scan"
@@ -2732,6 +2749,7 @@ def _elaborate_marginal_chain(
             if scan.init is None
             else ("given" if scan.init_label is not None else "learned"),
             affine_functions(elaborator.source.syntax),
+            module_computations(elaborator.source.syntax),
         )
     except StepResolutionError as error:
         elaborator._fail(
@@ -2863,7 +2881,7 @@ def _elaborate_marginal_chain(
             ),
             code="qiec-program",
         )
-    name = member_name(state.declaration.name, f"{node.name}_chain")
+    name = chain_helper(state.declaration.name, node.name)
     if name in elaborator.computation_signatures:
         elaborator._fail(
             node,
@@ -2873,7 +2891,7 @@ def _elaborate_marginal_chain(
     filter_type = tensor_type(REAL, (states,))
     weights_type = tensor_type(LOG_WEIGHT, (states, states))
     mentioned = _index_variables_in(
-        (chained.type, filter_type, *(item.type for item in passed))
+        (chained.type, filter_type, *row_statics, *(item.type for item in passed))
     )
     telescope = tuple(
         binder for name_, binder in state.extents.items() if name_ in mentioned
@@ -3207,8 +3225,11 @@ def _elaborate_gaussian_chain(
     spread with ``s`` as the previous state, and each observation's
     location, spread and weight with ``s`` as the next state. An affine map
     is determined by its values at zero and at the unit vectors, so at
-    each position the recursion calls the row at ``0, e_1, ..., e_D`` and
-    reads ``F``, ``c``, ``Q``, ``H``, ``d`` and ``R`` off the results. It
+    each position the recursion calls the row at ``0`` and at ``e_d`` for
+    every coordinate ``d`` and reads ``F``, ``c``, ``Q``, ``H``, ``d`` and
+    ``R`` off the results. The dimension ``D`` is an index term, a literal
+    or an extent the cell's inputs fix, so one elaboration serves every
+    dimension. It
     carries the filtering mean and covariance from the state before the
     first position (the ``init=`` binding, or zero, with covariance zero)
     through the ``kalman_predict`` and ``kalman_update`` kernels, and the
@@ -3235,15 +3256,17 @@ def _elaborate_gaussian_chain(
     Raises
     ------
     QiecDiagnosticError
-        If the cell is not linear-Gaussian, the state has no literal real
-        width, the sequence is not bound, an observation is also bound by
-        the scanning program, or the row does not have the expected types.
+        If the cell is not linear-Gaussian, the state is not a real space,
+        the sequence is not bound, an observation is also bound by the
+        scanning program, no input fixes the state's dimension, or the row
+        does not have the expected types.
     """
     try:
         chain = gaussian_chain(
             cell,
             elaborator.distribution_families,
             affine_functions(elaborator.source.syntax),
+            module_computations(elaborator.source.syntax),
         )
     except StepResolutionError as error:
         elaborator._fail(
@@ -3251,72 +3274,51 @@ def _elaborate_gaussian_chain(
             error.detail,
             code=GAP_CODE if _is_gap(error.kinds) else "qiec-program",
         )
-    info = elaborator._object_info(cell.state_object, node)
-    if info.finite or not isinstance(info.real_width, int):
-        elaborator._fail(
-            node,
-            f"the marginalized chain over {cell.name!r} carries Gaussian messages "
-            "over an object that is not a real space of literal width",
-            code="qiec-program",
-        )
-    width = int(info.real_width)
-    width_axis = IndexLiteral(value=width, sort=NAT)
-    vector_type = tensor_type(REAL, (width_axis,))
-    matrix_type = tensor_type(REAL, (width_axis, width_axis))
+    not_real = (
+        f"the marginalized chain over {cell.name!r} carries Gaussian messages "
+        "over an object whose elements are not real vectors"
+    )
+    # An object given as a type, and one the cell's own static binder sizes,
+    # is checked by the type of the row's state.
+    info = _object_expr_info(cell.state_object, elaborator._program_objects)
+    if (
+        info is not None
+        and info.real_width is None
+        and (info.finite or info.declared_type is None)
+    ):
+        elaborator._fail(node, not_real, code="qiec-program")
     # The row's state and quantities are named apart from every name the
     # cell binds or reads.
     state_name = _helper_name(_CHAIN, "state")
     # The row evaluates every quantity the filter needs at one state,
     # read as the previous state by the transition and as the next state
     # by the observations; the checks ensure each quantity reads one.
-    quantities: list[tuple[str, LetExprNode]] = [
-        (_helper_name(_CHAIN, "transition_location"), chain.transition.location),
-        (_helper_name(_CHAIN, "transition_spread"), chain.transition.spread),
-    ]
-    for index, observation in enumerate(chain.observations):
-        quantities.append(
-            (
-                _helper_name(_CHAIN, f"observation_{index}_location"),
-                observation.term.location,
+    steps = gaussian_row(cell, chain)
+    for step in (*cell.prefix, *cell.block.scope):
+        if (
+            isinstance(step, CallStep)
+            and step.call.callee != "traverse"
+            and step.call.callee not in elaborator.computation_signatures
+        ):
+            elaborator._fail(
+                step.call,
+                f"the cell {cell.name!r} of a marginalized chain calls "
+                f"{step.call.callee!r}, which is not a computation",
+                code="qiec-program",
             )
-        )
-        quantities.append(
-            (
-                _helper_name(_CHAIN, f"observation_{index}_spread"),
-                observation.term.spread,
-            )
-        )
-        if observation.weight is not None:
-            quantities.append(
-                (
-                    _helper_name(_CHAIN, f"observation_{index}_weight"),
-                    observation.weight,
-                )
-            )
-    lets = (
-        *cell.prefix,
-        *(step for step in cell.block.scope if isinstance(step, LetStep)),
-    )
-    needed: set[str] = set()
-    for _, expression in quantities:
-        needed |= set(_free_let_names(expression))
-    for let in reversed(lets):
-        if let.name in needed:
-            needed |= set(_free_let_names(let.value))
     line, col = cell.block.line, cell.block.col
-    draws: list[ProgramStep] = [
-        LetStep(
-            name=alias,
-            value=LetExprVar(name=state_name, line=line, col=col),
-            line=line,
-            col=col,
-        )
-        for alias in (cell.previous, cell.latent)
-    ]
-    draws.extend(let for let in lets if let.name in needed)
-    draws.extend(
-        LetStep(name=name, value=expression, line=line, col=col)
-        for name, expression in quantities
+    draws: tuple[ProgramStep, ...] = (
+        *(
+            LetStep(
+                name=alias,
+                value=LetExprVar(name=state_name, line=line, col=col),
+                line=line,
+                col=col,
+            )
+            for alias in (cell.previous, cell.latent)
+        ),
+        *steps.prefix,
+        *steps.scope,
     )
     row_name = chain_row_program(state.declaration.name, node.name)
     # The row returns one value per quantity: the transition's location is
@@ -3332,10 +3334,10 @@ def _elaborate_gaussian_chain(
         binders=cell_decl.binders,
         domain=ObjectProduct(components=(cell.entry_object, cell.state_object)),
         codomain=ObjectProduct(
-            components=(cell.state_object, *(reals for _ in quantities[1:]))
+            components=(cell.state_object, *(reals for _ in steps.quantities[1:]))
         ),
-        draws=tuple(draws),
-        return_vars=tuple(name for name, _ in quantities),
+        draws=draws,
+        return_vars=steps.quantities,
         line=cell_decl.line,
         col=cell_decl.col,
     )
@@ -3361,14 +3363,15 @@ def _elaborate_gaussian_chain(
     row_entry = next(item for item in elaborator.entries if item.name == row_name)
     components = (
         product_components(signature.result)
-        if len(quantities) > 1
+        if len(steps.quantities) > 1
         else (signature.result,)
     )
+    if len(signature.parameters) > 1 and not _is_real_vector(signature.parameters[1]):
+        elaborator._fail(node, not_real, code="qiec-program")
     if (
         len(signature.parameters) < 2
-        or signature.parameters[1] not in (vector_type, REAL)
         or components is None
-        or len(components) != len(quantities)
+        or len(components) != len(steps.quantities)
     ):
         elaborator._fail(
             node,
@@ -3376,27 +3379,13 @@ def _elaborate_gaussian_chain(
             "entry and a state and give the Gaussian quantities of a position",
             code="qiec-program",
         )
-    component_types = dict(
-        zip((name for name, _ in quantities), components, strict=True)
-    )
-    state_type = signature.parameters[1]
+    # The state before the first position fixes the state's dimension, as
+    # an entry and the tables the scan passes fix the cell's other binders.
+    start = None if scan.init is None else scope.lookup(scan.init)
     tied: dict[str, IndexTerm] = {}
     _tie_extents(signature.parameters[0], per_position, tied)
-    entry_type = substitute_type(
-        signature.parameters[0], StaticSubstitution(indices=tuple(tied.items()))
-    )
-    if per_position != entry_type:
-        elaborator._fail(
-            node,
-            phrase(
-                f"the marginalized chain feeds {cell.name!r} entries of ",
-                mention_static(per_position),
-                ", not the ",
-                mention_static(entry_type),
-                " it reads",
-            ),
-            code="qiec-chain-entry",
-        )
+    if start is not None:
+        _tie_extents(signature.parameters[1], start.type, tied)
     passed, positional, row_statics, substitution = _scan_step_inputs(
         elaborator,
         row_name,
@@ -3409,6 +3398,30 @@ def _elaborate_gaussian_chain(
         node,
         tied,
     )
+    # The row's types are the cell's; the scanning program reads them with
+    # the cell's static binders fixed by what it passes.
+    entry_type = substitute_type(signature.parameters[0], substitution)
+    state_type = substitute_type(signature.parameters[1], substitution)
+    row_type = substitute_type(signature.result, substitution)
+    component_types = {
+        name: substitute_type(component, substitution)
+        for name, component in zip(steps.quantities, components, strict=True)
+    }
+    if per_position != entry_type:
+        elaborator._fail(
+            node,
+            phrase(
+                f"the marginalized chain feeds {cell.name!r} entries of ",
+                mention_static(per_position),
+                ", not the ",
+                mention_static(entry_type),
+                " it reads",
+            ),
+            code="qiec-chain-entry",
+        )
+    width_axis = _vector_axis(state_type)
+    vector_type = tensor_type(REAL, (width_axis,))
+    matrix_type = tensor_type(REAL, (width_axis, width_axis))
     # Each observation other than of the entry is one value per position,
     # which the scanning program takes as a sequence.
     observed: list[Local | None] = []
@@ -3440,22 +3453,38 @@ def _elaborate_gaussian_chain(
         )
     initial_mean: Value
     if scan.init is None:
-        initial_mean = _literal_tensor((0.0,) * width, vector_type)
+        initial_mean = _zeros((width_axis,))
     else:
-        start = scope.lookup(scan.init)
         if start is None:
             start = elaborator._declare_parameter(
                 scan.init, state_type, "data", scope, state, node
             )
+        if start.type != state_type:
+            elaborator._fail(
+                node,
+                phrase(
+                    f"the marginalized chain over {cell.name!r} starts from "
+                    f"{scan.init!r} of ",
+                    mention_static(start.type),
+                    ", not a state of ",
+                    mention_static(state_type),
+                ),
+                code="qiec-program",
+            )
         initial_mean = _as_vector(Var(local=start), start.type)
-    name = member_name(state.declaration.name, f"{node.name}_chain")
+    name = chain_helper(state.declaration.name, node.name)
     if name in elaborator.computation_signatures:
         elaborator._fail(
             node, f"chain helper {name!r} is declared twice", code="qiec-program"
         )
     observed_locals = tuple(item for item in observed if item is not None)
     mentioned = _index_variables_in(
-        (chained.type, *(item.type for item in (*passed, *observed_locals)))
+        (
+            chained.type,
+            vector_type,
+            *row_statics,
+            *(item.type for item in (*passed, *observed_locals)),
+        )
     )
     telescope = tuple(
         binder for name_, binder in state.extents.items() if name_ in mentioned
@@ -3534,56 +3563,79 @@ def _elaborate_gaussian_chain(
             passed_locals, positional, row_entry.parameters[2:], strict=True
         )
     )
-    points = [
-        _basis_value(None, width, state_type),
-        *(_basis_value(index, width, state_type) for index in range(width)),
-    ]
-    rows = tuple(
-        _helper_local(_CHAIN, f"row_{index}", signature.result)
-        for index in range(len(points))
+    # The row at the zero state, and at the unit vector along every
+    # coordinate, one run of the cell per coordinate.
+    origin_row = _helper_local(_CHAIN, "origin", row_type)
+    unit_rows = _helper_local(_CHAIN, "units", tensor_type(row_type, (width_axis,)))
+    coordinate = _helper_local(_CHAIN, "d", INT)
+    along = _helper_local(_CHAIN, "e", INT)
+    scalar_state = tensor_shape(state_type) is None
+    unit: Value = (
+        LiteralValue(value=1.0, type=REAL)
+        if scalar_state
+        else Comprehension(
+            binder=along,
+            extent=width_axis,
+            body=ConditionalValue(
+                condition=primitive(
+                    "eq_int", (Var(local=along), Var(local=coordinate)), "unit"
+                ),
+                then=LiteralValue(value=1.0, type=REAL),
+                otherwise=LiteralValue(value=0.0, type=REAL),
+                result_type=REAL,
+            ),
+            result_type=vector_type,
+        )
     )
-    names = [name_ for name_, _ in quantities]
 
-    def read(row: Local, role: str) -> tuple[Value, TypeExpr]:
+    def read(row: Value, role: str) -> tuple[Value, TypeExpr]:
+        """One quantity of a row, with its type."""
         quantity = _helper_name(_CHAIN, role)
         type_ = component_types[quantity]
-        if len(quantities) == 1:
-            return Var(local=row), type_
+        if len(steps.quantities) == 1:
+            return row, type_
         return (
             Projection(
-                value=Var(local=row), position=names.index(quantity), result_type=type_
+                value=row, position=steps.quantities.index(quantity), result_type=type_
             ),
             type_,
         )
 
     def coefficients(role: str) -> tuple[Value, Value, IndexTerm]:
         """The matrix and offset of an affine quantity, and its rows."""
-        origin, type_ = read(rows[0], role)
+        origin, type_ = read(Var(local=origin_row), role)
         offset = _as_vector(origin, type_)
         rows_axis = _vector_axis(type_)
-        column = _helper_local(_CHAIN, f"{role}_row", INT)
+        entry_row = _helper_local(_CHAIN, f"{role}_row", INT)
+        column = _helper_local(_CHAIN, f"{role}_column", INT)
+        moved = read(
+            Gather(
+                value=Var(local=unit_rows),
+                index=Var(local=column),
+                result_type=row_type,
+            ),
+            role,
+        )[0]
         matrix = Comprehension(
-            binder=column,
+            binder=entry_row,
             extent=rows_axis,
-            body=TensorValue(
-                items=tuple(
-                    primitive(
-                        "sub_real",
-                        (
-                            Gather(
-                                value=_as_vector(read(rows[index + 1], role)[0], type_),
-                                index=Var(local=column),
-                                result_type=REAL,
-                            ),
-                            Gather(
-                                value=offset, index=Var(local=column), result_type=REAL
-                            ),
+            body=Comprehension(
+                binder=column,
+                extent=width_axis,
+                body=primitive(
+                    "sub_real",
+                    (
+                        Gather(
+                            value=_as_vector(moved, type_),
+                            index=Var(local=entry_row),
+                            result_type=REAL,
                         ),
-                        role,
-                        "column",
-                        str(index),
-                    )
-                    for index in range(width)
+                        Gather(
+                            value=offset, index=Var(local=entry_row), result_type=REAL
+                        ),
+                    ),
+                    role,
+                    "column",
                 ),
                 result_type=vector_type,
             ),
@@ -3592,7 +3644,7 @@ def _elaborate_gaussian_chain(
         return matrix, offset, rows_axis
 
     def spread(role: str, form: str, axis: IndexTerm) -> Value:
-        value, type_ = read(rows[0], role)
+        value, type_ = read(Var(local=origin_row), role)
         return _kernel_value(
             "gaussian_covariance", ((value, type_),), {"form": form, "width": axis}
         )[0]
@@ -3657,7 +3709,7 @@ def _elaborate_gaussian_chain(
             ),
         ]
         if observation.weight is not None:
-            operands.append(read(rows[0], f"observation_{index}_weight"))
+            operands.append(read(Var(local=origin_row), f"observation_{index}_weight"))
         value, result_type = _kernel_value("kalman_update", tuple(operands), {})
         updated = _helper_local(_CHAIN, f"updated_{index}", result_type)
         updates.append((updated, value))
@@ -3704,22 +3756,34 @@ def _elaborate_gaussian_chain(
     continuation = Bind(
         binder=predicted, first=Return(value=predict_value), then=continuation
     )
-    for index, (row, point) in reversed(
-        tuple(enumerate(zip(rows, points, strict=True)))
-    ):
-        continuation = Bind(
-            binder=row,
-            first=Call(
-                callee=signature.id,
-                name=signature.name,
-                static_arguments=row_statics,
-                arguments=(Var(local=entry), point, *passed_arguments),
-                result_type=signature.result,
-                effects=signature.effects,
-                origin=_origin_at(elaborator, (*path, "rows", index), "call", node),
+
+    def row_at(point: Value, role: str) -> Call:
+        """The cell's quantities at one state."""
+        return Call(
+            callee=signature.id,
+            name=signature.name,
+            static_arguments=row_statics,
+            arguments=(Var(local=entry), point, *passed_arguments),
+            result_type=row_type,
+            effects=signature.effects,
+            origin=_origin_at(elaborator, (*path, "rows", role), "call", node),
+        )
+
+    zero: Value = _zeros(() if scalar_state else (width_axis,))
+    continuation = Bind(
+        binder=origin_row,
+        first=row_at(zero, "origin"),
+        then=Bind(
+            binder=unit_rows,
+            first=Traverse(
+                binder=coordinate,
+                extent=width_axis,
+                body=row_at(unit, "units"),
+                result_type=unit_rows.type,
             ),
             then=continuation,
-        )
+        ),
+    )
     body: Computation = If(
         condition=primitive("eq_int", (Var(local=visited), length), "finished"),
         then=Return(value=LiteralValue(value=0.0, type=REAL)),
@@ -3756,7 +3820,7 @@ def _elaborate_gaussian_chain(
             LiteralValue(value=0, type=INT),
             Var(local=chained),
             initial_mean,
-            _literal_tensor(((0.0,) * width,) * width, matrix_type),
+            _zeros((width_axis, width_axis)),
             *(Var(local=item) for item in observed_locals),
             *(Var(local=item) for item in passed),
         ),
@@ -3772,57 +3836,26 @@ def _elaborate_gaussian_chain(
     elaborator._add_score(state.score, weight, scope, state, node)
 
 
-def _literal_tensor(values: tuple, type_: TypeExpr) -> Value:
-    """A tensor literal of reals, nested by axes.
+def _zeros(axes: tuple[IndexTerm, ...]) -> Value:
+    """The tensor of zeros over some axes, a number over none.
 
     Parameters
     ----------
-    values : tuple
-        The entries, a tuple of numbers or of such tuples.
-    type_ : TypeExpr
-        The tensor's type.
+    axes : tuple[IndexTerm, ...]
+        The axes, literal or symbolic.
 
     Returns
     -------
     Value
-        The literal.
+        The zero.
     """
-    shape = tensor_shape(type_)
-    assert shape is not None
-    element, axes = shape
-    inner = tensor_type(element, axes[1:]) if len(axes) > 1 else element
-    return TensorValue(
-        items=tuple(
-            _literal_tensor(item, inner)
-            if isinstance(item, tuple)
-            else LiteralValue(value=float(item), type=REAL)
-            for item in values
-        ),
-        result_type=type_,
-    )
-
-
-def _basis_value(index: int | None, width: int, type_: TypeExpr) -> Value:
-    """The zero state, or the unit vector along one coordinate.
-
-    Parameters
-    ----------
-    index : int | None
-        The coordinate, or ``None`` for zero.
-    width : int
-        The state's dimension.
-    type_ : TypeExpr
-        The state's type, ``Real`` for a state of width one.
-
-    Returns
-    -------
-    Value
-        The literal.
-    """
-    if type_ == REAL:
-        return LiteralValue(value=0.0 if index is None else 1.0, type=REAL)
-    return _literal_tensor(
-        tuple(1.0 if position == index else 0.0 for position in range(width)), type_
+    if not axes:
+        return LiteralValue(value=0.0, type=REAL)
+    return Comprehension(
+        binder=_helper_local(_CHAIN, f"zero_{len(axes)}", INT),
+        extent=axes[0],
+        body=_zeros(axes[1:]),
+        result_type=tensor_type(REAL, axes),
     )
 
 
@@ -3846,6 +3879,25 @@ def _as_vector(value: Value, type_: TypeExpr) -> Value:
     return TensorValue(
         items=(value,),
         result_type=tensor_type(REAL, (IndexLiteral(value=1, sort=NAT),)),
+    )
+
+
+def _is_real_vector(type_: TypeExpr) -> bool:
+    """Whether a type is ``Real`` or a real vector.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A state's type.
+
+    Returns
+    -------
+    bool
+        ``True`` for a number or a tensor of reals of one axis.
+    """
+    shape = tensor_shape(type_)
+    return type_ == REAL or (
+        shape is not None and shape[0] == REAL and len(shape[1]) == 1
     )
 
 
@@ -4805,6 +4857,47 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     )
         return found
 
+    def _product_elements(self: _Elaborator, name: str) -> QiecProductType | None:
+        """The type of a product object's elements, where its factors name types.
+
+        Parameters
+        ----------
+        name : str
+            A name in a type position.
+
+        Returns
+        -------
+        QiecProductType | None
+            The product of the factors' element types, in order, for an
+            object declared as a product with an enumerated object among its
+            factors; ``None`` for any other name.
+        """
+        if self._object_shapes is None:
+            self._object_shapes = _object_table(self.source.syntax.statements)
+        info = self._object_shapes.get(name)
+        elements = None if info is None else info.elements
+        return elements if isinstance(elements, QiecProductType) else None
+
+    def _types_its_elements(self: _Elaborator, name: str) -> bool:
+        """Whether an object's name is also the type of its elements.
+
+        Parameters
+        ----------
+        name : str
+            A name in a type position.
+
+        Returns
+        -------
+        bool
+            True for an enumerated object, an abstract alphabet, and a
+            product with one among its factors. A finite set given by its
+            size is an extent, whose positions are written ``Fin``.
+        """
+        return (
+            enumerated_object(self, name) is not None
+            or self._product_elements(name) is not None
+        )
+
     def _names_value_type(self: _Elaborator, name: str) -> bool:
         """Whether a name is that of a type with values, taking no arguments.
 
@@ -4861,6 +4954,27 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if name in self._type_objects
         )
         return released
+
+    def _module_extents(self: _Elaborator, state: _ProgramState) -> frozenset[str]:
+        """The open extents of the objects the module itself declares.
+
+        Parameters
+        ----------
+        state : _ProgramState
+            The program being elaborated, whose own binders are left out.
+
+        Returns
+        -------
+        frozenset[str]
+            The extents' names, each of which means one extent in every
+            program of the module.
+        """
+        own = frozenset(state.template_objects)
+        return frozenset(
+            info.extent.name
+            for name, info in self._program_objects.items()
+            if name not in own and isinstance(info.extent, IndexVariable)
+        )
 
     def _binds_declared_object(self: _Elaborator, name: str) -> bool:
         """Whether a binder of this name would shadow a declared object.
@@ -6699,6 +6813,17 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if axis is None or support is None:
             return arguments, plate
         name, element = support
+        if isinstance(axis, AxisExtent | AbstractAxisExtent) and axis.axis != element:
+            self._fail(
+                step,
+                phrase(
+                    f"{record.name!r} draws classes over ",
+                    mention_static(axis.axis),
+                    f", but {name!r} names elements of ",
+                    mention_static(element),
+                ),
+                code="qiec-program",
+            )
         size = self._element_count(element)
         assert size is not None, "the elements of an object of classes are counted"
         classes = _size_of(axis)
@@ -8580,7 +8705,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the helper is declared twice.
         """
         carrier = signature.result
-        name = member_name(state.declaration.name, f"{node.name}_corpus")
+        name = inlined_member_name(state.declaration.name, node.name, "corpus")
         if name in self.computation_signatures:
             self._fail(
                 node,
@@ -8933,14 +9058,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         passed, positional, step_statics, substitution = _scan_step_inputs(
             self, step_name, step_entry, signature, extent, scan, scope, state, node, {}
         )
-        name = member_name(state.declaration.name, f"{node.name}_scan")
+        name = inlined_member_name(state.declaration.name, node.name, "scan")
         if name in self.computation_signatures:
             self._fail(
                 node,
                 f"scan helper {name!r} is declared twice",
                 code="qiec-program",
             )
-        mentioned = _index_variables_in((local.type, *(item.type for item in passed)))
+        mentioned = _index_variables_in(
+            (local.type, *step_statics, *(item.type for item in passed))
+        )
         telescope = tuple(
             binder for name_, binder in state.extents.items() if name_ in mentioned
         )
@@ -10377,11 +10504,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     ) -> LetExprNode:
         """Bind every computation call in a let expression on its own.
 
-        A call ``f(a, b)`` of a computation that the pure layer does not
-        otherwise define (a builtin, family, macro or constructor of the
-        same name keeps its meaning) is elaborated, innermost first, as
-        the step ``let fresh <- f(a, b)`` would be, and the expression
-        reads ``fresh`` in its place. A call under a ``factor`` or lambda
+        A call ``f(a, b)`` or ``f[S](a, b)`` of a computation that the pure
+        layer does not otherwise define (a builtin, family, macro or
+        constructor of the same name keeps its meaning) is elaborated,
+        innermost first, as the step ``let fresh <- f(a, b)`` would be, and
+        the expression reads ``fresh`` in its place. A call under a ``factor`` or lambda
         binder may read the bound names, so no step can hold it, and the
         expression is left as written.
 
@@ -10410,6 +10537,17 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         context = scope.context()
 
         def computation_call(candidate: LetExprNode) -> bool:
+            if (
+                isinstance(candidate, QiecConstructorValue)
+                and not candidate.field_names
+                and candidate.constructor in self.computation_signatures
+            ):
+                # A name that is also a constructor or a kernel is left to
+                # the value it could be, which refuses the ambiguity.
+                kernel = TENSOR_KERNELS.get(candidate.constructor)
+                return (
+                    kernel is None or not kernel.surface
+                ) and not self._constructor_candidates(candidate.constructor)
             return (
                 isinstance(candidate, LetExprCall)
                 and not candidate.arg_names
@@ -10447,37 +10585,27 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             """
             if not computation_call(candidate):
                 return candidate
-            assert isinstance(candidate, LetExprCall)
-            signature = self.computation_signatures[candidate.func]
+            call = positional_application(candidate)
+            assert call is not None
+            signature = self.computation_signatures[call.callee]
             if signature.effects.entries or signature.effects.tail is not None:
                 self._fail(
                     candidate,
                     phrase(
-                        f"`{candidate.func}` performs effects (",
+                        f"`{call.callee}` performs effects (",
                         mention_row(signature.effects, self.registry.instance_names),
                         "); bind its result with `<-` in a statement of its own",
                     ),
                     code="qiec-program",
                 )
-            serial = state.function_calls_cell[0]
-            state.function_calls_cell[0] += 1
-            name = f"{candidate.func.replace('.', '_')}__call{serial}"
+            name = call_binding_name(call, state.computation_call_names)
+            state.computation_call_names.append(name)
             self._elaborate_call(
-                CallStep(
-                    name=name,
-                    call=QiecCallComputation(
-                        callee=candidate.func,
-                        arguments=candidate.args,
-                        line=candidate.line,
-                        col=candidate.col,
-                    ),
-                    line=candidate.line,
-                    col=candidate.col,
-                ),
+                CallStep(name=name, call=call, line=call.line, col=call.col),
                 scope,
                 state,
             )
-            return LetExprVar(name=name, line=candidate.line, col=candidate.col)
+            return LetExprVar(name=name, line=call.line, col=call.col)
 
         return map_let_expr(expr, hoist)
 
@@ -11122,6 +11250,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             codomain factor, or several names are returned at a codomain of
             one compared factor.
         """
+        if state.markov_row_cell[0] is not None:
+            # A chain's row gives the weight of each next state in place of
+            # the state the cell returns.
+            return
         for paired in self._returned_factors(
             declaration,
             declaration.codomain,
@@ -15730,7 +15862,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
 
     def _open_extents(
-        self: _Elaborator, name: str, rank: int, state: _ProgramState
+        self: _Elaborator,
+        name: str,
+        rank: int,
+        state: _ProgramState,
+        *,
+        fixed: Mapping[int, IndexTerm] | None = None,
     ) -> tuple[IndexTerm, ...]:
         """Fresh open extents for each axis of a free name's value.
 
@@ -15743,6 +15880,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state : _ProgramState
             The program's accumulating state, whose telescope binds each
             extent.
+        fixed : Mapping[int, IndexTerm] or None
+            Axes given by the types of their readers.
 
         Returns
         -------
@@ -15751,7 +15890,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             axis's position, or the term a later use fixed it to.
         """
         return tuple(
-            self._open_extent(
+            fixed[position]
+            if fixed is not None and position in fixed
+            else self._open_extent(
                 f"{name}_extent" if rank == 1 else f"{name}_extent{position}", state
             )
             for position in range(rank)
@@ -16186,9 +16327,30 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if pinned is not None:
             source = self._declare_parameter(base, pinned, "data", scope, state, node)
         if source is None:
-            extents = self._open_extents(base, len(indices), state)
+            # An undeclared table takes each of its axes from the
+            # corresponding reader. Only a position leaves an axis open.
+            known_axes: dict[int, IndexTerm] = {}
+            for i, index in enumerate(gathered):
+                if index.name is None or index.position:
+                    continue
+                reader = scope.lookup(index.name)
+                if reader is None:
+                    continue
+                read = _element_type(reader.type)
+                if self._element_count(read) is not None:
+                    known_axes[i] = axis_dimension(
+                        cast(AxisType, read), self._declaration_tables()
+                    )
             source = self._declare_parameter(
-                base, tensor_type(element, extents), "data", scope, state, node
+                base,
+                tensor_type(
+                    element,
+                    self._open_extents(base, len(indices), state, fixed=known_axes),
+                ),
+                "data",
+                scope,
+                state,
+                node,
             )
         self._size_read_axes(base, gathered, scope, state)
         source = scope.lookup(base)
@@ -18817,6 +18979,10 @@ class _ProgramState(QiecModel):
         Owned one-element cell.
         The number of learned-function calls bound so far, which numbers
         the binding of the next one.
+    computation_call_names
+        Owned list.
+        The names bound so far to calls of computations written inside
+        expressions.
     markov_row_cell
         Owned one-element cell.
         For the row of a marginalized chain's cell, the latent its block
@@ -18920,6 +19086,9 @@ class _ProgramState(QiecModel):
     per_row: set[str] = dx.field(
         default_factory=set, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    computation_call_names: list[str] = dx.field(
+        default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
     function_calls_cell: list[int] = dx.field(
         default_factory=lambda: [0], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -19019,7 +19188,11 @@ def _index_variables_in(terms: Sequence[StaticArgument]) -> frozenset[str]:
         elif isinstance(term, ShapeIndex):
             pending.extend(term.dimensions)
         elif isinstance(term, IndexVariable):
-            found.add(term.name)
+            # No binder introduces the size of an abstract family.
+            if term.size_of is None:
+                found.add(term.name)
+        elif isinstance(term, AbstractAxisExtent):
+            pending.append(term.size)
         elif isinstance(term, IndexSum):
             pending.extend(term.terms)
         elif isinstance(term, IndexProduct):
@@ -19774,8 +19947,41 @@ def _object_expr_info(
             extent=total,
             finite=finite,
             arrow_factors=tuple(nominal) if typed and finite else None,
+            elements=_product_element_type(infos) if finite else None,
         )
     return None
+
+
+def _product_element_type(factors: Sequence[ObjectInfo]) -> QiecProductType | None:
+    """The type of the elements of a product of finite objects.
+
+    Parameters
+    ----------
+    factors : Sequence[ObjectInfo]
+        The factors' shapes, each of a known extent.
+
+    Returns
+    -------
+    QiecProductType | None
+        One component per factor, a product factor contributing its own:
+        the factor's element type, or ``Fin n`` for one given by its size.
+        ``None`` when every factor is given by its size, whose product is a
+        set of positions too.
+    """
+    if all(item.elements is None for item in factors):
+        return None
+    components: list[QiecTypeExpr] = []
+    for item in factors:
+        if isinstance(item.elements, QiecProductType):
+            components.extend(item.elements.components)
+        elif item.elements is not None:
+            components.append(item.elements)
+        else:
+            assert item.extent is not None
+            size = _fixed_extent(item.extent)
+            assert size is not None
+            components.append(QiecFinType(extent=QiecIndexLiteral(value=size)))
+    return QiecProductType(components=tuple(components))
 
 
 def _size_argument(

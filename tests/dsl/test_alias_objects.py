@@ -11,17 +11,21 @@ at each application.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
+import torch
 
 from quivers.cli.check import check_file
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import load, loads
 from quivers.dsl.ast_nodes import MarginalizeStep, ProgramDecl
 from quivers.dsl.ast_nodes.objects import ObjectExpr, ObjectProduct, TypeName
 from quivers.dsl.markov_chains import markov_cell
 from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.modeling import Model
 from quivers.testing.runner import run_module
 
 ORDER = """\
@@ -56,27 +60,96 @@ module ArChain(O : Order)
 
 APPLIED = ORDER + "\nmodule ArTwo = ArChain(Two)\nmodule ArThree = ArChain(Three)\n"
 
-RUN = (
-    ORDER.replace(
-        "module Three : Order\n    export family State : Type = Real[Fin 3]\n\n", ""
-    )
-    + """\
-    export define run[n : Nat](entries : Real[Fin n, Fin 2], residual : Real[Fin n]) : O.State * LogWeight !{} =
-        handle score with weights.weigh in
-            law(entries, [0.0, 0.0], residual)
+OPAQUE_RUN = (
+    ORDER
+    + """
+define second() : Real[Fin 2] * LogWeight !{} =
+    handle score with weights.weigh in
+        ArTwo.law([[0.5, 0.2], [0.5, 0.2]], [0.0, 0.0], [1.0, 0.5])
 
 module ArTwo = ArChain(Two)
-
-define gap() : Real !{} =
-    let entries = [[0.5, 0.2], [0.5, 0.2], [0.5, 0.2]]
-    let residual = [1.0, 0.5, -0.25]
-    let out <- ArTwo.run[3](entries, residual)
-    return weight_value(out[1])
-
-test "an autoregressive chain generic over an order module" [numbers=float64] =
-    expect gap() == 0.0 within 1e-4
 """
 )
+
+LAGGED = """\
+import std.weights as weights
+
+instance score : Score
+
+signature Order
+    family Lag : FinSet
+
+module Two : Order
+    export family Lag : Type = Fin 2
+
+module Three : Order
+    export family Lag : Type = Fin 3
+
+module ArChain(O : Order)
+    export family State : Type = Real[O.Lag]
+    program cell(entry, previous) : State * State -> State
+        let shifted = for i : O.Lag. select(int(i) == 0, sum(entry * previous), previous[from_int[O.Lag](max(int(i) - 1, 0))])
+        let spread = for i : O.Lag, j : O.Lag. select(int(i) == 0 && int(j) == 0, 1.0, select(i == j, 0.000001, 0.0))
+        marginalize state : State <- MultivariateNormal(loc=shifted, scale_tril=spread)
+            let level = state[from_int[O.Lag](0)]
+            observe residual <- Normal(loc=level, scale=0.0)
+        return state
+    export cell
+    define chain = scan(cell, init=start)
+    program law(start : Real[O.Lag]) : State -> State
+        let path <- apply chain [start]
+        return start
+    export law
+
+module ArTwo = ArChain(Two)
+module ArThree = ArChain(Three)
+
+define weigh_second() : Real[Fin 2] * LogWeight !{} =
+    handle score with weights.weigh in
+        ArTwo.law([[0.5, 0.2], [0.5, 0.2], [0.5, 0.2], [0.5, 0.2]], [0.0, 0.0], [1.0, 0.5, -0.25, 0.3])
+
+define second() : Real !{} =
+    let out <- weigh_second()
+    return weight_value(out[1])
+
+define weigh_third() : Real[Fin 3] * LogWeight !{} =
+    handle score with weights.weigh in
+        ArThree.law([[0.5, 0.2, 0.1], [0.5, 0.2, 0.1], [0.5, 0.2, 0.1], [0.5, 0.2, 0.1]], [0.0, 0.0, 0.0], [1.0, 0.5, -0.25, 0.3])
+
+define third() : Real !{} =
+    let out <- weigh_third()
+    return weight_value(out[1])
+"""
+
+RUN = (
+    LAGGED
+    + """
+test "an autoregressive chain generic over an order module" [numbers=float64] =
+    expect second() == SECOND within 1e-9
+    expect third() == THIRD within 1e-9
+"""
+)
+
+
+def _autoregression(coefficients: tuple[float, ...]) -> float:
+    """The log density of the levels under the autoregression itself.
+
+    The levels are observed without noise and the state's other entries
+    move with a spread of ``1e-6``, so each level is Normal about the
+    combination of the levels before it, with variance ``1`` up to
+    ``1e-12``.
+    """
+    levels = (1.0, 0.5, -0.25, 0.3)
+    total = 0.0
+    for place, level in enumerate(levels):
+        center = sum(
+            weight * levels[place - lag - 1]
+            for lag, weight in enumerate(coefficients)
+            if place - lag - 1 >= 0
+        )
+        total -= 0.5 * (math.log(2.0 * math.pi) + (level - center) ** 2)
+    return total
+
 
 ALIASES = """\
 family Pair : Type = Real[Fin 2]
@@ -148,31 +221,60 @@ def test_the_chain_cell_reads_and_returns_one_state(name: str) -> None:
     assert _named(cell.state_object) == name.split("(")[1].split(")")[0] + ":State"
 
 
-GAP_CODE = "qiec-program-gap"
-GAP = "scan:marginal:affine:cell; Gaussian messages need the location"
+def _run_source(second: float, third: float) -> str:
+    return RUN.replace("SECOND", repr(second)).replace("THIRD", repr(third))
 
 
-def test_the_chain_reaches_the_gaussian_transition_on_every_entry_point(
+def test_a_chain_generic_over_an_order_module_runs_at_each_order(
     tmp_path: Path,
 ) -> None:
-    # The cell's state objects agree; what stops the chain is the Gaussian
-    # reading of a transition that shifts the previous state by an index.
-    with pytest.raises(QiecDiagnosticError) as caught:
-        loads(RUN)
-    assert caught.value.code == GAP_CODE
-    assert caught.value.message.startswith(GAP)
+    second, third = _autoregression((0.5, 0.2)), _autoregression((0.5, 0.2, 0.1))
+    assert abs(second - third) > 1e-3
     path = tmp_path / "main.qvr"
-    path.write_text(RUN, encoding="utf-8")
-    with pytest.raises(QiecDiagnosticError) as loaded:
-        load(path, roots=(tmp_path,))
-    assert loaded.value.code == GAP_CODE
-    assert loaded.value.message.startswith(GAP)
-    diagnostics = [
+    path.write_text(_run_source(second, third), encoding="utf-8")
+    load(path, roots=(tmp_path,))
+    assert [
         diagnostic
         for diagnostic in check_file(path, roots=(tmp_path,))
         if diagnostic.severity == "error"
-    ]
-    assert [diagnostic.code for diagnostic in diagnostics] == [GAP_CODE]
-    assert GAP in diagnostics[0].message
-    report = run_module(path, None, roots=(tmp_path,))
-    assert f"[{GAP_CODE}] {GAP}" in report.error
+    ] == []
+    report = run_module(path)
+    assert report.error == ""
+    assert [result.status for result in report.results] == ["passed"]
+    path.write_text(_run_source(third, second), encoding="utf-8")
+    assert [result.status for result in run_module(path).results] == ["failed"]
+
+
+@pytest.mark.parametrize(
+    ("order", "coefficients"), [("Two", (0.5, 0.2)), ("Three", (0.5, 0.2, 0.1))]
+)
+def test_the_compiled_chain_of_an_order_module_is_native(
+    order: str, coefficients: tuple[float, ...]
+) -> None:
+    source = LAGGED[: LAGGED.index("define weigh_second")]
+    entries = torch.tensor([coefficients] * 4, dtype=torch.float64)
+    observations = {
+        "start": torch.zeros(len(coefficients), dtype=torch.float64),
+        "residual": torch.tensor([1.0, 0.5, -0.25, 0.3], dtype=torch.float64),
+    }
+    program = (
+        Model(source, entry=f"main.ArChain(main.{order})#main.Ar{order}:law")
+        .bind(observations, input=entries[None])
+        .program
+    )
+    assert type(program) is MonadicProgram
+    assert float(program.log_joint(entries[None], observations)[0]) == pytest.approx(
+        _autoregression(coefficients), abs=1e-9
+    )
+
+
+def test_a_chain_over_an_opaque_state_is_refused_in_the_generic_body() -> None:
+    # `family State : Type` admits a type that is not a real vector, so the
+    # body cannot range over its coordinates.
+    with pytest.raises(QiecDiagnosticError) as caught:
+        loads(OPAQUE_RUN)
+    assert caught.value.code == "qiec-axis"
+    assert (
+        "O.State cannot index a tensor axis: its signature does not state that its "
+        "values are finitely many"
+    ) in caught.value.message

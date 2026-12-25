@@ -51,7 +51,6 @@ from quivers.dsl.ast_nodes.axes import (
     QiecTensorType,
 )
 from quivers.dsl._symbol_families import (
-    enumerated_object,
     expected_symbol,
     index_sort_named,
     symbol_family,
@@ -1666,7 +1665,7 @@ class _AxisElaboration:
         if name in self.families:
             family = self.families[name]
             return not (*family.parameters, *family.indices)
-        if enumerated_object(self, name) is not None:
+        if self._types_its_elements(name):
             return True
         sort = index_sort_named(self, name)
         if sort is not None:
@@ -1748,7 +1747,7 @@ class _AxisElaboration:
         """
         if name in {"Bool", "Unit"} or index_sort_named(self, name) is not None:
             return True
-        if enumerated_object(self, name) is not None:
+        if self._types_its_elements(name):
             return True
         if name in self.families:
             family = self.families[name]
@@ -1835,9 +1834,10 @@ class _AxisElaboration:
                         code=error.code,
                     )
                 return abstract.with_(label=name)
-            # an enumerated object is the type of its symbols even where
-            # its size is also an extent in scope, as in a program header
-            if enumerated_object(self, name) is None and (
+            # an enumerated object is the type of its symbols, and a product
+            # of such objects the type of their tuples, even where its size
+            # is also an extent in scope, as in a program header
+            if not self._types_its_elements(name) and (
                 any(
                     isinstance(binder, IndexBinder) and binder.name == name
                     for binder in scope
@@ -1930,7 +1930,7 @@ class _AxisElaboration:
             )
         if isinstance(authored, surface.QiecTypeName):
             name = authored.name
-            if enumerated_object(self, name) is None and (
+            if not self._types_its_elements(name) and (
                 any(
                     isinstance(binder, IndexBinder) and binder.name == name
                     for binder in scope

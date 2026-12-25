@@ -150,7 +150,7 @@ from quivers.qiec.terms import FromOrdinal, Ordinal, PlateAxis
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.axes import product_components
 from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.types import IndexLiteral, TypeExpr, fin_extent
+from quivers.qiec.types import IndexLiteral, IndexVariable, TypeExpr, fin_extent
 from quivers.qiec.entries import EntryPoint, entry_point, entry_points
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
 from quivers.qiec.module import declaration_registry
@@ -1400,6 +1400,7 @@ class Compiler(
             from quivers.dsl.program_elaboration import _object_table
 
             objects = _object_table(self._module.statements)
+            cells = chain_cells(self._module)
             module = self.qiec_module
             entries = (
                 set() if module is None else {entry.name for entry in module.entries}
@@ -1419,9 +1420,13 @@ class Compiler(
                     continue
                 if isinstance(statement, ProgramDecl) and statement.name in entries:
                     continue
-                # A composite has no entry of its own: the core checks it at
-                # each application, in the body of a program it has checked.
-                if isinstance(statement, DefineDecl) and statement.name in applied:
+                # A composite has no entry of its own, and neither has the
+                # cell of a marginalized chain: the core checks each at its
+                # applications, in the body of a program it has checked.
+                if (
+                    isinstance(statement, DefineDecl)
+                    or (isinstance(statement, ProgramDecl) and statement.name in cells)
+                ) and statement.name in applied:
                     continue
                 if (
                     isinstance(statement, ExportDecl)
@@ -1871,6 +1876,19 @@ class Compiler(
         graph = _references(self._module)
         checked = self.qiec_module
         entries = {} if checked is None else {e.name: e for e in checked.entries}
+        # Call lowering erases the whole module, including the abstract
+        # siblings of a concrete application. Check the entries in the
+        # typed core until the run-time module has fixed those sizes.
+        if (
+            symbolic
+            and self._module.checking
+            and checked is not None
+            and any(
+                isinstance(term, IndexVariable) and term.size_of is not None
+                for term in nodes(checked)
+            )
+        ):
+            inferred.update(entries)
         object_names = {
             name
             for statement in self._module.statements

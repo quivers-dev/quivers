@@ -39,6 +39,8 @@ from quivers.dsl.ast_nodes import (
     DrawArgScalar,
     DrawArgValue,
     LetExprCall,
+    LetExprReduction,
+    LetExprTabulation,
     LetExprFactor,
     LetExprIndex,
     LetExprLambda,
@@ -117,7 +119,21 @@ from quivers.qiec.terms import (
     WeightSum,
     WithTraceAddresses,
 )
-from quivers.qiec.types import INT, REAL, IndexLiteral, RecordType, TypeExpr
+from quivers.qiec.substitution import (
+    StaticSubstitution,
+    substitute_computation,
+    substitute_local,
+)
+from quivers.qiec.types import (
+    INT,
+    REAL,
+    EffectVariable,
+    IndexLiteral,
+    IndexVariable,
+    RecordType,
+    TypeExpr,
+    TypeVariable,
+)
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._pure_calls import (
     CallNotLowered,
@@ -1291,6 +1307,58 @@ def _block_computation(
     return next((item for item in module.computations if item.name == name), None)
 
 
+def _at_statics(
+    computation: NamedComputation | None, statics: StaticSubstitution
+) -> NamedComputation | None:
+    """A computation at the static arguments that fix some of its binders.
+
+    Parameters
+    ----------
+    computation : NamedComputation | None
+        The computation.
+    statics : StaticSubstitution
+        The static argument of each fixed binder.
+
+    Returns
+    -------
+    NamedComputation | None
+        The computation with its parameters and body at those arguments
+        and its telescope holding the binders left open, or ``None``
+        without a computation.
+    """
+    fixed = {name for name, _ in (*statics.types, *statics.indices, *statics.effects)}
+    if computation is None or not fixed:
+        return computation
+    return computation.with_(
+        telescope=tuple(
+            binder for binder in computation.telescope if binder.name not in fixed
+        ),
+        parameters=tuple(
+            substitute_local(parameter, statics) for parameter in computation.parameters
+        ),
+        body=substitute_computation(computation.body, statics),
+    )
+
+
+def _mentions_binder(call: Call) -> bool:
+    """Whether a call mentions a static binder of the computation making it.
+
+    Parameters
+    ----------
+    call : Call
+        The call.
+
+    Returns
+    -------
+    bool
+        ``True`` when a type, index, or effect variable occurs in it.
+    """
+    return any(
+        isinstance(node, TypeVariable | IndexVariable | EffectVariable)
+        for node in nodes(call)
+    )
+
+
 def _local_types(computation: NamedComputation | None) -> dict[str, TypeExpr]:
     """The checked type of each parameter and binder of a computation.
 
@@ -1631,6 +1699,30 @@ def _tabulates(expr: LetExprNode) -> bool:
     )
 
 
+def _comprehends(expr: LetExprNode) -> bool:
+    """Whether an expression ranges a binder over an axis or names an element.
+
+    The let compiler evaluates neither from the surface: a binder is
+    batched over its axis, and an element of a finite type is the position
+    the checked form gives.
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    bool
+        Whether a ``for``, a reduction over a binder, or a constructor such
+        as ``from_int[T](k)`` occurs in it.
+    """
+    return any(
+        isinstance(node, LetExprTabulation | LetExprReduction | QiecConstructorValue)
+        for node in walk_let_expr(expr)
+    )
+
+
 _FUNCTION_KERNELS = frozenset(
     name
     for name, spec in TENSOR_KERNELS.items()
@@ -1883,6 +1975,12 @@ class CallLowering:
         The cardinality of every finite object.
     occupied : set[str]
         Every name the body uses.
+    statics : StaticSubstitution
+        The static arguments the body is compiled at, by binder.
+    comprehensions : bool
+        Whether a let or score written with ``for`` or a reduction over a
+        binder is lowered from its checked form. A body whose caller runs
+        such a program as its checked computation leaves them as written.
     """
 
     def __init__(
@@ -1891,10 +1989,16 @@ class CallLowering:
         module: QiecModule,
         cards: dict[str, int],
         occupied: set[str],
+        statics: StaticSubstitution = StaticSubstitution(),
+        comprehensions: bool = False,
     ) -> None:
         self.program = program
         self.typed_module = module
-        self.local_types = _local_types(_program_computation(module, program))
+        self.statics = statics
+        self.comprehensions = comprehensions
+        self.local_types = _local_types(
+            _at_statics(_program_computation(module, program), statics)
+        )
         module = first_order_module(module, elements=False)
         self.module = module
         self.families = {
@@ -1908,7 +2012,7 @@ class CallLowering:
         self.occupied = occupied
         self.computations = Callees(discharge_module(module, elements=False), module)
         self.entries = {item.name: item for item in module.entries}
-        self.owner = _program_computation(module, program)
+        self.owner = _at_statics(_program_computation(module, program), statics)
         self.checked_body: Computation | None = (
             self.owner.body if self.owner is not None else None
         )
@@ -1948,7 +2052,9 @@ class CallLowering:
             The lowered body.
         """
         steps = tuple(block.scope or ())
-        checked = _block_computation(self.module, self.program, block.var)
+        checked = _at_statics(
+            _block_computation(self.module, self.program, block.var), self.statics
+        )
         if checked is None:
             return self.body(steps)
         outer = (self.owner, self.bindings, self.local_types, self.heads)
@@ -1957,7 +2063,10 @@ class CallLowering:
         self.local_types = {
             **self.local_types,
             **_local_types(
-                _block_computation(self.typed_module, self.program, block.var)
+                _at_statics(
+                    _block_computation(self.typed_module, self.program, block.var),
+                    self.statics,
+                )
             ),
         }
         self.heads = _record_heads(self.local_types)
@@ -2051,10 +2160,22 @@ class CallLowering:
                     and isinstance(binding[1], Return)
                 )
                 or (
-                    _tabulates(step.value)
+                    (
+                        _tabulates(step.value)
+                        or (self.comprehensions and _comprehends(step.value))
+                    )
                     and binding is not None
                     and isinstance(binding[1], Return)
-                    and compiles_tables(binding[1].value)
+                    and (
+                        compiles_tables(binding[1].value)
+                        or (
+                            self.comprehensions
+                            and not any(
+                                isinstance(term, Comprehension)
+                                for term in nodes(binding[1].value)
+                            )
+                        )
+                    )
                 )
             ):
                 if binding is None or not isinstance(binding[1], Return):
@@ -2629,14 +2750,14 @@ class CallLowering:
         binding = self.bindings.get(step.name)
         checked = binding[1] if binding is not None else None
         has_statics = bool(step.call.static_arguments or callee.telescope)
-        # A closed owner leaves no outer static arguments to substitute.
+        # A call mentioning no static binder of the owner leaves no outer
+        # static argument to substitute.
         specialized_call = (
             checked
             if isinstance(checked, Call)
             and checked.callee == callee.id
             and checked.effects == EMPTY_ROW
-            and self.owner is not None
-            and not self.owner.telescope
+            and not _mentions_binder(checked)
             and (
                 has_statics
                 or any(
@@ -2897,6 +3018,8 @@ def lower_calls(
     module: QiecModule,
     cards: dict[str, int],
     occupied: set[str],
+    statics: StaticSubstitution = StaticSubstitution(),
+    comprehensions: bool = False,
 ) -> tuple[
     tuple[ProgramStep, ...],
     CompileError | None,
@@ -2917,6 +3040,11 @@ def lower_calls(
         The cardinality of every finite object.
     occupied : set[str]
         Every name the body uses; each name the lowering binds joins it.
+    statics : StaticSubstitution
+        The static arguments the body is compiled at, by binder.
+    comprehensions : bool
+        Whether a let or score written with ``for`` or a reduction over a
+        binder is lowered from its checked form.
 
     Returns
     -------
@@ -2931,7 +3059,9 @@ def lower_calls(
         elimination's refusal located at its first step.
     """
     try:
-        lowering = CallLowering(program, module, cards, occupied)
+        lowering = CallLowering(
+            program, module, cards, occupied, statics, comprehensions
+        )
     except EliminationError as error:
         # An empty body has no step to locate the refusal at.
         line, col = (0, 0)
