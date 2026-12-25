@@ -692,7 +692,9 @@ def test_stan_scores_every_builtin_a_named_computation_applies(
     _equivalence.assert_log_density_match(
         reference,
         [float(value) for value in raw["log_densities"]],
-        owed=_offsets.owed_offset("stan", parse(source), rendered),
+        # The two sites are normalized Normals and every called function
+        # is pure. The independent oracle includes all the score terms.
+        owed=0.0,
         atol=_equivalence.adaptive_atol(n_obs=_STEPS),
         context="stan@computation-builtins",
     )

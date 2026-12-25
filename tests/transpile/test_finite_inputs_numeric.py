@@ -43,14 +43,19 @@ def _joints(
     image, extension, script = _BACKENDS_WITH_IMAGES[backend]
     if not _docker.image_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
+    # BUGS and JAGS reject any input absent from the emitted graph.
+    # Only the object case uses w and none of the three reads r.
+    if backend in {"bugs", "jags"}:
+        inputs = {"w": WEIGHTS} if source == SCALARS["object"][0] else {}
+    else:
+        inputs = {"r": [0.0], "w": WEIGHTS}
     raw = _docker.run_probe(
         image=image,
         script=pathlib.Path(__file__).parent / "probes" / "_scripts" / script,
         source=transpile(parse(source), target=backend),
         source_ext=extension,
         points=[
-            {"params": {}, "data": {"r": [0.0], "c": at, "w": WEIGHTS, "y": 0.0}}
-            for at in positions
+            {"params": {}, "data": {**inputs, "c": at, "y": 0.0}} for at in positions
         ],
         scratch=scratch,
         shapes={"r": [1], "w": [3]},
