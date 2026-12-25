@@ -1023,7 +1023,9 @@ class MigrationUnit(ValueModel):
         a Markdown file, is a root: its imports resolve among the unit's
         loose files, then, when it lies in a package's directory, among the
         modules of that package's build (with the build's links to the holes
-        the graph imports), and then beside it.
+        the graph imports), and then beside it. A source that is no file on
+        disk lies beside nothing, so its imports resolve among the unit's
+        files and import roots alone, whatever directory the process runs in.
         """
         text = self.source(path).decode("utf-8")
         found = None if self.roots else _package_module(path)
@@ -1044,6 +1046,8 @@ class MigrationUnit(ValueModel):
             (Path(path).parent, *(Path(root) for root in self.roots))
         )
         loose = self._loose_loader(directories)
+        if not _file_of(path).is_file():
+            directories = tuple(Path(root) for root in self.roots)
         host = None if self.roots else _host_workspace(path)
         if host is not None and self.build is not None:
             host = Workspace(Path(self.build))
@@ -1516,13 +1520,29 @@ def _package_module(path: str) -> tuple[Workspace, str] | None:
     return package_module_of(candidate)
 
 
+def _file_of(path: str) -> Path:
+    """The file a unit's path names, or the Markdown file a block is of.
+
+    Parameters
+    ----------
+    path : str
+        A path of the unit; a block is labelled ``FILE#block``.
+
+    Returns
+    -------
+    Path
+        The file, which need not exist.
+    """
+    return Path(path.split("#", 1)[0])
+
+
 def _host_workspace(path: str) -> Workspace | None:
     """The package whose directory holds a file, or the file a block is of.
 
     A block of a Markdown file is labelled ``FILE#block`` (or below
     ``FILE#files``); it lies where its file does.
     """
-    candidate = Path(path.split("#", 1)[0])
+    candidate = _file_of(path)
     if not candidate.is_file():
         return None
     directory = find_package_root(candidate.resolve())

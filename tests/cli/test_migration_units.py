@@ -1286,3 +1286,22 @@ def test_a_refusal_located_in_another_file_keeps_that_file() -> None:
         ("a.qvr", "line 1, column 1: here"),
         ("b.qvr", "line 2, column 1: there"),
     ]
+
+
+@pytest.mark.parametrize("path", ["<source>", "main.qvr", "page.qvr.md#block"])
+def test_a_source_that_is_no_file_reads_nothing_of_the_working_directory(
+    path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What a migration of source text answers does not turn on where it runs."""
+    helper = "export define two() : Int !{} =\n    return 2\n"
+    (tmp_path / "helper.qvr").write_text(helper)
+    monkeypatch.chdir(tmp_path)
+    source = b"import helper\n"
+    unit = MigrationUnit.of(((path, source),))
+    with pytest.raises(MigrationError, match="no module helper"):
+        unit.graph(path)
+    beside = MigrationUnit.of(((path, source),), roots=(str(tmp_path),))
+    assert ("helper",) in [item.path for item in beside.graph(path).loaded]
+    (tmp_path / "written.qvr").write_bytes(source)
+    written = MigrationUnit.of((("written.qvr", source),))
+    assert ("helper",) in [item.path for item in written.graph("written.qvr").loaded]
