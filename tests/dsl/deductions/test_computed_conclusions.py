@@ -268,6 +268,54 @@ test "closure" =
     )
 
 
+#: Each sum and difference a conclusion may write, over 7 and 2.
+WRITTEN = (
+    HEADER
+    + """
+deduction D[W = std.semiring.Boolean] : Domain -> Domain
+    constructor at : Int -> Item
+    constructor by : Int -> Item
+    constructor word : String -> Item
+    constructor out : Int, Int -> Item
+    constructor said : String -> Item
+    rule less : at(I), by(K) |- out(0, I - K)
+    rule left : at(I), by(K) |- out(1, I - K - 1)
+    rule nested : at(I), by(K) |- out(2, I - (K - 1))
+    rule sum : at(I), by(K) |- out(3, I + K - 1)
+    rule numeral : at(I) |- out(4, 1 + I)
+    rule negative : at(I) |- out(-1, I - -1)
+    rule suffix : word(S) |- said(S + "s")
+"""
+)
+
+
+def test_a_conclusion_writes_sums_and_differences() -> None:
+    _passes(
+        WRITTEN
+        + QUERIES
+        + """
+define facts() : D.WeightedItems !{} =
+    return D.weighted_cons(D.at(7), true, D.weighted_cons(D.by(2), true, D.weighted_cons(D.word("cat"), true, D.weighted_nil)))
+
+test "search" =
+    expect proves(facts(), D.out(0, 5))
+    expect proves(facts(), D.out(1, 4))
+    expect proves(facts(), D.out(2, 6))
+    expect proves(facts(), D.out(3, 8))
+    expect proves(facts(), D.out(4, 8))
+    expect proves(facts(), D.out(0 - 1, 8))
+    expect proves(facts(), D.said("cats"))
+    expect not proves(facts(), D.out(1, 6))
+    expect not proves(facts(), D.out(2, 4))
+
+test "closure" =
+    expect closes(facts(), D.out(2, 6))
+    expect closes(facts(), D.out(0 - 1, 8))
+    expect closes(facts(), D.said("cats"))
+"""
+    )
+
+
 def test_the_agenda_engine_refuses_a_negative_position() -> None:
     (system,) = loads(POSITIONS).deductions.values()
     assert isinstance(system, DeductionSystem)
