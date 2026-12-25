@@ -13,6 +13,7 @@ import torch
 import torch.distributions as D
 
 from quivers.effects.checked_program import CheckedProgram
+from quivers.effects.interpreter import REFERENCE_EVALUATOR
 from quivers.modeling import Model
 
 # the recursive call makes the program run as its checked computation
@@ -36,12 +37,22 @@ export checked
 DATA = {"x": torch.tensor(2.0), "y": torch.tensor(0.5)}
 
 
-def test_a_checked_program_traces_at_the_given_latent() -> None:
+@pytest.mark.parametrize("reference", [False, True], ids=["trace", "reference"])
+def test_a_checked_program_traces_at_the_given_latent(reference: bool) -> None:
     bound = Model(CHECKED).bind(DATA)
     assert isinstance(bound.program, CheckedProgram)
     b = torch.tensor([0.4], requires_grad=True)
-    actual = bound.trace({"b": b}).log_joint
-    assert actual is not None
+    if reference:
+        given = {**DATA, "b": b}
+        sample = REFERENCE_EVALUATOR.sample_program(
+            bound.program, bound.input, torch.Size(), given
+        )
+        assert isinstance(sample, torch.Tensor)
+        torch.testing.assert_close(sample, b)
+        actual = REFERENCE_EVALUATOR.log_joint(bound.program, bound.input, given)
+    else:
+        actual = bound.trace({"b": b}).log_joint
+        assert actual is not None
     # shift(2.0) = 2.0 + 1.0 + 0.0, so y is scored under Normal(3 b, 1)
     expected = D.Normal(0.0, 1.0).log_prob(b) + D.Normal(3.0 * b, 1.0).log_prob(
         torch.tensor(0.5)

@@ -2921,6 +2921,10 @@ def run_program(
         or a value is given for an occurrence of a scanned site the run
         never reaches.
     """
+    if isinstance(program, CheckedProgram):
+        # As in run_repeated, the checked computation owns the sites. Its
+        # effects may depend on draws made earlier in this particular run.
+        return program.rsample(x, observations=observations)
     sites, supplied, data = _split_observations(program, observations or {})
     runs = int(x.shape[0]) if x.dim() else 1
     data, per_run_data = _run_data(program, data, runs if x.dim() else None)
@@ -3982,6 +3986,8 @@ def log_joint(
     KeyError
         If a draw the program makes is given no value.
     """
+    if isinstance(program, CheckedProgram):
+        return program.log_joint(x, intermediates)
     values = dict(intermediates)
     if program._return_labels:
         for label, name in zip(
