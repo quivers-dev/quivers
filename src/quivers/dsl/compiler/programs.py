@@ -10748,8 +10748,20 @@ class _ProgramsMixin:
         plate = self._checked_site_plate(plates, draw.vars[0], draw.line, draw.col)
         batch = self._plate_extents(plate.batch, draw.vars[0], draw.line, draw.col)
         record = self._distribution_families.get(draw.morphism)
+        # A computed vector can have no native space until we read the
+        # checked argument's extents. Treat its entries as coordinates,
+        # just as for an unobserved draw from the same law.
         return len(batch) > 1 or (
-            bool(batch) and record is not None and record.event_rank > 0
+            bool(batch)
+            and record is not None
+            and (
+                record.event_rank > 0
+                or (
+                    axes is None
+                    and self._holds_batch_as_coordinates(draw)
+                    and bool(self._batched_arguments(draw, batch))
+                )
+            )
         )
 
     def _stated_by_rows(

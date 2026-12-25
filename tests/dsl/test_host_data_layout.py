@@ -362,3 +362,34 @@ def test_a_prior_predictive_repeats_each_rows_datum(
     predictive = Predictive(_program(*kind), PriorDraws(samples={}, num_samples=3))
     drawn = predictive(torch.zeros(2, 1), observations={"v": datum})["y"]
     assert [round(float(item), 2) for item in drawn.flatten()] == expected * 3
+
+
+def test_observing_a_vector_let_uses_one_density_per_coordinate() -> None:
+    """Read each normal's location from its own output of a scan cell."""
+    source = """object In : Real 2
+object Hid : FinSet 2
+object State : Real 2
+
+export program cell(x_t, h_prev) : In * State -> State
+    let m = tanh(sum(factor i : Hid, j : Hid in M[i, j] * h_prev[j]) + x_t)
+    observe o <- Normal(loc=m, scale=0.3)
+    return m
+"""
+    program = loads(source)
+    state = torch.tensor([0.375, 0.625], dtype=torch.float64)
+    matrix = torch.tensor(
+        [[0.375, 0.625, 0.25], [0.8125, 0.5, 0.375], [0.625, 0.25, 0.8125]],
+        dtype=torch.float64,
+    )
+    observed = {"M": matrix, "o": state}
+    cell = program.morphism
+    assert isinstance(cell, MonadicProgram)
+    native = cell.log_joint(torch.cat([state, state])[None, :], observed)
+    checked = program.run(
+        "cell", data={"x_t": state, "h_prev": state, **observed}, seed=0
+    )
+    assert checked.log_joint is not None
+    mean = (matrix[:2, :2] @ state + state).tanh()
+    expected = torch.distributions.Normal(mean, 0.3).log_prob(state).sum()
+    assert float(checked.log_joint) == pytest.approx(float(expected), abs=1e-12)
+    assert native.reshape(-1).tolist() == pytest.approx([float(expected)], abs=1e-12)
