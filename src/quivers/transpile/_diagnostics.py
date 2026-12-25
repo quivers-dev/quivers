@@ -592,6 +592,12 @@ def _render_family_kind(backend: str, tail: str, explained: bool) -> str:
         # references the family the user wrote rather than the
         # absence sentinel.
         family, detail = detail, family
+    if family == "LKJCholesky" and detail == "missing-static-event-dimension":
+        return (
+            f"{_language(backend)} needs the dimension of the correlation "
+            "matrix at compile time. Bind the draw as `let L : K <- sample "
+            "LKJCholesky(concentration=eta)`, where `K` has a fixed size."
+        )
     if family == "Horseshoe":
         return (
             f"{_has_no(backend, 'horseshoe distribution')}: `Horseshoe(scale)` "

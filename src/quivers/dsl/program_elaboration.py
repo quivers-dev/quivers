@@ -1996,6 +1996,38 @@ def _index_names(expr: LetExprNode) -> list[str]:
     return found
 
 
+def _row_operand(value: LetExprNode | DrawArg) -> LetExprNode | None:
+    """Unwrap operations that preserve every axis of a table row.
+
+    Parameters
+    ----------
+    value : LetExprNode or DrawArg
+        A let binding's expression or a family argument.
+
+    Returns
+    -------
+    LetExprNode or None
+        The operand before any rowwise operations, or None for a
+        draw argument that does not compute a value expression.
+    """
+    if isinstance(value, DrawArgNamed):
+        value = value.value
+    if isinstance(value, DrawArg):
+        if not is_value_call(value):
+            return None
+        try:
+            value = argument_expression(value)
+        except NotAValue:
+            return None
+    while (
+        isinstance(value, LetExprCall)
+        and value.func in _ROWWISE
+        and len(value.args) == 1
+    ):
+        value = value.args[0]
+    return value
+
+
 def _gathered_tables(steps: Sequence[ProgramStep]) -> dict[str, int]:
     """The names let expressions only gather from, with the axes they index.
 
@@ -2033,15 +2065,10 @@ def _gathered_tables(steps: Sequence[ProgramStep]) -> dict[str, int]:
             expressions: list[LetExprNode] = []
             if isinstance(step, SampleStep | ObserveStep | MarginalizeStep):
                 for argument in step.args or ():
-                    written = (
-                        argument.value
-                        if isinstance(argument, DrawArgNamed)
-                        else argument
-                    )
-                    if isinstance(written, DrawArgIndex) and is_value_call(written):
-                        # An argument that computes its index is lowered as
-                        # the let expression it writes.
-                        expressions.append(argument_expression(written))
+                    if isinstance(row := _row_operand(argument), LetExprIndex):
+                        # A computed index or a rowwise call on a gather
+                        # reads the table as the corresponding let does.
+                        expressions.append(row)
                     else:
                         whole.update(_argument_names(argument))
             elif isinstance(step, LetStep | ScoreStep):
@@ -2310,6 +2337,8 @@ def _scan_step_inputs(
     state: _ProgramState,
     node: LetStep,
     tied: Mapping[str, IndexTerm],
+    *,
+    chain_entry: str | None = None,
 ) -> tuple[list[Local], list[bool], tuple[StaticArgument, ...], StaticSubstitution]:
     """The inputs a scan passes its step after the entry and the state.
 
@@ -2339,6 +2368,9 @@ def _scan_step_inputs(
         Extents of the step the scan fixes apart from its inputs, as a
         marginalized chain fixes the number of states by the first
         state's distribution.
+    chain_entry
+        The cell's entry binder for a marginalized chain. Reading a table
+        by that binder constrains the scanning program's domain.
 
     Returns
     -------
@@ -2473,7 +2505,11 @@ def _scan_step_inputs(
                     f" at axis {position}, but the cell {scan.step!r} ",
                     *reason_pieces,
                 ),
-                code="qiec-program",
+                code=(
+                    "qiec-chain-entry"
+                    if read is not None and read[0] == chain_entry
+                    else "qiec-program"
+                ),
             )
     unresolved = [
         binder.name for binder in signature.telescope if binder.name not in extents
@@ -2909,6 +2945,7 @@ def _elaborate_marginal_chain(
         state,
         node,
         tied,
+        chain_entry=cell.entry,
     )
     table_type = substitute_type(signature.result, substitution)
     table_shape = tensor_shape(table_type)
@@ -3450,6 +3487,7 @@ def _elaborate_gaussian_chain(
         state,
         node,
         tied,
+        chain_entry=cell.entry,
     )
     # The row's types are the cell's; the scanning program reads them with
     # the cell's static binders fixed by what it passes.
@@ -11111,6 +11149,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             Each table whose rows fill a vector-valued parameter, with the
             rank of one row.
         """
+        if not tables:
+            return {}
         gathers: dict[str, str] = {}
         steps: list[ProgramStep] = []
 
@@ -11127,14 +11167,39 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 if isinstance(step, MarginalizeStep):
                     collect(step.scope)
 
-        collect(declaration.draws)
-        for step in steps:
-            if isinstance(step, LetStep) and isinstance(step.value, LetExprIndex):
-                array = step.value.array
+        def gathered(value: LetExprNode | DrawArg) -> str | None:
+            """Follow a gathered row through named or inline rowwise calls.
+
+            Parameters
+            ----------
+            value : LetExprNode or DrawArg
+                The value a let binds or a step reads.
+
+            Returns
+            -------
+            str or None
+                The table the row was gathered from, if any.
+            """
+            if isinstance(value, DrawArgName):
+                return gathers.get(value.text)
+            source = _row_operand(value)
+            if isinstance(source, LetExprVar):
+                return gathers.get(source.name)
+            if isinstance(source, LetExprIndex):
+                array = source.array
                 while isinstance(array, LetExprIndex):
                     array = array.array
                 if isinstance(array, LetExprVar) and array.name in tables:
-                    gathers[step.name] = array.name
+                    return array.name
+            return None
+
+        collect(declaration.draws)
+        for step in steps:
+            if (
+                isinstance(step, LetStep)
+                and (table := gathered(step.value)) is not None
+            ):
+                gathers[step.name] = table
         events: dict[str, int] = {}
         for step in steps:
             if not isinstance(step, SampleStep | ObserveStep) or not step.args:
@@ -11158,17 +11223,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for argument in step.args:
                 if not isinstance(argument, DrawArgNamed):
                     continue
-                value = argument.value
-                if not isinstance(value, DrawArgName) or value.text not in gathers:
-                    continue
                 try:
                     parameter = _semantic_family_parameter(
                         record, argument.parameter, step.morphism
                     )
                 except KeyError:
                     continue
-                if parameter.rank > 0:
-                    table = gathers[value.text]
+                if (
+                    parameter.rank > 0
+                    and (table := gathered(argument.value)) is not None
+                ):
                     events[table] = max(parameter.rank, events.get(table, 0))
         return events
 
@@ -11331,6 +11395,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                             own_group = self._axis(step.over_objs[0], step)
                     plate = self._step_plate(step, record, morphism, own_group)
                     batch = plate.batch[0] if plate.batch else None
+                    for argument in step.args or ():
+                        if isinstance(row := _row_operand(argument), LetExprIndex):
+                            for index in _index_names(row):
+                                if index not in bound and index not in depends:
+                                    elements[index] = INT
+                                    if batch is not None:
+                                        axes.setdefault(index, batch)
                     if batch is not None:
                         consumed = {
                             name

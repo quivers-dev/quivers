@@ -961,7 +961,15 @@ def compare_program(
     # A documented fix to a compiled density on one seed cannot account
     # for a change of the reference machine, or a lost density on another.
     correction = ""
+    invalid = 0
     for one, other in zip(before.runs, after.runs, strict=True):
+        if (
+            one.constraint == "unit_interval"
+            and one.outside == "Bernoulli probs"
+            and "Bernoulli probs must be a number from zero to one" in other.failure
+        ):
+            invalid += 1
+            continue
         found = run_difference(one, other)
         if not found:
             continue
@@ -977,6 +985,15 @@ def compare_program(
         return "differs", detail
     if correction:
         return "differs", f"corrected compiled log joint density: {correction}"
+    if invalid:
+        if invalid != sum(bool(run.outside) for run in before.runs):
+            return "differs", "some invalid draws were accepted"
+        if invalid == len(before.runs):
+            return "differs", "there are no valid controls"
+        return (
+            "differs",
+            f"rejected {invalid} Bernoulli draws outside the unit interval",
+        )
     return "agrees", f"{len(before.runs)} runs"
 
 
@@ -1795,8 +1812,9 @@ def failed(findings: Iterable[Finding]) -> list[Finding]:
     list[Finding]
         Those of programs that differ or whose runtimes disagree at the
         working release, of what was not finished, and of the
-        programs with no comparison that neither the previous release nor a
-        row of the migration refuses and that are not listed.
+        programs the previous release accepts without a listed reason
+        for the lack of comparison. A migration row can refuse a source
+        by mistake, so naming the row alone does not excuse the refusal.
     """
     return [
         item
@@ -1805,7 +1823,7 @@ def failed(findings: Iterable[Finding]) -> list[Finding]:
         or item.disagrees
         or (
             item.outcome == "not compared"
-            and item.cause not in (REFUSED_BEFORE, REFUSED_BY_ROW)
+            and item.cause != REFUSED_BEFORE
             and not item.listed
         )
     ]

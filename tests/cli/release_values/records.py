@@ -86,6 +86,10 @@ class RunRecord(dx.Model):
         they are written.
     inputs
         The value of each parameter, as JSON text.
+    log_weights
+        Named log weights for a deterministic deduction's parameter store.
+    tensors
+        Named tensor parameters of a checked Param.get request, as JSON text.
     draws
         The values drawn, in order.
     value
@@ -113,6 +117,8 @@ class RunRecord(dx.Model):
     seed: int
     statics: dict[str, str] = dx.field(default_factory=dict)
     inputs: dict[str, str] = dx.field(default_factory=dict)
+    log_weights: dict[str, float] = dx.field(default_factory=dict)
+    tensors: dict[str, str] = dx.field(default_factory=dict)
     draws: tuple[DrawRecord, ...] = ()
     value: str = "null"
     log_joint: str = "null"

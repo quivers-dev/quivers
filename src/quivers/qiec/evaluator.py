@@ -5137,9 +5137,9 @@ class Evaluator:
         held = self._value(value.value, environment)
         if fin_extent(value.axis) is not None:
             return held
+        registry = self._finite_declarations(value.axis)
         if value.axis == BOOL and isinstance(held, torch.Tensor):
             return held.to(self.numbers.dtype("integer"))
-        registry = self._finite_declarations(value.axis)
         shape = tensor_shape(value.result_type)
         rank = 0 if shape is None else len(shape[1])
 

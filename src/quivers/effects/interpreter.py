@@ -144,6 +144,7 @@ from quivers.qiec.types import (
     TypeExpr,
     evaluate_index,
     fin_extent,
+    fin_type,
     index_variables,
     render_static,
 )
@@ -2456,9 +2457,6 @@ def _checked_host_data(
             )
         if value is not None and name in nonnegative and bool((value < 0).any()):
             raise ValueError(f"host datum {name!r} must be a nonnegative integer")
-        extent_term = fin_extent(element)
-        if isinstance(extent_term, IndexLiteral) and isinstance(extent_term.value, int):
-            sizes[name] = extent_term.value
         if value is not None:
             axes[name] = (
                 element,
@@ -2469,22 +2467,36 @@ def _checked_host_data(
             affine_equations, {key: value for key, (value, _) in extents.items()}
         ).items():
             extents.setdefault(name, (extent, "checked affine shapes"))
+
+    def resolved_size(bound: IndexTerm) -> int | None:
+        """The size of a finite axis fixed by the data in this call."""
+        if isinstance(bound, IndexLiteral) and isinstance(bound.value, int):
+            return bound.value
+        if isinstance(bound, IndexVariable) and bound.name in extents:
+            return extents[bound.name][0]
+        if isinstance(bound, IndexSum | IndexProduct) and all(
+            variable.name in extents for variable in index_variables(bound)
+        ):
+            return evaluate_index(bound, lambda variable: extents[variable.name][0])
+        return None
+
     if axes:
+        # A datum's element type can depend on a different datum's width.
+        # Resolve it only after reading every shape, regardless of order.
+        for name, (element, shape) in axes.items():
+            extent = fin_extent(element)
+            if extent is not None and (size := resolved_size(extent)) is not None:
+                sizes[name] = size
+                if not isinstance(extent, IndexLiteral):
+                    axes[name] = (fin_type(IndexLiteral(value=size, sort=NAT)), shape)
         _read_host_data(program, data, axes)
     for name, bounds in program.host_index_bounds.items():
         if name not in data:
             continue
         value = torch.as_tensor(data[name])
         for bound in bounds:
-            if isinstance(bound, IndexLiteral) and isinstance(bound.value, int):
-                size = bound.value
-            elif isinstance(bound, IndexVariable) and bound.name in extents:
-                size = extents[bound.name][0]
-            elif isinstance(bound, IndexSum | IndexProduct) and all(
-                variable.name in extents for variable in index_variables(bound)
-            ):
-                size = evaluate_index(bound, lambda variable: extents[variable.name][0])
-            else:
+            size = resolved_size(bound)
+            if size is None:
                 continue
             if bool(((value < 0) | (value >= size)).any()):
                 raise ValueError(
@@ -2921,6 +2933,10 @@ def run_program(
         or a value is given for an occurrence of a scanned site the run
         never reaches.
     """
+    if isinstance(program, CheckedProgram):
+        # As in run_repeated, the checked computation owns the sites. Its
+        # effects may depend on draws made earlier in this particular run.
+        return program.rsample(x, observations=observations)
     sites, supplied, data = _split_observations(program, observations or {})
     runs = int(x.shape[0]) if x.dim() else 1
     data, per_run_data = _run_data(program, data, runs if x.dim() else None)
@@ -3982,6 +3998,8 @@ def log_joint(
     KeyError
         If a draw the program makes is given no value.
     """
+    if isinstance(program, CheckedProgram):
+        return program.log_joint(x, intermediates)
     values = dict(intermediates)
     if program._return_labels:
         for label, name in zip(

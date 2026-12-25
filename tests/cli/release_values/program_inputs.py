@@ -14,7 +14,7 @@ the program runs inside the domains of its laws.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from itertools import count, islice, product
 from math import prod
 from typing import Literal
@@ -159,6 +159,42 @@ def program_statics(entry: ProgramEntry, style: InputStyle) -> dict[str, str]:
     return statics
 
 
+def scan_extents(
+    entry: ProgramEntry, entries: Sequence[ProgramEntry]
+) -> dict[str, int]:
+    """Read a scan cell's open axes at the sizes its own callers use.
+
+    Parameters
+    ----------
+    entry
+        The cell or generated step.
+    entries
+        Entries checked by the same release, including the specializations
+        that bind the cell's data at each scan.
+
+    Returns
+    -------
+    dict[str, int]
+        The literal extents shared by all specialized copies that fix an
+        axis. A symbolic axis with conflicting callers remains open.
+    """
+    sizes: dict[str, set[int]] = {}
+    for other in entries:
+        if not other.name.startswith(entry.name + "__in_"):
+            continue
+        bound = {p.name: tensor_shape(p.type) for p in other.parameters}
+        for p in entry.parameters:
+            outer, inner = bound.get(p.name), tensor_shape(p.type)
+            if outer is None or inner is None or len(outer[1]) != len(inner[1]):
+                continue
+            for formal, actual in zip(inner[1], outer[1], strict=True):
+                if isinstance(formal, IndexVariable) and isinstance(
+                    actual, IndexLiteral
+                ):
+                    sizes.setdefault(formal.name, set()).add(int(actual.value))
+    return {name: next(iter(given)) for name, given in sizes.items() if len(given) == 1}
+
+
 def program_plans(entry: ProgramEntry) -> Iterator[InputStyle]:
     """The ways to fill a program's inputs, in the order to try them.
 
@@ -209,6 +245,25 @@ def program_plans(entry: ProgramEntry) -> Iterator[InputStyle]:
                 integers="positions",
                 extent=3,
                 fillings={item.name: "boundaries"},
+            )
+    # A law can take one Cholesky factor together with several covariance
+    # matrices. In lexicographic order the first input may never vary
+    # within the search budget, so try each matrix as the factor first.
+    matrices = [
+        item.name
+        for item in entry.parameters
+        if item.name in tensors
+        and (shape := tensor_shape(item.type)) is not None
+        and len(shape[1]) >= 2
+        and shape[1][-1] == shape[1][-2]
+    ]
+    if len(matrices) > 1:
+        for name in matrices:
+            yield InputStyle(
+                reals="definite",
+                integers="positions",
+                extent=3,
+                fillings={name: "factor"},
             )
     if len(tensors) > 1:
         for given in islice(product(REALS, repeat=len(tensors)), MIXED):
@@ -267,6 +322,10 @@ def program_inputs(
         for site in program.sites
         if site.kind == "observe" and site.family == "Categorical"
     }
+    # The old scan sequence and generated step both expose finite
+    # symbols as Int, including when a nested cell observes the symbol.
+    if any(".scan_step" in item.name for item in entries):
+        positions.update(p.name for p in entry.parameters if p.role == "domain")
     return {
         parameter.name: _parameter_input(
             parameter,

@@ -25,7 +25,13 @@ from quivers.continuous._closed_probability import _count_log
 from quivers.continuous._observation_events import event_log_prob
 from quivers.continuous.inline import _discrete_sample, _discrete_value
 from quivers.continuous.marginal import GroupLevel, draw_classes
-from quivers.continuous.measure import Independent, Mixture, truncated_law
+from quivers.continuous.measure import (
+    Independent,
+    Measure,
+    Mixture,
+    normalize_at_boundary,
+    truncated_law,
+)
 from quivers.continuous.morphisms import BoundEvent, ContinuousMorphism
 from quivers.continuous.plate import (
     VectorisedObserve,
@@ -373,7 +379,7 @@ class _ParameterBuilder(Protocol):
     _param_spec: list[tuple[str, float | None]]
     _discrete: bool
 
-    def _dist_builder(self, params: list[torch.Tensor]) -> Distribution:
+    def build(self, params: list[torch.Tensor]) -> Distribution:
         """Build the family's distribution.
 
         Parameters
@@ -771,10 +777,14 @@ class GroupedObservation(ValueModel):
         torch.Tensor
             The log densities at the law's batch layout.
         """
+        # A half-family lowers to a restricted measure. As with an ordinary
+        # observation, normalize each row at each class before reducing.
         if roles is None:
+            if isinstance(distribution, Measure):
+                return distribution.log_prob_normalized(target)
             return distribution.log_prob(target)
         return event_log_prob(
-            distribution,
+            normalize_at_boundary(distribution),
             target,
             **_aligned_roles(roles, rows, len(distribution.batch_shape), 1),
         )
@@ -1067,7 +1077,7 @@ class GroupedObservation(ValueModel):
             A law with one batch axis, the rows; independent coordinates
             of a row are its event.
         """
-        law = self._builder.build(parameters)
+        law = normalize_at_boundary(self._builder.build(parameters))
         axes = len(law.batch_shape)
         if roles is not None:
             law = truncated_law(law, _aligned_roles(roles, rows, axes, axes))

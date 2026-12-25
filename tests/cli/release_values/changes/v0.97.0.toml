@@ -16,6 +16,18 @@ constraint = "simplex"
 reason = "v0.97.0 divided probabilities by their sum"
 row = "simplex_literals"
 
+[[domain]]
+constraint = "lower_cholesky"
+reason = "v0.97.0 accepted a scale_tril with nonzero entries above the diagonal"
+row = "parameter_sets"
+
+[[change]]
+file = "embedded/tests/test_inline_mcmc_domains_line_56_0.qvr"
+program = "p"
+difference = "rejected 3 Bernoulli draws outside the unit interval"
+reason = "The Gaussian draws used as probabilities on seeds 0, 1 and 2 all exceed one. The checked machine now refuses them. The values and densities on valid draws must still agree."
+row = "parameter_sets"
+
 [[change]]
 file = "embedded/tests/cli/test_migrate_scan_bindings_line_105_1.qvr"
 program = "prog"
@@ -57,6 +69,112 @@ program = "prog"
 difference = "corrected compiled log joint density"
 reason = "The released tensor plan for prior >> likelihood redrew the intermediate value. Both machine scores and the corrected compiled score must agree at the recorded draw."
 changelog = "The tensor compiler now scores each intermediate draw in a composition of kernels at the value given for that site."
+
+[[change]]
+file = "docs/examples/source/kumaraswamy_bounded_outcome.qvr"
+program = "kumaraswamy_regression"
+difference = "corrected compiled log joint density"
+reason = "The old tensor plan lost precision near the endpoints and assigned negative infinity to a finite density. Both machine scores and the corrected compiled score must agree."
+changelog = "Kumaraswamy log densities retain precision near zero and one in the reference machine and in compiled programs."
+
+[[change]]
+file = "embedded/tests/dsl/test_pushforwards_line_225_1.qvr"
+program = "p"
+difference = "corrected compiled log joint density"
+reason = "The old tensor plan evaluated the inverse of an exponential transform outside its image and returned NaN. Both machine scores and the corrected compiled score give negative infinity."
+changelog = "Scalar and vector pushforwards give observations outside their image zero density."
+
+[[change]]
+file = "embedded/tests/dsl/test_pushforwards_line_294_2.qvr"
+program = "score"
+difference = "corrected compiled log joint density"
+reason = "The old tensor plan applied inverse stick breaking to a vector outside the simplex. Both machine scores and the corrected compiled score give negative infinity."
+changelog = "Scalar and vector pushforwards give observations outside their image zero density."
+
+[[change]]
+file = "embedded/tests/dsl/test_pushforwards_line_30_0.qvr"
+program = "chain"
+difference = "corrected compiled log joint density"
+reason = "The old tensor plan evaluated the inverse chain of exponential and affine maps at its excluded lower endpoint. It gave NaN where both machine scores and the corrected compiled score give negative infinity."
+changelog = "Scalar and vector pushforwards give observations outside their image zero density."
+
+[[uncompared]]
+file = "embedded/tests/transpile/fixtures/_generate_families_line_475_29.qvr"
+program = ""
+cause = "v0.97.0's normalization was no distribution"
+reason = "This generates the RelaxedOneHotCategorical fixture whose four weights are all zero. The migration refuses to normalize them."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_chain_entry_index_line_282_3.qvr"
+program = "step_cell"
+cause = "it is no entry point of its module"
+reason = "The cell receives its scores and centers through stepped_chain, whose scan marginalizes the two states."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_marginalized_chain_static_states_line_287_1.qvr"
+program = "switch_step"
+cause = "it is no entry point of its module"
+reason = "The switching scan binds the static state size and passes the transition, emission and bonus tables to its cell."
+
+[[uncompared]]
+file = "embedded/tests/continuous/test_categorical_probability_validation_line_124_0.qvr"
+program = ""
+cause = "v0.97.0's normalization was no distribution"
+reason = "The validation test deliberately gives a Categorical law three negative probabilities, which the migration refuses."
+
+[[uncompared]]
+file = "tests/transpile/fixtures/steps/scan_marginal_chain.qvr"
+program = "cell"
+cause = "it is no entry point of its module"
+reason = "The step receives the two Dirichlet tables in prog. Both prog.path_chain_row and the full marginalized chain have runtime entries."
+
+[[uncompared]]
+file = "tests/fixtures/effect_modules/experiment_parity.qvr"
+program = ""
+cause = "boolean_worlds.parity` by the finite method: unsupported finite law type Int"
+reason = "The parity handler must satisfy stable_facts for all integer inputs. The finite checker cannot decide that law and migration cannot assume the axiom."
+
+[[uncompared]]
+file = "tests/fixtures/effect_modules/experiment_threshold.qvr"
+program = ""
+cause = "threshold_worlds.above` by the finite method: unsupported finite law type Int"
+reason = "The threshold handler must satisfy stable_facts for all integer inputs. The finite checker cannot decide that law and migration cannot assume the axiom."
+
+[[uncompared]]
+file = "tests/transpile/fixtures/families/relaxedonehotcategorical.qvr"
+program = ""
+cause = "v0.97.0's normalization was no distribution"
+reason = "The four probabilities in this transpilation fixture are all zero. Dividing by their sum yields no categorical distribution."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_chain_entry_index_line_202_2.qvr"
+program = ""
+cause = "the scan passes 'drift' with extent Step at axis 0, but the cell 'g_step' reads it by 'k', an index of 'Fin 1'"
+reason = "The old program declares Visit of size one but reads drift at positions of Step. The author must choose the domain. The migration regression runs the repaired Step domain."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_marginal_block_let_extents_line_29_0.qvr"
+program = "switch_step"
+cause = "it is no entry point of its module"
+reason = "The switching program passes its transition and emission rows to the cell. Both switching.path_chain_row and switching run in the comparison."
+
+[[uncompared]]
+file = "embedded/tests/evidence/sources_line_160_2.qvr"
+program = "hmm_step"
+cause = "it is no entry point of its module"
+reason = "The cell reads the Dirichlet rows drawn in hmm. The comparison runs hmm.path_chain_row and hmm."
+
+[[uncompared]]
+file = "embedded/tests/qiec/test_enumeration_zero_prior_line_206_2.qvr"
+program = "hmm_step"
+cause = "it is no entry point of its module"
+reason = "The cell takes the transition matrix with structural zeros from hmm. The comparison runs hmm.path_chain_row and hmm."
+
+[[uncompared]]
+file = "docs/examples/source/hmm.qvr"
+program = "hmm_step"
+cause = "it is no entry point of its module"
+reason = "The scan binds the transition and emission tables. The comparison runs hmm.path_chain_row and the enclosing hmm."
 
 [[uncompared]]
 file = "embedded/tests/cli/test_migrate_named_law_values_line_135_0.qvr"
@@ -174,8 +292,8 @@ reason = "The wrapper instantiates this finite scan cell with its transition tab
 
 [[uncompared]]
 file = "embedded/tests/dsl/test_draw_arg_compound_line_63_1.qvr"
-program = "p"
-cause = "MultivariateNormal requires matching finite location and lower Cholesky factor"
+program = ""
+cause = "MultivariateNormal scale_tril must be a lower triangular matrix with a positive diagonal"
 reason = "The parser test uses a symmetric matrix with a nonzero entry above the diagonal as a nested list. The distribution requires a lower triangular matrix."
 
 [[uncompared]]
@@ -291,3 +409,45 @@ file = "embedded/tests/dsl/test_program_runtime_arguments_line_416_18.qvr"
 program = "sub"
 cause = "the declaration binds 1"
 reason = "The fixture specializes sub[Real] in another string. The previous validator refuses a standalone call to the open template."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_chain_entry_index_line_29_0.qvr"
+program = ""
+cause = "the scan passes 'logits' with extent Saccade at axis 0, but the cell 'step_cell' reads it by 'k', an index of 'Fin 1'"
+reason = "The program declares one Position but indexes logits and scores by Saccade. The current regression tests both this refusal and the corrected Saccade domain."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_marginalized_chain_static_states_line_34_0.qvr"
+program = "switch_step"
+cause = "it is no entry point"
+reason = "The switching scan binds the cell parameters and exposes switching.path_chain_row."
+
+[[uncompared]]
+file = "docs/examples/source/finite_state_dirichlet_allocation.qvr"
+program = "step_a"
+cause = "it is no entry point"
+reason = "The first cell runs at fsda.path_a_chain_row with parameters bound by fsda."
+
+[[uncompared]]
+file = "docs/examples/source/finite_state_dirichlet_allocation.qvr"
+program = "step_b"
+cause = "it is no entry point"
+reason = "The second cell runs at fsda.path_b_chain_row with parameters bound by fsda."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_marginalized_chain_static_states_line_365_2.qvr"
+program = ""
+cause = "the scan passes 'logits' with extent Saccade at axis 0, but the cell 'step_cell' reads it by 'k', an index of 'Fin 1'"
+reason = "The hidden scan in outer indexes the logits by Saccade, while stepped_chain declares a singleton Position. The programmer must choose the indexing domain."
+
+[[uncompared]]
+file = "embedded/tests/test_marginal_unit_scores_line_532_4.qvr"
+program = "cell"
+cause = "it is no entry point"
+reason = "The comparison runs prog.path_chain_row and prog with the cell's parameters bound."
+
+[[uncompared]]
+file = "embedded/tests/test_forward_plan_line_512_1.qvr"
+program = ""
+cause = "Uniform low must be below high"
+reason = "The test intentionally sets low to one and high to zero. The compiler now rejects the empty interval when it checks the parameter pair."

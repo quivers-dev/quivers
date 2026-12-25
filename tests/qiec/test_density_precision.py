@@ -1472,14 +1472,24 @@ def test_gp_inputs_that_do_not_span_the_event_axis_are_refused(locations, refusa
 
 def test_a_gp_with_a_negative_length_scale_is_refused_on_both_machines():
     locations, inputs = _GP_LOCATIONS["features"]
-    program = _gp_program(locations, "length_scale=-0.7, amplitude=1.3")
-    with pytest.raises(ExecutionFailure, match="positive length_scale"):
-        _reference_joint(program, {"x": _host(inputs)}, {"f": [0.3, 0.8, -0.4]})
-    with pytest.raises(ValueError, match="positive parameter"):
+    refusal = "GP length_scale must be a finite positive real number"
+    with pytest.raises(QiecDiagnosticError, match=refusal):
+        _gp_program(locations, "length_scale=-0.7, amplitude=1.3")
+    program = _gp_program(
+        locations,
+        "length_scale=l, amplitude=1.3",
+        "    let l <- sample Normal(loc=0.0, scale=1.0)\n",
+    )
+    with pytest.raises(ExecutionFailure, match=refusal):
+        _reference_joint(
+            program, {"x": _host(inputs)}, {"l": -0.7, "f": [0.3, 0.8, -0.4]}
+        )
+    with pytest.raises(ValueError, match=refusal):
         _monadic(program).log_joint(
             torch.zeros(1, dtype=torch.long),
             {
                 "x": torch.tensor(inputs, dtype=torch.float64),
+                "l": torch.tensor([[-0.7]], dtype=torch.float64),
                 "f": torch.tensor([[0.3, 0.8, -0.4]], dtype=torch.float64),
             },
         )

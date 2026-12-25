@@ -1849,13 +1849,15 @@ class _JointReplay(_ReplayLayout):
     def __init__(self, plan: JointPlan, tensors: tuple[torch.Tensor, ...]) -> None:
         super().__init__(plan.signature, tensors)
         self.plan = plan
-        self.declarations = _host_declarations(plan._program)
 
 
 class _PreparedJointPlans(dict[JointSignature, JointPlan | str]):
     """The most recent layout is checked directly before rebuilding a key."""
 
-    replay: _JointReplay | None = None
+    def __init__(self, program: MonadicProgram) -> None:
+        super().__init__()
+        self.declarations = _host_declarations(program)
+        self.replay: _JointReplay | None = None
 
 
 _PREPARED: weakref.WeakKeyDictionary[MonadicProgram, _PreparedJointPlans] = (
@@ -1975,8 +1977,8 @@ def _scoring_plan(
     except TypeError as error:
         return str(error).removeprefix("joint_signature: ")
     prepared = _PREPARED.get(program)
-    if prepared is None:
-        prepared = _PreparedJointPlans()
+    if prepared is None or not prepared.declarations.describe(program):
+        prepared = _PreparedJointPlans(program)
         _PREPARED[program] = prepared
     plan = prepared.pop(signature, None)
     if prepared.replay is not None and prepared.replay.plan is not plan:
@@ -2062,10 +2064,10 @@ class _CompiledEvaluator:
             return REFERENCE_EVALUATOR.log_joint(program, x, values)
         if not fixed and type(values) is dict and not evaluating():
             prepared = _PREPARED.get(program)
-            replay = prepared.replay if prepared is not None else None
             if (
-                replay is not None
-                and replay.declarations.describe(program)
+                prepared is not None
+                and (replay := prepared.replay) is not None
+                and prepared.declarations.describe(program)
                 and _program_obstacle(program) is None
             ):
                 tensors = replay.arguments(x, values)

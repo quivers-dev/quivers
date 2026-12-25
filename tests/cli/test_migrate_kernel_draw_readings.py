@@ -565,3 +565,159 @@ def test_a_returned_draw_is_noted_where_its_kind_changes(
     value = loads(source).run("prog", data=data, sites={"x": site}, seed=0).value
     assert _entries(value)[0] == target
     assert _kinds(value)[0] is type(target)
+
+
+def test_an_integer_cast_cannot_hide_a_scan_entry_extent_mismatch() -> None:
+    """The cell reads a table of size Step, so its entry must index Step."""
+    source = b"""object Tick : Real 1
+object State : Real 1
+object Visit : FinSet 1
+
+program g_step[Step : Nat](k, s_prev) : Step * State -> State
+    let d = drift[k]
+    let center = s_prev + d
+    marginalize s : State <- Normal(loc=center, scale=0.5)
+        observe y <- Normal(loc=s, scale=0.3)
+    return s
+
+define chain = scan(g_step, init=s0)
+
+program walk[Step : Nat](drift : Real[Fin Step], s0 : Real[Fin 1]) : Visit -> Tick
+    let path <- apply chain [drift, s0]
+    let w <- sample Normal(loc=0.0, scale=1.0)
+    return w
+
+export walk
+"""
+    with pytest.raises(MigrationError, match="give the program the domain"):
+        hop.migrate(source)
+    fixed = hop.migrate(source.replace(b"Visit -> Tick", b"Step -> Tick"))
+    run = loads(fixed.decode()).run(
+        "walk",
+        data={
+            "step": [0, 1, 2],
+            "drift": [0.2, -0.1, 0.4],
+            "s0": [0.05],
+            "y": [[0.1], [0.3], [0.2]],
+        },
+        sites={"w": 0.0},
+    )
+    assert run.log_joint is not None and torch.isfinite(run.log_joint)
+
+
+def test_a_composite_scan_has_no_source_parameter_at_the_apply_site() -> None:
+    source = b"""object Token : FinSet 5
+object Embedded : Real 3
+object Hidden : Real 4
+morphism tok_embed : Token -> Embedded [role=embed]
+morphism cell : Embedded * Hidden -> Hidden [role=function, param_source=mlp(8), output=tanh]
+define backbone = tok_embed >> scan(cell)
+program lm : Token -> Hidden
+    let h <- apply backbone
+    return h
+export lm
+"""
+    assert hop.migrate(source) == source
+    assert loads(source.decode()).qiec is not None
+
+
+def test_a_scan_cell_scores_its_input_with_an_open_emission_table() -> None:
+    source = b"""object Sym : FinSet 2
+object Val : Real 1
+object Class : FinSet 2
+
+program cell(x_t, h_prev) : Sym * Val -> Val
+    let h <- sample Normal(loc=h_prev, scale=1.0)
+    marginalize z : Class <- Categorical(probs=pi)
+        let row = emission[z]
+        observe x_t <- Categorical(probs=row)
+    return h
+
+define run_all = scan(cell, init=h0)
+
+program walk(pi : Real[Fin 2], emission : Real[Fin 2, Fin 2]) : Sym -> Val
+    let h0 <- sample Normal(loc=0.0, scale=1.0)
+    let final <- apply run_all [pi, emission, h0]
+    return final
+
+export walk
+"""
+    model = loads(hop.migrate(source).decode())
+    data = {"sym": [0, 1], "pi": [0.2, 0.8], "emission": [[0.9, 0.1], [0.3, 0.7]]}
+    run = model.run("walk", data=data, seed=0)
+    assert run.log_joint is not None and torch.isfinite(run.log_joint)
+
+
+def test_a_handler_call_reads_the_observed_class_at_its_original_position() -> None:
+    """Only the argument that the program observes becomes a class element."""
+    source = b"""import std.weights as Weights
+
+object Trial : FinSet 1
+
+program respond(law : Real[Fin 2], response : Int) : Trial -> Trial
+    observe response <- Categorical(probs=law)
+    return response
+
+define weighed(law : Real[Fin 2], response : Int) : Int * LogWeight !{} =
+    handle score with Weights.weigh[Int] in
+        respond(law, response)
+
+define mass(response : Int) : Real !{} =
+    let run <- weighed([0.25, 0.75], response)
+    return exp(weight_value(run[1]))
+"""
+    migrated = hop.migrate(source)
+    assert b"respond(law, from_int[Fin 2](response))" in migrated
+    program = loads(migrated.decode())
+    for position, mass in enumerate((0.25, 0.75)):
+        assert float(program.run("mass", position).value) == pytest.approx(mass)
+
+
+def test_a_functor_body_calls_a_program_with_an_observed_class() -> None:
+    """A functor's program can be present only in the checking module."""
+    source = b"""import std.weights as Weights
+
+object Trial : FinSet 1
+
+signature Rule
+    define law(x : Real) : Real[Fin 2] !{}
+
+export module Apply(R : Rule)
+    export program respond(x : Real, response : Int) : Trial -> Trial
+        let law <- R.law(x)
+        observe response <- Categorical(probs=law)
+        return response
+
+    define weighed(x : Real, response : Int) : Int * LogWeight !{} =
+        handle score with Weights.weigh[Int] in
+            respond(x, response)
+"""
+    migrated = hop.migrate(source)
+    assert b"respond(x, from_int[Fin 2](response))" in migrated
+    loads(migrated.decode())
+
+
+def test_a_scan_receives_a_sequence_of_finite_elements_from_integer_callers() -> None:
+    source = b"""object Symbol : FinSet 2
+object State : FinSet 2
+object Tick : Real 1
+
+program cell(symbol, previous) : Symbol * State -> State
+    marginalize z : State <- Categorical(probs=transition[previous])
+        observe symbol <- Categorical(probs=emission[z])
+    return z
+
+define chain = scan(cell, init=start)
+
+program law(start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin 2]) : Symbol -> Tick
+    let path <- apply chain [start, transition, emission]
+    let total = 0.0
+    return total
+
+define read(symbols : Int[Fin 3]) : Real !{score} =
+    law(symbols, [1.0, 0.0], [[1.0, 0.0], [1.0, 0.0]], [[1.0, 0.0], [0.0, 1.0]])
+"""
+    migrated = hop.migrate(source)
+    assert b"law(from_int[Fin 2](symbols)," in migrated
+    assert hop.migrate(migrated) == migrated
+    assert loads(migrated.decode()).qiec is not None

@@ -26,16 +26,21 @@ from quivers.dsl import load, parse
 from quivers.dsl.ast_nodes import DeductionDecl, ProgramDecl, QiecComputationDecl
 from quivers.dsl.literate.tangle import read_module_text
 from quivers.qiec.axis_data import ModuleDeclarations
+from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.content_hash import module_hashes
 from quivers.qiec.distributions import (
     DistributionBackend,
     RuntimeDistribution,
     distribution_backend,
 )
+from quivers.qiec.elimination import nodes
 from quivers.qiec.entries import HostValue, invoke_entry
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import PositionDependentControl
+from quivers.qiec.program_runtime import sample_program
 from quivers.qiec.programs import ProgramEntry
+from quivers.qiec.terms import LiteralValue, ParameterName, Perform
+from quivers.qiec.types import REAL
 from tests.cli.release_values.compiled_densities import (
     GENERATED,
     REFUSED,
@@ -48,9 +53,12 @@ from tests.cli.release_values.law_domains import Laws, family_laws, outside_doma
 from tests.cli.release_values.program_inputs import (
     STYLES,
     InputError,
+    InputStyle,
     program_inputs,
     program_plans,
     program_statics,
+    scan_extents,
+    type_input,
 )
 from tests.cli.release_values.records import (
     Decoded,
@@ -413,6 +421,31 @@ class ProgramReader:
             for constructor in module.constructors
         }
 
+    def _tensor_parameters(self, style: InputStyle) -> dict[str, str]:
+        """Fill named Param requests for real tensors with fixed shapes."""
+        tensors: dict[str, str] = {}
+        for node in nodes(self._module.computations):
+            if not isinstance(node, Perform):
+                continue
+            request = node.request
+            if request.effect.name != "Param" or len(request.arguments) != 1:
+                continue
+            (arg,) = request.arguments
+            shape = tensor_shape(request.result_type)
+            if (
+                isinstance(arg, LiteralValue)
+                and isinstance(arg.value, str)
+                and shape is not None
+                and shape[0] == REAL
+                and shape[1]
+            ):
+                try:
+                    held = type_input(request.result_type, style, {})
+                except InputError:
+                    continue
+                tensors[arg.value] = encode(held, {})
+        return tensors
+
     def fresh(self, entry: ProgramEntry, seconds: int) -> ProgramRecord:
         """Run a program on synthesized inputs.
 
@@ -429,7 +462,8 @@ class ProgramReader:
             Its runs under the first styles that run inside the domains of
             its laws, with one run outside for each constraint another style
             broke; or its runs outside where no style runs inside, as for a
-            program that writes such an argument; or why nothing runs. A
+            program that writes such an argument, with further seeds for a
+            law depending on an earlier draw; or why nothing runs. A
             program whose time ends is unfinished, whatever ran before.
         """
         accepted: list[RunRecord] = []
@@ -439,7 +473,10 @@ class ProgramReader:
         declarations = ModuleDeclarations(self._module)
         try:
             with time_limit(seconds):
+                fixed = scan_extents(entry, self._module.entries)
                 for place, style in enumerate(program_plans(entry)):
+                    if fixed:
+                        style = style.with_(extents={**style.extents, **fixed})
                     if accepted and place >= len(STYLES):
                         break
                     given = program_inputs(
@@ -449,16 +486,32 @@ class ProgramReader:
                         self._module.entries,
                     )
                     inputs = {name: encode(value, {}) for name, value in given.items()}
-                    if json.dumps(inputs, sort_keys=True) in seen:
+                    # A generated scan row can use a size only in its
+                    # result. Its input values do not fix that size.
+                    statics = program_statics(entry, style)
+                    key = json.dumps([inputs, statics], sort_keys=True)
+                    if key in seen:
                         continue
-                    seen.add(json.dumps(inputs, sort_keys=True))
+                    seen.add(key)
                     template = RunRecord(
                         style=style.described(),
                         seed=SEEDS[0],
-                        statics=program_statics(entry, style),
+                        statics=statics,
                         inputs=inputs,
                     )
                     runs = [self.run(entry, template, repeat=False)]
+                    # A missing learned weight defaults to zero. If the
+                    # program indexes that scalar, recover the shape from
+                    # the checked request and record the whole tensor.
+                    if (
+                        "gather selects from a scalar" in runs[0].failure
+                        and not entry.telescope
+                        and all(site.kind == "observe" for site in entry.sites)
+                    ):
+                        tensors = self._tensor_parameters(style)
+                        if tensors:
+                            template = template.with_(tensors=tensors)
+                            runs = [self.run(entry, template, repeat=False)]
                     if runs[0].failure:
                         reason = runs[0].failure
                         continue
@@ -476,6 +529,62 @@ class ProgramReader:
                     styles += 1
                     if styles == ACCEPTED_STYLES:
                         break
+                # A default zero log weight gives every unary self-loop
+                # mass one. Read learned names from the checked module and
+                # exercise lexical, binary and longer spans with a summable
+                # cycle when no default invocation produced a value.
+                if (
+                    not accepted
+                    and not outside
+                    and "linear deduction goal diverges" in reason
+                    and self._words
+                    and not entry.sites
+                    and [p.name for p in entry.parameters] == ["sentence"]
+                ):
+                    names = sorted(
+                        {
+                            node.spelled()
+                            for node in nodes(self._module.computations)
+                            if isinstance(node, ParameterName)
+                        }
+                    )
+                    if names:
+                        weights = {name: -2.0 - i / 8 for i, name in enumerate(names)}
+                        for length in (1, 2, 3):
+                            sentence = list(self._words[:1]) * length
+                            case = RunRecord(
+                                style=f"learned log weights, length {length}",
+                                seed=0,
+                                inputs={"sentence": encode(sentence, {})},
+                                log_weights=weights,
+                            )
+                            result = self.run(entry, case, repeat=False)
+                            if result.failure:
+                                reason = result.failure
+                            else:
+                                accepted.append(result)
+                # An unconstrained sample can parameterize a later law. If
+                # every input style broke a constraint, keep the original
+                # draws and seek an equal number of valid controls on the
+                # very same inputs. Never consult the candidate to pick seeds.
+                if not accepted and outside and any(run.draws for run in outside):
+                    first = outside[0]
+                    template = RunRecord(
+                        style=first.style,
+                        seed=first.seed,
+                        statics=first.statics,
+                        inputs=first.inputs,
+                    )
+                    valid = sum(not run.outside for run in outside)
+                    for seed in range(SEEDS[-1] + 1, 4 * len(SEEDS)):
+                        if valid >= len(SEEDS):
+                            break
+                        control = self.run(
+                            entry, template.with_(seed=seed), repeat=False
+                        )
+                        if not control.failure and not control.outside:
+                            outside.append(control)
+                            valid += 1
         except InputError as error:
             reason = failure_text(error)
         except OutOfTime as error:
@@ -553,19 +662,41 @@ class ProgramReader:
         sites = DrawnSites(self._labels)
         try:
             with sites.capture(bool(self._module.declared_families)):
-                done = invoke_entry(
-                    self._module,
-                    entry.name,
-                    data={name: host_data(decode(v)) for name, v in run.inputs.items()},
-                    static_arguments=[
-                        f"{name}={given}"
-                        for name, given in run.statics.items()
-                        if name in open_names
-                    ],
-                    seed=run.seed,
-                    distributions=backend,
-                    observer=sites,
-                )
+                data = {name: host_data(decode(v)) for name, v in run.inputs.items()}
+                if run.log_weights or run.tensors:
+                    done = sample_program(
+                        self._module,
+                        entry.name,
+                        data=data,
+                        parameters={
+                            **run.log_weights,
+                            **{
+                                k: torch.tensor(json.loads(v))
+                                for k, v in run.tensors.items()
+                            },
+                        },
+                        distributions=backend,
+                        observer=sites,
+                    )
+                else:
+                    done = invoke_entry(
+                        self._module,
+                        entry.name,
+                        data=data,
+                        # Migration can expose a previously fixed axis.
+                        # A partial list is illegal. Let invoke_entry infer
+                        # all the extents from the recorded arrays then.
+                        static_arguments=[
+                            f"{name}={given}"
+                            for name, given in run.statics.items()
+                            if name in open_names
+                        ]
+                        if open_names <= run.statics.keys()
+                        else [],
+                        seed=run.seed,
+                        distributions=backend,
+                        observer=sites,
+                    )
             if len(backend.draws) < len(run.draws):
                 raise DrawMismatch(
                     f"it draws {len(backend.draws)} of the {len(run.draws)} "

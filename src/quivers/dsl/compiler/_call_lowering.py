@@ -1858,12 +1858,23 @@ def _comprehends(expr: LetExprNode) -> bool:
     )
 
 
-_FUNCTION_KERNELS = frozenset(
+_CHECKED_KERNELS = frozenset(
     name
     for name, spec in TENSOR_KERNELS.items()
     if any(operand.kind == "function" for operand in spec.operands)
+    or (
+        spec.surface
+        and any(
+            option.kind == "index" and option.default is None for option in spec.options
+        )
+    )
 )
-"""The kernels that take a function operand."""
+"""Kernels that need their checked form even without named arguments.
+
+A function operand becomes a lambda. A required extent may come from
+the operand type alone, as both factors of a named product do for
+``unflatten(x)``. In either case the checked call already carries it.
+"""
 
 
 def _applies_kernel_options(expr: LetExprNode) -> bool:
@@ -1890,7 +1901,8 @@ def _applies_kernel_options(expr: LetExprNode) -> bool:
     bool
         Whether a builtin that takes options is called with a named
         argument, ``slice`` with a start that is not a literal, a kernel
-        that takes a function operand, or a kernel with static arguments.
+        that takes a function operand or requires an extent, or a kernel
+        with static arguments.
     """
     return any(
         (
@@ -1900,9 +1912,9 @@ def _applies_kernel_options(expr: LetExprNode) -> bool:
             and spec.surface
         )
         or isinstance(node, LetExprCall)
-        and (node.func in OPTION_BUILTINS or node.func in _FUNCTION_KERNELS)
+        and (node.func in OPTION_BUILTINS or node.func in _CHECKED_KERNELS)
         and (
-            node.func in _FUNCTION_KERNELS
+            node.func in _CHECKED_KERNELS
             or any(node.arg_names)
             or (
                 node.func == "slice"

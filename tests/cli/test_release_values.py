@@ -82,10 +82,12 @@ from tests.cli.release_values.program_inputs import (
     InputStyle,
     program_inputs,
     program_plans,
+    scan_extents,
     type_input,
 )
 from tests.cli.release_values.read_programs import ProgramReader
 from tests.cli.release_values.records import (
+    DrawRecord,
     FileRecord,
     ProgramRecord,
     RunRecord,
@@ -492,6 +494,27 @@ def test_inputs_inside_every_law_are_found_together() -> None:
     assert {run.constraint for run in record.aside} <= {"simplex", "positive_definite"}
 
 
+def test_one_factor_is_tried_alongside_two_covariances() -> None:
+    module = loads("""object One : FinSet 1
+object K : FinSet 3
+object R : FinSet 2
+object C : FinSet 3
+program p : One -> One
+    let S : K <- sample InverseWishart(df=6.0, scale_tril=L)
+    let M <- sample MatrixNormal(loc=M0, row_covariance=U, col_covariance=V) [over=[R, C]]
+    return S
+export p
+""").qiec
+    assert module is not None
+    reader = ProgramReader(module, _LAWS, Path("unused"), ())
+    entry = module.entries[0]
+    record = reader.fresh(entry, 60)
+    assert record.runs and not any(run.outside for run in record.runs), record.reason
+    run = record.runs[0]
+    assert "L=factor" in run.style
+    assert not reader.run(entry, run, repeat=True).failure
+
+
 _CHOICE = """object Start : FinSet 1
 object Out : Real 1
 
@@ -520,6 +543,43 @@ def test_inputs_inside_the_law_are_preferred(
     record = ProgramReader(module, {}, Path("unused"), ()).fresh(module.entries[0], 60)
     assert record.runs and all(bool(run.outside) == always for run in record.runs)
     assert [run.constraint for run in record.aside] == ([] if always else ["simplex"])
+
+
+def test_invalid_draws_are_replayed_alongside_valid_controls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The old machine scored out-of-range Bernoulli probabilities."""
+
+    def run(
+        self: ProgramReader, entry: ProgramEntry, given: RunRecord, *, repeat: bool
+    ) -> RunRecord:
+        assert not given.draws
+        if given.seed in {0, 1, 2, 5}:
+            return given.with_(
+                draws=(DrawRecord(family="Normal", value="2.0"),),
+                outside="Bernoulli probs",
+                constraint="unit_interval",
+            )
+        return given.with_(value="0.5")
+
+    monkeypatch.setattr(ProgramReader, "run", run)
+    module = loads(_CHOICE).qiec
+    assert module is not None
+    reader = ProgramReader(module, {}, Path("unused"), ())
+    before = reader.fresh(module.entries[0], 60)
+    assert [record.seed for record in before.runs] == [0, 1, 2, 3, 4, 6]
+    refusal = "Bernoulli probs must be a number from zero to one"
+    after = before.with_(
+        runs=tuple(
+            record.with_(failure=refusal) if record.outside else record
+            for record in before.runs
+        )
+    )
+    assert "rejected 3 Bernoulli draws" in compare_program(before, after)[1]
+    wrong = after.with_(runs=(*after.runs[:-1], after.runs[-1].with_(value="0.6")))
+    assert "value is 0.5 and 0.6" in compare_program(before, wrong)[1]
+    partial = after.with_(runs=(before.runs[0], *after.runs[1:]))
+    assert "some invalid draws were accepted" in compare_program(before, partial)[1]
 
 
 _LABELED = """object Out : Real 1
@@ -689,7 +749,7 @@ def test_a_recorded_change_covers_its_own_difference(
 
 @pytest.mark.parametrize(
     ("cause", "passes"),
-    [(REFUSED_BEFORE, True), (REFUSED_BY_ROW, True)]
+    [(REFUSED_BEFORE, True), (REFUSED_BY_ROW, False)]
     + [(name, False) for name in (REFUSED_UNNAMED, NOT_RUN, NO_COUNTERPART, "")],
 )
 def test_a_program_with_no_comparison_fails_unless_it_is_listed(
@@ -1189,6 +1249,108 @@ def test_a_compiler_correction_cannot_cover_another_seeds_regression() -> None:
         runs=(fixed, fixed.with_(seed=2, runtime="", compiled="null"))
     )
     assert "no compiled log joint" in compare_program(before, missing)[1]
+
+
+def test_a_unit_mass_cycle_also_runs_at_contracting_learned_weights() -> None:
+    source = """object Token : FinSet 1
+object Weight : LogWeight
+
+deduction Loop : Token -> Token [start=A, tolerance=0.15]
+    atoms span, A, seed
+    rule spin : span(I, J, A) |- span(I, J, A) #[learnable]
+    lexicon
+        "seed" : A = seed #[learnable]
+
+program exact : Token -> Weight
+    let value = parse_linear(Loop, sentence, 64)
+    return value
+"""
+    module = loads(source).qiec
+    assert module is not None
+    reader = ProgramReader(module, _LAWS, Path("unused"), (), ["seed"])
+    old = reader.fresh(module.entries[0], 60)
+    assert old.runs, old.reason
+    first = old.runs[0]
+    assert first.inputs == {"sentence": '["seed"]'}
+    weights = first.log_weights
+    r = torch.tensor(weights["Loop.rule.spin:"], dtype=torch.float64)
+    expected = weights["Loop.lex.0"] - torch.log1p(-r.exp())
+    assert float(decode(first.value)) == pytest.approx(float(expected))
+    assert compare_program(old, reader.repeated(old, 60))[0] == "agrees"
+
+
+def test_static_arguments_can_change_while_host_data_stays_fixed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = loads("""object A : FinSet 1
+object Out : Real 1
+program witness[k : Nat](v : Real[Fin k]) : A -> Out
+    let y = sum(v)
+    return y
+""").qiec
+    assert module is not None
+    entry = module.entries[0].with_(parameters=())
+
+    def run(
+        self: ProgramReader, entry: ProgramEntry, given: RunRecord, *, repeat: bool
+    ) -> RunRecord:
+        assert not given.inputs
+        if given.statics["k"] != "2":
+            return given.with_(failure="the result has two states")
+        return given
+
+    monkeypatch.setattr(ProgramReader, "run", run)
+    record = ProgramReader(module, {}, Path("unused"), ()).fresh(entry, 60)
+    assert record.runs and all(run.statics == {"k": "2"} for run in record.runs)
+
+
+def test_a_scan_uses_its_own_specialized_cell_table_extent() -> None:
+    text = """object Input : FinSet 2
+object Out : Real 1
+program cell[n : Nat](t : Real[Fin n]) : Input -> Out
+    let x = sum(t)
+    return x
+"""
+    cell = _entry(text)
+    bound = _entry(text.replace("[n : Nat]", "").replace("Fin n", "Fin 2"))
+    called = bound.with_(name="cell__in_walk_final")
+    assert scan_extents(cell, [cell, called]) == {"n": 2}
+    other = _entry(text.replace("[n : Nat]", "").replace("Fin n", "Fin 3"))
+    assert scan_extents(cell, [called, other.with_(name="cell__in_run_last")]) == {}
+
+
+def test_replay_infers_an_additional_open_axis_from_the_same_data() -> None:
+    text = """object Input : FinSet 2
+object Out : Real 1
+program totals[m : Nat, n : Nat](a : Real[Fin m], b : Real[Fin n]) : Input -> Out
+    let s = sum(a) + sum(b)
+    return s
+"""
+    module = loads(text).qiec
+    assert module is not None
+    reader = ProgramReader(module, _LAWS, Path("unused"), ())
+    before = RunRecord(
+        style="fixed first axis",
+        seed=0,
+        statics={"n": "2"},
+        inputs={"a": "[1.0, 1.0, 1.0]", "b": "[1.0, 1.0]"},
+    )
+    after = reader.run(module.entries[0], before, repeat=True)
+    assert not after.failure
+    assert float(decode(after.value)) == 5
+
+
+def test_named_parameters_recover_their_checked_tensor_shape() -> None:
+    path = Path("docs/examples/qiec/shared-proof-encoder.qvr")
+    module = loads(path.read_text()).qiec
+    assert module is not None
+    reader = ProgramReader(module, _LAWS, path, ["assess_encoded"], ["x", "y"])
+    old = reader.fresh(module.entries[0], 60)
+    assert old.runs, old.reason
+    first = old.runs[0]
+    assert first.inputs["sentence"] == '["x", "y"]'
+    assert first.tensors["encoder.response"] == "[0.375, 0.625, 0.25, 0.8125]"
+    assert compare_program(old, reader.repeated(old, 60))[0] == "agrees"
 
 
 def test_deduction_input_uses_the_declared_lexicon() -> None:

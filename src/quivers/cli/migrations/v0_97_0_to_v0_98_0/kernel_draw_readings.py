@@ -54,7 +54,9 @@ releases and needs no note.
 A step that runs a program at an integer it observes as a class runs it at
 the element there: the argument is bound before the step,
 ``let k_element = from_int[Fin 3](k)``. An observed argument must name a runtime
-value, so a literal argument is bound too.
+value, so a literal argument is bound too. In a computation that calls
+the program, the kernel identifies the argument that needs the conversion.
+The computation takes the expression directly.
 
 Which names change type is the compiler's report, read from the target
 check of the migrated file
@@ -204,16 +206,25 @@ def site_bound(view: SchemaView) -> int:
     int
         The names the drawing steps bind, each converted once and declared
         at most once in a header, the arguments of those steps, each bound
-        at an element once, and the parameters of the programs.
+        at an element once, the arguments of calls in computations,
+        and the parameters of the programs.
     """
-    return sum(
-        2 * len(step_bindings(view, step)) + len(view.fields(step, "args"))
-        for step in _steps(view)
-        if view.kind(step) in _ROLES
-    ) + sum(
-        len(view.fields(vertex.id, "params"))
-        for vertex in view.schema.vertices
-        if view.kind(vertex.id) == "program_decl"
+    return (
+        sum(
+            2 * len(step_bindings(view, step)) + len(view.fields(step, "args"))
+            for step in _steps(view)
+            if view.kind(step) in _ROLES
+        )
+        + sum(
+            len(view.fields(vertex.id, "params"))
+            for vertex in view.schema.vertices
+            if view.kind(vertex.id) == "program_decl"
+        )
+        + sum(
+            len(view.fields(vertex.id, "arguments"))
+            for vertex in view.schema.vertices
+            if view.kind(vertex.id) == "qiec_call_computation"
+        )
     )
 
 
@@ -435,6 +446,11 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
         observed at two types.
     """
     checked = context.unit.checked(context.path)
+    # Casting a cell's index to Int would erase the extent mismatch that
+    # the chain-entry collector refuses. Keep it visible through the last
+    # round even when another feature still edits the file.
+    if checked.failure_code == "qiec-chain-entry":
+        return []
     if changes := _inconsistent_class_count(view, context, checked):
         return changes
     observed = selections(view, checked)
@@ -474,7 +490,11 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
             if use not in returned
             and not _is_conversion(view, parents, use, conversion)
             and not (
+                # An open weight vector can determine a latent's extent.
+                # A named class has its own extent, so its old positional
+                # read must stay independent of the table's host axis.
                 _is_class(binding.element, binding.read)
+                and isinstance(fin_extent(binding.read), IndexVariable)
                 and _open_vector_index(view, parents, observed, use)
             )
         ]
@@ -489,7 +509,10 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
         edits.extend(replace_span(view, use, name) for use in reads)
     for argument, step, type_ in entered:
         within = set(_subtree(view, argument))
-        if within & renamed or _is_element(view, parents, argument, step):
+        if within & renamed or (
+            view.kind(step) != "qiec_call_computation"
+            and _is_element(view, parents, argument, step)
+        ):
             continue
         line, _ = line_column(view.source, view.span(step)[0])
         element = context.unit.spelled(context.path, line, render_static(type_))
@@ -499,6 +522,9 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
                 f"`{render_static(type_)}`, for which the file has no name"
             )
         text = view.text(argument)
+        if view.kind(step) == "qiec_call_computation":
+            edits.append(replace_span(view, argument, f"from_int[{element}]({text})"))
+            continue
         stem = (
             "observed"
             if view.kind(argument) == "let_literal"
@@ -542,6 +568,17 @@ def _bindings(
 
     def add(key: str, binding: _Binding) -> None:
         first = found.setdefault((key, binding.name), binding)
+        # A cell can score its own input using an open emission table.
+        # Its domain fixes the input type. The inferred table width is
+        # not a second declaration of the datum.
+        if (
+            first.step is None
+            and binding.step is not None
+            and binding.role == "datum"
+            and checked.failure is None
+            and isinstance(fin_extent(binding.read), IndexVariable)
+        ):
+            return
         if first.read != binding.read:
             line, column = line_column(view.source, view.span(binding.step or key)[0])
             raise MigrationError(
@@ -552,7 +589,10 @@ def _bindings(
             )
 
     for item in checked.element_parameters:
-        if not item.line:
+        # A composite scan's generated step binds private names such as
+        # h$x_t at the apply site. Only the original cell and the caller
+        # have source binders to rewrite.
+        if not item.line or "$" in item.name:
             continue
         program = _declared_at(view, item)
         add(
@@ -823,10 +863,11 @@ def _holding(
 def _entered(
     view: SchemaView, context: FileContext, checked: CheckedFile
 ) -> list[tuple[str, str, TypeExpr]]:
-    """The arguments at which a file's steps run programs that observe a class.
+    """The arguments at which a file runs programs that observe a class.
 
-    A program's header declares the datum it observes, and a step that runs
-    the program passes it as an argument.
+    The header declares the observed datum. A program step passes the
+    datum by name. A computation can pass an expression, whose required
+    type the checker reports after instantiating the callee.
 
     Parameters
     ----------
@@ -840,7 +881,7 @@ def _entered(
     Returns
     -------
     list[tuple[str, str, TypeExpr]]
-        Each observed argument, its step, and the element type of
+        Each observed argument, its step or computation call, and the type of
         the parameter that takes it.
     """
     observed = {
@@ -848,15 +889,63 @@ def _entered(
         for draw in checked.codomain_draws
         if draw.kind == "observe" and _is_class(draw.element, draw.read)
     }
-    if not observed:
+    if not observed and checked.position_argument is None:
         return []
+    flat = context.unit.flat_program(context.path)
     declared = {
         item.name: tuple(parameter.name for parameter in item.value_parameters)
-        for item in context.unit.flat_program(context.path).module.statements
+        for module in (flat.checking, flat.module)
+        if module is not None
+        for item in module.statements
         if isinstance(item, ProgramDecl)
     }
     referents = context.unit.referents(context.path)
     found: list[tuple[str, str, TypeExpr]] = []
+    if checked.position_argument is not None:
+        position, expected = checked.position_argument
+        location = (checked.failure_line, checked.failure_column + 1)
+        for vertex in view.schema.vertices:
+            call = vertex.id
+            if view.kind(call) not in (
+                "qiec_handle_computation",
+                "qiec_call_computation",
+            ):
+                continue
+            if line_column(view.source, view.span(call)[0]) != location:
+                continue
+            # Checking a handler can place the diagnostic at the handler
+            # rather than its immediate body. Only follow a direct call.
+            if view.kind(call) == "qiec_handle_computation":
+                body = view.field(call, "body")
+                if body is None or view.kind(body) != "qiec_call_computation":
+                    continue
+                call = body
+            callee = view.field(call, "callee")
+            if callee is None:
+                continue
+            program = referents.get(view.span(callee)[0], "")
+            parameters = declared.get(program, ())
+            arguments = view.fields(call, "arguments")
+            if position is None:
+                # A scan with one implicit finite domain parameter takes
+                # the sequence before its explicit arguments. from_int
+                # acts pointwise on the sequence and preserves its length.
+                domains = [
+                    item.type
+                    for item in checked.element_parameters
+                    if item.program == program
+                ]
+                if (
+                    program in declared
+                    and len(arguments) == len(parameters) + 1
+                    and domains == [expected]
+                ):
+                    found.append((arguments[0], call, expected))
+            elif (
+                position < min(len(parameters), len(arguments))
+                and (program, parameters[position]) in observed
+            ):
+                found.append((arguments[position], call, expected))
     for step in _steps(view):
         run = view.field(step, "morphism") if view.kind(step) in _ROLES else None
         if run is None:

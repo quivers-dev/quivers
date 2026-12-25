@@ -10,11 +10,15 @@ axis it claims is refused with a stable code.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import torch
 
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import Compiler, loads, parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.modeling import Model
 from quivers.qiec import (
     QiecModule,
     dumps,
@@ -302,7 +306,7 @@ export main
 """
 
 
-def test_the_compiled_runtime_flattens_and_splits_named_axes() -> None:
+def test_the_compiled_runtime_flattens_and_splits_named_axes(tmp_path: Path) -> None:
     data = {
         "x": {
             "dims": ["A", "B"],
@@ -313,3 +317,20 @@ def test_the_compiled_runtime_flattens_and_splits_named_axes() -> None:
     value = loads(_PROGRAM).run("main", data=data, seed=0).value
     assert isinstance(value, torch.Tensor)
     assert float(value) == 8.0
+
+    # The bound program compiles steps from the source. The checker alone
+    # knows that the product of size six has factors of sizes two and three.
+    path = tmp_path / "product.qvr"
+    path.write_text(_PROGRAM)
+    bound = Model.from_file(path, entry="main").bind(data)
+    assert isinstance(bound.program, MonadicProgram)
+    x = bound.tensor_data()["x"]
+    assert isinstance(x, torch.Tensor)
+    given = {"x": x}
+    drawn = bound.program.rsample(bound.input, observations=given)
+    assert isinstance(drawn, torch.Tensor)
+    assert drawn.item() == 8.0
+    mapped = bound.program.rsample(bound.input, torch.Size([3]), observations=given)
+    assert isinstance(mapped, torch.Tensor)
+    torch.testing.assert_close(mapped, x.new_full((3,), 8.0))
+    assert bound.program.log_joint(bound.input, given).item() == 0.0
