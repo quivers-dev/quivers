@@ -12,6 +12,4 @@ Both types can also be constructed directly in Python.
 
 ::: quivers.continuous.inline
 
-::: quivers.continuous.inline.ParameterDomain
-
 ::: quivers.continuous.supports
