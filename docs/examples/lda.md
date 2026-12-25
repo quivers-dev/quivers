@@ -117,7 +117,7 @@ source = source.replace(
     "program lda(alpha : Real, beta : Real)",
     "program lda(alpha : Real, beta : Real, "
     "doc_idx : Int[Fin Token], "
-    "token_idx : Int[Fin Token], w : Int[Fin Token])",
+    "token_idx : Int[Fin Token], w : (Fin Vocab)[Fin Token])",
     1,
 )
 specification = Model(source)
