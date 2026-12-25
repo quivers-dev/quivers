@@ -6,9 +6,9 @@ import pytest
 import torch
 
 from quivers.dsl import loads
-from quivers.effects.checked_program import CheckedProgram
 from quivers.qiec.evaluator import EvaluationError
 from quivers.special._native_library import native_operator
+from tests.dsl._checked_runtime import checked_program
 
 _CAPTURED = """object Run : FinSet 1
 object Out : Real 2
@@ -28,8 +28,7 @@ export run
 
 
 def test_window_visits_active_lags_and_rebinds_captured_records() -> None:
-    model = loads(_CAPTURED).morphism
-    assert isinstance(model, CheckedProgram)
+    model = checked_program(_CAPTURED)
     domain = torch.zeros((1, 1), dtype=torch.float64)
     starts = torch.tensor([1.0, 3.0, 5.0], dtype=torch.float64)
     weights = torch.tensor([1.0, -2.0, 4.0], dtype=starts.dtype)
@@ -97,8 +96,7 @@ def test_window_propagates_failure_from_an_active_lag() -> None:
         "chosen": torch.tensor(False),
         "initial": torch.zeros(1, dtype=domain.dtype),
     }
-    model = loads(source).morphism
-    assert isinstance(model, CheckedProgram)
+    model = checked_program(source)
     with pytest.raises(EvaluationError, match="sqrt is applied outside its domain"):
         model.rsample(domain, observations=given)
 
