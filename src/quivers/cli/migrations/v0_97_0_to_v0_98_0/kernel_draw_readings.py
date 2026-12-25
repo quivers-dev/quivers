@@ -889,7 +889,7 @@ def _entered(
         for draw in checked.codomain_draws
         if draw.kind == "observe" and _is_class(draw.element, draw.read)
     }
-    if not observed:
+    if not observed and checked.position_argument is None:
         return []
     flat = context.unit.flat_program(context.path)
     declared = {
@@ -926,7 +926,22 @@ def _entered(
             program = referents.get(view.span(callee)[0], "")
             parameters = declared.get(program, ())
             arguments = view.fields(call, "arguments")
-            if (
+            if position is None:
+                # A scan with one implicit finite domain parameter takes
+                # the sequence before its explicit arguments. from_int
+                # acts pointwise on the sequence and preserves its length.
+                domains = [
+                    item.type
+                    for item in checked.element_parameters
+                    if item.program == program
+                ]
+                if (
+                    program in declared
+                    and len(arguments) == len(parameters) + 1
+                    and domains == [expected]
+                ):
+                    found.append((arguments[0], call, expected))
+            elif (
                 position < min(len(parameters), len(arguments))
                 and (program, parameters[position]) in observed
             ):

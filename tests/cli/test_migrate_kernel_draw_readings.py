@@ -695,3 +695,29 @@ export module Apply(R : Rule)
     migrated = hop.migrate(source)
     assert b"respond(x, from_int[Fin 2](response))" in migrated
     loads(migrated.decode())
+
+
+def test_a_scan_receives_a_sequence_of_finite_elements_from_integer_callers() -> None:
+    source = b"""object Symbol : FinSet 2
+object State : FinSet 2
+object Tick : Real 1
+
+program cell(symbol, previous) : Symbol * State -> State
+    marginalize z : State <- Categorical(probs=transition[previous])
+        observe symbol <- Categorical(probs=emission[z])
+    return z
+
+define chain = scan(cell, init=start)
+
+program law(start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin 2]) : Symbol -> Tick
+    let path <- apply chain [start, transition, emission]
+    let total = 0.0
+    return total
+
+define read(symbols : Int[Fin 3]) : Real !{score} =
+    law(symbols, [1.0, 0.0], [[1.0, 0.0], [1.0, 0.0]], [[1.0, 0.0], [0.0, 1.0]])
+"""
+    migrated = hop.migrate(source)
+    assert b"law(from_int[Fin 2](symbols)," in migrated
+    assert hop.migrate(migrated) == migrated
+    assert loads(migrated.decode()).qiec is not None
