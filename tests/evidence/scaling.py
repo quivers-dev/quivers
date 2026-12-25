@@ -764,7 +764,9 @@ def chain_work(states: int, length: int) -> int:
     int
         Scalar operations.
     """
-    source = HMM.replace("State : FinSet 2", f"State : FinSet {states}")
+    source = HMM.replace("State : FinSet 2", f"State : FinSet {states}").replace(
+        "StateProbs : Real 2", f"StateProbs : Real {states}"
+    )
     if states not in _CHAINS:
         model = loads(source).morphism
         assert isinstance(model, MonadicProgram)
