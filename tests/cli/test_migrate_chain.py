@@ -205,6 +205,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.95.0",
         "v0.96.0",
         "v0.97.0",
+        "v0.98.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -695,7 +696,8 @@ _TOLD_APART = (
         False,
         "signature Study\n    alphabet Sigma\n\nobject alphabet : FinSet 1",
     ),
-    ("v0.97.0", "HEAD", False, "schema pairup [x y : A, z : B] : A -> A * B"),
+    ("v0.97.0", "v0.98.0", False, "schema pairup [x y : A, z : B] : A -> A * B"),
+    ("v0.98.0", "HEAD", True, "object Level : FinSet 3"),
 )
 
 
@@ -1199,7 +1201,10 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert ("v0.95.0", "v0.96.0") in IDENTITY_PAIRS
     # the release hop carries the release's feature rewrites and refusals
     assert ("v0.96.0", "v0.97.0") not in IDENTITY_PAIRS
-    assert ("v0.97.0", "HEAD") not in IDENTITY_PAIRS
+    assert ("v0.97.0", "v0.98.0") not in IDENTITY_PAIRS
+    assert ("v0.98.0", "HEAD") in IDENTITY_PAIRS
+    assert _manifest.snapshot_for("v0.98.0") == "v0.98.0"
+    assert commit_id("v0.97.0") != commit_id("v0.98.0") == commit_id("HEAD")
     assert _manifest.snapshot_for("v0.97.0") == "v0.97.0"
     assert commit_id("v0.97.0") != commit_id("HEAD")
     assert compose_migration("v0.97.0", "HEAD")(source) == source

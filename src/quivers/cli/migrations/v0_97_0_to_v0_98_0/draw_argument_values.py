@@ -120,7 +120,9 @@ def _headed(argument: bytes) -> bytes:
 FEATURE = Feature(
     name="draw_argument_values",
     file_collectors=(_refuse_word_heads,),
-    source_rule_coverage=frozenset(_HEADS),
+    # The released argument and argument-list rules now use the expression
+    # grammar. Only the heads inspected above can lose a reading.
+    source_rule_coverage=frozenset({"_draw_arg", "_program_value_arguments", *_HEADS}),
     probes=(
         IdentityProbe(
             name="every-released-argument",
