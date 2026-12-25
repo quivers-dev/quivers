@@ -135,6 +135,9 @@ jobs:
             tests/qiec/test_tensor_compile.py::test_a_position_projection_compiles_only_where_its_check_holds \
             tests/dsl/test_written_axis_order.py::test_the_instance_computation_compiles_to_a_tensor_function \
             tests/dsl/test_reused_plan_host_data.py \
+            tests/cli/test_release_values.py::test_the_previous_release_is_tagged_on_another_commit \
+            tests/test_positions.py::test_short_series_replays_a_boolean_finiteness_guard \
+            'tests/transpile/test_finite_inputs_numeric.py::test_a_host_scores_the_positions_and_no_other_number[pyro-object]' \
             tests/qiec/test_wasm_text.py::test_quote_string \
             tests/qiec/test_tabulation.py::test_squared_table_mean_preserves_warm_scores_and_derivatives \
             tests/qiec/test_axis_kernels.py::test_worker_product_keeps_fusible_means_visible \
