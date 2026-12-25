@@ -318,7 +318,7 @@ from quivers.dsl.step_resolution import (
     resolve_step_dist,
 )
 from quivers.dsl.family_schemas import FAMILY_ALIASES, PARAMETER_ALIASES
-from quivers.dsl.pure_builtins import EAGER_BUILTINS, PURE_BUILTINS
+from quivers.dsl.pure_builtins import EAGER_BUILTINS, PURE_BUILTINS, STRING_PRIMITIVES
 from quivers.dsl.kernel_options import literal_option
 from quivers._traced import opaque_call
 from quivers.qiec._distribution_axes import native_event_rank
@@ -351,6 +351,8 @@ from quivers.qiec import (
 )
 from quivers.qiec._models import QiecModel
 from quivers.qiec.elimination import nodes
+from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.primitives import IMPLEMENTATIONS
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.terms import Call as CheckedCall, Computation, Local
 from quivers.qiec.terms import (
@@ -12334,8 +12336,9 @@ class _ProgramsMixin:
                 raise CompileError(f"unknown operator: {node.op}")
             left_scalar = _real_literal(node.left)
             right_scalar = _real_literal(node.right)
+            string_op = STRING_PRIMITIVES.get(node.op)
 
-            def _binop(env: dict) -> torch.Tensor:
+            def _binop(env: dict) -> torch.Tensor | str:
                 # A real literal beside a floating tensor applies as a
                 # number, which takes the tensor's dtype exactly as a
                 # dimensionless tensor of the literal would.
@@ -12354,6 +12357,17 @@ class _ProgramsMixin:
                     r = right_fn(env)
                 # Promote scalar / int values to tensors.
                 if not isinstance(l, torch.Tensor):
+                    # A pattern can compare the string payload of a constructor.
+                    # The checked primitive takes the strings as they stand.
+                    if (
+                        isinstance(l, str)
+                        and isinstance(r, str)
+                        and string_op is not None
+                    ):
+                        return cast(
+                            torch.Tensor | str,
+                            IMPLEMENTATIONS[string_op](NumberDomain.default(), l, r),
+                        )
                     l = _real_tensor(l, r)
                 if not isinstance(r, torch.Tensor):
                     r = _real_tensor(r, l)
