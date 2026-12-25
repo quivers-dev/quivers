@@ -138,8 +138,8 @@ def copy_sources(source: Path, target: Path) -> None:
     shutil.copytree(source, target, ignore=skipped)
 
 
-def extract_revision(revision: str, target: Path) -> None:
-    """Write the repository's QVR files at a revision into a directory.
+def extract_revision(revision: str, target: Path, repository: Path) -> None:
+    """Write a repository's QVR files at a revision into a directory.
 
     The manifests and data of each top directory that holds a QVR file are
     written with them.
@@ -150,13 +150,15 @@ def extract_revision(revision: str, target: Path) -> None:
         The revision.
     target : Path
         The directory, which is made.
+    repository : Path
+        The root of the repository's working tree.
 
     Raises
     ------
     subprocess.CalledProcessError
         If the repository has no such revision.
     """
-    git = ("git", "-C", str(REPOSITORY))
+    git = ("git", "-C", str(repository))
     listed = subprocess.run(
         [*git, "ls-tree", "-r", "-z", "--name-only", revision],
         capture_output=True,
@@ -743,7 +745,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         before, after = work / "before", work / "after"
         if not before.exists():
             if given.ref is not None:
-                extract_revision(given.ref, before)
+                extract_revision(given.ref, before, REPOSITORY)
             else:
                 copy_sources(given.directory, before)
         refused: dict[str, str] = {}

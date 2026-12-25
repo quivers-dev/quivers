@@ -9,6 +9,7 @@ earlier release's environment is the command
 from __future__ import annotations
 
 import sys
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -200,12 +201,40 @@ def test_a_package_is_copied_with_its_build(tmp_path: Path) -> None:
 
 
 def test_a_revision_is_read_with_its_manifests_and_data(tmp_path: Path) -> None:
-    extract_revision("v0.97.0", tmp_path / "tree")
-    package = tmp_path / "tree/docs/examples/source/ccg"
-    assert (package / "qvr.toml").is_file()
-    assert (package / "ccg/lexicon.qvr").is_file()
-    assert (tmp_path / "tree/demos/noisy-parser/candidate-a.json").is_file()
-    assert not (tmp_path / "tree/grammars").exists()
+    """The committed files are read, of the directories that hold QVR files."""
+    repository = tmp_path / "repository"
+    kept = {
+        "docs/ccg/qvr.toml": "[package]\n",
+        "docs/ccg/ccg/lexicon.qvr": "object A : FinSet 2\n",
+        "demos/candidate-a.json": "{}\n",
+        "demos/page [draft].qvr.md": "a page\n",
+    }
+    left = {
+        "grammars/schema.json": "{}\n",
+        "docs/ccg/build.py": "",
+    }
+    for name, text in {**kept, **left}.items():
+        (repository / name).parent.mkdir(parents=True, exist_ok=True)
+        (repository / name).write_text(text)
+    git = ["git", "-C", str(repository)]
+    author = ["-c", "user.name=a", "-c", "user.email=a@example.org"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run(
+        [*git, *author, "-c", "commit.gpgsign=false", "commit", "-qm", "one"],
+        check=True,
+    )
+    subprocess.run([*git, "tag", "one"], check=True)
+    (repository / "docs/ccg/ccg/lexicon.qvr").write_text("object A : FinSet 3\n")
+    (repository / "docs/later.qvr").write_text("object B : FinSet 2\n")
+    tree = tmp_path / "tree"
+    extract_revision("one", tree, repository)
+    read = {
+        path.relative_to(tree).as_posix(): path.read_text()
+        for path in tree.rglob("*")
+        if path.is_file()
+    }
+    assert read == kept
 
 
 def test_a_refusal_is_of_the_file_its_reason_names(tmp_path: Path) -> None:
