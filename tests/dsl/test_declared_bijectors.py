@@ -21,10 +21,10 @@ from quivers.continuous.declared_checks import (
     DeclarationCheckError,
     check_declared_bijector,
 )
-from quivers.dsl import lower_flat_to_qiec
+from quivers.dsl import loads, lower_flat_to_qiec
 from quivers.dsl.modules import interpret_source
 from quivers.modeling import Model
-from quivers.qiec import QiecModule
+from quivers.qiec import KernelError, QiecModule
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.program_runtime import run_program
 
@@ -311,3 +311,59 @@ def test_a_member_may_run_a_handled_program_that_marginalizes() -> None:
     trace = Model(HANDLED, entry="fit").bind({"y": 1.0}).trace({})
     assert trace.log_joint is not None
     assert float(trace.log_joint.sum()) == pytest.approx(expected, rel=1e-6)
+
+
+_COUPLED = """object One : FinSet 1
+
+bijector Offset[n : Nat, m : Nat](a : Real[Fin (n + m)], b : Real[Fin ({second})]) : Real -> Real
+    define forward(x : Real) : Real !{{}} =
+        return x + sum(for i : Fin n. 1.0) + 10.0 * sum(for j : Fin m. 1.0)
+    define inverse(y : Real) : Real !{{}} =
+        return y - sum(for i : Fin n. 1.0) - 10.0 * sum(for j : Fin m. 1.0)
+    define log_abs_det_jacobian(x : Real) : Real !{{}} =
+        return 0.0
+
+program seen(a : Real[Fin 5], b : Real[Fin 8], y : Real) : One -> One
+    observe y <- Transformed(base=Normal(loc=0.0, scale=1.0), transforms=Offset(a=a, b=b))
+    return y
+
+export seen
+"""
+
+
+def test_sizes_two_parameters_fix_together_are_found() -> None:
+    """Lengths 5 and 8 give ``n = 2`` and ``m = 3``, an offset of 32."""
+    source = _COUPLED.format(second="n + m + m")
+    data = {"a": [0.0] * 5, "b": [0.0] * 8, "y": 33.0}
+    run = run_program(_module(source), "seen", data=data, sites={})
+    assert float(run.log_joint) == pytest.approx(_normal(1.0, 0.0, 1.0), rel=1e-12)
+    tensors = {
+        "a": torch.zeros(5, dtype=DTYPE),
+        "b": torch.zeros(8, dtype=DTYPE),
+        "y": torch.tensor([33.0], dtype=DTYPE),
+    }
+    compiled = loads(source).morphism.log_joint(torch.zeros(1, 1), tensors)
+    assert float(compiled) == pytest.approx(_normal(1.0, 0.0, 1.0), rel=1e-6)
+
+
+@pytest.mark.parametrize("second", ["n + m", "n + n + m + m"])
+def test_sizes_no_use_can_fix_are_refused_at_the_declaration(second: str) -> None:
+    """The two lengths are multiples of one sum, which fixes neither size.
+
+    Parameters
+    ----------
+    second : str
+        The second parameter's length.
+    """
+    declaration = _COUPLED.format(second=second).partition("program seen")[0]
+    with pytest.raises(KernelError) as refused:
+        _module(declaration)
+    assert "bijector 'Offset' binds n, m, which no parameter's" in str(refused.value)
+
+
+def test_lengths_no_sizes_give_are_refused_by_the_binders_names() -> None:
+    """Lengths 5 and 4 ask for a negative ``m``."""
+    source = _COUPLED.format(second="n + m + m").replace("Real[Fin 8]", "Real[Fin 4]")
+    with pytest.raises(QiecDiagnosticError) as refused:
+        _module(source)
+    assert "extent 'm' has no nonnegative integer solution" in str(refused.value)

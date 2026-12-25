@@ -213,7 +213,11 @@ from quivers.qiec.families import (
     FamilyParameter,
     constraint_element,
 )
-from quivers.qiec.family_shapes import match_family_shapes
+from quivers.qiec.family_shapes import (
+    match_family_shapes,
+    open_binders_text,
+    undetermined_binders,
+)
 from quivers.qiec.kernel_application import kernel_result_type
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.tensor_kernels import KernelTypeError
@@ -2689,13 +2693,19 @@ def _plated_sample_type(
         ) from error
     # A signature read off ranks and event dimensions names its own axes; one
     # a family states has binders a construction may have to write.
-    if family.shape_signature is not None and not written and signature.unfixed_binders:
-        raise KernelError(
-            f"distribution {family.name!r}: no shape fixes "
-            f"{', '.join(map(repr, signature.unfixed_binders))}; write the static "
-            f"arguments [{', '.join(binder.name for binder in signature.telescope)}]",
-            "qiec-distribution",
-        )
+    if family.shape_signature is not None and not written:
+        try:
+            unfixed = open_binders_text(
+                signature, undetermined_binders(signature, actual_shapes, declared)
+            )
+        except (ValueError, TypeError) as error:
+            raise KernelError(
+                f"distribution {family.name!r}: {error}", "qiec-distribution"
+            ) from error
+        if unfixed is not None:
+            raise KernelError(
+                f"distribution {family.name!r}: {unfixed}", "qiec-distribution"
+            )
     try:
         try:
             natural = match_family_shapes(

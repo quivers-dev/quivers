@@ -179,6 +179,7 @@ from quivers.qiec.family_shapes import (
     instantiate_family_shapes,
     match_family_shapes,
     static_argument_conflict,
+    unsolved_extent,
 )
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -14212,9 +14213,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                                 ),
                                 code="qiec-program",
                             )
+            reason = (
+                unsolved_extent(record.shape_signature, actual, declared)
+                if record.shape_signature is not None
+                else None
+            )
             self._fail(
                 step,
-                f"family {record.name!r} has incompatible or underdetermined parameter/event extents",
+                f"family {record.name!r} has incompatible or underdetermined "
+                "parameter/event extents" + (f": {reason}" if reason else ""),
                 code="qiec-program",
             )
         for position in tied:

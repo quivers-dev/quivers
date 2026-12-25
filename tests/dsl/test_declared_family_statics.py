@@ -15,6 +15,7 @@ import pytest
 import torch
 
 from quivers.continuous.declared_checks import check_declared_family
+from quivers.dsl import loads as compile_source
 from quivers.dsl import lower_flat_to_qiec, parse
 from quivers.dsl.compiler.core import CompileError
 from quivers.dsl.modules import interpret_source
@@ -291,6 +292,105 @@ def test_written_sizes_cross_the_wire_and_inferred_ones_leave_no_field() -> None
     first = run_program(written, "seen", data=data, sites={"rate": 0.5}).log_joint
     second = run_program(restored, "seen", data=data, sites={"rate": 0.5}).log_joint
     assert float(first) == float(second)
+
+
+_COUPLED = """object Trial : FinSet 1
+
+distribution Paired[n : Nat, m : Nat](a : Real[Fin (n + m)], b : Real[Fin (n + m + m)]) : Real
+    define log_density(y : Real) : Real !{{}} =
+        return y * (sum(for i : Fin n. 1.0) + 10.0 * sum(for j : Fin m. 1.0))
+
+program seen(a : Real[Fin {first}], b : Real[Fin {second}], y : Real) : Trial -> Trial
+    observe y <- Paired(a=a, b=b)
+    return y
+
+export seen
+"""
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "sizes"), [(5, 8, (2, 3)), (5, 7, (3, 2)), (4, 4, (4, 0))]
+)
+def test_sizes_that_two_shapes_fix_together_are_not_written(
+    first: int, second: int, sizes: tuple[int, int]
+) -> None:
+    """Neither argument gives a binder its size alone, and the two do.
+
+    Parameters
+    ----------
+    first : int
+        The first argument's length, ``n + m``.
+    second : int
+        The second argument's length, ``n + 2 m``.
+    sizes : tuple[int, int]
+        The binders' only sizes at those lengths.
+    """
+    source = _COUPLED.format(first=first, second=second)
+    a, b, expected = [0.0] * first, [0.0] * second, 2.0 * (sizes[0] + 10.0 * sizes[1])
+    run = run_program(_lower(source), "seen", data={"a": a, "b": b, "y": 2.0}, sites={})
+    assert float(run.log_joint) == expected
+    data = {"a": torch.tensor(a), "b": torch.tensor(b), "y": torch.tensor([2.0])}
+    program = compile_source(source).morphism
+    assert float(program.log_joint(torch.zeros(1, 1), data)) == expected
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "reason"),
+    [
+        (5, 4, "extent 'm' has no nonnegative integer solution"),
+        (5, 12, "extent 'n' has no nonnegative integer solution"),
+    ],
+)
+def test_lengths_no_sizes_give_are_refused(
+    first: int, second: int, reason: str
+) -> None:
+    """The refusal names the binder whose only size would be negative.
+
+    Parameters
+    ----------
+    first : int
+        The first argument's length.
+    second : int
+        The second argument's length.
+    reason : str
+        What the refusal says of the binder.
+    """
+    with pytest.raises(QiecDiagnosticError) as refused:
+        _lower(_COUPLED.format(first=first, second=second))
+    assert reason in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("length", "second", "reason"),
+    [
+        ("n + n + m", 8, "extent 'm' has no nonnegative integer solution"),
+        ("n + n + m + m", 10, "no shape fixes 'n', 'm'; write the static arguments"),
+    ],
+    ids=["fractional", "underdetermined"],
+)
+def test_lengths_that_leave_a_size_open_or_fractional_are_refused(
+    length: str, second: int, reason: str
+) -> None:
+    """Dependent lengths fix neither binder; others fix no whole one.
+
+    Parameters
+    ----------
+    length : str
+        The second argument's length in the declaration.
+    second : int
+        Its length at the draw, beside a first argument of length 5.
+    reason : str
+        What the refusal says of the binders.
+    """
+    first = "n + m + m" if length == "n + n + m" else "n + m"
+    source = (
+        _COUPLED.format(first=5, second=second)
+        .replace("b : Real[Fin (n + m + m)]", f"b : Real[Fin ({length})]")
+        .replace("a : Real[Fin (n + m)]", f"a : Real[Fin ({first})]")
+    )
+    with pytest.raises(QiecDiagnosticError) as refused:
+        _lower(source)
+    assert reason in str(refused.value)
 
 
 def test_the_checks_run_at_given_sizes() -> None:
