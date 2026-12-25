@@ -888,7 +888,7 @@ def compare_program(
             continue
         return "differs", detail
     if correction:
-        return "differs", correction
+        return "differs", f"corrected compiled log joint density: {correction}"
     return "agrees", f"{len(before.runs)} runs"
 
 

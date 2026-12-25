@@ -2,7 +2,90 @@
 # lacks: its number of programs compared goes above the first table, and each
 # program that is not compared goes last, with a reason.
 
+compared."1/8" = 163
+compared."3/8" = 153
+
 [[domain]]
 constraint = "simplex"
 reason = "v0.97.0 divided probabilities by their sum"
 row = "simplex_literals"
+
+[[change]]
+file = "embedded/tests/cli/test_migrate_scan_bindings_line_105_1.qvr"
+program = "prog"
+difference = "corrected compiled log joint density"
+reason = "The old tensor plan resampled an intermediate kernel site, so the previous compiled value varies even at the same draws. The corrected density must agree with both machine evaluations."
+changelog = "The tensor compiler now scores each intermediate draw in a composition of kernels at the value given for that site."
+
+[[change]]
+file = "tests/transpile/fixtures/steps/scan_cell_reads_matrix_data.qvr"
+program = "cell"
+difference = "corrected compiled log joint density"
+reason = "The previous tensor plan omitted a coordinate of the observed vector. Both machine evaluations include it."
+changelog = "The tensor compiler now scores every coordinate of a vector observation whose distribution parameter is computed in a `let` binding."
+
+[[uncompared]]
+file = "embedded/tests/cli/test_migrate_named_law_values_line_135_0.qvr"
+program = "native"
+cause = "it is no entry point"
+reason = "This legacy method call compiles to a native morphism outside QIEC. The fixture checks the QIEC refusal."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_gaussian_chain_marginalization_line_278_1.qvr"
+program = "kf"
+cause = "the innovation covariance"
+reason = "The test conditions the scan on covariance matrices. Its independent Gaussian draws of readout and noise do not give valid matrices at these seeds."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_gaussian_chain_marginalization_line_278_1.qvr"
+program = "kf_step"
+cause = "it is no entry point"
+reason = "The scan wrapper binds the Kalman step's captured matrices."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_template_factory_observations_line_240_4.qvr"
+program = "response"
+cause = "expected 1 static arguments, got 0"
+reason = "The previous QIEC validator rejects this unspecialized type parameter. The template test specializes A before binding the model."
+
+[[uncompared]]
+file = "embedded/tests/test_dsl_composition_rules_line_484_1.qvr"
+program = "p"
+cause = "its file has no checked module"
+reason = "This product-fuzzy composition instantiates a morphism parameter in a native program outside QIEC."
+
+[[uncompared]]
+file = "embedded/tests/test_ordered_logistic_line_273_3.qvr"
+program = "ordinal"
+cause = "OrderedLogistic cutpoints must be strictly increasing"
+reason = "This fixture conditions the cutpoints on an ordered vector. Independent Normal draws fail that condition at the recorded seeds."
+
+[[uncompared]]
+file = "embedded/tests/transpile/test_audit_fix_numpyro_line_160_2.qvr"
+program = "p"
+cause = "return input of handler '__program_accumulate' does not inhabit"
+reason = "The NumPyro rendering fixture returns a LogisticNormal vector whose size differs from the previous machine's declared result."
+
+[[uncompared]]
+file = "tests/transpile/fixtures/families/relaxedbernoulli.qvr"
+program = "relaxedbernoulli_fixture"
+cause = "expected argument value > -1, got -1.0"
+reason = "The released family fixture sets probs to one. The old host sampler encounters a logarithm at that boundary."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_authored_decoder_law_line_30_0.qvr"
+program = "measure"
+cause = "no runtime clauses are attached for handler"
+reason = "The authored decoder needs runtime clauses for its law. The previous standalone machine has none for this handler."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_marginalized_chain_simulation_line_211_1.qvr"
+program = "lg_step"
+cause = "it is no entry point"
+reason = "The linear Gaussian scan step is internal to the chain and takes its matrices from the outer program."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_program_static_applications_line_159_1.qvr"
+program = "sub"
+cause = "its file has no checked module"
+reason = "The negative test constructs the incompatible application separately. This extracted string contains only the uninstantiated morphism template."
