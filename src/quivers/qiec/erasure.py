@@ -59,7 +59,7 @@ from quivers.qiec.axes import (
     family_of,
     product_components,
 )
-from quivers.qiec.canonical import tensor_shape, tensor_type
+from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId, SourceOrigin
 from quivers.qiec.index_sort_types import index_sort_families
@@ -215,7 +215,7 @@ class FiniteLayout:
         self.declarations = declarations
         self.pinned = pinned
         self._alternatives: dict[TypeExpr, tuple[ElementAlternative, ...] | None] = {}
-        self._visiting: set[TypeExpr] = set()
+        self._visiting: set[TypeApplication] = set()
 
     def alternatives(self, type_: TypeExpr) -> tuple[ElementAlternative, ...] | None:
         """The alternatives of a named type held as its ordinal.
@@ -240,9 +240,14 @@ class FiniteLayout:
             return None
         if type_ in self._alternatives:
             return self._alternatives[type_]
-        if type_ in self._visiting:
-            # A recursive family has infinitely many elements.
-            return None
+        # Recursive fields can grow their arguments, as in Nest[A * A]
+        # inside Nest[A]. A nested use such as Box[Box[Bool]] still
+        # terminates because the inner application is a proper subterm.
+        for outer in self._visiting:
+            if outer.constructor == type_.constructor and not any(
+                node == type_ for node in _models(outer.arguments)
+            ):
+                return None
         self._visiting.add(type_)
         try:
             found = self._read(type_)
@@ -549,6 +554,17 @@ def module_layout(module: QiecModule) -> FiniteLayout:
     """
     declarations = ModuleFamilies(module)
     candidates: set[TypeExpr] = set()
+    # A host law retains its declared element type and its support.
+    # Pin these elements across the entire module so a term passed to
+    # log_prob and the law that reads it agree on the representation.
+    for node in _models(tuple((c.parameters, c.type) for c in module.computations)):
+        if (
+            isinstance(node, TypeApplication)
+            and (element := sampled_element(node)) is not None
+        ):
+            candidates.update(
+                t for t in _models(element) if isinstance(t, TypeApplication)
+            )
     for types, substitution in _instances(module, declarations):
         for application in open_applications(types):
             candidates.add(substitute_type(application, substitution))
