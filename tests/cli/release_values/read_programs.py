@@ -433,13 +433,17 @@ class ProgramReader:
                         self._module.entries,
                     )
                     inputs = {name: encode(value, {}) for name, value in given.items()}
-                    if json.dumps(inputs, sort_keys=True) in seen:
+                    # A generated scan row can use a size only in its
+                    # result. Its input values do not fix that size.
+                    statics = program_statics(entry, style)
+                    key = json.dumps([inputs, statics], sort_keys=True)
+                    if key in seen:
                         continue
-                    seen.add(json.dumps(inputs, sort_keys=True))
+                    seen.add(key)
                     template = RunRecord(
                         style=style.described(),
                         seed=SEEDS[0],
-                        statics=program_statics(entry, style),
+                        statics=statics,
                         inputs=inputs,
                     )
                     runs = [self.run(entry, template, repeat=False)]

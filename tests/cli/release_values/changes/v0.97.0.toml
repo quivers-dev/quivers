@@ -65,6 +65,38 @@ difference = "corrected compiled log joint density"
 reason = "The released tensor plan for prior >> likelihood redrew the intermediate value. Both machine scores and the corrected compiled score must agree at the recorded draw."
 changelog = "The tensor compiler now scores each intermediate draw in a composition of kernels at the value given for that site."
 
+[[change]]
+file = "docs/examples/source/kumaraswamy_bounded_outcome.qvr"
+program = "kumaraswamy_regression"
+difference = "corrected compiled log joint density"
+reason = "The old tensor plan lost precision near the endpoints and assigned negative infinity to a finite density. Both machine scores and the corrected compiled score must agree."
+changelog = "Kumaraswamy log densities retain precision near zero and one in the reference machine and in compiled programs."
+
+[[change]]
+file = "embedded/tests/dsl/test_pushforwards_line_225_1.qvr"
+program = "p"
+difference = "corrected compiled log joint density"
+reason = "The old tensor plan evaluated the inverse of an exponential transform outside its image and returned NaN. Both machine scores and the corrected compiled score give negative infinity."
+changelog = "Scalar and vector pushforwards give observations outside their image zero density."
+
+[[uncompared]]
+file = "embedded/tests/transpile/fixtures/_generate_families_line_475_29.qvr"
+program = ""
+cause = "v0.97.0's normalization was no distribution"
+reason = "This generates the RelaxedOneHotCategorical fixture whose four weights are all zero. The migration refuses to normalize them."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_chain_entry_index_line_282_3.qvr"
+program = "step_cell"
+cause = "it is no entry point of its module"
+reason = "The cell receives its scores and centers through stepped_chain, whose scan marginalizes the two states."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_marginalized_chain_static_states_line_287_1.qvr"
+program = "switch_step"
+cause = "it is no entry point of its module"
+reason = "The switching scan binds the static state size and passes the transition, emission and bonus tables to its cell."
+
 [[uncompared]]
 file = "embedded/tests/continuous/test_categorical_probability_validation_line_124_0.qvr"
 program = ""

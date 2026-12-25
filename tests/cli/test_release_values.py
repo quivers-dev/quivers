@@ -1248,6 +1248,31 @@ program exact : Token -> Weight
     assert compare_program(old, reader.repeated(old, 60))[0] == "agrees"
 
 
+def test_static_arguments_can_change_while_host_data_stays_fixed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = loads("""object A : FinSet 1
+object Out : Real 1
+program witness[k : Nat](v : Real[Fin k]) : A -> Out
+    let y = sum(v)
+    return y
+""").qiec
+    assert module is not None
+    entry = module.entries[0].with_(parameters=())
+
+    def run(
+        self: ProgramReader, entry: ProgramEntry, given: RunRecord, *, repeat: bool
+    ) -> RunRecord:
+        assert not given.inputs
+        if given.statics["k"] != "2":
+            return given.with_(failure="the result has two states")
+        return given
+
+    monkeypatch.setattr(ProgramReader, "run", run)
+    record = ProgramReader(module, {}, Path("unused"), ()).fresh(entry, 60)
+    assert record.runs and all(run.statics == {"k": "2"} for run in record.runs)
+
+
 def test_a_scan_uses_its_own_specialized_cell_table_extent() -> None:
     text = """object Input : FinSet 2
 object Out : Real 1
