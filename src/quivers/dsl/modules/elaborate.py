@@ -42,12 +42,14 @@ from quivers.dsl.ast_nodes import (
     QiecEffectBinder,
     QiecEffectDecl,
     QiecIndexBinder,
+    QiecInterpretationDecl,
     QiecTypeBinder,
     QiecFiniteKind,
     QiecTypeKind,
     QiecFunctionType,
     QiecProductType,
     QiecFamilyConstructor,
+    DeductionBound,
     DeductionDecl,
     DeductionView,
     DeductionExtension,
@@ -111,6 +113,8 @@ from quivers.dsl.ast_nodes import (
     ScoreStep,
     SemiringDecl,
 )
+from quivers.dsl._bound_certificates import SlotNames, certificate_slots
+from quivers.dsl.compiler._deduction_presentation import DeductionPresentationError
 from quivers.dsl.compiler._options import get_program_effects
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
@@ -177,8 +181,10 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError, unfinished_form
 from quivers.dsl.parser.qiec import _walk_type
 from quivers.dsl.parser.scopes import FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
+from quivers.qiec._deduction_witness import CERTIFICATE
 from quivers.qiec.names import (
     MODULE_SEPARATOR,
+    local_segment,
     member_name,
     module_qualified,
     split_member,
@@ -1404,9 +1410,10 @@ class Witness:
 
     Parameters
     ----------
-    statements : QiecComputationDecl, RelationSpec, or a tuple of statements
-        The module boundary's realized computation or relation, or the
-        declarations a program item's witness consists of.
+    statements : a computation, interpretation, relation, or tuple of statements
+        The module boundary's realized computation or relation, an
+        interpretation at a functor's argument, or the declarations a
+        program item's witness consists of.
     message : str
         The mismatch it reports when it does not check.
     location : SourceLocation
@@ -1416,13 +1423,15 @@ class Witness:
     def __init__(
         self,
         statements: QiecComputationDecl
+        | QiecInterpretationDecl
         | RelationSpec
         | tuple[QiecComputationDecl | ProgramDecl, ...],
         message: str,
         location: SourceLocation,
     ) -> None:
         self.statements: tuple[
-            QiecComputationDecl | RelationSpec | ProgramDecl, ...
+            QiecComputationDecl | QiecInterpretationDecl | RelationSpec | ProgramDecl,
+            ...,
         ] = statements if isinstance(statements, tuple) else (statements,)
         self.message = message
         self.location = location
@@ -1605,20 +1614,20 @@ def map_type(
     return result
 
 
-def at_line(statement: QiecComputationDecl, line: int) -> QiecComputationDecl:
-    """A generated computation with every node of it at one line.
+def at_line[S: Statement](statement: S, line: int) -> S:
+    """A generated declaration with every node of it at one line.
 
     Parameters
     ----------
-    statement : QiecComputationDecl
-        The computation.
+    statement : Statement
+        The declaration.
     line : int
         The line that stands for what generated it.
 
     Returns
     -------
-    QiecComputationDecl
-        The computation, whose refusal at any part is located at the line.
+    Statement
+        The declaration, whose refusal at any part is located at the line.
     """
 
     def moved(node: dx.Model) -> dx.Model | None:
@@ -1626,8 +1635,10 @@ def at_line(statement: QiecComputationDecl, line: int) -> QiecComputationDecl:
         return node.with_(line=line) if located else None
 
     result = _map_node(statement, moved)
-    if not isinstance(result, QiecComputationDecl):
-        raise TypeError(f"a computation moved to {type(result).__name__}")
+    if not isinstance(result, type(statement)):
+        raise TypeError(
+            f"a {type(statement).__name__} moved to {type(result).__name__}"
+        )
     return result
 
 
@@ -1866,6 +1877,22 @@ class ModuleSystem:
         # The region instances the programs emitted, whose scopes'
         # spellings `spellings` records; `emit` fills it.
         self.spelled: list[Context] = []
+        # The checking program's interpretations over the deductions functors
+        # are applied to, one per instance.
+        self.interpretations: list[Witness] = []
+        self._interpreted_instances: set[str] = set()
+        # The bound of each deduction parameter an interpretation is over,
+        # by the parameter's flat name, and the folds of those
+        # interpretations, which the checking program states and does not
+        # define.
+        self.bounds: dict[str, DeductionBound] = {}
+        self.bound_folds: list[str] = []
+        # What each functor's interpretations cover beyond their bounds, as
+        # its interface states it.
+        self._covered: dict[tuple[ModuleIdentity, str], tuple[str, ...]] = {}
+        self._slot_names: dict[NestedModule, SlotNames] = {}
+        # Where each functor application is first written.
+        self._sites: dict[ModuleIdentity, SourceLocation] = {}
         self.laws: list[LawObligation] = []
         self.tests: tuple[TestDecl, ...] = ()
         self.experiments: tuple[ExperimentDecl, ...] = ()
@@ -3063,6 +3090,7 @@ class ModuleSystem:
             ),
             instance="" if reason is None else stamp,
         )
+        self._sites.setdefault(applied, location)
         context = self.context(applied)
         for parameter, argument in zip(parameters, arguments, strict=True):
             signature = self.signature_expr(parameter.signature, context)
@@ -4980,11 +5008,14 @@ class ModuleSystem:
                 )
 
     def _state_requirements(self) -> None:
-        """Add each generic computation's requirements to its interface entries.
+        """Add what generic code requires and covers to its interface entries.
 
-        An entry naming the computation, in its declaring module or in one
-        re-exporting it, gets one ``requires D.atom(...)`` line per
-        requirement after its declaring line.
+        An entry naming a generic computation or a functor, in its declaring
+        module or in one re-exporting it, gets one ``requires D.atom(...)``
+        line per requirement after its declaring line, and one
+        ``interprets ...`` line per interpretation with clauses for rules,
+        laws or leaves beyond its parameter's bound (`_cover`), since the
+        functor applies only to deductions its interpretations cover.
         """
         stated: dict[tuple[ModuleIdentity, str], tuple[str, ...]] = {}
         for parameter, required in (self._requirements or {}).items():
@@ -4999,6 +5030,8 @@ class ModuleSystem:
                     for _, requirement in sorted(required.items())
                 ),
             )
+        for key, lines in self._covered.items():
+            stated[key] = (*stated.get(key, ()), *lines)
         if not stated:
             return
         for identity, checked in list(self.graph.checked.items()):
@@ -7627,8 +7660,358 @@ class ModuleSystem:
             specialized = self.specialize(scoped, context, mode, out, emitted)
             self.check_markers(specialized, context)
             self._record_specialized(specialized, context, mode)
+            if isinstance(specialized, QiecInterpretationDecl):
+                interpreted = self._interpreted(specialized, context, mode)
+                if interpreted is None:
+                    continue
+                specialized = interpreted
             out.append(specialized)
         return active
+
+    def _interpreted(
+        self, declaration: QiecInterpretationDecl, context: Context, mode: Mode
+    ) -> QiecInterpretationDecl | None:
+        """Read an interpretation whose deduction is a module.
+
+        An interpretation over a functor's deduction parameter is checked
+        at the parameter's bound, where its functor is. At an application
+        it is the interpretation of the argument with the clauses whose
+        rule, law or leaf the argument has, exactly as one written over
+        the argument, and the checking program checks it with a refusal
+        located at the application (`Witness`).
+
+        Parameters
+        ----------
+        declaration : QiecInterpretationDecl
+            The walked interpretation.
+        context : Context
+            The region instance it comes from.
+        mode : Mode
+            The program being built.
+
+        Returns
+        -------
+        QiecInterpretationDecl or None
+            The interpretation over its bound or its deduction, or None
+            for one placed among the checking program's own statements.
+
+        Raises
+        ------
+        ModuleError
+            With code ``module-application`` if the module is no
+            deduction, ``name-unknown`` if the parameter's bound states no
+            certificates, or ``signature-mismatch`` if the argument has a
+            rule, law or leaf without a clause.
+        """
+        module = self._marked.get(declaration.deduction)
+        if module is None:
+            return declaration
+        location = self.location(
+            context.region,
+            declaration.line - self.offsets.get(context.region.file, 0),
+            declaration.col,
+        )
+        application = self._application(context.identity)
+        if isinstance(module, ParameterModule):
+            signature = self.parameter_signature(module)
+            core = signature.identity
+            if signature.deduction is not None and isinstance(core, NestedModule):
+                bound = self._bound(module, signature, location)
+                read = declaration.with_(deduction=bound.name)
+                if application is None:
+                    self._cover(declaration, module, core)
+                    self.bound_folds.append(declaration.name)
+                    return read
+                self._require_clauses(
+                    declaration, module, self._slots_of(core), application
+                )
+                self.bound_folds.append(declaration.name)
+                return self._witness_interpretation(read, module, application)
+        elif isinstance(module, NestedModule) and (
+            self._declared_as(module, frozenset({"deduction_decl"})) is not None
+        ):
+            slots = self._slots_of(module)
+            if application is None:
+                raise TypeError("only an application passes a deduction as a module")
+            self._require_clauses(declaration, module, slots, application)
+            held = frozenset(slots.slots())
+            read = declaration.with_(
+                deduction=self.flat(module.parent, module.name),
+                clauses=tuple(
+                    clause
+                    for clause in declaration.clauses
+                    if (clause.constructor_kind, clause.constructor) in held
+                ),
+            )
+            if mode == "runtime":
+                return read
+            return self._witness_interpretation(read, module, application)
+        raise module_error(
+            "module-application",
+            f"interpretation {local_segment(declaration.name)!r} folds the proofs of "
+            "a deduction, "
+            f"and {self.written_module_at(module, location)} is a module; it names a "
+            "deduction or a "
+            "parameter `K : Deduction extends S`",
+            location,
+        )
+
+    def _application(self, identity: ModuleIdentity) -> AppliedModule | None:
+        """The innermost functor application a region instance lies in.
+
+        Parameters
+        ----------
+        identity : ModuleIdentity
+            The instance.
+
+        Returns
+        -------
+        AppliedModule or None
+            The application, or None for code no application instantiates.
+        """
+        current = identity
+        while isinstance(current, NestedModule):
+            current = current.parent
+        return current if isinstance(current, AppliedModule) else None
+
+    def _slots_of(self, identity: NestedModule) -> SlotNames:
+        """The clause slots of a deduction or a deduction signature.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            Its identity.
+
+        Returns
+        -------
+        SlotNames
+            The slots an interpretation of its certificates fills.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item``, at its declaration, if its rules
+            have no presentation.
+        """
+        found = self._slot_names.get(identity)
+        if found is None:
+            try:
+                found = certificate_slots(self._composed(identity))
+            except DeductionPresentationError as error:
+                declared = self._declared_as(identity, _DEDUCTION_STATEMENTS)
+                assert declared is not None
+                context, vid = declared
+                raise module_error(
+                    "signature-item",
+                    str(error),
+                    self.vertex_location(context.region, vid),
+                ) from error
+            self._slot_names[identity] = found
+        return found
+
+    def _bound(
+        self,
+        parameter: ParameterModule,
+        signature: SignatureValue,
+        location: SourceLocation,
+    ) -> DeductionBound:
+        """The bound of a deduction parameter an interpretation is over.
+
+        Parameters
+        ----------
+        parameter : ParameterModule
+            The parameter.
+        signature : SignatureValue
+            Its signature, ``Deduction extends S``.
+        location : SourceLocation
+            The interpretation.
+
+        Returns
+        -------
+        DeductionBound
+            The bound, recorded in `bounds`.
+
+        Raises
+        ------
+        ModuleError
+            With code ``name-unknown``, if the bound states no
+            certificates, with the reason.
+        """
+        for item in signature.withheld:
+            if item.name == CERTIFICATE:
+                raise module_error(
+                    "name-unknown",
+                    f"module {self.written_module_at(parameter, location)} exports "
+                    f"no {CERTIFICATE!r}, which the interpretation folds: {item.reason}",
+                    location,
+                )
+        core, weights = signature.identity, signature.weights
+        # A bound that fixes no semiring states no certificates.
+        assert isinstance(core, NestedModule) and weights is not None
+        self._slots_of(core)
+        name = module_display(parameter)
+        return self.bounds.setdefault(
+            name,
+            DeductionBound(
+                name=name,
+                declaration=self._composed(core),
+                algebra=weights.algebra,
+                carrier_name=weights.carrier_name,
+            ),
+        )
+
+    def _cover(
+        self,
+        declaration: QiecInterpretationDecl,
+        parameter: ParameterModule,
+        core: NestedModule,
+    ) -> None:
+        """Record what an interpretation covers beyond its parameter's bound.
+
+        Parameters
+        ----------
+        declaration : QiecInterpretationDecl
+            The interpretation.
+        parameter : ParameterModule
+            Its parameter.
+        core : NestedModule
+            The parameter's signature.
+        """
+        functor = parameter.functor
+        if not isinstance(functor, NestedModule):
+            return
+        listed = frozenset(self._slots_of(core).slots())
+        beyond = [
+            f"{clause.constructor_kind} {clause.constructor}"
+            for clause in declaration.clauses
+            if (clause.constructor_kind, clause.constructor) not in listed
+        ]
+        if beyond:
+            key = (functor.parent, functor.name)
+            line = (
+                f"interprets {', '.join(beyond)} of {parameter.name} beyond "
+                f"{core.name}, in {local_segment(declaration.name)}"
+            )
+            if line not in self._covered.get(key, ()):
+                self._covered[key] = (*self._covered.get(key, ()), line)
+
+    def _require_clauses(
+        self,
+        declaration: QiecInterpretationDecl,
+        argument: ModuleIdentity,
+        slots: SlotNames,
+        application: AppliedModule,
+    ) -> None:
+        """Check that an interpretation has a clause for each slot of an argument.
+
+        Parameters
+        ----------
+        declaration : QiecInterpretationDecl
+            The interpretation.
+        argument : ModuleIdentity
+            The deduction its functor is applied to, or another functor's
+            parameter.
+        slots : SlotNames
+            The argument's slots, those of its bound for a parameter.
+        application : AppliedModule
+            The application.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-mismatch``, at the application, naming
+            the slots without a clause and the clauses that name no slot.
+        """
+        given = tuple(
+            (clause.constructor_kind, clause.constructor)
+            for clause in declaration.clauses
+        )
+        held = slots.slots()
+        laws = {("rule", law.local): law.name for law in slots.laws}
+        missing = [
+            f"the structural law {laws[slot]!r} (`rule {slot[1]} = ...`)"
+            if slot in laws
+            else f"{slot[0]} {slot[1]!r}"
+            for slot in held
+            if slot not in given
+        ]
+        if not missing:
+            return
+        unread = [f"{kind} {name!r}" for kind, name in given if (kind, name) not in held]
+        shown = self.written_module_at(argument, self._sites[application])
+        raise module_error(
+            "signature-mismatch",
+            f"{self._interpretation_at(declaration, argument, application)}: no clause "
+            f"interprets {', '.join(missing)} of {shown}"
+            + (
+                f"; its clauses for {', '.join(unread)} name no rule, law or leaf "
+                f"of {shown}"
+                if unread
+                else ""
+            ),
+            self._sites[application],
+        )
+
+    def _interpretation_at(
+        self,
+        declaration: QiecInterpretationDecl,
+        argument: ModuleIdentity,
+        application: AppliedModule,
+    ) -> str:
+        """How a diagnostic names an interpretation at an application.
+
+        Parameters
+        ----------
+        declaration : QiecInterpretationDecl
+            The interpretation.
+        argument : ModuleIdentity
+            The deduction it is over.
+        application : AppliedModule
+            The application.
+
+        Returns
+        -------
+        str
+            ``F(D): interpretation 'n' over D``.
+        """
+        site = self._sites[application]
+        return (
+            f"{self.written_module_at(application, site)}: interpretation "
+            f"{local_segment(declaration.name)!r} over "
+            f"{self.written_module_at(argument, site)}"
+        )
+
+    def _witness_interpretation(
+        self,
+        declaration: QiecInterpretationDecl,
+        argument: ModuleIdentity,
+        application: AppliedModule,
+    ) -> None:
+        """Place an interpretation at an argument in the checking program.
+
+        A functor's body is walked more than once, to read what its
+        application allocates and to emit it, and its interpretations are
+        placed once.
+
+        Parameters
+        ----------
+        declaration : QiecInterpretationDecl
+            The interpretation over the argument.
+        argument : ModuleIdentity
+            The argument.
+        application : AppliedModule
+            The application.
+        """
+        if declaration.name in self._interpreted_instances:
+            return
+        self._interpreted_instances.add(declaration.name)
+        self.interpretations.append(
+            Witness(
+                declaration,
+                self._interpretation_at(declaration, argument, application),
+                self._sites[application],
+            )
+        )
 
     def _record_specialized(
         self, statement: Statement, context: Context, mode: Mode

@@ -97,6 +97,47 @@ def test_every_use_of_the_released_name_is_renamed_and_loads() -> None:
     loads(migrated)
 
 
+JUDGMENT = """import std.semiring
+
+object Domain : FinSet 1
+
+deduction signature Core deriving (Fold)
+    atoms a, imp, box
+    rule detach : X, imp(X, Y) |- Y
+OPEN
+deduction D[W = std.semiring.Boolean] : Domain -> Domain
+    extends Core
+    rule start : |- box(a)
+
+define first(x : Core.FAMILYItem) : Core.FAMILYItem !{} =
+    case x
+        Core.FAMILYimp(y, z) =>
+            return y
+        _ =>
+            return x
+"""
+
+
+@pytest.mark.parametrize(
+    ("opened", "released", "current"),
+    [
+        ("    rule nothing : box(a) |- a\n", "at_item_item.", ""),
+        ("    rule nothing : box(Z) |- a\n", "at_item_item_item.", "at_item."),
+    ],
+    ids=["nothing-open", "another-slot-open"],
+)
+def test_a_variable_that_is_a_judgment_fixes_its_slots(
+    opened: str, released: str, current: str
+) -> None:
+    """``X`` of ``X, imp(X, Y) |- Y`` is an item in every extension, so the
+    family's name no longer lists its sort, and lists the slots the rules do
+    leave open. Mutation caught: the released name read with today's slots."""
+    source = JUDGMENT.replace("OPEN\n", opened + "\n")
+    migrated = _migrated({"main.qvr": source.replace("FAMILY", released)})["main.qvr"]
+    assert migrated == source.replace("FAMILY", current)
+    loads(migrated)
+
+
 def test_a_signature_declaring_the_atoms_itself_keeps_its_name() -> None:
     """One file holds both a local ``Reified`` and none of the library's."""
     source = (

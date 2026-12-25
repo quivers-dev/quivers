@@ -69,6 +69,27 @@ def _slots(source: str) -> dict[tuple[int, str], list[str]]:
     return found
 
 
+def test_a_variable_that_is_a_whole_judgment_marks_no_slot() -> None:
+    """``X`` of ``X, link(X, Y) |- Y`` stands for an item, so only the slot an
+    offset reaches is a position, whichever item the rule passes on."""
+    source = (
+        _HEADER
+        + """deduction D[W = std.semiring.Boolean] : Word -> Word
+    atoms a
+    constructor link : Item * Item -> Item
+    constructor at : Int * Item -> Item
+    constructor note : Int -> Item
+    rule start : a |- at(0, a)
+    rule step : at(N, K) |- at(N + 1, K)
+    rule detach : X, link(X, Y) |- Y
+    rule forget : note(M) |- a
+"""
+    )
+    migrated = _unit({"main.qvr": source})["main.qvr"]
+    assert migrated == source.replace("Int * Item", "Nat, Item").replace(" * ", ", ")
+    loads(migrated)
+
+
 @pytest.mark.parametrize("record", _RECORDED, ids=lambda record: record["name"])
 def test_the_hop_writes_the_released_verdict(
     record: dict[str, str | list[tuple[int, str, int, str]]], tmp_path: Path

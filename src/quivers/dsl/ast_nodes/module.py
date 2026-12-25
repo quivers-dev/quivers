@@ -3,7 +3,7 @@
 import didactic.api as dx
 
 from quivers._values import ValueModel
-from quivers.dsl.ast_nodes.declarations import Statement
+from quivers.dsl.ast_nodes.declarations import DeductionDecl, Statement
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 
@@ -234,6 +234,30 @@ class Spellings(dx.Model):
         )
 
 
+class DeductionBound(dx.Model):
+    """What generic code knows of the deduction of a module parameter.
+
+    Parameters
+    ----------
+    name
+        The parameter's flat name, which an interpretation over the
+        parameter names as its deduction and which qualifies the
+        parameter's families.
+    declaration
+        The bound's signature as a deduction extending it alone, composed:
+        the rules and structural laws every argument has.
+    algebra
+        The shipped algebra realizing the bound's semiring.
+    carrier_name
+        The kernel type holding its elements.
+    """
+
+    name: str
+    declaration: DeductionDecl
+    algebra: str
+    carrier_name: str
+
+
 class Module(ValueModel):
     """A complete .qvr program (sequence of statements).
 
@@ -285,6 +309,9 @@ class Module(ValueModel):
         deduction generates the instances of a class at its families where
         they are called, and so does its stand-in; the abstract type of a
         module signature has the instances the signature states.
+    bounds
+        For a checking program, the bound of each deduction parameter an
+        interpretation folds the certificates of.
     """
 
     statements: tuple[Statement, ...] = dx.field(default_factory=tuple)
@@ -296,6 +323,7 @@ class Module(ValueModel):
     specialized: tuple[str, ...] = dx.field(default_factory=tuple)
     spellings: Spellings | None = None
     deduction_families: tuple[str, ...] = dx.field(default_factory=tuple)
+    bounds: tuple[DeductionBound, ...] = dx.field(default_factory=tuple)
 
     @dx.model_validator()
     def _validate_abstract(self) -> None:
@@ -320,4 +348,4 @@ class Module(ValueModel):
             )
 
 
-__all__ = ["ImportedCode", "LineSpan", "Module"]
+__all__ = ["DeductionBound", "ImportedCode", "LineSpan", "Module"]

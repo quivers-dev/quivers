@@ -2416,10 +2416,15 @@ class _DeductionElaboration:
             self._declare_deduction_instances(system)
             self._deductions[declaration.name] = system
         maps = declare_index_maps(self)
+        # An interpretation over a deduction parameter folds certificates,
+        # which are never reindexed; its check refuses its options.
+        bounds = frozenset(bound.name for bound in self.source.syntax.bounds)
         for statement in self.source.syntax.statements:
-            if not isinstance(
-                statement, QiecInterpretationDecl
-            ) or not declares_reindexing(statement):
+            if (
+                not isinstance(statement, QiecInterpretationDecl)
+                or statement.deduction in bounds
+                or not declares_reindexing(statement)
+            ):
                 continue
             system = self._deductions.get(statement.deduction)
             if system is None:

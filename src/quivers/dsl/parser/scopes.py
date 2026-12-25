@@ -379,6 +379,9 @@ REFERENCE_POSITIONS: dict[tuple[str, str], Position] = {
     ("qiec_effect_request", "target"): "request",
     ("module_path", "name"): "module",
     ("module_application", "functor"): "module",
+    # The deduction whose proofs an interpretation folds: a deduction, or a
+    # module parameter that stands for one.
+    ("interpretation_decl", "deduction"): "module",
 }
 """Reference positions whose trailing segments are read as members of a value.
 Every reference position not listed is ``other``."""
@@ -446,7 +449,6 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("ident_list", "<child>"),
         ("identity_expr", "object"),
         ("interpretation_clause", "operation"),
-        ("interpretation_decl", "deduction"),
         ("judgment_rule", "conclusion"),
         ("judgment_rule", "premises"),
         ("judgment_sort", "argument"),

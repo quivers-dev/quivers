@@ -688,6 +688,7 @@ def qiec_projection(module: surface.Module) -> surface.Module:
         checking=module.checking,
         abstract=module.abstract,
         specialized=module.specialized,
+        bounds=module.bounds,
     )
 
 

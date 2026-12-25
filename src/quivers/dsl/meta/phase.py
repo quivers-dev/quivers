@@ -810,6 +810,7 @@ class _MetaPhase:
                     ),
                 ),
                 specialized=self.source.specialized,
+                bounds=self.source.bounds,
             ),
             generated=tuple(generated),
             assertions=outcomes,

@@ -20,6 +20,7 @@ from quivers.cli.migrations._features import (
 )
 from quivers.cli.migrations._unit import MigrationUnit
 from quivers.cli.migrations.v0_97_0_to_v0_98_0 import (
+    bound_interpretations,
     deduction_functors,
     generated_field_types,
     structural_step_families,
@@ -28,6 +29,7 @@ from tests.cli._migration_support import parse_at
 from tests.dsl.deductions.test_deduction_bounds import _outcomes
 
 FEATURES = (
+    bound_interpretations.FEATURE,
     deduction_functors.FEATURE,
     generated_field_types.FEATURE,
     structural_step_families.FEATURE,

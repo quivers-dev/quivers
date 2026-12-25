@@ -971,6 +971,14 @@ def _interpret_module_language(
             CheckSite(line=line, message=witness.message, location=witness.location)
         )
     checking.extend(_assemble(graph, checking_files, phase_one, interfaces))
+    # An interpretation at an argument is checked after the one at the
+    # parameter it is an instance of, whose refusals name the clause.
+    for witness in system.interpretations:
+        line = next_line + len(checks)
+        checking.extend(at_line(statement, line) for statement in witness.statements)
+        checks.append(
+            CheckSite(line=line, message=witness.message, location=witness.location)
+        )
     checking = _place_programs(
         checking, [item for item in skolems if isinstance(item, ProgramDecl)]
     )
@@ -992,9 +1000,10 @@ def _interpret_module_language(
             statements=tuple(checking),
             imported=_imported_code(graph, spans),
             checking=True,
-            abstract=tuple(system.abstract),
             spellings=spellings,
+            abstract=(*system.abstract, *system.bound_folds),
             deduction_families=tuple(system.deduction_families),
+            bounds=tuple(system.bounds.values()),
         ),
         checks=tuple(checks),
         laws=tuple(system.laws),

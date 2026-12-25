@@ -127,6 +127,7 @@ if TYPE_CHECKING:
         LetFactorCase,
     )
     from quivers.dsl.ast_nodes.module import (
+        DeductionBound,
         ImportedCode,
         ImportedModule,
         LineSpan,
@@ -576,6 +577,7 @@ __all__ = [
     "ContractionDecl",
     "ContractionInput",
     "DecoderDecl",
+    "DeductionBound",
     "DeductionDecl",
     "DeductionView",
     "DiscreteConstructor",

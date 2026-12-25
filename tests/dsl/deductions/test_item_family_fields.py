@@ -9,11 +9,15 @@ run programs over such families, derive their classes, and pin the refusals.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from quivers.dsl import loads
+from quivers.dsl.meta import expand_meta, persisting_meta_library
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.incremental import ArtifactStore, engine_identity
 from tests.dsl.deductions.test_deduction_bounds import _outcomes
 
 CORE = """import std.semiring
@@ -149,6 +153,32 @@ def test_a_family_s_instances_use_the_instances_at_items(clause: str) -> None:
     }
 
 
+def test_a_clause_s_instance_is_derived_once() -> None:
+    """Mutation caught: the clause's instance derived a second time for the
+    family that calls it."""
+    flat = interpret_source(CORE + DEDUCTION + DERIVED + "deriving (Eq) for K.Item\n")
+    expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
+    names = [item.name for item in expansion.generated]
+    assert "K.Item.eq" in names and "K.Item.show" in names
+    assert len(names) == len(set(names))
+
+
+def test_a_kept_derivation_brings_the_instances_it_calls(tmp_path: Path) -> None:
+    """A second expansion reads every derivation from the store, with the
+    result of the first. Mutation caught: the family's instances read and
+    those they call left out."""
+    flat = interpret_source(CORE + DEDUCTION + DERIVED)
+    with persisting_meta_library(
+        ArtifactStore(tmp_path / "cache"), engine=engine_identity()
+    ):
+        first, second = (
+            expand_meta(flat.module, module_name="main", file_path="main.qvr")
+            for _ in range(2)
+        )
+    assert "K.Item.eq" in {item.name for item in first.generated}
+    assert second.generated == first.generated
+
+
 def test_instances_at_certificates_come_with_the_family_s() -> None:
     """Every family a deduction generates has the instances its use in a
     field calls. Mutation caught: the items' instances alone."""
@@ -221,6 +251,18 @@ def test_a_functor_s_family_holds_the_items_of_its_parameter() -> None:
     each argument. Mutation caught: instances at the parameter's items
     missing from either program."""
     assert _outcomes(CORE + DEDUCTION + FUNCTOR + APPLIED, {}) == {"functor": "passed"}
+
+
+def test_an_instance_at_a_parameter_s_items_is_stated_alone() -> None:
+    """The checking program lists it with the computations it states and
+    does not define. Mutation caught: the stand-in's instance checked as a
+    definition, which calls itself."""
+    flat = interpret_source(CORE + DEDUCTION + FUNCTOR + APPLIED)
+    assert flat.checking is not None
+    expansion = expand_meta(flat.checking, module_name="main", file_path="main.qvr")
+    stated = {item.name for item in expansion.generated if "#D:Item." in item.name}
+    assert stated
+    assert stated <= set(expansion.module.abstract)
 
 
 def test_an_imported_functor_s_family_holds_the_items_of_its_parameter() -> None:

@@ -354,8 +354,10 @@ def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     * ``"int"`` or ``"item"`` when a declared item constructor's slot is
       written ``Nat``, ``Int`` or ``Item``;
     * ``"item"`` when they fill it with an atom or an application (which
-      no position slot holds), when it is a binder's bound variable, or
-      when a variable connects it with such a slot;
+      no position slot holds), when it is a binder's bound variable, when
+      a rule's premise or conclusion is a variable that also fills it
+      (``X, imp(X, Y) |- Y``), or when a variable connects it with such a
+      slot;
     * ``"slot<k>"`` otherwise: one of the open classes, numbered in order
       of appearance, of slots the rules connect by shared variables. Every
       slot of a class has one sort in any deduction extending the
@@ -429,6 +431,10 @@ def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
 
         for pattern in rule.patterns:
             visit(pattern)
+        # A variable that is a whole judgment stands for an item.
+        for pattern in rule.patterns:
+            if isinstance(pattern, TypeName) and pattern.name in variables:
+                forced.setdefault(variables[pattern.name], "item")
     decided: dict[tuple[str, int], str] = {}
     for slot, sort in forced.items():
         root = find(slot)
