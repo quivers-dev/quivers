@@ -42,7 +42,7 @@ def _stanc(rendered: str) -> None:
         ("marginalize z <- Bernoulli(probs=0.4)", "select(z, location, 0.0)", 2),
         (
             "marginalize z : Row <- Categorical(probs=[0.2, 0.3, 0.5])",
-            "location + real(z)",
+            "location + real(int(z))",
             1,
         ),
     ],

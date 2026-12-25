@@ -43,7 +43,7 @@ object Values : Real 1
 
 program frequencies(log_frequency : Real[Fin 2], log_evidence : Real[Fin {N}, Fin 2]) : Participant -> Values
     marginalize z : Model <- Categorical(logits=log_frequency) [over=Participant, reduction=logsumexp]
-        let code = real(z)
+        let code = real(int(z))
         observe log_evidence : Participant <- Evidence(model=code)
     return log_frequency
 
@@ -64,7 +64,7 @@ object Values : Real 1
 
 program frequencies[Participant : Nat](log_frequency : Real[Fin 2], log_evidence : Real[Fin Participant, Fin 2]) : Participant -> Values
     marginalize z : Model <- Categorical(logits=log_frequency) [over=Participant, reduction=logsumexp]
-        let code = real(z)
+        let code = real(int(z))
         observe log_evidence : Participant <- Evidence(model=code)
     return log_frequency
 
