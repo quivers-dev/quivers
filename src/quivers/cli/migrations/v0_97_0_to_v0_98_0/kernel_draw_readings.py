@@ -551,6 +551,17 @@ def _bindings(
 
     def add(key: str, binding: _Binding) -> None:
         first = found.setdefault((key, binding.name), binding)
+        # A cell can score its own input using an open emission table.
+        # Its domain fixes the input type. The inferred table width is
+        # not a second declaration of the datum.
+        if (
+            first.step is None
+            and binding.step is not None
+            and binding.role == "datum"
+            and checked.failure is None
+            and isinstance(fin_extent(binding.read), IndexVariable)
+        ):
+            return
         if first.read != binding.read:
             line, column = line_column(view.source, view.span(binding.step or key)[0])
             raise MigrationError(

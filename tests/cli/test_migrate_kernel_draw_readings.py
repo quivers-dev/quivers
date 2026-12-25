@@ -619,3 +619,30 @@ export lm
 """
     assert hop.migrate(source) == source
     assert loads(source.decode()).qiec is not None
+
+
+def test_a_scan_cell_scores_its_input_with_an_open_emission_table() -> None:
+    source = b"""object Sym : FinSet 2
+object Val : Real 1
+object Class : FinSet 2
+
+program cell(x_t, h_prev) : Sym * Val -> Val
+    let h <- sample Normal(loc=h_prev, scale=1.0)
+    marginalize z : Class <- Categorical(probs=pi)
+        let row = emission[z]
+        observe x_t <- Categorical(probs=row)
+    return h
+
+define run_all = scan(cell, init=h0)
+
+program walk(pi : Real[Fin 2], emission : Real[Fin 2, Fin 2]) : Sym -> Val
+    let h0 <- sample Normal(loc=0.0, scale=1.0)
+    let final <- apply run_all [pi, emission, h0]
+    return final
+
+export walk
+"""
+    model = loads(hop.migrate(source).decode())
+    data = {"sym": [0, 1], "pi": [0.2, 0.8], "emission": [[0.9, 0.1], [0.3, 0.7]]}
+    run = model.run("walk", data=data, seed=0)
+    assert run.log_joint is not None and torch.isfinite(run.log_joint)
