@@ -27,6 +27,7 @@ imports among the unit's files and then beside itself.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Collection, Iterable, Sequence
 from pathlib import Path
 
@@ -42,6 +43,7 @@ from quivers.dsl._axis_elaboration import (
     SelectionObservation,
 )
 from quivers.dsl.ast_nodes import QiecFamilyDecl
+from quivers.dsl.ast_nodes.module import ScopeSpelling
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.compiler._checked_verdicts import (
     DirectVerdicts,
@@ -55,7 +57,7 @@ from quivers.dsl.modules import (
     load_source_graph,
 )
 from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
-from quivers.dsl.modules.errors import ModuleError
+from quivers.dsl.modules.errors import ModuleError, SourceLocation
 from quivers.dsl.modules.identity import HoleModule, parse_module_path
 from quivers.dsl.program_elaboration import (
     CODOMAIN_DRAW_OBSERVER,
@@ -66,7 +68,7 @@ from quivers.dsl.program_elaboration import (
     CodomainFactor,
     ReportedDraw,
 )
-from quivers.dsl.modules.interpret import FlatProgram, interpret
+from quivers.dsl.modules.interpret import FlatProgram, interpret, symbol_flat_name
 from quivers.dsl.modules.resolve import Resolution
 from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -164,6 +166,10 @@ def _same_file(label: str, path: str) -> bool:
         return True
     left, right = Path(label), Path(path)
     return left.exists() and right.exists() and left.resolve() == right.resolve()
+
+
+_FLAT_NAME = re.compile(r"([\w.#]+):(\w+)((?:\.\w+)*)")
+"""A name of the flat program: its module, its item and a member of that."""
 
 
 class FileMigrationError(MigrationError):
@@ -561,6 +567,22 @@ class FamilyItem(dx.Model):
     axis: bool
     file: str | None = None
     line: int = 0
+
+
+class MemberRead(dx.Model):
+    """A name that reads a member a declaration generates.
+
+    Parameters
+    ----------
+    start, end : int
+        The name's byte span.
+    name : str
+        The member's name in the flat program, as ``terms:FO.Term.fold``.
+    """
+
+    start: int
+    end: int
+    name: str
 
 
 class CheckedFile(ValueModel):
@@ -1346,6 +1368,129 @@ class MigrationUnit(ValueModel):
                 name=resolution.symbol.name,
             )
         return None
+
+    def member_reads(self, path: str, member: str) -> tuple[MemberRead, ...]:
+        """The names of a file that read a member a declaration generates.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+        member : str
+            The member, as ``fold``.
+
+        Returns
+        -------
+        tuple[MemberRead, ...]
+            Each such name, in source order.
+
+        Raises
+        ------
+        MigrationError
+            If the file's graph or a module body in it does not resolve, or
+            a path names nothing.
+        """
+        found = {
+            item.start: MemberRead(start=item.start, end=item.end, name=name)
+            for item, name in self._dereferenced(path)
+            if item.path and item.path[-1] == member
+        }
+        return tuple(found[start] for start in sorted(found))
+
+    def spelling(self, path: str, line: int) -> ScopeSpelling:
+        """How the scope at a line of a file writes the names it reaches.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+        line : int
+            A 1-based line of it.
+
+        Returns
+        -------
+        ScopeSpelling
+            The flat program's names and modules, with what the innermost
+            module body at the line writes for each.
+
+        Raises
+        ------
+        MigrationError
+            If the file's graph does not resolve, or its program has no
+            such line.
+        """
+        location = SourceLocation(file=path, line=line, column=0)
+        try:
+            found = ModuleSystem(self.graph(path), {}).spelling_at(location)
+        except COMPILER_REFUSALS as error:
+            raise MigrationError(f"{path}: line {line}: {error}") from error
+        if found is None:
+            raise MigrationError(f"{path}: line {line} is in no module of the program")
+        return found
+
+    def spelled(self, path: str, line: int, text: str) -> str | None:
+        """Source text over the flat program's names, as a scope writes it.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+        line : int
+            A 1-based line of it, in the scope.
+        text : str
+            The text, each name as the flat program has it.
+
+        Returns
+        -------
+        str | None
+            The text, or ``None`` if the scope reaches neither a name's item
+            nor its module.
+
+        Raises
+        ------
+        MigrationError
+            If the file's graph does not resolve, or its program has no
+            such line.
+        """
+        scope = self.spelling(path, line)
+        items = {item.flat: item.written for item in scope.items}
+        modules = {item.flat: item.written for item in scope.modules}
+        unreached: list[str] = []
+
+        def written(match: re.Match[str]) -> str:
+            module, item, rest = match.groups()
+            found = items.get(f"{module}:{item}")
+            if found is None:
+                within = modules.get(module)
+                if within is None:
+                    unreached.append(match.group())
+                    return match.group()
+                found = f"{within}.{item}" if within else item
+            return found + rest
+
+        result = _FLAT_NAME.sub(written, text)
+        return None if unreached else result
+
+    def _dereferenced(self, path: str) -> list[tuple[Resolution, str]]:
+        """Each reference of a file, with the flat program's name for it."""
+        graph = self.graph(path)
+        system = ModuleSystem(graph, {})
+        found: list[tuple[Resolution, str]] = []
+        for item in self._file_resolutions(path, graph):
+            if item.symbol is None or item.role != "reference":
+                continue
+            location = SourceLocation(file=path, line=item.line, column=item.column)
+            try:
+                symbol, rest = system.dereference(item.symbol, item.path, location)
+            except COMPILER_REFUSALS as error:
+                raise MigrationError(
+                    f"{path}: line {item.line}, column {item.column + 1}: the name "
+                    f"does not resolve: {error}"
+                ) from error
+            if symbol is not None:
+                named = symbol_flat_name(symbol, graph.root)
+                found.append((item, ".".join((named, *rest))))
+        return found
 
     def _file_resolutions(
         self, path: str, graph: ModuleGraph
