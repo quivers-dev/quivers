@@ -18,11 +18,13 @@ from collections.abc import Callable, Mapping
 import pytest
 import torch
 
+from quivers._domain_errors import ParameterDomainError
 from quivers.continuous.parameter_parts import stack_parameters
 from quivers.continuous.plate import VectorisedObserve
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.effects import forward_plan
 from quivers.effects.do import do
 from quivers.effects.forward_plan import ForwardPlan, compiled_forward
@@ -529,20 +531,31 @@ object Obs : FinSet 3
 object Values : Real 1
 
 program uniform_fixture : Obs -> Values
-    observe y : Obs <- Uniform(low=1.0, high=0.0)
+    let upper <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Obs <- Uniform(low=1.0, high=upper)
     return y
 export uniform_fixture
 """
+    with pytest.raises(QiecDiagnosticError, match="Uniform low must be below high"):
+        _program(source.replace("high=upper", "high=0.0"))
     program = _program(source)
     x = _input(program)
-    expected = _runs(
-        lambda: REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), None),
-        0,
-        1,
-    )
-    actual = _runs(lambda: program.rsample(x), 0, 1)
-    assert isinstance(expected, Exception)
-    assert type(actual) is type(expected)
+    # The first Normal draw falls below one at seed 1 and above it at seed 0.
+    for seed in (1, 0):
+        expected = _runs(
+            lambda: REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), None),
+            seed,
+            1,
+        )
+        actual = _runs(lambda: program.rsample(x), seed, 1)
+        if seed == 1:
+            assert isinstance(expected, ParameterDomainError)
+            assert "Uniform low must be below high" in str(expected)
+            assert type(actual) is type(expected)
+            assert str(actual) == str(expected)
+        else:
+            assert isinstance(expected, list) and isinstance(actual, list)
+            assert _same(actual[0], expected[0])
 
 
 def test_an_observation_draws_at_its_parts_as_at_its_packed_parameters(

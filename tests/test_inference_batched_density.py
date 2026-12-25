@@ -266,7 +266,7 @@ observe y : Row <- Normal(loc=loc, scale=1.0)
         """
 let w <- sample Dirichlet(concentration=1.0) [over=K]
 let m <- sample Normal(loc=0.0, scale=2.0) [over=K]
-marginalize c : Row <- Categorical(probs=w) [reduction=logsumexp]
+marginalize c : K <- Categorical(probs=w) [reduction=logsumexp]
     let loc = m[c]
     observe y : Row <- Normal(loc=loc, scale=1.0)
 """,
