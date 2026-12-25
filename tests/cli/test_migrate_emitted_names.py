@@ -67,9 +67,27 @@ def test_the_hop_declares_what_it_writes() -> None:
     assert emits == {
         "fin_binder_positions": ("int",),
         "fin_selections": ("int",),
-        "kernel_draw_readings": ("int",),
+        "kernel_draw_readings": ("int", "from_int"),
         "kron_products": ("reindex_axis",),
         "order_statistic_positions": ("int",),
         "positional_concats": ("reindex_axis",),
         "positional_flattens": ("reindex_axis",),
+        "simplex_literals": ("normalize",),
     }
+
+
+def test_a_written_normalization_cannot_call_a_local_function(tmp_path: Path) -> None:
+    text = """object Row : FinSet 3
+object Class : FinSet 2
+object Out : Real 1
+define normalize(x : Real[Fin 2]) : Real[Fin 2] !{} =
+    return x
+program mixture : Row -> Out
+    let pa : Class <- sample HalfNormal(scale=1.0)
+    marginalize a : Class <- Categorical(probs=pa)
+        observe y : Row <- Normal(loc=pa[a], scale=1.0)
+    return pa
+export mixture
+"""
+    with pytest.raises(MigrationError, match="the hop writes .normalize."):
+        _migrate(tmp_path / "capture.qvr", text)
