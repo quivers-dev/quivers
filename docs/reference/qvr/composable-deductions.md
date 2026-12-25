@@ -1150,6 +1150,84 @@ variables in the order its telescope binds them, each at the type above. A guard
 whose parameters are `Int` takes the rule's positions and integers alone, in the same
 order.
 
+## Computed conclusions
+
+A conclusion may compute a value its item holds. Where the conclusion's constructor
+declares a number, a string or a data value, the rule writes an expression of the
+variables its premises matched: a sum with `+`, or a call of a pure, total computation.
+Below, `merge` concatenates two yields and adds their sizes, and `pass` calls a
+computation on a category:
+
+```qvr
+import std.semiring
+
+object Token : FinSet 1
+
+family Cat : Type deriving (Eq, Show)
+    constructor Sentence : Cat
+    constructor Phrase : Cat
+    constructor Slash : Cat, Cat -> Cat
+
+define target(c : Cat) : Cat !{} =
+    case c
+        Slash(result, _) =>
+            return result
+        other =>
+            return other
+
+deduction Yields[W = std.semiring.Boolean] : Token -> Token
+    constructor said : String, Int, Cat -> Item
+    rule helps : |- said("helps ", 5, Slash(Sentence, Phrase))
+    rule him : |- said("him", 3, Phrase)
+    rule merge : said(S, M, Slash(X, Y)), said(T, N, Y) |- said(S + T, M + N, X)
+    rule pass : said(S, N, C) |- said(S, N, target(C)) when C != target(C)
+
+define derives(goal : Yields.Item) : Bool !{} =
+    let result <- Yields.Certificate.search(Yields.weighted_nil, goal, 20, 1000)
+    case result
+        Yields.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "a sentence is the concatenation of its parts" =
+    expect derives(Yields.said("helps him", 8, Sentence))
+    expect not derives(Yields.said("himhelps ", 8, Sentence))
+    expect derives(Yields.said("helps ", 5, Sentence))
+```
+
+The rule matches its premises, evaluates the expression at the values they bound, and
+concludes the item that holds the result. Items are compared by their values, so two
+instances whose expressions have one value conclude one item, and the weights of both
+add up there. The value takes no part in the choice of an instance: a `when` condition
+reads the rule's variables and may write the expression again, and a learned weight is
+keyed by those variables.
+
+An expression in a conclusion is checked as a [guard](#inline-rule-guards) is, except
+that its result has the type of the slot it fills. It thus reads every variable at the
+type of the slots that variable fills, may call a member of a module parameter, and may
+call a recursive computation that Quivers proves total. In a `Nat` slot the value is a
+position, and an instance whose expression is negative concludes nothing. A name the
+deduction declares as an atom or a constructor stands for that symbol, even where a
+computation in scope has the same name.
+
+A premise matches values and computes none, so an expression in a premise is refused. A
+rule that relates a premise's value to a computed one binds the value to a variable and
+compares the two in its condition: `said(U, N, X), said(S, M, Y) |- ... when U == S + "."`.
+
+A deduction under [structural laws](#structural-laws) compares items up to
+the laws, and one item of a class stands for the others. An expression there may read
+numbers, strings and data values, and is refused when it reads an item, since its value
+could differ between two items of a class.
+
+| Refused | Diagnostic |
+| --- | --- |
+| an expression in a premise | `` `I + J` is an expression written where a rule matches a value... `` |
+| a variable no premise binds | ``rule 'r' computes `I + J` from 'J', which no premise binds...`` |
+| a sum in a slot of items | ``rule 'r' writes `I + I`, a sum, in a slot that is not declared to hold a number or a string...`` |
+| a computation that performs an effect, or that Quivers does not prove total | ``rule 'r' computes `f(I)`: computation 'D.value_r_0' reaches a recursive computation that Quivers does not prove total...`` |
+| an item read under structural laws | `... an item stands for every item its class holds, and a value computed from one of them need not agree on the others...` |
+
 ## Rule schemata
 
 ```qvr

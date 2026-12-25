@@ -455,15 +455,25 @@ class _Quoter:
         -------
         tuple[RuntimeConstructor, ...]
             The patterns read through views in the order they bind, the
-            scopes, the guard, and the budgets.
+            values the conclusion computes, the scopes, the guard, and the
+            budgets.
         """
         make = self.universe.make
         conditions = [
             make(
+                "RuleComputed",
+                (
+                    written.computation,
+                    view.hidden,
+                    self.universe.strings(view.arguments),
+                ),
+            )
+            if written.view is None
+            else make(
                 "RuleViewed",
                 (
                     written.view.operation,
-                    view.argument,
+                    view.hidden,
                     self._term(view.pattern, written.codomain),
                 ),
             )

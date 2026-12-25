@@ -78,6 +78,7 @@ from quivers.dsl.ast_nodes import (
     TEXT_FIELD,
     TypeName,
 )
+from quivers.dsl.ast_nodes import RuleView as WrittenView
 from quivers.dsl.compiler._deduction_positions import (
     BOUND_SYMBOL,
     SPAN_SYMBOL,
@@ -160,6 +161,7 @@ from quivers.qiec.rules import (
     text_ground,
 )
 from quivers.qiec.types import (
+    BOOL,
     STRING,
     IndexConstructor,
     IndexInstantiation,
@@ -167,6 +169,7 @@ from quivers.qiec.types import (
     IndexSum,
     IndexTerm,
     IndexVariable,
+    TypeExpr,
     instantiate_indices,
     render_static,
     scalar_sort_type,
@@ -1693,7 +1696,7 @@ def deduction_guard_names(decl: DeductionDecl) -> frozenset[str]:
 
 
 def deduction_view_names(decl: DeductionDecl) -> frozenset[str]:
-    """The computations through which a deduction's rules match a view.
+    """The computations whose values a deduction's rules match or conclude.
 
     Parameters
     ----------
@@ -1705,7 +1708,12 @@ def deduction_view_names(decl: DeductionDecl) -> frozenset[str]:
     frozenset of str
         The computation of each `quivers.dsl.ast_nodes.RuleView`.
     """
-    return frozenset(view.computation for rule in decl.rules for view in rule.views)
+    return frozenset(
+        view.computation
+        for rule in decl.rules
+        for view in rule.views
+        if view.computation
+    )
 
 
 def deduction_presentation(
@@ -1778,7 +1786,7 @@ def deduction_presentation(
         tuple[
             SequentRule,
             list[tuple[str, tuple[_Read, ...]]],
-            tuple[_Read, ...],
+            tuple[_Read | None, ...],
             tuple[str, tuple[_Read, ...]],
             dict[str, bool],
         ]
@@ -1787,8 +1795,13 @@ def deduction_presentation(
         variables: dict[str, bool] = {}
         reader.start_rule()
         premises = [reader.judgment(item, variables, rule) for item in rule.premises]
+        # An expression's variable is read in the conclusion, where its slot
+        # gives its sort.
         views = tuple(
-            reader.term(view.pattern, False, variables, rule) for view in rule.views
+            None
+            if view.expression is not None
+            else reader.term(view.pattern, False, variables, rule)
+            for view in rule.views
         )
         reader.concluding = True
         conclusion = reader.judgment(rule.conclusion, variables, rule)
@@ -2011,29 +2024,36 @@ def deduction_presentation(
                 _instantiated(reader, item, choice, telescope)
                 for item in (*premises, conclusion)
             ]
-            scalars = _scalar_names([*items, (TERM_ITEM, views)])
+            matched = tuple(item for item in views if item is not None)
+            scalars = _scalar_names([*items, (TERM_ITEM, matched)])
             suffix = (
                 tuple(choice[key] for key in sorted(choice)) if len(choices) > 1 else ()
             )
+            binders = tuple(
+                IndexBinder(
+                    name=name,
+                    sort=_SCALAR_SORTS[scalars[name]]
+                    if name in scalars
+                    else sort_of(position),
+                )
+                for name, position in telescope.items()
+            )
+            sorts = {binder.name: binder.sort for binder in binders}
             presented = Rule(
                 id=ConstructorId.derive(decl.name, "rule", rule.name, *suffix),
                 name="@".join((rule.name, *suffix)),
-                telescope=tuple(
-                    IndexBinder(
-                        name=name,
-                        sort=_SCALAR_SORTS[scalars[name]]
-                        if name in scalars
-                        else sort_of(position),
-                    )
-                    for name, position in telescope.items()
-                ),
+                telescope=binders,
                 premises=tuple(
                     Premise(judgment=judgment(head, arguments))
                     for head, arguments in items[:-1]
                 ),
                 views=tuple(
                     RuleView(
-                        argument=view.variable, pattern=_index_term(pattern, term_sort)
+                        arguments=view.arguments,
+                        hidden=view.hidden,
+                        pattern=IndexVariable(name=view.hidden, sort=sorts[view.hidden])
+                        if pattern is None
+                        else _index_term(pattern, term_sort),
                     )
                     for view, pattern in zip(rule.views, views, strict=True)
                 ),
@@ -2189,7 +2209,9 @@ def bind_deduction_guards(
     rules: list[DeductionRule] = []
     owner = prepared.presentation.name
 
-    def attached(body: NamedComputation, source: SequentRule) -> NamedComputation:
+    def attached(
+        body: NamedComputation, source: SequentRule, result: TypeExpr | None
+    ) -> NamedComputation:
         """A computation the rules name, checked in the presentation's module.
 
         Parameters
@@ -2198,6 +2220,9 @@ def bind_deduction_guards(
             The computation of the owning module.
         source : SequentRule
             The rule that names it, which a refusal blames.
+        result : TypeExpr or None
+            The type it must return: ``Bool`` for a guard, or ``None`` for a
+            view, whose pattern reads the value.
 
         Returns
         -------
@@ -2212,7 +2237,7 @@ def bind_deduction_guards(
         checked = used.get(body.name)
         if checked is None:
             try:
-                checked = scoped_guard(body, owner, scope, abstract, callees)
+                checked = scoped_guard(body, owner, scope, abstract, callees, result)
             except (RuleError, dx.ValidationError) as error:
                 raise DeductionPresentationError(
                     str(error), source.line, source.col
@@ -2274,6 +2299,29 @@ def bind_deduction_guards(
             ) from error
         return prepared.with_(presentation=presentation, rules=tuple(rules))
 
+    def viewed(view: RuleView, written: WrittenView, source: SequentRule) -> RuleView:
+        """A view with its computation attached, when its rule states one.
+
+        Parameters
+        ----------
+        view : RuleView
+            The view of the presented rule.
+        written : quivers.dsl.ast_nodes.RuleView
+            The view the source rule states.
+        source : SequentRule
+            The source rule.
+
+        Returns
+        -------
+        RuleView
+            The view. One of a rule specialized to a lexical entry has no
+            computation, as its source rule's is run.
+        """
+        if not written.computation:
+            return view
+        computation = attached(guards[written.computation], source, None)
+        return view.with_(computation=computation.id)
+
     # A condition may read what a view binds, at the type the view's
     # computation gives it, so the views are attached first.
     if any(item.source.views for item in prepared.rules):
@@ -2282,11 +2330,7 @@ def bind_deduction_guards(
                 item.with_(
                     rule=item.rule.with_(
                         views=tuple(
-                            view.with_(
-                                computation=attached(
-                                    guards[written.computation], item.source
-                                ).id
-                            )
+                            viewed(view, written, item.source)
                             for view, written in zip(
                                 item.rule.views, item.source.views, strict=True
                             )
@@ -2318,7 +2362,7 @@ def bind_deduction_guards(
                 source.line,
                 source.col,
             )
-        checked = attached(body, source)
+        checked = attached(body, source, BOOL)
         arguments = _matched_arguments(item.rule, checked)
         if prepared.presentation.laws:
             read = [

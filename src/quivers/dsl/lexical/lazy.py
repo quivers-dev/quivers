@@ -28,9 +28,11 @@ a specialized application to its source rule's.
 
 A specialized rule carries neither its source's guard nor its computed
 weight (`OPERATION_OPTIONS`), whose signatures are the source rule's
-telescope: the agenda engine runs the source rule's, read through the
+telescope, nor the computations of its views, which read variables of the
+source rule: the agenda engine runs the source rule's, read through the
 plan's record of the rule's source, on the specialized rule's bindings and
-the variables the specialization fixed.
+the variables the specialization fixed. A specialized view states only
+which of the specialized rule's variables its value depends on.
 
 A premise whose category is a variable nothing else constrains, or a
 premise that is a bare variable, unifies with every instance, so it is
@@ -563,7 +565,19 @@ def _specialized_rule(
         col=col,
         weight_source=SpecializedWeight(rule=rule.name, bindings=fixed),
         views=tuple(
-            view.with_(pattern=to_object(image, line, col))
+            view.with_(
+                pattern=to_object(image, line, col),
+                arguments=tuple(
+                    dict.fromkeys(
+                        variable
+                        for argument in view.arguments
+                        for variable in variables_of(
+                            substitute(Variable(name=argument), unifier)
+                        )
+                    )
+                ),
+                computation="",
+            )
             for view, image in zip(rule.views, matched, strict=True)
         ),
     )

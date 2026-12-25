@@ -710,19 +710,21 @@ def test_a_view_is_evaluated_once_per_value(monkeypatch: pytest.MonkeyPatch) -> 
     image = _deduction_guards.view_image
 
     def counted(
-        owner: RulePresentation, computation: NamedComputation, value: Ground
+        owner: RulePresentation,
+        computation: NamedComputation,
+        values: tuple[Ground, ...],
     ) -> Ground:
-        evaluated.append(value)
-        return image(owner, computation, value)
+        evaluated.extend(values)
+        return image(owner, computation, values)
 
     monkeypatch.setattr(_deduction_guards, "view_image", counted)
     a, b = (_simple("Atom", text_ground(name)) for name in "ab")
     applied = _simple("Over", a, b)
     for _ in range(3):
-        binding = {view.argument: applied}
+        binding = {view.hidden: applied}
         assert views_match(presentation, rule, binding)
         assert (binding["A"], binding["B"]) == (a, b)
-        assert not views_match(presentation, rule, {view.argument: a})
+        assert not views_match(presentation, rule, {view.hidden: a})
     assert evaluated == [applied, a]
 
 
@@ -732,7 +734,7 @@ def test_a_binding_the_image_contradicts_does_not_match() -> None:
     rule = next(rule for rule in presentation.rules if rule.name == "over_elim")
     (view,) = rule.views
     a, b = (_simple("Atom", text_ground(name)) for name in "ab")
-    binding = {view.argument: _simple("Over", a, b), "B": a}
+    binding = {view.hidden: _simple("Over", a, b), "B": a}
     assert not views_match(presentation, rule, binding)
 
 
@@ -773,12 +775,12 @@ def test_a_certificate_proves_only_what_the_view_gives() -> None:
     ("changed", "message"),
     [
         (
-            lambda view: view.with_(argument="A"),
-            "reads a variable no premise and no earlier view binds",
+            lambda view: view.with_(arguments=("A",), hidden="A"),
+            "reads 'A', a variable no premise and no earlier view binds",
         ),
         (
-            lambda view: view.with_(argument="X"),
-            "reads it at another type",
+            lambda view: view.with_(arguments=("X",), hidden="X"),
+            "reads 'X' at another type",
         ),
         (
             lambda view: view.with_(computation=None),
@@ -881,7 +883,7 @@ def test_a_learned_weight_is_keyed_by_the_variables_the_rule_writes() -> None:
         axiom_weights=[0.0] * len(facts),
         parameters={f'{deduction}.rule.apply:{label}("a")|{label}("b")': 0.5},
     )
-    assert float(run.weight) == pytest.approx(0.5)
+    assert run.weight == pytest.approx(0.5)
 
 
 @pytest.mark.parametrize("mode", ["", " #[instantiate=lazy]"], ids=["bounded", "lazy"])

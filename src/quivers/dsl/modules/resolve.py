@@ -962,9 +962,12 @@ def _checked(scope: ModuleScope, names: FileNames) -> CheckedModule:
     )
 
 
+APPLIED_LABEL: tuple[str, str] = ("object_effect_apply", "effect")
+"""The position of an applied head in a rule's pattern."""
+
 PATTERN_LABELS: frozenset[tuple[str, str]] = frozenset(
     {
-        ("object_effect_apply", "effect"),
+        APPLIED_LABEL,
         ("object_atom", "<child>"),
         ("object_term_application", "head"),
         ("object_term_application", "arguments"),
@@ -972,7 +975,7 @@ PATTERN_LABELS: frozenset[tuple[str, str]] = frozenset(
 )
 """The label positions that may name a data constructor.
 
-A rule's applied heads and atoms, and the heads and arguments of a view's
+A rule's applied heads (`APPLIED_LABEL`) and atoms, and the heads and arguments of a view's
 templates and a theory's equations, which a view sends to the laws of a
 deduction.
 """
@@ -981,6 +984,10 @@ deduction.
 GUARD_CALL: tuple[str, str] = ("let_call", "func")
 """The position of the head of a call, which in a rule's guard may name a
 computation of the module."""
+
+
+CALLED_KINDS: frozenset[str] = frozenset({"computation", "define"})
+"""The kinds of declaration a rule calls, in its guard or its conclusion."""
 
 
 def _guard_call(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
@@ -1011,14 +1018,15 @@ def _guard_call(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     current: ModuleScope | None = scope
     while current is not None:
         if current.has_own(head):
-            if "define" not in current.own_symbol(head).kinds:
+            kinds = current.own_symbol(head).kinds
+            if CALLED_KINDS.isdisjoint(kinds) and not (rest and "module" in kinds):
                 return None
             return _resolve_reference(scope, occurrence)
         if rest and current.module_prefix(segments) is not None:
             return _resolve_reference(scope, occurrence)
         current = current.parent
     symbol = scope.unqualified_symbol(head, occurrence.line, occurrence.column)
-    if symbol is None or rest or "define" not in symbol.kinds:
+    if symbol is None or rest or CALLED_KINDS.isdisjoint(symbol.kinds):
         return None
     return _resolve_reference(scope, occurrence)
 
@@ -1030,19 +1038,24 @@ def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     its implicit variables and the data constructors its slots hold. A
     label is read where it is written, in the module that writes it:
 
-    1. a local name, or a label whose first segment the module declares
-       (``Plain``, ``Mode.Plain``), is left to the compiler, which reads it
-       in that module (`quivers.dsl.ast_nodes.deduction_parts.constructor_spellings`);
+    1. a local name, or a label whose first segment is a type the module
+       declares (``Plain``, ``Mode.Plain``), is left to the compiler, which
+       reads it in that module
+       (`quivers.dsl.ast_nodes.deduction_parts.constructor_spellings`);
     2. a dotted label through an import (``C.Plain``, ``C.Mode.Plain``) or
        through a name an import brings into scope (``Mode.Plain`` under
-       ``open C (Mode)``) names that declaration, as it does anywhere;
+       ``open C (Mode)``), or through a module this one holds, names that
+       declaration, as it does anywhere;
     3. a bare label that an ``open`` or a selection list resolves to one
        imported constructor (``Plain`` under ``open C (Plain)``) reads as
        written and is recorded as opened, so the compiler reads it as that
        constructor, as it reads one the module declares, unless the
        deduction's vocabulary, possibly declared in another module, has
        the name. Two imports bringing different constructors of the name
-       into scope are refused as ambiguous, as anywhere.
+       into scope are refused as ambiguous, as anywhere;
+    4. a bare head that names a computation, one the module declares or one
+       an import brings into scope, is recorded in the same way: a rule's
+       conclusion calls it unless the vocabulary has the name.
 
     Parameters
     ----------
@@ -1054,9 +1067,9 @@ def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     Returns
     -------
     Resolution | None
-        The declaration a dotted label names through an import, or the
-        constructor an opened bare label reads as; ``None`` for a label the
-        compiler reads in its module alone.
+        The declaration a dotted label names, or the constructor or the
+        computation a bare label reads as; ``None`` for a label the compiler
+        reads in its module alone.
 
     Raises
     ------
@@ -1074,20 +1087,29 @@ def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
         return None
     head, *rest = occurrence.text.split(".")
     segments = (head, *rest)
+    applied = (occurrence.parent_kind, occurrence.field) == APPLIED_LABEL
     current: ModuleScope | None = scope
     while current is not None:
         if current.has_own(head):
-            return None
+            symbol = current.own_symbol(head)
+            if rest and "module" in symbol.kinds:
+                return _resolve_reference(scope, occurrence.with_(position="value"))
+            if rest or not applied or CALLED_KINDS.isdisjoint(symbol.kinds):
+                return None
+            break
         if rest and current.module_prefix(segments) is not None:
             return _resolve_reference(scope, occurrence.with_(position="value"))
         current = current.parent
-    symbol = scope.unqualified_symbol(head, occurrence.line, occurrence.column)
-    if symbol is None:
-        return None
-    if rest:
-        return _resolve_reference(scope, occurrence.with_(position="value"))
-    if "constructor" not in symbol.kinds:
-        return None
+    else:
+        symbol = scope.unqualified_symbol(head, occurrence.line, occurrence.column)
+        if symbol is None:
+            return None
+        if rest:
+            return _resolve_reference(scope, occurrence.with_(position="value"))
+        if "constructor" not in symbol.kinds and not (
+            applied and not CALLED_KINDS.isdisjoint(symbol.kinds)
+        ):
+            return None
     return Resolution(
         start=occurrence.start,
         end=occurrence.end,

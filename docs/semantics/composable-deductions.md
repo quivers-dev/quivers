@@ -510,3 +510,28 @@ In a schematic search (section 9) a view's argument must be ground, so the groun
 refuses a rule whose view may read an open term. No premise relation contains the variables an
 equation binds, so a rule with one is matched premise by premise, and a planner refuses it a
 multiway join.
+
+## 12. Computed conclusions
+
+An expression $e$ written in a conclusion, at a slot of type $T$, is likewise an abbreviation.
+Its variables $\vec{x}$ are matched by the premises, and it denotes a pure total computation
+$f_e : \tau_1 \times \dots \times \tau_k \to T$ of their values. The rule holds a fresh variable
+$z : T$ in its place, one for each distinct $e$ and $T$, with the equation $f_e(\vec{x}) = z$. This
+is an equation of section 11 whose pattern is a variable no premise contains, so it always has
+the one solution $\beta(z) = f_e(\beta(\vec{x}))$. The three consequences above hold with it: a rule
+has one instance per match of its premises, the consequence operator is monotone, and a
+certificate records $\beta(z)$ and its replay computes it again.
+
+Two instances that differ on the premises may agree on the conclusion, since $f_e$ need not be
+injective. They are two derivations of one item, and its weight is their sum in the semiring.
+
+At a slot of positions, $T$ is the natural numbers and $f_e$ takes values in the integers. The
+equation has no solution when the value is negative, so the instance is absent from the
+deduction, in the chart and in certificate checking alike.
+
+Under structural laws (section 8) the items of a deduction are classes of $\equiv_E$. A rule's
+instances are closed under the laws only if $f_e$ gives equal values at equivalent arguments.
+Numbers, strings and data values are equivalent only to themselves, so an expression of them
+satisfies this. An item variable need not, and an expression that reads one is refused. The
+matched items are ground at each evaluation in a schematic search too: the groundness analysis
+refuses a rule whose expression may read an open term.

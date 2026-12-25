@@ -245,6 +245,7 @@ from quivers.dsl.ast_nodes.objects import (
     ObjectSpine,
     ObjectFeatures,
     ObjectInstantiation,
+    ObjectNegated,
     ObjectOffset,
     ObjectScope,
     ObjectText,
@@ -877,7 +878,7 @@ _OBJECT_PREC_ATOM = 4
 
 
 def _object_prec(t: ObjectExpr) -> int:
-    if isinstance(t, ObjectCoproduct):
+    if isinstance(t, ObjectCoproduct | ObjectOffset):
         return _OBJECT_PREC_COPRODUCT
     if isinstance(t, ObjectSlash | ObjectSpine):
         return _OBJECT_PREC_SLASH
@@ -901,9 +902,17 @@ def _emit_object_expr(t: ObjectExpr) -> str:
             _emit_object_child(c, _OBJECT_PREC_PRODUCT) for c in t.components
         )
     if isinstance(t, ObjectCoproduct):
-        return " + ".join(
-            _emit_object_child(c, _OBJECT_PREC_COPRODUCT) for c in t.components
-        )
+        first, *rest = t.components
+        text = _emit_object_child(first, _OBJECT_PREC_COPRODUCT + 1)
+        for item in rest:
+            taken = isinstance(item, ObjectNegated)
+            term = _emit_object_child(
+                item.value if taken else item, _OBJECT_PREC_COPRODUCT + 1
+            )
+            text += f" {'-' if taken else '+'} {term}"
+        return text
+    if isinstance(t, ObjectNegated):
+        return f"-{_emit_object_child(t.value, _OBJECT_PREC_ATOM)}"
     if isinstance(t, ObjectSlash):
         left = _emit_object_child(t.result, _OBJECT_PREC_SLASH)
         right = _emit_object_child(t.argument, _OBJECT_PREC_SLASH + 1)

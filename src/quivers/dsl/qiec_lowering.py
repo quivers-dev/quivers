@@ -41,6 +41,7 @@ from quivers._values import (
 )
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl.emit import _emit_object_expr
 from quivers.dsl.static_arguments import StaticIndexError, static_as_index
 from quivers.dsl._import_scope import ImportScope, ScopedNames, in_own_module
 from quivers.dsl.ast_nodes.module import ImportedCode
@@ -4683,6 +4684,12 @@ class _Elaborator(
             True when some guard takes a parameter that is not ``Int`` or
             reaches another computation.
         """
+        if any(
+            deduction_view_names(deduction)
+            for deduction in self._items(surface.DeductionDecl)
+            if isinstance(deduction, surface.DeductionDecl)
+        ):
+            return True
         guards = self._deduction_guard_closure()
         return any(
             name not in guards.guards
@@ -4747,10 +4754,13 @@ class _Elaborator(
         if not closure.guards:
             return
         views = {
-            name
+            view.computation: ""
+            if view.expression is None
+            else f"rule {rule.name!r} computes `{_emit_object_expr(view.expression)}`: "
             for deduction in self._items(surface.DeductionDecl)
             if isinstance(deduction, surface.DeductionDecl)
-            for name in deduction_view_names(deduction)
+            for rule in deduction.rules
+            for view in rule.views
         }
         self._declare_computation_signatures(only=closure.reached)
         bodies = self._declare_computations(only=closure.reached)
@@ -4789,7 +4799,7 @@ class _Elaborator(
             except RuleError as error:
                 self._fail(
                     closure.declarations[body.name],
-                    str(error),
+                    f"{views.get(body.name, '')}{error}",
                     code="qiec-deduction-rule-guard",
                 )
             self._deduction_guard_bodies[body.name] = guard

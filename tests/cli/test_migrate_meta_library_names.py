@@ -54,6 +54,18 @@ def test_a_clash_the_compiler_refuses_is_refused_at_the_declaration(
     assert cut.replacement in str(refused.value)
 
 
+def test_a_constructor_named_like_a_computed_condition_is_refused(
+    tmp_path: Path,
+) -> None:
+    source = (
+        "family Mine : Type\n    constructor RuleComputed : Int -> Mine\n" + DERIVING
+    )
+    with pytest.raises(QiecDiagnosticError, match="qiec-meta-name"):
+        loads(source)
+    with pytest.raises(MigrationError, match="'RuleComputed'"):
+        _migrated(tmp_path, {"clash.qvr": source})
+
+
 @pytest.mark.parametrize(
     "source",
     [probe.source.decode() for probe in feature("meta_library_names").probes]

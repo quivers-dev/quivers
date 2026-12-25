@@ -265,34 +265,58 @@ class RuleScope(QiecModel):
 
 
 class RuleView(QiecModel):
-    """A pattern a rule matches through a computation of a matched value.
+    """A pattern a rule matches against a value it computes from matched ones.
 
-    The computation, the view, is applied to the ground value of the
-    argument, and the rule has an instance only when the image matches the
-    pattern, which binds the pattern's remaining variables. The view is a
-    pure, total function, so an instance is a function of the premises the
-    rule matched, and the pattern is never read backwards: the argument is
-    bound by a premise or by an earlier view.
+    The computation is applied to the ground values of the arguments, and
+    the rule has an instance only when the image matches the pattern, which
+    binds the pattern's remaining variables. The computation is pure and
+    total, so an instance is a function of the premises the rule matched,
+    and it is never inverted: every argument is bound by a premise or by an
+    earlier view.
+
+    A rule computes a value for one of two reasons. A pattern written where
+    a value of an abstract type is expected matches the image of that value
+    under a view of its signature: the view reads the one value, which the
+    rule gives no name. A conclusion written ``total(I + J)`` holds a value
+    computed from ``I`` and ``J``: the view reads both, and its pattern is a
+    variable for the result, which the rule gives no name.
 
     Parameters
     ----------
-    argument : str
-        The rule variable whose value the view reads.
+    arguments : tuple of str
+        The rule variables whose values the computation reads, in its
+        parameters' order.
+    hidden : str
+        The variable of the telescope that no source writes: the value read,
+        or the result.
     pattern : IndexTerm
-        The pattern the image matches.
+        The pattern the image matches. A variable of a natural-number sort
+        matches no negative image, so the rule has no instance there.
     computation : ComputationId or None
-        A one-parameter computation of the presentation's conditions that
-        captures the declarations it reads. None while a deduction is
-        being declared, before its item family exists for the computation
-        to capture; a presentation with such a view is checked and is
-        never run, and no module admits a handler that carries one.
+        A computation of the presentation's conditions, with one parameter
+        per argument, that captures the declarations it reads. None while a
+        deduction is being declared, before its item family exists for the
+        computation to capture; a presentation with such a view is checked
+        and is never run, and no module admits a handler that carries one.
     """
 
-    argument: str
+    arguments: tuple[str, ...]
+    hidden: str
     pattern: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     computation: ComputationId | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
+
+    @property
+    def described(self) -> str:
+        """The view in a message, by what it reads.
+
+        Returns
+        -------
+        str
+            The arguments' names, quoted.
+        """
+        return ", ".join(map(repr, self.arguments)) or "no value"
 
 
 class ComputedRuleWeight(QiecModel):
@@ -383,19 +407,19 @@ class Rule(QiecModel):
 
     @property
     def written(self) -> Telescope:
-        """The telescope without the variables the rule's views read.
+        """The telescope without the variables no source writes.
 
-        A rule matches a value it reads through a view by a pattern and
-        gives it no name, so no condition and no weight of the rule takes
-        it as an argument.
+        A rule gives no name to a value it reads through a view and none to
+        a value it computes for its conclusion (`RuleView.hidden`), so no
+        condition and no weight of the rule takes one as an argument.
 
         Returns
         -------
         Telescope
             The binders of the variables the rule writes, in order.
         """
-        read = {view.argument for view in self.views}
-        return tuple(binder for binder in self.telescope if binder.name not in read)
+        hidden = {view.hidden for view in self.views}
+        return tuple(binder for binder in self.telescope if binder.name not in hidden)
 
 
 class AxiomSlot(QiecModel):
@@ -1256,6 +1280,57 @@ def deferred_judgment_matches(
         if left is not None:
             found.append((extended, match, left))
     return found
+
+
+def admits_image(pattern: IndexTerm, image: Ground) -> bool:
+    """Whether a view's pattern can stand for an image of its sort.
+
+    An integer and a natural number are one ground number, and a view may
+    compute a negative one, as a difference does. A variable of the
+    natural-number sort stands for no such value.
+
+    Parameters
+    ----------
+    pattern : IndexTerm
+        The view's pattern.
+    image : Ground
+        The value its computation gave.
+
+    Returns
+    -------
+    bool
+        False only for a negative number at a variable of that sort.
+    """
+    return not (
+        isinstance(pattern, IndexVariable)
+        and isinstance(pattern.sort, NatSort)
+        and isinstance(image, int)
+        and image < 0
+    )
+
+
+def match_image(pattern: IndexTerm, image: Ground, binding: Binding) -> bool:
+    """Extend a binding so that a view's pattern equals its image.
+
+    Parameters
+    ----------
+    pattern : IndexTerm
+        The view's pattern.
+    image : Ground
+        The value its computation gave.
+    binding : Binding
+        The variables bound so far; extended in place on success.
+
+    Returns
+    -------
+    bool
+        Whether the pattern admits the image (`admits_image`) and an
+        extension exists. On failure the binding may hold variables bound
+        by this call.
+    """
+    return admits_image(pattern, image) and match_index(
+        pattern, image, binding, premise=True
+    )
 
 
 def match_index(
@@ -2160,39 +2235,39 @@ class RulePresentation(QiecModel):
         )
         if found is None:
             raise RuleError(
-                f"the view of {view.argument!r} names no computation the "
+                f"the view of {view.described} names no computation the "
                 "presentation carries"
             )
         return found
 
     @cached_property
-    def view_images(self) -> Callable[[RuleView, Ground], Ground]:
-        """The image of a ground value under a view, evaluated once per value.
+    def view_images(self) -> Callable[[RuleView, tuple[Ground, ...]], Ground]:
+        """The image of ground values under a view, evaluated once per tuple.
 
         Returns
         -------
         Callable
-            ``(view, value) -> image``, which holds the images of the
-            values it met last.
+            ``(view, values) -> image``, which holds the images of the
+            tuples it met last.
         """
         from quivers.qiec._deduction_guards import view_image
 
-        def image(view: RuleView, value: Ground) -> Ground:
-            """Evaluate one view at one value.
+        def image(view: RuleView, values: tuple[Ground, ...]) -> Ground:
+            """Evaluate one view at its arguments' values.
 
             Parameters
             ----------
             view : RuleView
                 The view.
-            value : Ground
-                The value.
+            values : tuple of Ground
+                The values.
 
             Returns
             -------
             Ground
-                Its image.
+                Their image.
             """
-            return view_image(self, self.view_computation(view), value)
+            return view_image(self, self.view_computation(view), values)
 
         return lru_cache(maxsize=VIEW_IMAGES)(image)
 
@@ -2654,19 +2729,31 @@ def _check_views(rule: Rule, bound: set[str], presentation: RulePresentation) ->
     ------
     RuleError
         If a view reads a variable nothing before it binds, its pattern
-        does not match deterministically, or its computation is not
+        does not match deterministically, its hidden variable is neither
+        its one argument nor its pattern, or its computation is not
         carried, has static parameters, effects or another number of
-        parameters than one, captures no declarations, or reads the
-        variable at another type or as an item, which under structural
-        laws stands for its class.
+        parameters than the view has arguments, captures no declarations,
+        reads an argument at another type, or reads an item under
+        structural laws, where the item stands for its class.
     """
     from quivers.qiec._deduction_guards import _TermGuard, matched_type
 
     for view in rule.views:
-        where = f"the view of {view.argument!r} in {rule.name!r}"
-        if view.argument not in bound:
+        where = f"the view of {view.described} in {rule.name!r}"
+        if view.arguments != (view.hidden,) and not (
+            isinstance(view.pattern, IndexVariable)
+            and view.pattern.name == view.hidden
+            and view.hidden not in bound
+        ):
             raise RuleError(
-                f"{where} reads a variable no premise and no earlier view binds"
+                f"{where} hides {view.hidden!r}, which is neither the one value it "
+                "reads nor a result of its own"
+            )
+        unbound = [name for name in view.arguments if name not in bound]
+        if unbound:
+            raise RuleError(
+                f"{where} reads {unbound[0]!r}, a variable no premise and no "
+                "earlier view binds"
             )
         if any(not item.arguments for item in _constructors(view.pattern)):
             raise RuleError(
@@ -2680,19 +2767,23 @@ def _check_views(rule: Rule, bound: set[str], presentation: RulePresentation) ->
         computation = presentation.view_computation(view)
         if not isinstance(computation, _TermGuard):
             raise RuleError(f"{where} carries no declarations of the terms it reads")
-        if computation.telescope or len(computation.parameters) != 1:
-            raise RuleError(f"{where} is not a computation of one value")
+        if computation.telescope or len(computation.parameters) != len(view.arguments):
+            raise RuleError(
+                f"{where} is not a computation of {len(view.arguments)} value(s)"
+            )
         if computation.type.effects != EMPTY_ROW:
             raise RuleError(f"{where} is not pure")
-        (parameter,) = computation.parameters
-        read = matched_type(computation, presentation, rule, view.argument)
-        if read != parameter.type:
-            raise RuleError(f"{where} reads it at another type")
-        if read == computation.item_type:
-            raise RuleError(
-                f"{where} reads an item; a view reads a data value, since under "
-                "structural laws an item stands for its class"
-            )
+        for name, parameter in zip(view.arguments, computation.parameters, strict=True):
+            read = matched_type(computation, presentation, rule, name)
+            if read != parameter.type:
+                raise RuleError(f"{where} reads {name!r} at another type")
+            if read == computation.item_type and presentation.laws:
+                raise RuleError(
+                    f"{where} reads the item {name!r}; under the structural laws of "
+                    f"{', '.join(map(repr, presentation.laws.views))} an item stands "
+                    "for every item its class holds, and a value computed from one "
+                    "of them need not agree on the others"
+                )
 
 
 def _check_scopes(rule: Rule, used: set[str], bound: set[str]) -> None:
@@ -2952,9 +3043,10 @@ def _check_groundness(presentation: RulePresentation, schematic: bool) -> None:
         # A view reads its value before its own and later patterns bind.
         unread = open_variables(rule.with_(views=()), slots)
         for view in rule.views:
-            if view.argument in unread:
+            left_open = [name for name in view.arguments if name in unread]
+            if left_open:
                 raise RuleError(
-                    f"a view of {rule.name!r} reads {view.argument!r}, which a "
+                    f"a view of {rule.name!r} reads {left_open[0]!r}, which a "
                     "premise may bind to a term a schematic rule left open; a view "
                     "is computed on ground terms only"
                 )
@@ -5383,8 +5475,12 @@ class ReferenceInterpretation:
         found = dict(binding)
         for view in rule.views:
             computation = self.presentation.view_computation(view)
-            image = view_image(self.presentation, computation, found[view.argument])
-            if not match_index(view.pattern, image, found, premise=True):
+            image = view_image(
+                self.presentation,
+                computation,
+                tuple(found[name] for name in view.arguments),
+            )
+            if not match_image(view.pattern, image, found):
                 return None
         return found
 

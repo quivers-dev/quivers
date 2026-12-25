@@ -498,7 +498,7 @@ family `RuleSet`:
 | `RuleSet` | the rules, the structural laws, and the operations those laws relate |
 | `RuleDesc` | a rule's name, the part that declares it, telescope, premises, conclusion, conditions and weight |
 | `RuleTerm` | a variable at the values it is instantiated at (`RuleVariable`), an item, judgment or atom (`RuleApply`), a data constructor with the type it builds (`RuleData`), a bound variable (`RuleBound`), a position with an offset (`RuleOffset`), a number (`RuleNumber`) or a string (`RuleText`) |
-| `RuleCondition` | a guard and the variables it reads, a pattern read through a view, a scoped variable and its bound, or a unit of a budget |
+| `RuleCondition` | a guard and the variables it reads, a pattern read through a view, a value a conclusion computes, a scoped variable and its bound, or a unit of a budget |
 | `RuleWeight` | one, the value of a computation, or a learned parameter |
 | `LawDesc`, `OperationDesc` | a law with its theory, variables and sides; an operation with its theory, inputs and image |
 | `RuleVerdict` | `RulesHold`, or `RuleFails` with the name of a rule or law and the reason |
@@ -506,6 +506,15 @@ family `RuleSet`:
 A telescope gives each variable its sort: `Nat` for a position, and otherwise the name of its data
 type, `Int`, `String`, or `Item`. Under a scope, `A[x]` is quoted as `A` at the bound variable, and
 a variable that does not mention the scope's variable as one at no value.
+
+A value a [conclusion computes](composable-deductions.md#computed-conclusions) is a variable of
+the telescope that no premise contains, and `RuleComputed(computation, variable, arguments)`
+relates it to the variables it is computed from. A predicate that follows a variable from the
+premises to the conclusion thus reads the condition as well. The operation that a condition or a
+weight names is the computation the deduction runs. For a `when` condition, or for an expression
+in a conclusion, this is one generated for the rule, such as `G.when_step` or `G.value_step_0`,
+even if the rule writes a single call; a guard given by `#[guard=NAME]` is named as its author
+names it.
 
 ## Meta imports
 

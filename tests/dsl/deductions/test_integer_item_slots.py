@@ -153,7 +153,7 @@ def _rules(constructors: str, *rules: str) -> str:
 
 
 def test_an_offset_in_an_integer_slot_is_refused_with_the_position_spelling() -> None:
-    message = _refusal(_rules("at : Int -> Item", "at(N) |- at(N + 1)"))
+    message = _refusal(_rules("at : Int -> Item", "at(N + 1) |- at(N)"))
     assert "`N + 1` is written in slot 1 of 'at', which holds an integer" in message
     assert "slot written `Nat`" in message
 

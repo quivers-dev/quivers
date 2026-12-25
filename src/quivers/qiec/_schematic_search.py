@@ -55,6 +55,7 @@ from quivers.qiec.rules import (
     evaluate_index,
     ground_literal,
     abstraction_indices,
+    match_image,
     match_index,
     miller_parameters,
     schematic_variables,
@@ -1583,18 +1584,20 @@ class SchematicSearch:
             analysis excludes.
         """
         for view in rule.views:
-            read = self.ground_binding((view.argument,), variables, unifier)
+            read = self.ground_binding(view.arguments, variables, unifier)
             if read is None:
                 raise ValueError(
                     f"a view of {rule.name!r} reads a term a schematic rule left open"
                 )
-            image = self.presentation.view_images(view, read[view.argument])
+            image = self.presentation.view_images(
+                view, tuple(read[name] for name in view.arguments)
+            )
             matched: Binding = {}
             for variable in _variables(view.pattern):
                 matched.update(
                     self.ground_binding((variable.name,), variables, unifier) or {}
                 )
-            if not match_index(view.pattern, image, matched, premise=True):
+            if not match_image(view.pattern, image, matched):
                 return False
             if not all(
                 unifier.unify(metavariable(variables[name]), value, 0)

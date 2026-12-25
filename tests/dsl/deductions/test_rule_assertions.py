@@ -449,6 +449,61 @@ def test_the_rule_set_quotes_what_the_deduction_presents() -> None:
     ]
 
 
+def test_the_rule_set_states_what_a_conclusion_computes() -> None:
+    """The value is a variable, related to the variables it is computed from."""
+    (step,), _, _ = _reflected("""object Domain : FinSet 1
+
+define next(k : Int) : Int !{} =
+    return k + 1
+
+deduction G : Domain -> Domain
+    constructor at : Nat, Int, String -> Item
+    rule step : at(I, K, S), at(J, K, S) |- at(I + J, next(K), S)
+""")
+    position, integer = "RuleVariable(__value0, [])", "RuleVariable(__value1, [])"
+    assert f"RuleApply(at, [{position}, {integer}, RuleVariable(S, [])])" in step
+    assert (
+        "[RuleComputed(G.value_step_0, __value0, [I, J]), "
+        "RuleComputed(G.value_step_1, __value1, [K])]"
+    ) in step
+    assert "BindIndex(__value0, SortNat())" in step
+    assert "BindIndex(__value1, SortNamed(Int))" in step
+
+
+COMPUTING = PROGRAM.replace(
+    CORE,
+    """define turned(a : Formula) : Formula !{} =
+    case a
+        Slash(d, x, y) =>
+            return Slash(d, y, x)
+        _ =>
+            return a
+
+"""
+    + CORE,
+)
+
+
+def test_a_formula_a_conclusion_computes_is_counted() -> None:
+    """Its variable is no premise's, so a count of the premises misses it."""
+    forge = "    rule forge : formula(hyp(B)) |- proves(nothing, {})\n"
+    loads(COMPUTING + _calculus(rules=forge.format('Atom("a")')))
+    rule = forge.format("turned(B)")
+    message, line, _ = _refusal(COMPUTING + _calculus(rules=rule))
+    assert line == rule.strip()
+    assert "its conclusion does not count as its premises do" in message
+
+
+def test_a_number_a_conclusion_computes_is_not_counted() -> None:
+    loads(
+        COMPUTING
+        + _calculus(
+            rules="    constructor level : Nat -> Item\n"
+            "    rule climb : level(M), level(N) |- level(M + N)\n"
+        )
+    )
+
+
 BINDING = """object Domain : FinSet 1
 
 syntax Logic

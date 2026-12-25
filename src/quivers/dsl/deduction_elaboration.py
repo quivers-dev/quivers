@@ -8101,7 +8101,9 @@ class _Context:
                     callee=computation.id,
                     name=computation.name,
                     static_arguments=(),
-                    arguments=(Var(local=current[view.argument]),),
+                    arguments=tuple(
+                        Var(local=current[name]) for name in view.arguments
+                    ),
                     result_type=computation.type.result,
                     effects=EMPTY_ROW,
                     origin=self.elaborator._origin(
@@ -8110,20 +8112,64 @@ class _Context:
                         "deduction-rule-view",
                     ),
                 ),
-                lambda image: self.match(
+                lambda image: self.natural_image(
+                    view.pattern,
                     image,
-                    rule.views[position],
-                    current,
-                    result,
-                    lambda extended: step(position + 1, extended),
-                    *path,
-                    "view",
-                    position,
-                    failed=rejected,
+                    lambda: self.match(
+                        image,
+                        rule.views[position],
+                        current,
+                        result,
+                        lambda extended: step(position + 1, extended),
+                        *path,
+                        "view",
+                        position,
+                        failed=rejected,
+                    ),
+                    rejected,
                 ),
             )
 
         return step(0, bindings)
+
+    def natural_image(
+        self,
+        pattern: IndexTerm,
+        image: Local,
+        admitted: Callable[[], Computation],
+        rejected: Callable[[], Computation],
+    ) -> Computation:
+        """Continue with a view's image where its pattern admits it.
+
+        Only a variable of the natural-number sort refuses an image of its
+        type: a negative integer (`quivers.qiec.rules.admits_image`).
+
+        Parameters
+        ----------
+        pattern : IndexTerm
+            The view's pattern.
+        image : Local
+            The image.
+        admitted : Callable[[], Computation]
+            What runs with an admitted image.
+        rejected : Callable[[], Computation]
+            What runs otherwise.
+
+        Returns
+        -------
+        Computation
+            The test, or the continuation alone when no image is refused.
+        """
+        if not (isinstance(pattern, IndexVariable) and pattern.sort == NAT):
+            return admitted()
+        return self.bind(
+            "natural",
+            BOOL,
+            Return(value=self.primitive("le_int", _int(0), Var(local=image))),
+            lambda natural: If(
+                condition=Var(local=natural), then=admitted(), otherwise=rejected()
+            ),
+        )
 
     def guard_application(
         self,

@@ -26,14 +26,14 @@ deduction Sums[W = std.semiring.Boolean] : Point -> Point
     constructor number : Nat -> Item
     constructor total : Nat -> Item
     rule start : number(I) |- total(I)
-    rule add : total(I), number(J) |- total(I + J)
+    rule add : total(I + J), number(J) |- total(I)
 """
 
 STRING_SUM = """
 deduction Yield[W = std.semiring.Boolean] : Point -> Point
     atoms ok, d, v
     constructor said : String, Item -> Item
-    rule merge : said(S, v), said(T, d) |- said(S + T, ok)
+    rule split : said(S + T, ok), said(T, d) |- said(S, v)
 """
 
 CALL = """
@@ -48,7 +48,7 @@ deduction Postulated[W = std.semiring.Boolean] : Point -> Point
     constructor node : Pattern -> Item
     constructor postulate : Pattern, Pattern -> Item
     constructor rewrite : Pattern, Pattern -> Item
-    rule apply_postulate : postulate(P, Q), node(T) |- rewrite(T, rewrite_with(Q, T))
+    rule apply_postulate : postulate(P, Q), node(rewrite_with(Q, T)) |- rewrite(P, T)
 """
 
 FUNCTION = """
@@ -76,14 +76,18 @@ def _load(source: str) -> None:
 @pytest.mark.parametrize(
     ("deduction", "location", "message"),
     (
-        (SUM, ":9:4:", "`I + J` is written in a pattern, which names values"),
-        (STRING_SUM, ":8:4:", "`S + T` is written where a string is expected; a"),
+        (SUM, ":9:4:", "`I + J` is an expression written where a rule matches a value"),
+        (
+            STRING_SUM,
+            ":8:4:",
+            "`S + T` is an expression written where a rule matches a value",
+        ),
         (CALL, ":16:4:", "'rewrite_with' is a computation, applied where a Pattern"),
         (FUNCTION, ":8:4:", "an item cannot hold `String -> Bool !{}`"),
     ),
     ids=("integer-sum", "string-sum", "computation", "function"),
 )
-def test_a_pattern_that_computes_is_refused_where_it_is_written(
+def test_a_premise_that_computes_is_refused_where_it_is_written(
     deduction: str, location: str, message: str
 ):
     with pytest.raises(QiecDiagnosticError) as refusal:

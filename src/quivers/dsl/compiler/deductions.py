@@ -1439,6 +1439,10 @@ def _guard_scope(module: QiecModule, decl: DeductionDecl) -> GuardScope | None:
     results = {item.name: item.type.result for item in module.computations}
     for rule in decl.rules:
         for item in rule.views:
+            # A rule specialized to a lexical entry has its source rule's
+            # views, which name the computations.
+            if item.view is None or not item.computation:
+                continue
             result = results[item.computation]
             if isinstance(result, TypeApplication):
                 types.setdefault(item.codomain, result)
@@ -1988,9 +1992,10 @@ class _DeductionsMixin:
                 for binder in presented_rule.rule.telescope
                 if isinstance(binder, IndexBinder) and binder.sort == NAT
             )
-            # Neither a position nor a value the rule reads only through a
-            # view distinguishes the applications a learned weight rates.
-            positions |= {view.variable for view in sr.views}
+            # Neither a position, nor a value the rule reads only through a
+            # view, nor one it computes for its conclusion distinguishes the
+            # applications a learned weight rates.
+            positions |= {view.hidden for view in sr.views}
             rule_positions[sr.name] = (
                 rule_positions.get(sr.name, frozenset()) | positions
             )

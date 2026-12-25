@@ -43,7 +43,14 @@ from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import Evaluator, RuntimeConstructor
 from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.module import NamedComputation, QiecModule
-from quivers.qiec.rules import Ground, Rule, _static, _variables, scopes_hold
+from quivers.qiec.rules import (
+    Ground,
+    Rule,
+    _static,
+    _variables,
+    admits_image,
+    scopes_hold,
+)
 from quivers.qiec.types import (
     INT,
     IndexConstructor,
@@ -52,6 +59,7 @@ from quivers.qiec.types import (
     IndexTerm,
     IndexVariable,
     TypeApplication,
+    scalar_sort_type,
 )
 from quivers.qiec.types import index_variables
 from quivers.stochastic.agenda import (
@@ -523,9 +531,21 @@ def rule_views(
         """
         found = with_fixed(bindings, fixed)
         for view, pattern in zip(rule.views, patterns, strict=True):
-            read = _grounded(grounds, depths, (view.argument,), found)
-            image = presentation.view_images(view, read[view.argument])
-            matched = match(pattern, presented.chart_term(_static(image, sort)), found)
+            read = _grounded(grounds, depths, view.arguments, found)
+            image = presentation.view_images(
+                view, tuple(read[name] for name in view.arguments)
+            )
+            if not admits_image(view.pattern, image):
+                return None
+            # A number or a string is the chart's own value; any other image is
+            # a term, which the chart spells.
+            value = (
+                image
+                if isinstance(view.pattern, IndexVariable)
+                and scalar_sort_type(view.pattern.sort) is not None
+                else presented.chart_term(_static(image, sort))
+            )
+            matched = match(pattern, value, found)
             if matched is None:
                 return None
             found = matched

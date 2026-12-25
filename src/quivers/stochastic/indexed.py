@@ -38,6 +38,7 @@ from quivers.qiec.rules import (
     RulePresentation,
     evaluate_index,
     instances_defined,
+    match_image,
     match_index,
     miller_parameters,
     scopes_hold,
@@ -392,7 +393,7 @@ def views_match(presentation: RulePresentation, rule: Rule, binding: Binding) ->
         The rule.
     binding : Binding
         The variables its premises bind, ground; extended in place by the
-        variables of each view's pattern, as `quivers.qiec.rules.match_index`
+        variables of each view's pattern, as `quivers.qiec.rules.match_image`
         extends it.
 
     Returns
@@ -406,10 +407,13 @@ def views_match(presentation: RulePresentation, rule: Rule, binding: Binding) ->
         If a view reads a variable the binding lacks.
     """
     for view in rule.views:
-        if view.argument not in binding:
-            raise MatchError(f"a view of {rule.name!r} reads {view.argument!r}")
-        image = presentation.view_images(view, binding[view.argument])
-        if not match_index(view.pattern, image, binding, premise=True):
+        unbound = [name for name in view.arguments if name not in binding]
+        if unbound:
+            raise MatchError(f"a view of {rule.name!r} reads {unbound[0]!r}")
+        image = presentation.view_images(
+            view, tuple(binding[name] for name in view.arguments)
+        )
+        if not match_image(view.pattern, image, binding):
             return False
     return True
 

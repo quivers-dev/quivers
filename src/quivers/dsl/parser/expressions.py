@@ -74,6 +74,7 @@ from quivers.dsl.ast_nodes.qiec import (
 from quivers.dsl.parser._helpers import _required_field, _required_text
 from quivers.dsl.ast_nodes.objects import (
     ObjectFeatures,
+    ObjectNegated,
     ObjectOffset,
     ObjectScope,
     ObjectText,
@@ -102,7 +103,13 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
         # `Real` and `Complex` as type arguments are atoms of one keyword.
         kids = t.positional(vid)
         return TypeName(name=t.text(kids[0] if kids else vid), line=line, col=col)
-    if k == "object_paren":
+    if k in ("object_sum", "object_difference"):
+        return ObjectCoproduct(components=tuple(_sum_terms(t, vid)), line=line, col=col)
+    if k == "object_negative":
+        return ObjectNegated(
+            value=_walk_type(t, t.positional(vid)[0]), line=line, col=col
+        )
+    if k in ("object_paren", "object_number_paren"):
         return _walk_type(t, t.positional(vid)[0])
     if k == "object_product":
         return ObjectProduct(
@@ -161,10 +168,9 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
         if base_vid is None or offset_vid is None:
             raise ParseError(f"object_offset missing base/offset at {vid}")
         base = _walk_type(t, base_vid)
-        if not isinstance(base, TypeName) or base.name.isdigit():
-            raise ParseError(
-                f"line {line}, col {col}: `+ {t.text(offset_vid)}` adds a numeral "
-                "to a variable, as in `N + 1`"
+        if not isinstance(base, TypeName):
+            return ObjectCoproduct(
+                components=tuple(_sum_terms(t, vid)), line=line, col=col
             )
         return ObjectOffset(
             variable=base.name, offset=int(t.text(offset_vid)), line=line, col=col
@@ -267,9 +273,7 @@ def _objects_of_types(expr: ObjectExpr) -> ObjectExpr:
             components=tuple(_objects_of_types(item) for item in expr.components)
         )
     if isinstance(expr, ObjectFeatures):
-        return ObjectOfType(
-            type_expr=_applied_type(expr), line=expr.line, col=expr.col
-        )
+        return ObjectOfType(type_expr=_applied_type(expr), line=expr.line, col=expr.col)
     return expr
 
 
@@ -420,6 +424,47 @@ def _constructor_kwarg_value(t: _Tree, vid: str) -> float | int | str:
             return float(text)
         raise ParseError(f"unexpected signed_number child kind {inner_kind!r} at {vid}")
     raise ParseError(f"unexpected constructor kwarg value kind: {k}")
+
+
+def _sum_terms(t: _Tree, vid: str) -> list[ObjectExpr]:
+    """The terms of a sum of numbers or strings, in the order written.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        A sum, a difference, or one term.
+
+    Returns
+    -------
+    list[ObjectExpr]
+        The terms its left-associative spine adds, a subtracted one an
+        `ObjectNegated`; a parenthesized sum is one term.
+
+    Raises
+    ------
+    ParseError
+        If a sum lacks an operand.
+    """
+    k = t.kind(vid)
+    if k not in (
+        "object_offset",
+        "object_coproduct",
+        "object_sum",
+        "object_difference",
+    ):
+        return [_walk_type(t, vid)]
+    first, last = ("base", "offset") if k == "object_offset" else ("left", "right")
+    left_vid = t.field(vid, first)
+    right_vid = t.field(vid, last)
+    if left_vid is None or right_vid is None:
+        raise ParseError(f"{k} missing {first}/{last} at {vid}")
+    right = _walk_type(t, right_vid)
+    if k == "object_difference":
+        line, col = t.line_col(right_vid)
+        right = ObjectNegated(value=right, line=line, col=col)
+    return [*_sum_terms(t, left_vid), right]
 
 
 def _flatten_type(t: _Tree, vid: str, op_kind: str) -> list[ObjectExpr]:

@@ -524,7 +524,7 @@ class DeductionView(dx.Model):
 
 
 class RuleView(dx.Model):
-    """A value a rule reads through a view, and the pattern it matches.
+    """A value a rule computes from the values it matched, and its pattern.
 
     A pattern ``K(...)`` written where a value of an abstract type is
     expected, with ``K`` a constructor of a view's codomain, stands for a
@@ -532,26 +532,41 @@ class RuleView(dx.Model):
     maps to a value matching ``K(...)``. Each distinct pattern of a rule
     is one such variable.
 
+    An expression written in a conclusion, as ``total(I + J)`` or
+    ``cat(I, J, label(X))`` with ``label`` a computation, stands for a
+    hidden variable too, which holds the expression's value. Each distinct
+    expression of a rule at one type is one such variable.
+
     Parameters
     ----------
-    variable : str
+    hidden : str
         The hidden variable, which no source can spell, so no condition
         of the rule reads it.
-    view : DeductionView
-        The view.
-    codomain : str
-        The key of the data type its codomain is described under.
+    arguments : tuple of str
+        The variables whose values are read: the hidden variable for a
+        pattern, and an expression's variables, in the order it writes
+        them, for an expression.
     pattern : ObjectExpr
-        The pattern its image matches, a value of the view's codomain.
+        The pattern the computed value matches: a value of the view's
+        codomain, or the hidden variable alone for an expression.
+    view : DeductionView or None
+        The view of a pattern; None for an expression.
+    codomain : str
+        The key of the data type the view's codomain is described under;
+        empty for an expression.
+    expression : ObjectExpr or None
+        The expression, as the conclusion writes it; None for a pattern.
     computation : str
-        The flat name of the computation that applies the view to the
-        variable, generated when the deduction is composed; empty before.
+        The flat name of the computation of the arguments, generated when
+        the deduction is composed; empty before.
     """
 
-    variable: str
-    view: DeductionView
-    codomain: str
+    hidden: str
+    arguments: tuple[str, ...]
     pattern: ObjectExpr
+    view: DeductionView | None = None
+    codomain: str = ""
+    expression: ObjectExpr | None = None
     computation: str = ""
 
 
@@ -592,8 +607,9 @@ class SequentRule(dx.Model):
     own bindings.
 
     ``readable`` holds the views in scope where the rule is written, and
-    ``views`` the patterns the rule reads through one, recorded when its
-    slots are typed, in the order they bind.
+    ``views`` the patterns the rule reads through one, in the order they
+    bind, and then the expressions its conclusion computes, recorded when
+    its slots are typed.
     """
 
     name: str

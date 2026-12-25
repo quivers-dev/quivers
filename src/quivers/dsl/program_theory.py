@@ -1146,7 +1146,7 @@ def extract_deduction_schema(compiler: Compiler) -> panproto.Schema:
                     builder.constraint(
                         rule_vid,
                         "view",
-                        f"{position}:{view.computation}:{view.argument}:"
+                        f"{position}:{view.computation}:{','.join(view.arguments)}:"
                         f"{view.pattern!r}",
                     )
                 if source.side_condition is not None:

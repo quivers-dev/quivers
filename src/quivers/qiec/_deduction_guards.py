@@ -35,6 +35,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from functools import cached_property
 from types import MappingProxyType
+from typing import cast
 
 import didactic.api as dx
 
@@ -42,12 +43,17 @@ from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._deduction_terms import DeductionTerms
 from quivers.qiec._ground_values import MalformedTerm
 from quivers.qiec.axes import constructor_field_types, product_components
-from quivers.qiec.checking import KernelError
+from quivers.qiec.checking import KernelError, _computation_static_scopes
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.elimination import substitute_locals
 from quivers.qiec.effects import EMPTY_ROW, ComputationType
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.qiec.identifiers import ComputationId, ConstructorId, SourceOrigin
+from quivers.qiec.identifiers import (
+    ComputationId,
+    ConstructorId,
+    SourceOrigin,
+    StaticScopeId,
+)
 from quivers.qiec.kinds import IndexBinder, Telescope
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.names import is_member_of, member_name, member_path
@@ -102,13 +108,13 @@ _SCALARS = (INT, BOOL, STRING, UNIT)
 """The builtin carriers, whose equality is decidable."""
 
 _ALLOWED = (
-    "a rule guard is a pure, total Bool computation of the values its rule "
-    "matched: it may compare and compute Int, Bool and String values and the "
+    "a computation a rule evaluates is a pure, total function of the values the "
+    "rule matched, and a guard returns Bool: it may compare and compute Int, Bool and String values and the "
     "deduction's terms with total primitives, literals, constructors, `if`, "
     "`case`, and calls of pure computations, a recursive one when Quivers "
     "proves it total by the size-change check"
 )
-"""What every refusal of a guard says is allowed."""
+"""What every refusal of a guard or a view's computation says is allowed."""
 
 
 class GuardCarriers:
@@ -231,21 +237,22 @@ class GuardCarriers:
 
 
 def _refuse(computation: NamedComputation, culprit: str) -> RuleError:
-    """The one refusal of a guard: what it does, and what a guard may do.
+    """The one refusal of a computation a rule evaluates, and what one may do.
 
     Parameters
     ----------
     computation : NamedComputation
-        The guard.
+        The guard, or the computation of a view.
     culprit : str
-        What the guard does that is not allowed.
+        What it does that is not allowed.
 
     Returns
     -------
     RuleError
         The refusal, naming the guard.
     """
-    return RuleError(f"guard {computation.name!r} {culprit}; {_ALLOWED}")
+    role = "guard" if computation.type.result == BOOL else "computation"
+    return RuleError(f"{role} {computation.name!r} {culprit}; {_ALLOWED}")
 
 
 def _value_type(value: Value) -> TypeExpr | None:
@@ -625,6 +632,33 @@ def inline_guard_calls(
                 f"total by the size-change check: {refusal}",
             ) from refusal
     counter = [0]
+    opened = set(_computation_static_scopes(computation.body))
+
+    def renewed(body: Computation) -> Computation:
+        """A callee's body whose case branches open scopes of their own.
+
+        Parameters
+        ----------
+        body : Computation
+            The body, its calls not yet inlined.
+
+        Returns
+        -------
+        Computation
+            The body, each static scope it shares with what is already
+            inlined replaced throughout by one derived for this call.
+        """
+        scopes = _computation_static_scopes(body)
+        renewal = {
+            scope: StaticScopeId.derive("inlined-call", scope, counter[0])
+            for scope in scopes
+            if scope in opened
+        }
+        opened.update(renewal.get(scope, scope) for scope in scopes)
+        if not renewal:
+            return body
+        # A scope's replacement leaves every node of the class it had.
+        return cast(Computation, _with_scopes(body, renewal))
 
     def expand(call: Call) -> Computation:
         """The body a call stands for, its own calls inlined.
@@ -673,7 +707,7 @@ def inline_guard_calls(
         )
         inlined = inline(
             substitute_locals(
-                body,
+                renewed(body),
                 {
                     parameter: Var(local=local)
                     for parameter, local in zip(parameters, fresh, strict=True)
@@ -727,6 +761,39 @@ def inline_guard_calls(
     if body == computation.body:
         return computation
     return computation.with_(body=body)
+
+
+def _with_scopes(
+    term: HeldValue, renewal: Mapping[StaticScopeId, StaticScopeId]
+) -> HeldValue:
+    """A term with some of its static scopes replaced wherever it names them.
+
+    Parameters
+    ----------
+    term : HeldValue
+        The term, or a part of one.
+    renewal : Mapping[StaticScopeId, StaticScopeId]
+        The new scope of each replaced one.
+
+    Returns
+    -------
+    HeldValue
+        The term; the same object when it names none of them.
+    """
+    if isinstance(term, StaticScopeId):
+        return renewal.get(term, term)
+    if isinstance(term, tuple):
+        parts = tuple(_with_scopes(item, renewal) for item in term)
+        return parts if any(a is not b for a, b in zip(parts, term)) else term
+    if isinstance(term, dx.Model):
+        changes = {}
+        for name in type(term).__field_specs__:
+            held = getattr(term, name)
+            part = _with_scopes(held, renewal)
+            if part is not held:
+                changes[name] = part
+        return term.with_(**changes) if changes else term
+    return term
 
 
 def reached_callees(
@@ -1118,7 +1185,7 @@ def _coordinate_arguments(rule: Rule) -> tuple[str, ...]:
     """
     return tuple(
         binder.name
-        for binder in rule.telescope
+        for binder in rule.written
         if isinstance(binder, IndexBinder) and scalar_sort_type(binder.sort) == INT
     )
 
@@ -1229,9 +1296,9 @@ def _matched_value(
 
 
 def view_image(
-    presentation: RulePresentation, view: NamedComputation, value: Ground
+    presentation: RulePresentation, view: NamedComputation, values: tuple[Ground, ...]
 ) -> Ground:
-    """Evaluate a view at a ground value and read its image as a ground term.
+    """Evaluate a view at ground values and read its image as a ground term.
 
     Parameters
     ----------
@@ -1240,8 +1307,8 @@ def view_image(
     view : NamedComputation
         The view, a condition of the presentation that captures the
         declarations it reads and builds.
-    value : Ground
-        The value the rule matched.
+    values : tuple of Ground
+        The values the rule matched, one per parameter of the view.
 
     Returns
     -------
@@ -1252,7 +1319,7 @@ def view_image(
     ------
     RuleError
         If the view captures no declarations, as an abstract computation
-        of a checking program does not, or the value or the image is no
+        of a checking program does not, or a value or the image is no
         value of its type.
     """
     if not isinstance(view, _TermGuard):
@@ -1260,9 +1327,12 @@ def view_image(
             f"the view {view.name!r} has no body to evaluate; only a checking "
             "program leaves one abstract, and it is not run"
         )
-    (parameter,) = view.parameters
     image = presentation.guard_evaluator().evaluate(
-        view.body, {parameter: view.read(value, parameter.type)}
+        view.body,
+        {
+            parameter: view.read(value, parameter.type)
+            for parameter, value in zip(view.parameters, values, strict=True)
+        },
     )
     try:
         return view.terms.read(image, view.type.result)
@@ -1434,12 +1504,14 @@ def scoped_guard(
     scope: GuardScope | None,
     abstract: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
     callees: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
+    result: TypeExpr | None = BOOL,
 ) -> NamedComputation:
     """Check a guard and place it in its rule presentation's module.
 
     A guard all of whose parameters are ``Int`` and that names no family
     reads matched coordinates only and needs no declarations; any other
-    guard captures the declarations it reads (`_TermGuard`). Either way
+    guard, and the computation of a view, whose image is read as a matched
+    term, captures the declarations it reads (`_TermGuard`). Either way
     the recursive computations it calls are checked with it
     (`check_total_callees`); the presentation carries them
     (`total_callees`).
@@ -1459,6 +1531,9 @@ def scoped_guard(
     callees : Mapping[ComputationId, NamedComputation]
         The checked computations of the owning module, by identity, from
         which the recursive computations the guard calls are carried.
+    result : TypeExpr or None
+        The type the computation must return: ``Bool`` for a guard, or
+        ``None`` for the computation of a view, which returns any carrier.
 
     Returns
     -------
@@ -1481,13 +1556,13 @@ def scoped_guard(
                 "reads a term, and the module declares no item family for its "
                 "deduction",
             )
-        _check_guard_body(computation, abstract=abstract, total=carried)
+        _check_guard_body(computation, abstract=abstract, total=carried, result=result)
         check_total_callees(computation, carried, abstract=abstract)
         return _guard_in_scope(computation, presentation)
-    if not needs_capture(
+    if result is not None and not needs_capture(
         computation, scope.families_by_type, scope.constructors_by_id, total
     ):
-        _check_guard_body(computation, abstract=abstract, total=carried)
+        _check_guard_body(computation, abstract=abstract, total=carried, result=result)
         check_total_callees(computation, carried, abstract=abstract)
         return _guard_in_scope(computation, presentation)
     return _term_guard_in_scope(computation, presentation, scope, abstract, callees)

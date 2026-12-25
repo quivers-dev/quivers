@@ -28,7 +28,8 @@ in a slot that decides the item's identity.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from types import MappingProxyType
 from typing import NoReturn
 
 import didactic.api as dx
@@ -53,6 +54,7 @@ from quivers.dsl.ast_nodes import (
     ObjectFeatures,
     OptionName,
     ObjectInstantiation,
+    ObjectNegated,
     ObjectOffset,
     ObjectProduct,
     ObjectScope,
@@ -88,6 +90,7 @@ from quivers.dsl.compiler._deduction_positions import (
 )
 from quivers.dsl.deduction_schemata import scoped_binders
 from quivers.dsl.emit import _emit_object_expr, _emit_qiec_type
+from quivers.dsl.step_resolution import located
 from quivers.qiec.names import member_name, split_module
 from quivers.qiec.types import INT, REAL, STRING
 from quivers.structural.families import (
@@ -1177,11 +1180,11 @@ def rule_variable_keys(
     described, scopes = _typed(
         deduction.with_(data=tuple(describer.described.values())),
         _refined_atoms(statements, deduction),
-        frozenset(
-            statement.name
+        {
+            statement.name: statement.result_type
             for statement in statements
             if isinstance(statement, QiecComputationDecl)
-        ),
+        },
     )
     return described, {
         rule.name: {
@@ -1420,16 +1423,16 @@ class _Typing:
         The deduction, with its data described.
     inherited : frozenset[str]
         The atoms and binders it takes from the deductions it refines.
-    computations : frozenset[str]
-        The names of the program's computations, which a pattern may not
-        call.
+    computations : Mapping[str, QiecTypeExpr]
+        The program's computations by name, each with its result type. A
+        conclusion may call one; a pattern may not.
     """
 
     def __init__(
         self,
         deduction: DeductionDecl,
         inherited: frozenset[str] = frozenset(),
-        computations: frozenset[str] = frozenset(),
+        computations: Mapping[str, QiecTypeExpr] = MappingProxyType({}),
     ) -> None:
         self.deduction = deduction
         self.computations = computations
@@ -1512,6 +1515,10 @@ class _Typing:
         # slot of an abstract type, so it is read once the other clauses
         # have fixed what they can (`solve`).
         self.deferring = bool(self.views)
+        # The rule's conclusion being read, whose arguments may be computed
+        # from what the premises matched; None while reading a pattern that
+        # is matched.
+        self.conclusion: ObjectExpr | None = None
         self.changed = True
 
     def fail(self, message: str, node: _Node) -> NoReturn:
@@ -1659,7 +1666,7 @@ class _Typing:
                 f"a {key}, and none does",
                 node,
             )
-        if name in self.computations:
+        if self.spelling(name, node) in self.computations:
             self.fail(
                 f"{name!r} is a computation, applied where a {key} is expected; a "
                 "pattern names values by constructors and variables and does not "
@@ -1849,6 +1856,15 @@ class _Typing:
                         node,
                     )
                 return found
+        if self.computes(expr, expected, node):
+            if bound:
+                self.fail(
+                    f"`{_emit_object_expr(expr)}` is computed under the binder of "
+                    f"{bound[-1][0]!r}; a conclusion computes from what the "
+                    "premises matched, and a bound variable has no value",
+                    node,
+                )
+            return self.computed(expr, expected, node)
         syntax = (
             expected is not None
             and expected[0] == "data"
@@ -1906,6 +1922,20 @@ class _Typing:
             return self.view_pattern(expr, expected, variables, node, bound)
         if expected == _INT and _is_numeral(expr):
             return _INT
+        if expr is self.conclusion and isinstance(expr, ObjectCoproduct):
+            self.fail(
+                f"the conclusion `{_emit_object_expr(expr)}` is a sum; a conclusion "
+                "is an item, and it computes the values the item holds",
+                node,
+            )
+        if isinstance(expr, ObjectCoproduct | ObjectNegated):
+            self.fail(
+                f"`{_emit_object_expr(expr)}` is an expression written where a "
+                "rule matches a value; a premise names values and does not compute "
+                "them, except that `I + 1` matches a position. Write a variable "
+                "here and the expression in the conclusion",
+                node,
+            )
         if (
             expected is not None
             and expected[0] == "scalar"
@@ -1914,14 +1944,13 @@ class _Typing:
             scalar = _spell(expected)
             self.fail(
                 f"{_written(expr)} is written where {scalar} is expected; "
-                f"{scalar} slot of a pattern holds {scalar} literal or a variable",
-                node,
-            )
-        if isinstance(expr, ObjectCoproduct):
-            self.fail(
-                f"`{_emit_object_expr(expr)}` is written in a pattern, which "
-                "names values and does not compute them; a pattern adds only a "
-                "numeral to a variable, as in `I + 1`",
+                f"{scalar} slot of a pattern holds {scalar} literal or a variable"
+                + (
+                    ", and a conclusion may compute it with `+`, `-` and calls of "
+                    "the program's computations"
+                    if self.conclusion is not None
+                    else ""
+                ),
                 node,
             )
         if isinstance(expr, TypeName):
@@ -2010,13 +2039,115 @@ class _Typing:
         if len(kinds) < len(arguments):
             kinds.extend([None] * (len(arguments) - len(kinds)))
         for index, argument in enumerate(arguments):
-            self.offset(argument, kinds[index], f"slot {index + 1} of {symbol!r}", node)
+            if not self.computes(argument, kinds[index], node):
+                self.offset(
+                    argument, kinds[index], f"slot {index + 1} of {symbol!r}", node
+                )
             found = self.walk(argument, kinds[index], variables, node, bound)
             if found is not None:
                 kinds[index] = self.unify(
                     kinds[index], found, f"slot {index + 1} of {symbol!r}", node
                 )
         return _PLAIN
+
+    def computes(self, expr: ObjectExpr, expected: _Kind | None, node: _Node) -> bool:
+        """Whether an argument of a rule's conclusion is computed.
+
+        A sum of numbers or of strings is, a difference or a negative number
+        is, and so is a call of one of the program's computations,
+        which a name of the deduction or a constructor of a data type
+        hides. ``N + 1`` in a slot that holds an integer is a sum; in any
+        other slot it is the position after ``N``.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The argument.
+        expected : tuple[str, ...] or None
+            The slot's kind, when known.
+        node : _Node
+            What writes it.
+
+        Returns
+        -------
+        bool
+            Whether the rule computes its value.
+        """
+        if self.conclusion is None or expr is self.conclusion:
+            return False
+        if isinstance(expr, ObjectCoproduct | ObjectNegated):
+            return True
+        if isinstance(expr, ObjectOffset):
+            return expected == _INT
+        return (
+            isinstance(expr, ObjectEffectApply)
+            and self.spelling(expr.effect, node) in self.computations
+            and expr.effect not in self.declared
+            and expr.effect not in self.atoms
+            and not self.owners_of(expr.effect, node)
+        )
+
+    def computed(
+        self, expr: ObjectExpr, expected: _Kind | None, node: _Node
+    ) -> _Kind | None:
+        """Constrain the slot a computed argument of a conclusion fills.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The argument, an expression (`computes`).
+        expected : tuple[str, ...] or None
+            The slot's kind, when known.
+        node : _Node
+            The rule.
+
+        Returns
+        -------
+        tuple[str, ...] | None
+            The kind of the expression's value, when the expression or the
+            slot fixes it.
+
+        Raises
+        ------
+        DataTypeError
+            If the slot holds a value of another type.
+        """
+        if isinstance(expr, ObjectEffectApply):
+            result = self.computations[self.spelling(expr.effect, node)]
+            if isinstance(result, QiecTypeName) and result.name in (
+                INT_FIELD,
+                NAT_FIELD,
+            ):
+                # A position is computed as the integer it is, so the result
+                # does not say whether an undeclared slot holds one.
+                if expected is None or expected == _PLAIN:
+                    return expected
+                found = _INT
+            else:
+                key = slot_key(result, (expr.line, expr.col))
+                found = (
+                    _TEXT
+                    if key == TEXT_FIELD
+                    else _data_kind(key)
+                    if key in self.types
+                    else _PLAIN
+                )
+        else:
+            if expected in (None, _INT, _PLAIN, _TEXT):
+                return expected
+            self.fail(
+                f"`{_emit_object_expr(expr)}` is a sum, a number or a string, "
+                f"written where {_spell(expected)} is expected",
+                node,
+            )
+        if expected is not None and found != expected:
+            assert found is not None
+            self.fail(
+                f"`{_emit_object_expr(expr)}` computes {_spell(found)}, written "
+                f"where {_spell(expected)} is expected",
+                node,
+            )
+        return found
 
     def through_view(
         self, expr: ObjectExpr, expected: _Kind | None, node: _Node
@@ -2367,32 +2498,33 @@ class _Typing:
                 )
         return expected
 
-    def patterns(self) -> tuple[tuple[_Node, ObjectExpr], ...]:
+    def patterns(self) -> tuple[tuple[_Node, ObjectExpr, bool], ...]:
         """Every item pattern of the deduction, with the node that writes it.
 
         Returns
         -------
-        tuple[tuple[_Node, ObjectExpr], ...]
-            The premises and conclusion of each rule, each fixed lexical
+        tuple[tuple[_Node, ObjectExpr, bool], ...]
+            Each pattern with whether it is a rule's conclusion: the premises and conclusion of each rule, each fixed lexical
             category, and each structural template and both sides of each
             structural law.
         """
-        found: list[tuple[_Node, ObjectExpr]] = []
+        found: list[tuple[_Node, ObjectExpr, bool]] = []
         for rule in self.deduction.rules:
-            found.extend((rule, premise) for premise in rule.premises)
-            found.append((rule, rule.conclusion))
+            found.extend((rule, premise, False) for premise in rule.premises)
+            found.append((rule, rule.conclusion, True))
         templates = frozenset(item.name for item in self.deduction.templates)
         for entry in self.deduction.lexicon:
             if isinstance(entry.category, LexiconCategoryFixed) and _writes_category(
                 entry.category, templates
             ):
-                found.append((self.deduction, entry.category.category))
+                found.append((self.deduction, entry.category.category, False))
         for structure in self.deduction.structure:
             found.extend(
-                (operation, operation.template) for operation in structure.operations
+                (operation, operation.template, False)
+                for operation in structure.operations
             )
             for law in structure.laws:
-                found.extend(((law, law.lhs), (law, law.rhs)))
+                found.extend(((law, law.lhs, False), (law, law.rhs, False)))
         return tuple(found)
 
     def solve(self) -> dict[_NodeKey, dict[str, _Kind | None]]:
@@ -2407,13 +2539,15 @@ class _Typing:
         scopes: dict[_NodeKey, dict[str, _Kind | None]] = {}
         while self.changed:
             self.changed = False
-            for node, pattern in self.patterns():
+            for node, pattern, concluded in self.patterns():
+                self.conclusion = pattern if concluded else None
                 variables = scopes.setdefault(_node_key(node), {})
                 self.walk(pattern, _PLAIN, variables, node)
+            self.conclusion = None
             if not self.changed and self.deferring:
                 self.deferring = False
                 self.changed = True
-        for node, _ in self.patterns():
+        for node, _, _ in self.patterns():
             both = sorted(
                 self.scoped.get(_node_key(node), set()) & set(scopes[_node_key(node)])
             )
@@ -2497,7 +2631,7 @@ def _written(expr: ObjectExpr) -> str:
     """
     if isinstance(expr, TypeName):
         return f"{expr.name!r}"
-    symbol = pattern_symbol(expr)
+    symbol = None if isinstance(expr, ObjectProduct) else pattern_symbol(expr)
     return f"an application of {symbol!r}" if symbol else f"`{_emit_object_expr(expr)}`"
 
 
@@ -2508,13 +2642,90 @@ class _Labeler:
     ----------
     typing : _Typing
         The solved inference.
+    scopes : dict[tuple[str, str], dict[str, tuple[str, ...] | None]]
+        The kinds of each rule's variables, to which the hidden variables of
+        its computed arguments are added.
     """
 
-    def __init__(self, typing: _Typing) -> None:
+    def __init__(
+        self, typing: _Typing, scopes: dict[_NodeKey, dict[str, _Kind | None]]
+    ) -> None:
         self.typing = typing
+        self.scopes = scopes
         # Per rule, the hidden variable each pattern it reads through a
         # view stands for, by the view's operation and the written pattern.
         self.hidden: dict[_NodeKey, dict[tuple[str, str], str]] = {}
+        # Per rule, the hidden variable each expression of its conclusion
+        # stands for, by the expression as written and the slot's kind.
+        self.computed: dict[
+            _NodeKey, dict[tuple[str, _Kind | None], tuple[str, ObjectExpr]]
+        ] = {}
+
+    def resolved(self, expr: ObjectExpr, node: _Node) -> ObjectExpr:
+        """An expression with each computation it calls under its flat name.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The expression, or a part of one.
+        node : _Node
+            The rule.
+
+        Returns
+        -------
+        ObjectExpr
+            The expression. A name of the deduction stays, as it hides a
+            computation's.
+        """
+        typing = self.typing
+        if isinstance(expr, ObjectCoproduct):
+            return expr.with_(
+                components=tuple(self.resolved(item, node) for item in expr.components)
+            )
+        if isinstance(expr, ObjectNegated):
+            return expr.with_(value=self.resolved(expr.value, node))
+        if not isinstance(expr, ObjectEffectApply):
+            return expr
+        flat = typing.spelling(expr.effect, node)
+        called = (
+            flat in typing.computations
+            and expr.effect not in typing.declared
+            and expr.effect not in typing.atoms
+        )
+        return expr.with_(
+            effect=flat if called else expr.effect,
+            args=tuple(self.resolved(item, node) for item in expr.args),
+        )
+
+    def result(self, expr: ObjectExpr, expected: _Kind | None, node: _Node) -> TypeName:
+        """The hidden variable that holds a computed argument's value.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The expression.
+        expected : tuple[str, ...] or None
+            The kind of the slot it fills.
+        node : _Node
+            The rule.
+
+        Returns
+        -------
+        TypeName
+            The variable, one for each distinct expression at each kind.
+        """
+        key = _node_key(node)
+        uses = self.computed.setdefault(key, {})
+        written = (_emit_object_expr(expr), expected)
+        if written not in uses:
+            variables = self.scopes[key]
+            index = len(uses)
+            while f"__value{index}" in variables:
+                index += 1
+            uses[written] = (f"__value{index}", self.resolved(expr, node))
+            variables[f"__value{index}"] = expected
+        at = located(expr)
+        return TypeName(name=uses[written][0], line=at.line, col=at.col)
 
     def rewrite(
         self,
@@ -2547,13 +2758,16 @@ class _Labeler:
             under a scope at none.
         """
         typing = self.typing
+        if typing.computes(expr, expected, node):
+            return self.result(expr, expected, node)
         read = typing.through_view(expr, expected, node)
         if read is not None:
             written = (read[0].operation, _emit_object_expr(expr))
+            at = located(expr)
             return TypeName(
                 name=self.hidden[_node_key(node)][written],
-                line=expr.line,
-                col=expr.col,
+                line=at.line,
+                col=at.col,
             )
         syntax = (
             expected is not None
@@ -2742,7 +2956,7 @@ def type_patterns(
 def _typed(
     deduction: DeductionDecl,
     inherited: frozenset[str] = frozenset(),
-    computations: frozenset[str] = frozenset(),
+    computations: Mapping[str, QiecTypeExpr] = MappingProxyType({}),
 ) -> tuple[DeductionDecl, dict[_NodeKey, dict[str, _Kind | None]]]:
     """Fix which slots hold data and spell data constructors by their labels.
 
@@ -2753,9 +2967,9 @@ def _typed(
     inherited : frozenset[str]
         The atoms and binders it takes from the deductions it refines,
         which its patterns may write beside its own.
-    computations : frozenset[str]
-        The names of the program's computations, which a pattern may not
-        call.
+    computations : Mapping[str, QiecTypeExpr]
+        The program's computations by name, each with its result type. A
+        conclusion may call one; a pattern may not.
 
     Returns
     -------
@@ -2786,7 +3000,7 @@ def _typed(
                     )
     for rule in deduction.rules:
         _check_scoped(typing, rule, scopes.get(_node_key(rule), {}))
-    labeler = _Labeler(typing)
+    labeler = _Labeler(typing, scopes)
     for rule in deduction.rules:
         key = _node_key(rule)
         uses = typing.view_uses.get(key, {})
@@ -2850,7 +3064,10 @@ def _viewed(typing: _Typing, labeler: _Labeler, rule: SequentRule) -> SequentRul
     value the variable holds when the view's image of it matches the
     pattern. A pattern written several times in a rule is one variable,
     so its occurrences hold one value. The views are ordered so that each
-    reads a variable a premise or an earlier view binds.
+    reads a variable a premise or an earlier view binds. An expression the
+    conclusion writes likewise stands for one hidden variable, which holds
+    its value; the expressions follow the views, whose patterns may bind
+    what they read.
 
     Parameters
     ----------
@@ -2870,20 +3087,25 @@ def _viewed(typing: _Typing, labeler: _Labeler, rule: SequentRule) -> SequentRul
     ------
     DataTypeError
         If a pattern read through a view occurs where no premise, and no
-        pattern of another view the rule matches, holds its value.
+        pattern of another view the rule matches, holds its value, or an
+        expression reads a variable none of them binds.
     """
     premises = tuple(
         labeler.rewrite(premise, _PLAIN, rule) for premise in rule.premises
     )
-    conclusion = labeler.rewrite(rule.conclusion, _PLAIN, rule)
+    typing.conclusion = concluded = rule.conclusion
+    conclusion = labeler.rewrite(concluded, _PLAIN, rule)
+    typing.conclusion = None
     key = _node_key(rule)
     uses = typing.view_uses.get(key, {})
-    if not uses:
+    expressions = labeler.computed.get(key, {})
+    if not uses and not expressions:
         return rule.with_(premises=premises, conclusion=conclusion)
     names = labeler.hidden[key]
     pending = [
         RuleView(
-            variable=names[written],
+            hidden=names[written],
+            arguments=(names[written],),
             view=view,
             codomain=codomain,
             pattern=labeler.rewrite(expr, _data_kind(codomain), rule),
@@ -2893,16 +3115,16 @@ def _viewed(typing: _Typing, labeler: _Labeler, rule: SequentRule) -> SequentRul
     bound = {name for premise in premises for name in _pattern_names(premise)}
     ordered: list[RuleView] = []
     while pending:
-        ready = [view for view in pending if view.variable in bound]
+        ready = [view for view in pending if view.hidden in bound]
         if not ready:
-            unbound = next(
-                expr
-                for written, (expr, _, _) in uses.items()
-                if names[written] == pending[0].variable
+            unbound, member = next(
+                (expr, view.member)
+                for written, (expr, view, _) in uses.items()
+                if names[written] == pending[0].hidden
             )
             typing.fail(
                 f"rule {rule.name!r} reads {_emit_object_expr(unbound)} through "
-                f"view `{pending[0].view.member}` where no premise holds the value; "
+                f"view `{member}` where no premise holds the value; "
                 "a view is applied to a value a premise matched and is never "
                 "inverted, so a premise must hold the value it reads",
                 rule,
@@ -2911,7 +3133,57 @@ def _viewed(typing: _Typing, labeler: _Labeler, rule: SequentRule) -> SequentRul
             ordered.append(view)
             bound.update(_pattern_names(view.pattern))
             pending.remove(view)
+    for name, expression in expressions.values():
+        arguments = tuple(
+            item
+            for item in dict.fromkeys(_expression_names(expression))
+            if is_pattern_variable(TypeName(name=item), typing.atoms)
+        )
+        unmatched = [item for item in arguments if item not in bound]
+        if unmatched:
+            typing.fail(
+                f"rule {rule.name!r} computes `{_emit_object_expr(expression)}` "
+                f"from {unmatched[0]!r}, which no premise binds",
+                rule,
+            )
+        ordered.append(
+            RuleView(
+                hidden=name,
+                arguments=arguments,
+                pattern=TypeName(name=name, line=rule.line, col=rule.col),
+                expression=expression,
+            )
+        )
     return rule.with_(premises=premises, conclusion=conclusion, views=tuple(ordered))
+
+
+def _expression_names(expr: ObjectExpr) -> Iterator[str]:
+    """The identifiers an expression reads, in the order it writes them.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The expression.
+
+    Yields
+    ------
+    str
+        Each identifier that is no numeral, as often as it is written.
+    """
+    if isinstance(expr, TypeName):
+        if not expr.name.isdigit():
+            yield expr.name
+    elif isinstance(expr, ObjectOffset):
+        yield expr.variable
+    elif isinstance(expr, ObjectNegated):
+        yield from _expression_names(expr.value)
+    else:
+        for part in (
+            expr.components
+            if isinstance(expr, ObjectCoproduct)
+            else pattern_arguments(expr)
+        ):
+            yield from _expression_names(part)
 
 
 def _pattern_names(expr: ObjectExpr) -> set[str]:
