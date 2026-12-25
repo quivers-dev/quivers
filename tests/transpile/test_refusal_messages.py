@@ -151,6 +151,10 @@ FORWARDING_SITES: dict[tuple[str, str], str] = {
     ("transpile/renderers/_qiec.py", "_checked_static_computations"): (
         "QIEC capability diagnostics, measured on the support page"
     ),
+    ("transpile/renderers/_ranks.py", "refuse_unaligned_arguments"): (
+        "one `program:argument-axes:<program>:<site>:<parameter>` kind from "
+        "each argument with more axes than its draw"
+    ),
     ("transpile/renderers/bugs.py", "_reject_list_args"): (
         "the family lookup's and the argument emitter's kinds, whose raise "
         "sites are scanned"

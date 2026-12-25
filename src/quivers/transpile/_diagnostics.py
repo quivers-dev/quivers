@@ -1658,6 +1658,15 @@ def _render_program_kind(backend: str, tail: str, explained: bool) -> str:
             f"rendering requires a target plan for {backend}. "
             "Lower the program with target planning enabled."
         )
+    if reason == "argument-axes":
+        name, _, read = rest.partition(":")
+        site, _, parameter = read.partition(":")
+        return (
+            f"in program `{name}`, the site `{site}` reads a `{parameter}` with "
+            f"more axes than the site has, so no position of the site names one "
+            f"value of it for {backend} to read. Draw the site over the "
+            f"argument's axis, or read one entry of the argument."
+        )
     if reason == "undeclared-name":
         name, _, site = rest.partition(":")
         return (
