@@ -3367,7 +3367,7 @@ class _Elaborator(
         # The axes each program reads by a class-valued name, by program
         # name: the name read and the axis, with the index and its object,
         # so a caller passing that name at another extent can say why.
-        self._index_reads: dict[str, dict[tuple[str, int], tuple[str, str]]] = {}
+        self._index_reads: dict[str, dict[tuple[str, int], tuple[str, TypeExpr]]] = {}
         # The rows of marginalized chains' cells being elaborated, by
         # program name: the latent each row binds to its block's weighted
         # shots, and the parameter holding one position's entry.

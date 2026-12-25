@@ -2382,8 +2382,9 @@ def _scan_step_inputs(
             read = reads.get((parameter.name, position))
             reason_pieces = (
                 (
-                    f"reads it by {read[0]!r}, an index of {read[1]!r}, whose "
-                    "extent is ",
+                    f"reads it by {read[0]!r}, an index of '",
+                    mention_static(read[1]),
+                    "', whose extent is ",
                     mention_static(expected),
                 )
                 if read is not None
@@ -16063,7 +16064,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 continue
             self._index_reads.setdefault(state.declaration.name, {})[(base, chosen)] = (
                 index.name,
-                render_static(read),
+                read,
             )
             if self._is_open_extent(axes[chosen], state):
                 self._unify_extents([(axes[chosen], size)], scope, state)
