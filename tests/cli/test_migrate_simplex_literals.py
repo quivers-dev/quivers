@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import torch
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
 from quivers.cli.migrations._common import (
@@ -22,6 +23,8 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0.simplex_literals import (
     FEATURE,
     normalized_literals,
 )
+from quivers.dsl import loads
+from quivers.qiec import sample_program
 from quivers.testing import run_module
 
 LET = """define mass() : Real !{{}} =
@@ -178,3 +181,84 @@ def test_a_vector_on_the_simplex_migrates_unchanged(
 def test_the_row_declares_its_meaning_change() -> None:
     assert FEATURE.semantic
     assert not FEATURE.keywords
+
+
+WEIGHTS = """object Row : FinSet 4
+object Class : FinSet 2
+object Out : Real 1
+
+program mixture : Row -> Out
+    let pa : Class <- sample HalfNormal(scale=1.0)
+    let pb : Class <- sample HalfNormal(scale=1.0)
+    marginalize a : Class <- Categorical(probs=pa)
+        marginalize b : Class <- Categorical(probs=pb)
+            observe y : Row <- Normal(loc=pa[a] + pb[b], scale=1.0)
+    return pa
+export mixture
+"""
+
+
+def test_normalization_stays_at_the_class_draw(tmp_path: Path) -> None:
+    path = tmp_path / "mix.qvr"
+    checked = CheckedFile(observations=())
+    normalized = _normalized(path, WEIGHTS, checked)
+    assert normalized == WEIGHTS.replace("probs=pa", "probs=normalize(pa)").replace(
+        "probs=pb", "probs=normalize(pb)"
+    )
+    assert _normalized(path, normalized, checked) == normalized
+
+
+def test_a_gather_of_weights_is_normalized_along_the_class_axis(tmp_path: Path) -> None:
+    source = """object Row : FinSet 5
+object Kind : FinSet 3
+object Class : FinSet 4
+object Out : Real 4
+program predict : Row -> Out
+    let e : Kind <- sample Normal(loc=0.0, scale=1.0)
+    let table = factor k : Kind, c : Class in sigmoid(e[k] + real(c))
+    let probs = table[idx]
+    observe y : Row <- Categorical(probs=probs)
+    return table
+export predict
+"""
+    path = tmp_path / "predict.qvr"
+    path.write_text(source)
+    result = hop.migrate_unit(MigrationUnit.of(((str(path), source.encode()),)))
+    assert result.files[0].source.decode() == source.replace(
+        "probs=probs", "probs=normalize(probs)"
+    )
+
+
+def test_a_draw_from_the_simplex_is_left_alone(tmp_path: Path) -> None:
+    text = WEIGHTS.replace("HalfNormal(scale=1.0)", "Dirichlet(concentration=1.0)")
+    assert _normalized(tmp_path / "mix.qvr", text, CheckedFile(observations=())) == text
+
+
+def test_weights_are_scored_once_and_returned_unnormalized(tmp_path: Path) -> None:
+    source = """object Row : FinSet 3
+object Class : FinSet 2
+object Out : Real 1
+program mixture : Row -> Out
+    let pa : Class <- sample HalfNormal(scale=1.0)
+    marginalize a : Class <- Categorical(probs=pa)
+        observe y : Row <- Normal(loc=pa[a], scale=1.0)
+    return pa
+export mixture
+"""
+    path = tmp_path / "mix.qvr"
+    path.write_text(source)
+    result = hop.migrate_unit(MigrationUnit.of(((str(path), source.encode()),)))
+    module = loads(result.files[0].source.decode()).qiec
+    assert module is not None
+    weights = torch.tensor([1.0, 2.0], dtype=torch.float64)
+    y = torch.tensor([0.1, 0.2, 0.3], dtype=torch.float64)
+    run = sample_program(module, "mixture", data={"y": y}, sites={"pa": weights})
+    torch.testing.assert_close(torch.as_tensor(run.value), weights)
+    prior = (
+        torch.distributions.HalfNormal(weights.new_tensor(1.0)).log_prob(weights).sum()
+    )
+    scores = torch.distributions.Normal(weights, 1.0).log_prob(y[:, None])
+    expected = prior + torch.logsumexp(
+        scores.sum(0) + (weights / weights.sum()).log(), 0
+    )
+    torch.testing.assert_close(torch.as_tensor(run.log_joint), expected)

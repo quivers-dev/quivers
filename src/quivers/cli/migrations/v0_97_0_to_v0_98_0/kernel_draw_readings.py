@@ -126,8 +126,21 @@ _SHADOWING: dict[str, str] = {
 """The binding expressions inside a step, and the field naming what each binds."""
 
 
-def _bound_names(view: SchemaView, vid: str) -> set[str]:
-    """The names a step binds."""
+def step_bindings(view: SchemaView, vid: str) -> set[str]:
+    """Read the names bound by one program step.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The file being migrated.
+    vid : str
+        A step in that file.
+
+    Returns
+    -------
+    set[str]
+        The names introduced by the step.
+    """
     names: set[str] = set()
     for field in _BINDING_FIELDS.get(view.kind(vid), ()):
         for item in view.fields(vid, field):
@@ -182,7 +195,7 @@ def site_bound(view: SchemaView) -> int:
         at an element once, and the parameters of the programs.
     """
     return sum(
-        2 * len(_bound_names(view, step)) + len(view.fields(step, "args"))
+        2 * len(step_bindings(view, step)) + len(view.fields(step, "args"))
         for step in _steps(view)
         if view.kind(step) in _ROLES
     ) + sum(
@@ -779,7 +792,7 @@ def _is_element(
     return any(
         view.kind(vid) == "let_step"
         and view.span(program)[0] <= view.span(vid)[0] < view.span(step)[0]
-        and view.text(argument) in _bound_names(view, vid)
+        and view.text(argument) in step_bindings(view, vid)
         and view.text(vid).partition("=")[2].strip().startswith("from_int[")
         for vid in _steps(view)
     )
@@ -818,7 +831,7 @@ def _drawn_at(view: SchemaView, draw: LocatedCodomainDraw) -> tuple[str, str]:
             or line_column(view.source, view.span(vid)[0]) != place
         ):
             continue
-        names = _bound_names(view, vid)
+        names = step_bindings(view, vid)
         written = draw.binder.rpartition("$")[2]
         if written in names:
             return vid, written
@@ -856,7 +869,9 @@ def _held_by(
         name, and the name; ``None`` when this file declares no such step.
     """
     for step in _steps(view):
-        if view.kind(step) not in _ROLES or draw.binder not in _bound_names(view, step):
+        if view.kind(step) not in _ROLES or draw.binder not in step_bindings(
+            view, step
+        ):
             continue
         declared = view.field(_program(view, parents, step), "name")
         if declared is not None and view.text(declared) == draw.program:
@@ -911,7 +926,7 @@ def _uses(view: SchemaView, parents: dict[str, str], binding: _Binding) -> list[
     for vid in _steps(view):
         if (
             end <= view.span(vid)[0] < limit
-            and binder in _bound_names(view, vid)
+            and binder in step_bindings(view, vid)
             and (binding.role != "datum" or view.kind(vid) != "observe_step")
         ):
             limit = view.span(vid)[0]
