@@ -18,7 +18,7 @@ import torch
 
 from quivers._values import HeldValue
 from quivers.continuous.programs import MonadicProgram
-from quivers.effects.program_module import scanned_sites
+from quivers.effects.program_module import once_sites, scanned_sites
 from quivers.modeling.model import BoundModel, Model
 from quivers.qiec import builtins
 from quivers.qiec.distributions import DistributionBackend
@@ -242,6 +242,25 @@ def set_learned(
         If the two lists do not match.
     """
     held = list(program.named_parameters())
+    # An embedding table packs its locations and log scales in one row.
+    # Unpack only a pair on the same atomic site. Older composed modules
+    # cannot be conditioned on their hidden intermediate draws.
+    unpacked: list[tuple[str, torch.Tensor]] = []
+    for name, value in values:
+        i = len(unpacked)
+        if name.endswith("_param_table") and value.ndim == 2 and i + 1 < len(held):
+            prefix = held[i][0].removesuffix(".centers")
+            if (
+                prefix.removeprefix("_step_") in once_sites(program)
+                and held[i][0] == prefix + ".centers"
+                and held[i + 1][0] == prefix + ".log_sigma"
+                and value.shape[1] == 2 * held[i][1].shape[-1]
+            ):
+                loc, log_scale = value.chunk(2, dim=-1)
+                unpacked.extend(((name, loc), (name, log_scale)))
+                continue
+        unpacked.append((name, value))
+    values = unpacked
     checked = [(name, tuple(value.shape)) for name, value in values]
     own = [(name, tuple(value.shape)) for name, value in held]
     if [shape for _, shape in checked] != [shape for _, shape in own]:

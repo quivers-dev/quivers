@@ -15,7 +15,6 @@ import pytest
 import torch
 import torch.distributions as td
 
-from quivers.continuous.morphisms import SampledComposition
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import Compiler, parse
 from quivers.dsl.emit import module_to_source
@@ -1565,28 +1564,26 @@ def test_an_embedding_fan_and_bundle_elaborate_as_sites() -> None:
         "out_param_weight",
         "out_param_bias",
     ]
-    root = "_step_h."
+    root = "_step_h_chain_1."
     data: dict[str, object] = {
         "token": 2,
         "emb_param_table": _nested(
             torch.cat(
                 [
-                    parameters[root + "left.left.centers"],
-                    parameters[root + "left.left.log_sigma"],
+                    parameters[root + "centers"],
+                    parameters[root + "log_sigma"],
                 ],
                 dim=-1,
             )
         ),
-        "out_param_weight": _nested(
-            parameters[root + "right.param_source.linear.weight"]
-        ),
-        "out_param_bias": _nested(parameters[root + "right.param_source.linear.bias"]),
+        "out_param_weight": _nested(parameters["_step_h.param_source.linear.weight"]),
+        "out_param_bias": _nested(parameters["_step_h.param_source.linear.bias"]),
     }
     for index in range(2):
         data.update(
             _network_data(
                 parameters,
-                f"{root}left.right._components.{index}.param_source.net.",
+                f"_step_h_chain_2_par_{index}_{index + 3}.param_source.net.",
                 f"head_{index}",
                 1,
             )
@@ -1606,15 +1603,15 @@ def test_an_embedding_fan_and_bundle_elaborate_as_sites() -> None:
             "h": _nested(output),
         },
     )
-    chain = monadic.get_submodule("_step_h")
-    assert isinstance(chain, SampledComposition)
-    embed, fan, out = chain.factors
-    bundle = torch.cat([first, second]).unsqueeze(0)
-    classic = (
-        embed.log_prob(torch.tensor([2]), embedded.unsqueeze(0))
-        + fan.log_prob(embedded.unsqueeze(0), bundle)
-        + out.log_prob(bundle, output.unsqueeze(0))
-    )
+    sites = {
+        "h_chain_1": embedded.unsqueeze(0),
+        "h_chain_2_par_0_3": first.unsqueeze(0),
+        "h_chain_2_par_1_4": second.unsqueeze(0),
+        "h": output.unsqueeze(0),
+    }
+    assert monadic.site_names() == sites.keys()
+    classic = monadic.log_joint(torch.tensor([[2]]), sites)
+    torch.testing.assert_close(classic, monadic.log_joint(torch.tensor([[2]]), sites))
     assert run.log_joint == pytest.approx(float(classic.sum()), rel=1e-5)
     assert host_value(run.value) == _nested(output)
 
