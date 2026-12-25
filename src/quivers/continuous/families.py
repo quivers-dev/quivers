@@ -754,23 +754,12 @@ class ConditionalLogitNormal(ContinuousMorphism):
         return mu, sigma
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        # Use the same open support and inverse as a fixed LogitNormal.
+        # Import here because the inline registry also uses these families.
+        from quivers.continuous.inline import _LogitNormal
+
         mu, sigma = self._get_params(x)
-
-        # logit transform
-        y_clamped = y.clamp(min=EPS, max=1.0 - EPS)
-        logit_y = torch.log(y_clamped / (1.0 - y_clamped))
-
-        # normal log-density at logit(y)
-        log_normal = (
-            -0.5 * ((logit_y - mu) / sigma) ** 2
-            - sigma.log()
-            - 0.5 * math.log(2 * math.pi)
-        )
-
-        # jacobian correction: -log(y * (1-y))
-        log_jacobian = -torch.log(y_clamped * (1.0 - y_clamped))
-
-        return (log_normal + log_jacobian).sum(dim=-1)
+        return _LogitNormal(mu, sigma, validate_args=False).log_prob(y).sum(dim=-1)
 
     def rsample(
         self,

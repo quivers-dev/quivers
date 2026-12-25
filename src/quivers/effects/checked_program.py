@@ -44,7 +44,7 @@ from torch import nn
 from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import Distribution, constraints
 
-from quivers._positions import depends_on_position, evaluating, map_positions
+from quivers._positions import demand, depends_on_position, evaluating, map_positions
 from quivers._traced import GraphCache, Layout, TracedGraph, _Diverged, tensor_layout
 from quivers.continuous.declared_laws import declared_support
 from quivers.continuous.inline import (
@@ -845,12 +845,32 @@ class CheckedProgram(MonadicProgram):
         """
         data: dict[str, object] = {}
         domain = [p for p in self._entry.parameters if p.role == "domain"]
-        parts = (
-            [x_row]
-            if len(domain) == 1
-            else [x_row[..., index] for index in range(len(domain))]
-        )
-        for parameter, part in zip(domain, parts, strict=False):
+        parts: tuple[torch.Tensor, ...] = (x_row,) if domain else ()
+        if len(domain) > 1:
+            widths = self._compute_component_dims(self.domain)
+            if len(widths) != len(domain) or x_row.shape[-1] != sum(widths):
+                raise ValueError(
+                    f"program {self._name!r} expects {len(domain)} domain factors "
+                    f"of widths {widths}, got input shape {tuple(x_row.shape)}"
+                )
+            parts = torch.split(x_row, widths, dim=-1)
+        for parameter, part in zip(domain, parts, strict=True):
+            # Packing an index next to real features promotes it to their
+            # dtype. Recover only exact integers. The checked computation
+            # still enforces the bound of each finite type.
+            if (
+                len(domain) > 1
+                and part.is_floating_point()
+                and number_kind(parameter.type) == "integer"
+            ):
+                integer = part.to(torch.int64)
+                demand(
+                    integer.to(part.dtype) == part,
+                    lambda name=parameter.name: ValueError(
+                        f"program {self._name!r} expects integer positions for {name!r}"
+                    ),
+                )
+                part = integer
             scalar = number_kind(parameter.type) is not None and not _dimensions(
                 parameter.type
             )

@@ -43,6 +43,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A signature that derives a class and leaves open a slot that an extension fills with data no longer fails with an internal error.
 - A refused argument of a call is reported with the name of the parameter it is for, and a refused case of a derived fold with its constructor, as in `argument 2: expected Real, got Int, for the case of constructor 'Node'`.
 - A draw through an alias of a learned kernel now uses the same weights and output shape as a draw through the kernel itself.
+- A checked program now reads every coordinate of a product input. When a row packs a finite index alongside real coordinates, the program checks that the index is integral and within bounds.
 - Conditional distributions over finite product domains now read each row of coordinates as one row-major table index. Previously the compiled runtime read each coordinate as a separate input, so it could score a single draw multiple times.
 - The tensor compiler now scores each intermediate draw in a composition of kernels at the value given for that site. In 0.97.0 the compiled `prog` in the scan-binding migration test scored `prior >> likelihood` as one site and missed the given draw from `prior`.
 - The tensor compiler now scores every coordinate of a vector observation whose distribution parameter is computed in a `let` binding. In 0.97.0 the compiled `cell` in `scan_cell_reads_matrix_data.qvr` scored a single coordinate.
@@ -50,6 +51,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - Scalar and vector pushforwards give observations outside their image zero density. Stick breaking retains a positive final coordinate even when the preceding coordinates sum to one in floating point.
 - A categorical logit of negative infinity gives the corresponding class zero probability. Each row must contain at least one finite logit. The reference machine retains finite log probabilities even when exponentiation would underflow.
 - In a grouped `marginalize` block, the tensor compiler now normalizes each observation’s distribution before summing over classes. For instance, in 0.97.0 each `HalfNormal` observation contributed the log density of a normal distribution at each class, omitting a term of `log(2)`.
+- A conditional `LogitNormal` now scores each draw at its value in the open unit interval. The compiled density previously clipped values within `1e-7` of either endpoint.
 - Kumaraswamy log densities retain precision near zero and one in the reference machine and in compiled programs.
 - Edward2 uses `CholeskyLKJ` to score the factor. Its previous score omitted the Jacobian of the change of variables. The WebPPL density includes the normalizing term that varies with concentration.
 - An index passed to a generated model is checked against its finite type. For shared PyMC data the check runs when the model is evaluated. WebPPL draws from half-normal, half-Cauchy and half-Student distributions have nonnegative support.

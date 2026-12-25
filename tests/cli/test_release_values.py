@@ -1304,6 +1304,37 @@ program witness[k : Nat](v : Real[Fin k]) : A -> Out
     assert record.runs and all(run.statics == {"k": "2"} for run in record.runs)
 
 
+def test_old_scan_inputs_in_a_singleton_domain_use_its_only_position() -> None:
+    """The old release read the tick as an Int in all three entries."""
+    from quivers.dsl import parse
+    from quivers.qiec.types import INT
+
+    text = """object Tick : FinSet 1
+object Total : Real 1
+program cell(tick, prev) : Tick * Total -> Total
+    let total = prev + 0.25
+    return total
+define run_all = scan(cell, init=t0)
+program scanned() : Tick -> Total
+    let t0 = 0.0
+    let total <- apply run_all [t0]
+    return total
+"""
+    module = loads(text).qiec
+    assert module is not None
+    entries = module.entries
+    domains = read_programs.singleton_inputs(parse(text).statements, entries)
+    assert set(domains) == {"cell", "cell.scan_step", "scanned"}
+    for entry in entries:
+        tick, *rest = entry.parameters
+        assert domains[entry.name] == {tick.name}
+        old = entry.with_(parameters=(tick.with_(type=INT), *rest))
+        data = program_inputs(
+            old, STYLES[0], entries=entries, singletons=domains[entry.name]
+        )
+        assert data[tick.name] == 0
+
+
 def test_a_scan_uses_its_own_specialized_cell_table_extent() -> None:
     text = """object Input : FinSet 2
 object Out : Real 1

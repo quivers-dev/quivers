@@ -15,6 +15,7 @@ import torch.distributions as D
 from quivers.effects.checked_program import CheckedProgram
 from quivers.effects.interpreter import REFERENCE_EVALUATOR
 from quivers.modeling import Model
+from quivers.qiec.execution import ExecutionFailure
 
 # the recursive call makes the program run as its checked computation
 CHECKED = """object One : FinSet 1
@@ -35,6 +36,53 @@ export checked
 """
 
 DATA = {"x": torch.tensor(2.0), "y": torch.tensor(0.5)}
+
+PACKED = """object Tick : FinSet 2
+object State : Real 2
+
+define shift(x : Real) : Real !{} =
+    if x <= 0.0 then
+        return 0.0
+    else
+        let rest <- shift(x - 1.0)
+        return x + rest
+
+program checked(tick, state) : Tick * State -> State
+    let s <- shift(state[1])
+    let b <- sample Normal(loc=s, scale=1.0)
+    let result = state + [b, state[0]]
+    return result
+export checked
+"""
+
+
+def test_checked_product_recovers_positions_and_the_complete_state() -> None:
+    """The second coordinate participates in both the score and its gradient."""
+    x = torch.tensor([[1.0, 1.0, 2.0], [0.0, 2.0, 1.0]], requires_grad=True)
+    bound = Model(PACKED).bind({}, input=x[:1])
+    assert isinstance(bound.program, CheckedProgram)
+    b = torch.tensor([0.4, 0.7])
+    actual = bound.program.log_joint(x, {"b": b})
+    expected = D.Normal(torch.tensor([3.0, 1.0]), 1.0).log_prob(b)
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.sum(), x)[0],
+        torch.tensor([[0.0, 0.0, -5.2], [0.0, 0.0, -0.3]]),
+    )
+    for bad in (0.5, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="integer positions for 'tick'"):
+            bound.program.log_joint(torch.tensor([[bad, 1.0, 2.0]]), {"b": b[:1]})
+    with pytest.raises(ExecutionFailure, match="outside Fin 2"):
+        bound.program.log_joint(torch.tensor([[2.0, 1.0, 2.0]]), {"b": b[:1]})
+    invalid = x.detach().clone()
+    invalid[1, 0] = 2.0
+    with pytest.raises(ExecutionFailure, match="outside Fin 2"):
+        bound.program.log_joint(invalid, {"b": b})
+    invalid[1, 0] = 0.5
+    with pytest.raises(ValueError, match="integer positions for 'tick'"):
+        bound.program.log_joint(invalid, {"b": b})
+    with pytest.raises(ValueError, match="domain factors"):
+        bound.program.log_joint(x[:, :2], {"b": b})
 
 
 @pytest.mark.parametrize("reference", [False, True], ids=["trace", "reference"])
