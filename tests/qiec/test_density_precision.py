@@ -393,7 +393,7 @@ CASES: list[
     (
         "Kumaraswamy",
         {"concentration1": 2.3, "concentration0": 1.7},
-        (0.1, 0.5, 0.93),
+        (1e-9, 0.1, 0.5, 0.93),
         lambda x, p: (
             mp.log(p["concentration1"] * p["concentration0"])
             + (p["concentration1"] - 1) * mp.log(x)
@@ -640,6 +640,21 @@ def test_compiled_runtime_matches_fifty_digits(family, parameters, point, exact)
         float(actual),
         expected,
     )
+
+
+def test_kumaraswamy_near_the_upper_endpoint():
+    """The quarter power rounds to one at the largest float below one."""
+    x = 1.0 - 2.0**-53
+    parameters = {"concentration1": 0.25, "concentration0": 2.0}
+    point = mp.mpf(1) - mp.mpf(2) ** -53
+    expected = float(
+        mp.log(0.5) - 0.75 * mp.log(point) + mp.log(1 - point**0.25) + _ANCHOR
+    )
+    program = _program("Kumaraswamy", tuple(parameters.items()))
+    machine = float(_reference_joint(program, {"y": (0.0,)}, {"s": x}))
+    compiled = float(_compiled("Kumaraswamy", parameters, x))
+    for actual in (machine, compiled):
+        assert abs(actual - expected) <= _tolerance(expected)
 
 
 def test_a_float32_literal_is_outside_the_tolerance(monkeypatch):

@@ -1650,6 +1650,8 @@ def _kumaraswamy_density(a: Mapping[str, object], value: object) -> float:
     float
         The log density, ``-inf`` outside the open unit interval.
     """
+    from quivers.qiec.primitives import _log1mexp
+
     point = finite_value(value, "Kumaraswamy")
     first = real_parameter(a, "concentration1", "Kumaraswamy")
     second = real_parameter(a, "concentration0", "Kumaraswamy")
@@ -1659,7 +1661,7 @@ def _kumaraswamy_density(a: Mapping[str, object], value: object) -> float:
         math.log(first)
         + math.log(second)
         + (first - 1) * math.log(point)
-        + (second - 1) * math.log1p(-(point**first))
+        + (second - 1) * _log1mexp(first * math.log(point))
     )
 
 
