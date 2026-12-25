@@ -20,6 +20,7 @@ import torch
 from quivers.continuous._complex import ComplexNormal, ComplexWishart
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads, parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec.program_runtime import run_program
 
@@ -423,3 +424,39 @@ def test_complex_degrees_of_freedom_are_refused():
         ComplexWishart(
             torch.tensor(3.5 + 0.0j, dtype=torch.complex128), covariance_matrix=scale
         )
+
+
+_PUSHED_BASES = {
+    "wishart": (
+        "ComplexWishart(df=df, covariance_matrix=scale)",
+        "df : Real, scale : Complex[Fin 2, Fin 2]",
+        "Complex[Fin 2, Fin 2]",
+    ),
+    "normal": (
+        "ComplexNormal(loc=loc, covariance_matrix=scale)",
+        "loc : Complex[Fin 2], scale : Complex[Fin 2, Fin 2]",
+        "Complex[Fin 2]",
+    ),
+}
+
+
+@pytest.mark.parametrize("transform", ["Exp", "Affine(loc=0.0, scale=2.0)"])
+@pytest.mark.parametrize("base", sorted(_PUSHED_BASES))
+@pytest.mark.parametrize("statement", ["observe w <-", "let w <- sample"])
+def test_a_complex_law_is_not_pushed_through_a_real_bijection(
+    base, transform, statement
+):
+    """A bijector maps real numbers, so no density is given at a complex one."""
+    law, inputs, value = _PUSHED_BASES[base]
+    observed = f", w : {value}" if statement.startswith("observe") else ""
+    source = (
+        "object One : FinSet 1\n\n"
+        f"program pushed({inputs}{observed}) : One -> One\n"
+        f"    {statement} Transformed(base={law}, transforms=[{transform}])\n"
+        "    return w\n\nexport pushed\n"
+    )
+    with pytest.raises(QiecDiagnosticError) as caught:
+        loads(source)
+    assert caught.value.code == "qiec-program"
+    assert caught.value.message == "a bijection pushes a law over the reals"
+    assert (caught.value.line, caught.value.column) == (4, 4)
