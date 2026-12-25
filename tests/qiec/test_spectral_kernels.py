@@ -108,6 +108,44 @@ def _value(compiled, name: str, *arguments) -> np.ndarray:
     return compiled.run(name, *arguments).value.detach().numpy()
 
 
+def test_program_rdft_slice_bounds_the_cold_and_replayed_transforms(monkeypatch):
+    monkeypatch.setattr(signal, "_RFFT_SCRATCH", 2 * 64 * 16)
+    program = loads("""
+object Sensor : FinSet 8
+object One : FinSet 1
+program density(x : Real[Fin Sensor, Fin 64]) : One -> One
+    let scale <- sample HalfNormal(scale=1.0)
+    let band = slice(rdft(x), 2, 4)
+    let m = sum(abs(band))
+    observe y : Sensor <- Normal(loc=m, scale=scale)
+    return y
+export density
+""").morphism
+    assert isinstance(program, MonadicProgram)
+    x = torch.randn(8, 64, dtype=torch.float64, requires_grad=True)
+    scale = x.new_tensor(4.0)
+    y = x.new_zeros(8)
+    native = torch.fft.rfft
+    mean = native(x)[..., 2:6].abs().sum(-1)
+    expected = torch.distributions.Normal(mean, scale).log_prob(y).sum()
+    expected += torch.distributions.HalfNormal(scale.new_ones(())).log_prob(scale)
+    (gradient,) = torch.autograd.grad(expected, x)
+    rows = []
+
+    def bounded(value, *args, **kwargs):
+        rows.append(value.numel() // value.size(-1))
+        return native(value, *args, **kwargs)
+
+    monkeypatch.setattr(torch.fft, "rfft", bounded)
+    for _ in range(2):
+        rows.clear()
+        score = program.log_joint(x.new_zeros(1, 1), {"x": x, "scale": scale, "y": y})
+        assert sum(rows) == 8 and max(rows) <= 2
+        torch.testing.assert_close(score.sum(), expected)
+        (actual,) = torch.autograd.grad(score.sum(), x)
+        torch.testing.assert_close(actual, gradient)
+
+
 @pytest.mark.parametrize("width, start", [(16, 0), (17, 3), (12, 4)])
 def test_checked_rdft_band_uses_bounded_transforms(monkeypatch, width, start):
     compiled = loads(f"""

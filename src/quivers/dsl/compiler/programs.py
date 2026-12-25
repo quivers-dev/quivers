@@ -12599,6 +12599,8 @@ class _ProgramsMixin:
                 ):
                     from quivers.core import signal as _signal
 
+                    if _signal._RFFT_SCRATCH is None:
+                        return builtin
                     read = _ProgramsMixin._compile_let_expr(
                         transform.args[0], globals_=globals_
                     )
@@ -12606,7 +12608,7 @@ class _ProgramsMixin:
 
                     def _band(env: dict) -> LetValue:
                         samples = read(env)
-                        if type(samples) is torch.Tensor and samples.ndim >= 2:
+                        if isinstance(samples, torch.Tensor) and samples.ndim >= 2:
                             width = samples.size(-1)
                             if start >= 0 and 0 < length <= width // 2 + 1 - start:
                                 result = _signal._rdft_band(
