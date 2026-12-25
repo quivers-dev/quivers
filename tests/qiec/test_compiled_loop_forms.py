@@ -298,7 +298,9 @@ def test_a_program_over_a_refused_form_runs_on_the_compiled_plan(name: str) -> N
     source = f"""object One : FinSet 1
 
 {_source("run", signature, body)}
-program p(a : Real, us : Real[Fin 5]) : One -> One
+object Values : Real 1
+
+program p(a : Real, us : Real[Fin 5]) : One -> Values
     let s <- loop_run(a, us)
     let total = {total}
     observe y <- Normal(loc=total, scale=1.0)

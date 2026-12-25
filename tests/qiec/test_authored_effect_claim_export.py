@@ -11,7 +11,9 @@ from tests.qiec.test_handler_interchange import _AUTHORED, _LEGACY_LAW, _source
 _PROGRAM = """
 object Obs : FinSet 4
 
-program public_model : Obs -> Obs
+object Values : Real 1
+
+program public_model : Obs -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 

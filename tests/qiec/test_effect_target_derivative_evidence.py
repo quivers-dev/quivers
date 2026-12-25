@@ -218,7 +218,9 @@ def test_native_stage_refusals_and_unrequested_checks_are_distinct():
         parse("""
 object Obs : FinSet 4
 
-program model : Obs -> Obs
+object Values : Real 1
+
+program model : Obs -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 """)

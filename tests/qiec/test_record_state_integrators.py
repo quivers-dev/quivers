@@ -52,7 +52,9 @@ define velocities[Step : Nat](first : Real[Fin Step]) : Real[Fin 3] !{} =
     let states <- path[Step, 3](initial, [0.0, 0.25, 0.5], innovations)
     return map(states, state -> state.velocity)
 
-program noisy() : Once -> Once
+object Values : Real 1
+
+program noisy() : Once -> Values
     let first : Steps <- sample Normal(loc=0.0, scale=1.0)
     let level <- velocities(first)
     observe y : Obs <- Normal(loc=level, scale=1.0)
@@ -72,7 +74,9 @@ where
         let next : Filter = {voltage = state.velocity, velocity = -2.0 * state.velocity - state.voltage}
         return next
 
-program noisy() : Once -> Once
+object Values : Real 1
+
+program noisy() : Once -> Values
     let first <- sample Normal(loc=0.0, scale=1.0)
     let initial <- start(first)
     let states <- path(initial, [0.0, 0.25, 0.5])
@@ -91,7 +95,9 @@ define step(state : Filter, input : Real) : Filter !{} =
     let next : Filter = {voltage = state.voltage + 0.25 * state.velocity, velocity = state.velocity + input}
     return next
 
-program noisy() : Once -> Once
+object Values : Real 1
+
+program noisy() : Once -> Values
     let first : Obs <- sample Normal(loc=0.0, scale=1.0)
     let initial <- start(0.0)
     let states <- scan(first, initial, state -> input -> step(state, input))
@@ -138,7 +144,9 @@ define levels[Step : Nat](first : Real[Fin Step]) : Real[Fin 3] !{} =
     let states <- path[Step, 3](initial, [0.0, 0.25, 0.5], innovations)
     return map(states, state -> state.left.rate + state.right.level)
 
-program noisy() : Once -> Once
+object Values : Real 1
+
+program noisy() : Once -> Values
     let first : Steps <- sample Normal(loc=0.0, scale=1.0)
     let level <- levels(first)
     observe y : Obs <- Normal(loc=level, scale=1.0)
@@ -162,7 +170,9 @@ define voltages[Time : Nat](first : Real, times : Real[Fin Time]) : Real[Fin Tim
     let states <- path[Time](initial, times)
     return map(states, state -> state.voltage)
 
-program noisy() : Once -> Once
+object Values : Real 1
+
+program noisy() : Once -> Values
     let first <- sample Normal(loc=0.0, scale=1.0)
     let level <- voltages[3](first, [0.0, 0.25, 0.5])
     observe y : Obs <- Normal(loc=level, scale=1.0)
@@ -184,7 +194,9 @@ define voltages[Time : Nat](first : Real[Fin Time]) : Real[Fin Time] !{} =
     let states <- scan(first, initial, state -> input -> step(state, input))
     return map(states, state -> state.voltage)
 
-program noisy() : Once -> Once
+object Values : Real 1
+
+program noisy() : Once -> Values
     let first : Obs <- sample Normal(loc=0.0, scale=1.0)
     let level <- voltages(first)
     observe y : Obs <- Normal(loc=level, scale=1.0)
@@ -224,7 +236,9 @@ define power[Step : Nat](first : Real[Fin Step]) : Real !{} =
     let velocities = map(states, state -> state.velocity)
     return sum(velocities * velocities)
 
-program final_power() : Once -> Once
+object Values : Real 1
+
+program final_power() : Once -> Values
     let first : Steps <- sample Normal(loc=0.0, scale=1.0)
     let value <- power(first)
     return value

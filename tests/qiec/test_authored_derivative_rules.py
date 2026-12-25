@@ -261,7 +261,9 @@ def test_public_target_emits_identical_bytes_with_an_authored_rule(monkeypatch):
     program = """\
 object Obs : FinSet 4
 
-program public_model : Obs -> Obs
+object Values : Real 1
+
+program public_model : Obs -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 

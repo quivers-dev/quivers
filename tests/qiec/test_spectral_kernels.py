@@ -211,7 +211,9 @@ def test_compiled_squared_rows_preserve_rounding_and_gradients(monkeypatch):
     program = _program("""
 object One : FinSet 1
 object Row : FinSet 9
-program energy(x : Real[Fin Row, Fin 14001]) : One -> One
+object Values : Real 1
+
+program energy(x : Real[Fin Row, Fin 14001]) : One -> Values
     let m = sum(x * x)
     observe y : Row <- Normal(loc=m, scale=1.0)
     return y
@@ -274,7 +276,9 @@ define power(x : Real[Fin 32]) : Real !{{}} =
     let spectrum = rdft(filtfilt({_BL}, {_AL}, x))
     return log(sum(abs(spectrum) * abs(spectrum)))
 
-program p(x : Real[Fin 32]) : One -> One
+object Values : Real 1
+
+program p(x : Real[Fin 32]) : One -> Values
     let m <- power(x)
     observe y <- Normal(loc=m, scale=1.0)
     return y

@@ -59,7 +59,9 @@ object Trial : FinSet 1
 define centre(shift : Real) : Real !{} =
     return shift + 1.0
 
-program constant(y : Real) : Trial -> Trial
+object Values : Real 1
+
+program constant(y : Real) : Trial -> Values
     let m <- centre(0.0)
     observe y <- Normal(loc=m, scale=1.0)
     return y

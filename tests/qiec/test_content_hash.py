@@ -24,7 +24,9 @@ from quivers.qiec.content_hash import (
 PROGRAM = """\
 object Resp : FinSet 12
 
-program regression : Resp -> Resp
+object Values : Real 1
+
+program regression : Resp -> Values
     let intercept <- sample Normal(loc=0.0, scale=5.0)
     let slope <- sample Normal(loc=0.0, scale=2.0)
     let sigma <- sample HalfCauchy(scale=2.0)
@@ -474,7 +476,10 @@ STRUCTURES = """\
 object Resp : FinSet 4
 object Rows : FinSet 6
 
-program prog : Resp -> Resp
+object Values : Real 1
+object Chances : Real 1 {low=0.0, high=1.0}
+
+program prog : Resp -> Values
     let theta <- sample Beta(concentration1=2.0, concentration0=2.0)
     observe y <- Bernoulli(probs=theta)
     return theta
@@ -509,7 +514,9 @@ encoder enc : LF
 decoder dec : LF [depth=4]
     body |-> recursive
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Flags : Bool
+
+program prog : Resp -> Flags
     let x <- sample Bernoulli(probs=0.5)
     return x
 export prog
@@ -526,7 +533,9 @@ object B : FinSet 4
 object D : FinSet 5
 contraction op_apply (arg1 : A -> B, kernel : B -> D) : A -> D [rule=product_fuzzy]
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Flags : Bool
+
+program prog : Resp -> Flags
     let x <- sample Bernoulli(probs=0.5)
     return x
 export prog
@@ -560,8 +569,14 @@ export prog
             "PCFG",
         ),
         (STRUCTURES, "FinSet 4", "FinSet 5", "program", "prog"),
-        (STRUCTURES, "prog : Resp -> Resp", "prog : Resp -> Rows", "program", "prog"),
-        (STRUCTURES, "prog : Resp -> Resp", "prog : Rows -> Resp", "export", "0"),
+        (
+            STRUCTURES,
+            "prog : Resp -> Values",
+            "prog : Resp -> Chances",
+            "program",
+            "prog",
+        ),
+        (STRUCTURES, "prog : Resp -> Values", "prog : Rows -> Values", "export", "0"),
         # Relation states, arcs, and labels.
         (RELATION, "states=2", "states=3", "relation", "edit"),
         (RELATION, "labels=(0, 1)", "labels=(1, 0)", "relation", "edit"),
@@ -631,7 +646,9 @@ def test_renaming_structure_declarations_preserves_hashes(
 
 def test_reordering_exports_changes_the_primary_entry() -> None:
     second = """
-program other : Rows -> Rows
+object Values : Real 1
+
+program other : Rows -> Values
     let theta <- sample Beta(concentration1=1.0, concentration0=3.0)
     return theta
 """
@@ -791,7 +808,9 @@ object B : FinSet 3
 morphism f : A -> B
 morphism g : A -> B
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Flags : Bool
+
+program prog : Resp -> Flags
     let x <- sample Bernoulli(probs=0.5)
     return x
 export prog

@@ -190,7 +190,9 @@ define g(x : Real[Fin 3], t : Real) : Real !{} =
     let z = sum(exp(complex(x, x))) * cis(t)
     return re(z) / abs(z) + arg(conj(z)) + im(sqrt(z))
 
-program p(x : Real[Fin 3]) : One -> One
+object Values : Real 1
+
+program p(x : Real[Fin 3]) : One -> Values
     let m <- g(x, x[2])
     observe y <- Normal(loc=m, scale=1.0)
     return y
