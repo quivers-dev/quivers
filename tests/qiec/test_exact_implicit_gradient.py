@@ -54,7 +54,7 @@ define forever(z : Real) : Real !{} =
     forever(z)
 
 effect Orbit
-    branch : Unit -> Bool
+    branch : Bool
 
 instance orbit : Orbit
 

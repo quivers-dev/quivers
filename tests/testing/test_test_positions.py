@@ -1,8 +1,9 @@
-"""A test or property is declared at the top level of a file, where it runs.
+"""A test is declared where it runs: a file's top level, or a functor's body.
 
-`qvr test` runs the tests a file declares at its top level. One declared in
-the body of a module, a functor or a signature would never run, so it is
-refused at its location rather than accepted and skipped.
+`qvr test` runs the tests a file declares at its top level, and those of a
+functor's body at each application (`test_functor_tests`). One declared in
+the body of a module without parameters or of a signature would never run,
+so it is refused at its location.
 """
 
 from __future__ import annotations
@@ -30,27 +31,6 @@ module Inner
         expect one() == 2
 """
 
-_FUNCTOR = """\
-signature Entails
-    family Formula : Type
-    define entails(g : Formula, a : Formula) : Bool !{}
-
-module Laws(E : Entails)
-    property "reflexivity" [cases=20, seed=1, size=3] forall (a : E.Formula) =
-        expect E.entails(a, a)
-
-family Letter : Type
-    constructor P : Letter
-    constructor Q : Letter
-
-module Never : Entails
-    export family Formula : Type = Letter
-    export define entails(g : Formula, a : Formula) : Bool !{} =
-        return false
-
-module NeverLaws = Laws(Never)
-"""
-
 _SIGNATURE = """\
 signature S
     define v() : Int !{}
@@ -73,10 +53,9 @@ def test_a_top_level_test_runs(tmp_path: Path) -> None:
     ("source", "declared", "line", "body"),
     [
         (_NESTED, "test", 4, "module 'Inner'"),
-        (_FUNCTOR, "property", 6, "module 'Laws'"),
         (_SIGNATURE, "test", 3, "signature 'S'"),
     ],
-    ids=["nested-module", "functor", "signature"],
+    ids=["nested-module", "signature"],
 )
 def test_a_test_in_a_body_is_refused_where_it_is_declared(
     tmp_path: Path, source: str, declared: str, line: int, body: str

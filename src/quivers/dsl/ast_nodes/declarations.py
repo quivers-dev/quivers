@@ -54,8 +54,12 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionDataSlot,
     DeductionDataType,
     DeductionItemConstructor,
+    DeductionSort,
     LexiconReference,
+    RuleAssertion,
     RuleInstantiation,
+    DeductionFormers,
+    SortedAtom,
     SymbolOrigin,
 )
 from quivers.dsl.ast_nodes.expressions import Expr
@@ -69,7 +73,12 @@ from quivers.dsl.ast_nodes.lexical import (
     SpecializedWeight,
 )
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
-from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecBinder, QiecValueParameter
+from quivers.dsl.ast_nodes.qiec import (
+    DerivingClass,
+    QiecBinder,
+    QiecTypeExpr,
+    QiecValueParameter,
+)
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.program_steps import DrawArg, ProgramStep
 from quivers.dsl.ast_nodes.structural import (
@@ -261,6 +270,44 @@ class TypeFromExpr(TypeInitializer):
     kind: Literal["type_from_expr"] = "type_from_expr"
 
 
+class TypeOfValues(TypeInitializer):
+    """The values of a type no object expression writes.
+
+    A flat program declares such an object for a type alias named in an
+    object position, as ``family Table : Type = Real[Fin 2, Fin 3]`` in
+    ``Table -> Table``. A source declaration names the alias instead, which
+    is a `TypeFromExpr`.
+    """
+
+    type_expr: QiecTypeExpr
+    kind: Literal["type_of_values"] = "type_of_values"
+
+
+class ObjectOfType(ObjectExpr):
+    """A type applied to static arguments, naming the object of its values.
+
+    A program's or morphism's domain or codomain writes a type of the
+    module at its arguments, ``program p : Scan[Region] -> Weights[Region, 3]``,
+    where a type without arguments is written by its name alone.
+
+    Parameters
+    ----------
+    type_expr
+        The applied type.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"object_of_type"``.
+    """
+
+    type_expr: QiecTypeExpr
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_of_type"] = "object_of_type"
+
+
 class ObjectDecl(Statement):
     """``object NAME, ... : VALUE`` declaration.
 
@@ -445,6 +492,87 @@ class ExportDecl(Statement):
 # ---------------------------------------------------------------------------
 
 
+class DeductionView(dx.Model):
+    """An operation through which a pattern matches a value of an abstract type.
+
+    A deduction declared in the body of a functor can hold values of a
+    type its module parameter's signature leaves abstract. The signature
+    may state an operation from that type to a declared family, such as
+    ``define view(a : Formula) : Shape[Formula]``; a rule pattern then
+    matches a value of the abstract type by a constructor of that family,
+    reading the value through the operation. The module system records,
+    on each rule it walks in such a body, every operation of the
+    parameter's signature from one of its abstract types to a declared
+    family, with the flat names of the instance being walked. The views
+    belong to the rule, since a deduction elsewhere may extend the
+    signature that states it and write its own rules over the type's own
+    constructors.
+
+    Parameters
+    ----------
+    type : QiecTypeExpr
+        The abstract type, as the instance names it.
+    codomain : QiecTypeExpr
+        The operation's result type, an application of a declared family.
+    operation : str
+        The flat name of the operation in the instance.
+    member : str
+        The operation's name in the signature, for diagnostics.
+    """
+
+    type: QiecTypeExpr
+    codomain: QiecTypeExpr
+    operation: str
+    member: str
+
+
+class RuleView(dx.Model):
+    """A value a rule computes from the values it matched, and its pattern.
+
+    A pattern ``K(...)`` written where a value of an abstract type is
+    expected, with ``K`` a constructor of a view's codomain, stands for a
+    hidden variable bound where the pattern occurs, whose value the view
+    maps to a value matching ``K(...)``. Each distinct pattern of a rule
+    is one such variable.
+
+    An expression written in a conclusion, as ``total(I + J)`` or
+    ``cat(I, J, label(X))`` with ``label`` a computation, stands for a
+    hidden variable too, which holds the expression's value. Each distinct
+    expression of a rule at one type is one such variable.
+
+    Parameters
+    ----------
+    hidden : str
+        The hidden variable, which no source can spell, so no condition
+        of the rule reads it.
+    arguments : tuple of str
+        The variables whose values are read: the hidden variable for a
+        pattern, and an expression's variables, in the order it writes
+        them, for an expression.
+    pattern : ObjectExpr
+        The pattern the computed value matches: a value of the view's
+        codomain, or the hidden variable alone for an expression.
+    view : DeductionView or None
+        The view of a pattern; None for an expression.
+    codomain : str
+        The key of the data type the view's codomain is described under;
+        empty for an expression.
+    expression : ObjectExpr or None
+        The expression, as the conclusion writes it; None for a pattern.
+    computation : str
+        The flat name of the computation of the arguments, generated when
+        the deduction is composed; empty before.
+    """
+
+    hidden: str
+    arguments: tuple[str, ...]
+    pattern: ObjectExpr
+    view: DeductionView | None = None
+    codomain: str = ""
+    expression: ObjectExpr | None = None
+    computation: str = ""
+
+
 class SequentRule(dx.Model):
     """A named sequent inside a deduction block.
 
@@ -480,6 +608,11 @@ class SequentRule(dx.Model):
     (`quivers.dsl.lexical`) specializes to a lazily instantiated entry:
     such a rule reads its source rule's learned weight on the source's
     own bindings.
+
+    ``readable`` holds the views in scope where the rule is written, and
+    ``views`` the patterns the rule reads through one, in the order they
+    bind, and then the expressions its conclusion computes, recorded when
+    its slots are typed.
     """
 
     name: str
@@ -492,6 +625,24 @@ class SequentRule(dx.Model):
     parameters: tuple[QiecBinder, ...] = ()
     weight_source: SpecializedWeight | None = None
     schema: str | None = None
+    readable: tuple[DeductionView, ...] = ()
+    views: tuple[RuleView, ...] = ()
+
+    @property
+    def patterns(self) -> tuple[ObjectExpr, ...]:
+        """Every pattern of the rule, in the order they bind its variables.
+
+        Returns
+        -------
+        tuple of ObjectExpr
+            The premises, the patterns read through views, and the
+            conclusion.
+        """
+        return (
+            *self.premises,
+            *(view.pattern for view in self.views),
+            self.conclusion,
+        )
 
 
 class LexiconCategory(dx.TaggedUnion, discriminator="kind"):
@@ -606,6 +757,13 @@ class DeductionDecl(Statement):
     deduction that uses them into one that does not. ``opened`` holds the
     bare labels an ``open`` reads as imported constructors, of the
     deduction and, once composed, of every signature and view it takes.
+    ``assertions`` holds the static assertions about its rules, its own and,
+    once composed, those of every signature it takes.
+
+    ``sorts`` holds its ``sorts`` block and ``sorted_atoms`` the atoms it
+    declares with one; composition declares each sort as a family and
+    records it, with those of every signature it takes, in
+    ``declared_sorts``.
     """
 
     name: str
@@ -640,6 +798,11 @@ class DeductionDecl(Statement):
     features: tuple[AtomFeatures, ...] = ()
     refines: str = ""
     opened: tuple[OpenedName, ...] = ()
+    assertions: tuple[RuleAssertion, ...] = ()
+    formers: tuple[DeductionFormers, ...] = ()
+    sorts: tuple[SortDecl, ...] = ()
+    sorted_atoms: tuple[SortedAtom, ...] = ()
+    declared_sorts: tuple[DeductionSort, ...] = ()
     kind: Literal["deduction_decl"] = "deduction_decl"
 
 
@@ -649,14 +812,19 @@ class DeductionDecl(Statement):
 
 
 class SyntaxDecl(Statement):
-    """``syntax NAME[(params)]``: a second-order binding signature.
+    """``syntax NAME[(params)] [extends A, B]``: a second-order binding signature.
 
     Its body declares sorts, constructors with per-argument binding
-    arities, equations, and vertex and edge kinds.
+    arities, equations, and vertex and edge kinds. ``extends`` names the
+    syntaxes it extends, and ``bases`` holds the declarations it extends,
+    directly or through one another, each once and after its own; a
+    composed module fills it
+    (`quivers.dsl.syntax_extension.compose_syntaxes`).
     """
 
     name: str
     params: tuple[str, ...] = ()
+    extends: tuple[str, ...] = ()
     sorts: tuple[SortDecl, ...] = ()
     constructors: tuple[ConstructorDecl, ...] = ()
     vertex_kinds: tuple[VertexKindDecl, ...] = ()
@@ -664,10 +832,22 @@ class SyntaxDecl(Statement):
     equations: tuple[EquationDecl, ...] = ()
     equation_options: tuple[OptionEntry, ...] = ()
     assume_terminating: bool = False
+    bases: "tuple[SyntaxDecl, ...]" = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["syntax_decl"] = "syntax_decl"
+
+    @property
+    def parts(self) -> tuple["SyntaxDecl", ...]:
+        """The declarations whose members the syntax has.
+
+        Returns
+        -------
+        tuple of SyntaxDecl
+            The declarations it extends, then itself.
+        """
+        return (*self.bases, self)
 
 
 # ---------------------------------------------------------------------------
@@ -750,7 +930,15 @@ class LossDecl(Statement):
 
 
 class ProgramParam(dx.TaggedUnion, discriminator="kind"):
-    """Program-specific specialization and scalar-application metadata."""
+    """Program-specific specialization and scalar-application metadata.
+
+    Parameters
+    ----------
+    name
+        The parameter's name, which every kind of parameter has.
+    """
+
+    name: str
 
 
 class ObjectParam(ProgramParam):
@@ -795,7 +983,12 @@ class ProgramDecl(Statement):
     records object/morphism specialization and scalar partial application.
     ``value_parameters`` declares checked runtime values; ``params`` names
     domain factors when their types are inferred from the domain instead.
-    The body contains executable steps and a terminal return.
+    The body contains executable steps and a terminal return: the returned
+    variables ``return_vars``, labelled by ``return_labels`` in the form
+    ``return (a: x, b: y)``, or a returned value ``return_value`` that is
+    not a name or a tuple of names, such as ``return 0``. A returned value
+    is also the final step, a let of `RETURNED_VALUE`, which
+    ``return_vars`` names.
     """
 
     name: str
@@ -809,10 +1002,20 @@ class ProgramDecl(Statement):
     draws: tuple[ProgramStep, ...] = ()
     return_vars: tuple[str, ...] = ()
     return_labels: tuple[str, ...] | None = None
+    return_value: LetExprNode | None = None
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["program_decl"] = "program_decl"
+
+
+RETURNED_VALUE = "return$value"
+"""The local a program's returned value is bound to, as ``return 0`` reads.
+
+A program that returns a value that is not a name or a tuple of names
+binds it with a final let to this name, which no source spells (``$`` is
+no identifier character), and returns the name; every consumer then reads
+one returned name, and the emitter writes the value back."""
 
 
 __all__ = [

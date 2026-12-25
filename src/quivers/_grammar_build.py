@@ -106,7 +106,7 @@ def _compile_command(
     flags = [
         *shlex.split(os.environ.get("CPPFLAGS", "")),
         *shlex.split(os.environ.get("CFLAGS", "")),
-        *shlex.split(os.environ.get("ARCHFLAGS", "")),
+        *_architecture_flags(),
         "-O2",
         "-shared",
     ]
@@ -122,6 +122,122 @@ def _compile_command(
         "-o",
         str(output),
     ]
+
+
+_MACH_O_CPU_TYPES = {0x0100000C: "arm64", 0x01000007: "x86_64"}
+"""The Mach-O ``cputype`` values of the architectures macOS runs."""
+
+
+def _target_architectures() -> frozenset[str]:
+    """Return the architectures a build in this process must produce.
+
+    On macOS the compiler driver is a universal binary whose default target
+    is the architecture of the process that launched it, and that choice is
+    inherited down a process tree: a native arm64 interpreter started from
+    an x86_64 process running under Rosetta still compiles x86_64 code by
+    default, which it then cannot load. A build therefore names its target:
+    the architectures ``ARCHFLAGS`` lists when it is set, otherwise the
+    running interpreter's.
+
+    Returns
+    -------
+    frozenset[str]
+        The architecture names, as `platform.machine` spells them on macOS.
+    """
+    archflags = shlex.split(os.environ.get("ARCHFLAGS", ""))
+    named = frozenset(
+        value for flag, value in zip(archflags, archflags[1:]) if flag == "-arch"
+    )
+    return named or frozenset({platform.machine()})
+
+
+def _architecture_flags() -> list[str]:
+    """Return the compiler flags that fix the library's architecture.
+
+    Returns
+    -------
+    list[str]
+        ``ARCHFLAGS`` when it is set. Otherwise, on macOS, ``-arch`` with
+        the running interpreter's architecture (see `_target_architectures`),
+        and on other platforms nothing, since their compilers target the
+        host they run on.
+    """
+    configured = shlex.split(os.environ.get("ARCHFLAGS", ""))
+    if configured or sys.platform != "darwin":
+        return configured
+    return ["-arch", platform.machine()]
+
+
+def _mach_o_architectures(library: Path) -> frozenset[str]:
+    """Return the architectures a Mach-O shared library contains.
+
+    Parameters
+    ----------
+    library : Path
+        A thin or universal (fat) Mach-O file.
+
+    Returns
+    -------
+    frozenset[str]
+        The architecture names of its slices; a ``cputype`` outside
+        `_MACH_O_CPU_TYPES` is named ``cputype-0x...``.
+
+    Raises
+    ------
+    OSError
+        If the file is not a 64-bit or universal Mach-O file.
+    """
+    with library.open("rb") as handle:
+        header = handle.read(4096)
+    if len(header) < 8:
+        raise OSError(f"{library} is too short to be a Mach-O library")
+
+    def named(cputype: int) -> str:
+        return _MACH_O_CPU_TYPES.get(cputype, f"cputype-{cputype:#x}")
+
+    (magic,) = struct.unpack_from("<I", header, 0)
+    if magic == 0xFEEDFACF:
+        return frozenset({named(struct.unpack_from("<I", header, 4)[0])})
+    (fat_magic, count) = struct.unpack_from(">II", header, 0)
+    if fat_magic in {0xCAFEBABE, 0xCAFEBABF}:
+        stride = 20 if fat_magic == 0xCAFEBABE else 32
+        if 8 + count * stride > len(header):
+            raise OSError(f"{library} has a truncated universal header")
+        return frozenset(
+            named(struct.unpack_from(">I", header, 8 + index * stride)[0])
+            for index in range(count)
+        )
+    raise OSError(f"{library} is not a 64-bit or universal Mach-O library")
+
+
+def _require_target_architectures(library: Path) -> None:
+    """Refuse a macOS library that lacks an architecture this process needs.
+
+    The cache key names the interpreter's architecture (`_build_key`), so a
+    library compiled for another one would be published under the wrong
+    key and fail to load in every later process.
+
+    Parameters
+    ----------
+    library : Path
+        The compiled or cached parser library.
+
+    Raises
+    ------
+    OSError
+        If, on macOS, the library does not contain every architecture of
+        `_target_architectures`.
+    """
+    if sys.platform != "darwin":
+        return
+    present = _mach_o_architectures(library)
+    missing = _target_architectures() - present
+    if missing:
+        raise OSError(
+            f"{library} was built for {', '.join(sorted(present))}, but this "
+            f"process needs {', '.join(sorted(missing))}; remove it and build "
+            "again from a process running natively on this machine"
+        )
 
 
 def _grammar_source_files(grammar_dir: Path) -> tuple[Path, ...]:
@@ -171,6 +287,7 @@ def _compile_shared_lib_to(grammar_dir: Path, output: Path) -> None:
     subprocess.run(command, cwd=output.parent, check=True)
     if not output.is_file():
         raise FileNotFoundError(f"QVR parser compiler did not produce {output}")
+    _require_target_architectures(output)
 
 
 def _native_manifest_data(grammar_dir: Path, library: Path) -> dict[str, Any]:
@@ -319,6 +436,12 @@ def _build_shared_lib(grammar_dir: Path) -> Path:
     -------
     Path
         The cached library.
+
+    Raises
+    ------
+    OSError
+        If the cached or the freshly compiled library lacks an architecture
+        this process needs (`_require_target_architectures`).
     """
     cache_root = (
         Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "quivers"
@@ -327,6 +450,7 @@ def _build_shared_lib(grammar_dir: Path) -> Path:
     out = _shared_lib_path(grammar_dir, cache_root)
 
     if out.exists():
+        _require_target_architectures(out)
         return out
 
     with tempfile.TemporaryDirectory(prefix="qvr-build-", dir=cache_root) as tmp:

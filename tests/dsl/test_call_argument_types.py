@@ -67,7 +67,10 @@ def test_an_argument_takes_its_parameters_type(body, result, expected):
 @pytest.mark.parametrize(
     ("body", "refusal"),
     [
-        ('half("a")', "call to 'half' argument 0: expected Real, got String"),
+        (
+            'half("a")',
+            "call to 'half' argument 0: expected Real, got String, for its parameter 'x'",
+        ),
         ("pick([1.0])", "list literal has 1 entries where Real[Place] is expected"),
         (
             "let t = [1.0, 2.0]\n    pick(t)",

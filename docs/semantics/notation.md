@@ -82,14 +82,16 @@ of the quotation's declared context ($x, y \vdash t$), or a nullary constructor,
 An antiquotation `$e` stands for a value `e` of the host program. Its context is the binders its
 author can see, the bindings whose scope sets are subsets of its own. When the quotation places it
 under binders its author cannot see, the spliced term is weakened past each of them: walking the
-binders around it from the innermost, with $k$ binders already accounted for, an invisible binder
-applies $\mathrm{shift}_{k,1}$. In a value this is a call of the generated `Sig.S.shift`, bound
+binders around it from the innermost, with $k$ binders of sort $V$ already accounted for, an
+invisible binder of sort $V$ applies $\mathrm{shift}^V_{k,1}$. In a value this is a call of the
+generated `Sig.S.shift.V`, bound
 before the statement; a pattern would have to strengthen instead, and is refused.
 
 ## 5. Elaboration
 
 The resolved term is written as the ordinary surface syntax of its constructor tree: a constructor
-applied to its arguments, a variable as `Sig.S.var(i)`, a literal as itself, and a splice as its
+applied to its arguments, a variable as `Sig.S.var(i)` with $i$ counted among the binders of its
+own sort, a literal as itself, and a splice as its
 expression. A pattern quotation becomes the corresponding constructor pattern, a variable the
 variable constructor at its index, a binding argument a binder pattern, and `$x` a name pattern.
 The checker then checks the tree like hand-written code: a quotation has exactly the meaning (and

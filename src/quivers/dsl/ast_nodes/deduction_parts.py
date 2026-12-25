@@ -16,8 +16,9 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.dsl.ast_nodes._shared import OptionEntry
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
-from quivers.dsl.ast_nodes.objects import ObjectEffectApply, ObjectExpr
+from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecTypeExpr
 from quivers.qiec.names import split_module
 
@@ -79,19 +80,23 @@ type WeightMode = Literal["unweighted", "shared", "per instance"]
 
 
 class ItemSlot(dx.TaggedUnion, discriminator="kind"):
-    """A slot of an item constructor: an integer, an item, or a data value."""
+    """A slot of an item constructor: a position, an item, or a data value."""
 
 
-class IntSlot(ItemSlot):
-    """A slot written ``Int``, holding an integer such as a chart position.
+class NatSlot(ItemSlot):
+    """A slot written ``Nat``, holding a natural number such as a chart position.
+
+    An offset ``N + 1`` matches a natural number, so a rule writes one only
+    in such a slot. A slot written ``Int`` is a `DataSlot`: it holds an
+    integer, compared by equality.
 
     Parameters
     ----------
     kind
-        The discriminator; always ``"int_slot"``.
+        The discriminator; always ``"nat_slot"``.
     """
 
-    kind: Literal["int_slot"] = "int_slot"
+    kind: Literal["nat_slot"] = "nat_slot"
 
 
 class SubItemSlot(ItemSlot):
@@ -106,23 +111,137 @@ class SubItemSlot(ItemSlot):
     kind: Literal["sub_item_slot"] = "sub_item_slot"
 
 
+class BareTypeName(dx.Model):
+    """The spelling of an unqualified type name before module resolution.
+
+    Attributes
+    ----------
+    name : str
+        The name as written.
+    line, col : int
+        Its source position.
+    """
+
+    name: str
+    line: int
+    col: int
+
+
 class DataSlot(ItemSlot):
     """A slot holding a value of a first-order data type.
 
     Parameters
     ----------
     type
-        The slot's type, such as ``Formula`` or ``F.Formula``.
+        The slot's type, such as ``Int``, ``String``, ``Formula`` or
+        ``F.Formula``.
+    bare_names
+        The original spelling and source position of each unqualified type name
+        resolved through a module. A deduction may inherit a sort of the same
+        name, in which case the sort takes precedence.
     kind
         The discriminator; always ``"data_slot"``.
     """
 
     type: QiecTypeExpr
+    bare_names: tuple[BareTypeName, ...] = ()
     kind: Literal["data_slot"] = "data_slot"
 
 
+ITEM_SORT = "Item"
+"""The sort of a deduction's items, which every deduction has."""
+
+
+class FormerClause(dx.Model):
+    """The term an index constructor denotes in a rule schema.
+
+    Attributes
+    ----------
+    constructor
+        The value of the index sort.
+    parameters
+        The names of the holes, in application order.
+    body
+        The term with those holes.
+    line, col
+        The position of the clause.
+    """
+
+    constructor: str
+    parameters: tuple[str, ...]
+    body: ObjectExpr
+    line: int = 0
+    col: int = 0
+
+
+class DeductionFormers(dx.Model):
+    """A finite index sort interpreted as a family of term formers.
+
+    Attributes
+    ----------
+    sort
+        The index sort.
+    clauses
+        One clause per value.
+    line, col
+        The position of the block.
+    """
+
+    sort: str
+    clauses: tuple[FormerClause, ...]
+    line: int = 0
+    col: int = 0
+
+
+class SortedAtom(dx.Model):
+    """An atom declared with a sort: ``Star`` of ``atoms Star, Plain : Mode``.
+
+    Parameters
+    ----------
+    atom
+        The atom.
+    sort
+        The sort it is a term of, declared by the deduction or by a
+        signature it extends.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    """
+
+    atom: str
+    sort: str
+    line: int = 0
+    col: int = 0
+
+
+class DeductionSort(dx.Model):
+    """A sort a composed deduction declares or takes from a signature.
+
+    Composition declares each sort as a family of the deduction, whose
+    constructors are the sort's atoms and declared constructors, and types
+    a slot of the sort by that family.
+
+    Parameters
+    ----------
+    name
+        The sort as declared, ``Mode``.
+    family
+        Its family in the flat program, ``G.Mode``.
+    symbols
+        Its atoms and declared constructors, in declaration order.
+    origin
+        The deduction signature or deduction declaring the sort.
+    """
+
+    name: str
+    family: str
+    symbols: tuple[str, ...] = ()
+    origin: str = ""
+
+
 class DeductionItemConstructor(dx.Model):
-    """An explicit constructor of a deduction's generated Item family.
+    """An explicit constructor of a sort of a deduction, `ITEM_SORT` or another.
 
     Parameters
     ----------
@@ -136,20 +255,40 @@ class DeductionItemConstructor(dx.Model):
         The 1-based source line, or 0 when unknown.
     col
         The 0-based source column, or 0 when unknown.
+    options
+        The bracketed options after the arity, such as ``terms=built``,
+        which says how the terms its slots hold are told apart.
+    result
+        The sort of the terms it builds: ``Item``, or a declared sort.
     """
 
     name: str
     slots: tuple[ItemSlot, ...]
     line: int = 0
     col: int = 0
+    options: tuple[OptionEntry, ...] = ()
+    result: str = ITEM_SORT
 
+
+NAT_FIELD = "Nat"
+"""The key of a data constructor's field that holds a variable's de Bruijn
+index, a natural number."""
 
 INT_FIELD = "Int"
-"""The field type of a data constructor's integer fields."""
+"""The key of an item slot or a data constructor's field that holds an
+integer."""
 
 TEXT_FIELD = "String"
-"""The field type of a data constructor's string fields, and the key of an
-item slot that holds a string."""
+"""The key of an item slot or a data constructor's field that holds a
+string."""
+
+ITEM_FIELD = "an item"
+"""The key of a data constructor's field that holds an item of the deduction
+itself; the space occurs in no type's key."""
+
+SCALAR_FIELDS = (INT_FIELD, TEXT_FIELD)
+"""The keys of the data without constructors, whose values are compared by
+equality."""
 
 LABEL_SEPARATOR = "::"
 """The separator between a data type's key and a constructor's name in the
@@ -164,19 +303,24 @@ class DeductionDataConstructor(dx.Model):
     name
         The constructor's name, as the program spells it.
     fields
-        The key of each field's type in order: ``"Int"``, or the key of
+        The key of each field's type in order: ``"Int"``, ``"String"``,
+        `ITEM_FIELD` for an item of the deduction,
+        ``"Nat"`` for the de Bruijn index of a variable, or the key of
         another data type of the same deduction.
     binds
-        For a constructor of a syntax, per field, the keys of the types of
-        the variables the field binds, outermost first; empty for a field
-        that binds none, and empty throughout for a declared family.
+        For a constructor of a syntax, per field, the variable sorts of the
+        variables the field binds, outermost first
+        (`DeductionDataType.variable_sorts`); empty for a field that binds
+        none, and empty throughout for a declared family.
     variable
-        Whether its terms are the variables of its type: one ``Int``
+        Whether its terms are the variables of its type: one ``Nat``
         field, a de Bruijn index.
     references
-        For a constructor of a syntax, the zero-based positions of its
-        ``Int`` fields of an index sort, ascending: each names a variable
-        by its de Bruijn index, so shifting and substitution renumber it.
+        For a constructor of a syntax with a field of an index sort, per
+        field, that sort: the ``Nat`` field names a variable of the sort by
+        its de Bruijn index, so shifting and substitution renumber it;
+        empty for any other field, and empty throughout for a constructor
+        without such a field.
     vocabularies
         For a constructor of a syntax with a field of a data sort that
         declares a vocabulary, per field, the values the vocabulary admits;
@@ -188,7 +332,7 @@ class DeductionDataConstructor(dx.Model):
     fields: tuple[str, ...] = ()
     binds: tuple[tuple[str, ...], ...] = ()
     variable: bool = False
-    references: tuple[int, ...] = ()
+    references: tuple[str, ...] = ()
     vocabularies: tuple[tuple[int | str | float, ...], ...] = ()
 
 
@@ -212,12 +356,19 @@ class DeductionDataType(dx.Model):
     syntax
         Whether the type is an object sort of a term syntax, whose terms
         are de Bruijn terms that a rule may bind in scopes and instantiate.
+    variable_sorts
+        For an object sort of a syntax, every sort of the syntax some
+        argument binds a variable of, in the order the syntax declares
+        them: an object sort by its key, and an index sort by its name in
+        the syntax, ``Sig.S``. The variables of each are numbered on their
+        own.
     """
 
     key: str
     type: QiecTypeExpr
     constructors: tuple[DeductionDataConstructor, ...] = ()
     syntax: bool = False
+    variable_sorts: tuple[str, ...] = ()
 
     def variable(self) -> DeductionDataConstructor | None:
         """The type's variable constructor.
@@ -429,7 +580,8 @@ class DeductionCore(dx.Model):
         The signature.
     symbols
         Every symbol the signature declares or includes, in declaration
-        order: the constructors of its item family.
+        order: the constructors of its item family. The symbols of its
+        other sorts are in `DeductionSort.symbols`.
     deriving
         The classes the signature derives for its item family; an
         extension deriving a class into the same target copairs the
@@ -437,12 +589,49 @@ class DeductionCore(dx.Model):
     includes
         The signatures it includes, itself among them: the declarations
         whose atoms and rules are its language.
+    sorts
+        The sorts it declares or includes beside ``Item``, in the order a
+        class derived with one target per sort lists them.
     """
 
     name: str
     symbols: tuple[str, ...] = ()
     deriving: tuple[DerivingClass, ...] = ()
     includes: tuple[str, ...] = ()
+    sorts: tuple[str, ...] = ()
+
+
+class RuleAssertion(dx.Model):
+    """``static assert VERDICT`` in a deduction body: an obligation of its rules.
+
+    The condition is a value of the meta phase over ``rules``, the
+    reflected rule set of a composed deduction. An assertion in the body of
+    a deduction signature is an obligation of every deduction that extends
+    the signature.
+
+    Parameters
+    ----------
+    condition
+        The asserted verdict. Calls of meta computations may occur in it.
+    source
+        The condition's source text, quoted by a failure diagnostic.
+    origin
+        The deduction signature that states it, recorded when a deduction
+        takes it from one; empty for one the deduction states itself.
+    docs
+        The doc comment lines attached to the assertion.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    """
+
+    condition: LetExprNode
+    source: str = ""
+    origin: str = ""
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
 
 
 class StructuralOperationDecl(dx.Model):
@@ -456,7 +645,8 @@ class StructuralOperationDecl(dx.Model):
         The theory that declares it.
     template
         Its image: an application of an atom of the view's codomain, with
-        one variable per input of the operation.
+        one variable per input of the operation; for a constant, an atom or
+        an application without variables.
     holes
         The template's variables, in the order of the operation's inputs.
     line
@@ -467,7 +657,7 @@ class StructuralOperationDecl(dx.Model):
 
     name: str
     origin: str
-    template: ObjectEffectApply
+    template: ObjectExpr
     holes: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
@@ -538,8 +728,13 @@ class DeductionStructure(dx.Model):
 
 __all__ = [
     "INT_FIELD",
+    "ITEM_FIELD",
+    "ITEM_SORT",
+    "NAT_FIELD",
+    "SCALAR_FIELDS",
     "TEXT_FIELD",
     "LABEL_SEPARATOR",
+    "BareTypeName",
     "DataSlot",
     "DeductionCore",
     "DeductionStructure",
@@ -548,13 +743,17 @@ __all__ = [
     "DeductionDataType",
     "DeductionExtension",
     "DeductionItemConstructor",
-    "IntSlot",
+    "DeductionSort",
+    "NatSlot",
     "ItemSlot",
     "LexiconReference",
     "RuleInstantiation",
     "SchemaCondition",
     "SchemaConstraint",
     "SchemaMembership",
+    "DeductionFormers",
+    "FormerClause",
+    "SortedAtom",
     "StructuralLawDecl",
     "StructuralOperationDecl",
     "SubItemSlot",

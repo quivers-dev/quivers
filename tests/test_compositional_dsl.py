@@ -50,7 +50,9 @@ def _first_observe(src: str) -> ObserveStep:
 def test_parse_distribution_call_arg() -> None:
     src = """
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Normal(loc=0.0, scale=1.0), low=0.0, high=1.0)
     return y
@@ -92,7 +94,9 @@ export m
 def test_parse_nested_operator_calls() -> None:
     src = """
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Mixture(weights=[0.5, 0.5], components=[PointMass(value=0.0), Pushforward(base=Normal(loc=0.0, scale=1.0), bijector=Exp)])
     return y
@@ -125,7 +129,9 @@ export m
 def test_pointmass_observe() -> None:
     program = loads("""
 object Resp : FinSet 3
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- PointMass(value=0.0)
     return y
@@ -140,7 +146,9 @@ export m
 def test_restrict_observe() -> None:
     program = loads("""
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Normal(loc=0.0, scale=1.0), low=0.0, high=1.0)
     return y
@@ -155,7 +163,9 @@ export m
 def test_pushforward_lognormal() -> None:
     program = loads("""
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Pushforward(base=Normal(loc=0.0, scale=1.0), bijector=Exp)
     return y
@@ -185,7 +195,9 @@ export m
 def test_mixture_pushforward_composition() -> None:
     program = loads("""
 object Resp : FinSet 3
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Mixture(weights=[0.5, 0.5], components=[Pushforward(base=Normal(loc=0.0, scale=1.0), bijector=Exp), Pushforward(base=Normal(loc=1.0, scale=0.5), bijector=Exp)])
     return y
@@ -232,7 +244,9 @@ def test_family_keywords_determine_runtime_order() -> None:
     actual = _trace_logjoint(
         """
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     observe y : Resp <- Normal(scale=2.0, loc=1.0)
     return y
 export m
@@ -255,7 +269,8 @@ def test_categorical_literal_supports_both_named_parameterizations() -> None:
         actual = _trace_logjoint(
             f"""
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Class : FinSet 3
+program m : Resp -> Class
     observe y : Resp <- Categorical({parameter})
     return y
 export m
@@ -270,7 +285,9 @@ def test_truncated_normal_equals_restrict_normal() -> None:
     sugar = _trace_logjoint(
         """
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- TruncatedNormal(mu=0.0, sigma=1.0, low=0.0, high=1.0)
     return y
@@ -281,7 +298,9 @@ export m
     operator = _trace_logjoint(
         """
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Normal(loc=0.0, scale=1.0), low=0.0, high=1.0)
     return y
@@ -297,7 +316,9 @@ def test_half_normal_equals_restrict_normal_at_zero() -> None:
     sugar = _trace_logjoint(
         """
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- HalfNormal(scale=2.0)
     return y
@@ -308,7 +329,9 @@ export m
     operator = _trace_logjoint(
         """
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Normal(loc=0.0, scale=2.0), low=0.0)
     return y
@@ -324,7 +347,9 @@ def test_half_cauchy_equals_restrict_cauchy_at_zero() -> None:
     sugar = _trace_logjoint(
         """
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- HalfCauchy(scale=2.5)
     return y
@@ -335,7 +360,9 @@ export m
     operator = _trace_logjoint(
         """
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Cauchy(loc=0.0, scale=2.5), low=0.0)
     return y
@@ -419,7 +446,9 @@ def test_truncated_normal_with_literal_args_matches_explicit_operator() -> None:
     sugar = _trace_logjoint(
         """
 object Resp : FinSet 1
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- TruncatedNormal(mu=0.0, sigma=1.0, low=-2.0, high=2.0)
     return y
@@ -430,7 +459,9 @@ export m
     operator = _trace_logjoint(
         """
 object Resp : FinSet 1
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Restrict(base=Normal(loc=0.0, scale=1.0), low=-2.0, high=2.0)
     return y

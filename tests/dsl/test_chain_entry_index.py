@@ -1,10 +1,10 @@
-"""A class-valued name reads a tensor over its object.
+"""An element of an object reads a tensor over that object.
 
-A name whose values range over an object (a finite domain parameter, a
-marginalized latent, a class-valued draw) indexes a tensor by that object,
-so the axis it reads has the object's extent. A marginalized chain's entry
-of a static binder of the cell is such a name: the tables the cell reads by
-it fix the binder, as they fix the number of states. Each chain here is
+A finite domain parameter, a marginalized latent and a class draw are
+elements of finite types, and an element selects the axis of its type. A
+marginalized chain runs its cell at the entries of its sequence and at the
+states of the first state's distribution, so a static binder of the cell
+that is its entry's or its state's object has their size. Each chain here is
 checked against its forward algorithm, or Kalman filter, written in float64
 in this file, on the reference machine and the compiled runtime at
 ``1e-12``, with a model that reads one table at the wrong index to show the
@@ -27,8 +27,7 @@ _F64 = torch.float64
 _TOLERANCE = 1e-12
 
 POSITIONS = """\
-object Visit : FinSet 1
-object Position : FinSet 1
+object Values : Real 1
 
 program step_cell[Saccade : Nat, State : Nat](k, z_prev) : Saccade * State -> State
     let row = logits[k, z_prev]
@@ -41,7 +40,7 @@ program step_cell[Saccade : Nat, State : Nat](k, z_prev) : Saccade * State -> St
 
 define step_chain = scan(step_cell, init=start)
 
-program stepped_chain[Saccade : Nat, State : Nat](start : Real[Fin State], scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], centers : Real[Fin State]) : Position -> Visit
+program stepped_chain[Saccade : Nat, State : Nat](start : Real[Fin State], scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], centers : Real[Fin State]) : Saccade -> Values
     let path <- apply step_chain [scores, logits, centers, start]
     let total = sum(start)
     return total
@@ -110,7 +109,7 @@ def test_a_cell_entry_of_its_own_binder_is_fixed_by_the_tables_it_reads() -> Non
     order = torch.tensor([[0, 1, 2]])
     data = _positions_data()
     run = loads(POSITIONS).run(
-        "stepped_chain", data={**data, "position": order[0]}, seed=0
+        "stepped_chain", data={**data, "saccade": order[0]}, seed=0
     )
     assert run.log_joint is not None
     assert float(run.log_joint) == pytest.approx(expected, abs=_TOLERANCE)
@@ -192,17 +191,15 @@ def test_a_table_passed_over_the_positions_is_refused_naming_its_read() -> None:
     source = SYMBOLS_CHAIN.replace("BONUS", "5")
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(source).qiec
-    assert str(raised.value).startswith("<source>:6:4: [qiec-program] ")
-    assert (
-        "'bonus' is read at axis 0 by 'symbol', an index of 'Symbol', whose "
-        "extent is 4, but that axis of 'bonus' has extent 5"
-    ) in str(raised.value)
+    assert str(raised.value).startswith("<source>:6:21: [qiec-axis] ")
+    assert ("an index of type Fin 4 selects none of this tensor's axes [Fin 5]") in str(
+        raised.value
+    )
 
 
 GAUSSIAN_POSITIONS = """\
 object Tick : Real 1
 object State : Real 1
-object Visit : FinSet 1
 
 program g_step[Step : Nat](k, s_prev) : Step * State -> State
     let d = drift[k]
@@ -213,7 +210,7 @@ program g_step[Step : Nat](k, s_prev) : Step * State -> State
 
 define chain = scan(g_step, init=s0)
 
-program walk[Step : Nat](drift : Real[Fin Step], s0 : Real[Fin 1]) : Visit -> Tick
+program walk[Step : Nat](drift : Real[Fin Step], s0 : Real[Fin 1]) : Step -> Tick
     let path <- apply chain [drift, s0]
     let w <- sample Normal(loc=0.0, scale=1.0)
     return w
@@ -253,7 +250,7 @@ def test_a_gaussian_cell_entry_of_its_own_binder_is_fixed_by_its_tables() -> Non
     order = torch.tensor([[0, 1, 2]])
     data = {"drift": DRIFT, "s0": FIRST, "y": READINGS}
     run = loads(GAUSSIAN_POSITIONS).run(
-        "walk", data={**data, "visit": order[0]}, sites={"w": 0.0}, seed=0
+        "walk", data={**data, "step": order[0]}, sites={"w": 0.0}, seed=0
     )
     assert run.log_joint is not None
     assert float(run.log_joint) - prior == pytest.approx(expected, abs=_TOLERANCE)
@@ -265,23 +262,36 @@ def test_a_gaussian_cell_entry_of_its_own_binder_is_fixed_by_its_tables() -> Non
     assert compiled - prior == pytest.approx(expected, abs=_TOLERANCE)
 
 
-def test_an_entry_of_a_smaller_object_is_refused_where_the_cell_reads_it() -> None:
-    source = POSITIONS.replace(
-        "program step_cell[Saccade : Nat, State : Nat](k, z_prev) : Saccade * State -> State",
-        "program step_cell[State : Nat](k, z_prev) : Position * State -> State",
+def test_a_chain_over_another_object_than_its_cell_reads_is_refused() -> None:
+    source = "object Position : FinSet 1\n" + POSITIONS.replace(
+        "Saccade -> Values", "Position -> Values"
     )
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(source).qiec
-    assert str(raised.value).startswith("<source>:16:4: [qiec-program] ")
+    assert str(raised.value).startswith("<source>:16:4: [qiec-chain-entry] ")
     assert (
         "the scan passes 'logits' with extent Saccade at axis 0, but the cell "
-        "'step_cell' reads it by 'k', an index of 'Position', whose extent is 1"
+        "'step_cell' reads it by 'k', an index of 'Fin 1', whose extent is 1"
     ) in str(raised.value)
+
+
+def test_a_chain_whose_cell_names_another_entry_object_is_refused() -> None:
+    source = "object Position : FinSet 1\n" + POSITIONS.replace(
+        "program step_cell[Saccade : Nat, State : Nat](k, z_prev) : Saccade * State",
+        "program step_cell[State : Nat](k, z_prev) : Position * State",
+    )
+    with pytest.raises(QiecDiagnosticError) as raised:
+        loads(source).qiec
+    assert ("feeds 'step_cell' entries of Fin Saccade, not the Fin 1 it reads") in str(
+        raised.value
+    )
 
 
 LITERAL_STATES = """\
 object Visit : FinSet 1
 object Steps : FinSet 3
+
+object Values : Real 1
 
 program step_cell[State : Nat](k, z_prev) : Steps * State -> State
     let row = logits[k, z_prev]
@@ -292,7 +302,7 @@ program step_cell[State : Nat](k, z_prev) : Steps * State -> State
 
 define step_chain = scan(step_cell, init=start)
 
-program stepped_chain(start : Real[Fin 2], logits : Real[Fin 3, Fin 2, Fin 2], centers : Real[Fin 2]) : Steps -> Visit
+program stepped_chain(start : Real[Fin 2], logits : Real[Fin 3, Fin 2, Fin 2], centers : Real[Fin 2]) : Steps -> Values
     let path <- apply step_chain [logits, centers, start]
     let total = sum(start)
     return total
@@ -330,25 +340,57 @@ def test_a_literal_table_read_by_a_smaller_object_is_refused_at_the_read() -> No
     )
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(source).qiec
-    assert str(raised.value).startswith("<source>:5:4: [qiec-program] ")
+    assert str(raised.value).startswith("<source>:7:21: [qiec-axis] ")
     assert (
-        "'logits' is read at axis 0 by 'k', an index of 'Steps', whose extent is "
-        "1, but that axis of 'logits' has extent 3"
+        "an index of type Fin 1 selects none of this tensor's axes "
+        "[Fin 3, Fin 2, Fin 2]"
     ) in str(raised.value)
 
 
-def test_an_entry_binder_no_table_reads_is_still_unfixed() -> None:
-    source = (
+def test_an_entry_binder_no_table_reads_is_fixed_by_the_sequence() -> None:
+    source = "object Steps : FinSet 3\n" + (
         POSITIONS.replace("    let before = scores[k, z_prev]\n", "")
         .replace(
-            "    let row = logits[k, z_prev]\n", "    let row = logits[0, z_prev]\n"
+            "    let row = logits[k, z_prev]\n",
+            "    let row = transition[z_prev]\n",
         )
         .replace("        score segment = before\n", "")
+        .replace(
+            "scores : Real[Fin Saccade, Fin State], logits : "
+            "Real[Fin Saccade, Fin State, Fin State]",
+            "transition : Real[Fin State, Fin State]",
+        )
+        .replace(
+            "stepped_chain[Saccade : Nat, State : Nat]", "stepped_chain[State : Nat]"
+        )
+        .replace("Saccade -> Values", "Steps -> Values")
+        .replace("[scores, logits, centers, start]", "[transition, centers, start]")
     )
-    with pytest.raises(QiecDiagnosticError) as raised:
-        loads(source).qiec
-    assert "whose open extents Saccade no input of the scanning program fixes" in str(
-        raised.value
+    # Every position moves with the same table, so the chain equals the one
+    # whose positions each hold it.
+    data = {
+        "start": START,
+        "transition": LOGITS[1],
+        "centers": CENTERS,
+        "landing": LANDINGS,
+    }
+    run = loads(source).run(
+        "stepped_chain", data={**data, "steps": torch.tensor([0, 1, 2])}, seed=0
+    )
+    repeated = loads(LITERAL_STATES).run(
+        "stepped_chain",
+        data={
+            "start": START,
+            "logits": LOGITS[1].expand(3, 2, 2),
+            "centers": CENTERS,
+            "landing": LANDINGS,
+            "steps": torch.tensor([0, 1, 2]),
+        },
+        seed=0,
+    )
+    assert run.log_joint is not None and repeated.log_joint is not None
+    assert float(run.log_joint) == pytest.approx(
+        float(repeated.log_joint), abs=_TOLERANCE
     )
 
 
@@ -417,11 +459,10 @@ def test_a_declared_table_read_by_a_smaller_object_is_refused_at_the_read() -> N
     )
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(source).qiec
-    assert str(raised.value).startswith("<source>:7:8: [qiec-program] ")
-    assert (
-        "'levels' is read at axis 0 by 'z', an index of 'Class', whose extent is "
-        "2, but that axis of 'levels' has extent 5"
-    ) in str(raised.value)
+    assert str(raised.value).startswith("<source>:7:27: [qiec-axis] ")
+    assert ("an index of type Fin 2 selects none of this tensor's axes [Fin 5]") in str(
+        raised.value
+    )
 
 
 PLAIN_SCAN_BLOCK = """\

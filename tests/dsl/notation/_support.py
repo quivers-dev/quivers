@@ -114,7 +114,22 @@ def T(op: str, *args: Term | str) -> Term:  # noqa: N802
     return Term(op=op, args=tuple(args))
 
 
-V = bound_var
+def V(index: int) -> Term:
+    """A variable of the object language's terms.
+
+    Parameters
+    ----------
+    index : int
+        Its de Bruijn index.
+
+    Returns
+    -------
+    Term
+        The variable.
+    """
+    return bound_var("Term", index)
+
+
 """A de Bruijn variable."""
 
 

@@ -25,8 +25,8 @@ object Word : FinSet 4
 
 family Category : Type deriving (Eq)
     constructor Atom : String -> Category
-    constructor Over : Category * Category -> Category
-    constructor Label : String * Category -> Category
+    constructor Over : Category, Category -> Category
+    constructor Label : String, Category -> Category
 
 meta define atom(constructor : String, label : String) : MorphClause !{} =
     return MorphClause(constructor, ValueCall("Atom", SeqCons(ValueString(label), SeqNil)))

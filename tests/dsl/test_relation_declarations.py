@@ -29,7 +29,7 @@ _HEADER = """import std.strings as S
 object Sigma : {a, b, "tʃ"}
 object Vowels : {a}
 object Item : FinSet 1
-object Out : Real 1
+object Strings : String
 """
 
 _SCHEMA = """
@@ -38,15 +38,15 @@ relation schema [algebra=ALGEBRA]
     output Sigma
     state q
     initial q [weight=INITIAL]
-    for x in Sigma
+    for x : Sigma
         arc q -> q [labels=(x, x), weight=copy[x]]
-    for x in Sigma when x in Vowels
+    for x : Sigma when x in Vowels
         arc q -> q [labels=(x, eps), weight=drop_vowel]
-    for x in Sigma when not (x in Vowels)
+    for x : Sigma when not (x in Vowels)
         arc q -> q [labels=(x, eps), weight=drop[x]]
-    for y in Sigma
+    for y : Sigma
         arc q -> q [labels=(eps, y), weight=insert[y]]
-    for x in Sigma, y in Sigma when x != y
+    for x : Sigma, y : Sigma when x != y
         arc q -> q [labels=(x, y), weight=substitute[x, y]]
     final q [weight=stop]
 """
@@ -120,7 +120,7 @@ def _queries(carrier: str) -> str:
         f"drop : {carrier}[Sigma], insert : {carrier}[Sigma], "
         f"substitute : {carrier}[Sigma, Sigma], stop : {carrier}"
     )
-    lines = []
+    lines = ["object StringsAndStrings : Strings * Strings\n"]
     for relation, record in (("schema", schema_record), ("hand", hand_record)):
         for name, result, call in (
             ("weight", carrier, "weight"),
@@ -155,7 +155,7 @@ def _queries(carrier: str) -> str:
                 f"    let b <- {relation}.text1(p.tape1)\n"
                 "    return (a, b)\n"
                 f"\nexport program {relation}_sample_{observation}(x : String, "
-                f"y : String, {parameters}) : Item -> Out\n"
+                f"y : String, {parameters}) : Item -> StringsAndStrings\n"
                 f"    let words <- traverse([0, 1, 2, 3, 4, 5, 6, 7], i -> "
                 f"{relation}_draw_{observation}(x, y, {names}))\n"
                 "    return words\n"
@@ -344,13 +344,13 @@ relation perceive [algebra=logprob]
     output Sigma
     state q, s[x : Sigma, k : 0..3]
     initial q [weight=0.0]
-    for x in Sigma
+    for x : Sigma
         arc q -> q [labels=(x, x), weight=copy[x]]
         arc q -> s[x, 0] [labels=(x, eps), weight=delete[x]]
-    for x in Sigma, y in Sigma when x != y && not (x in Vowels) || y == "tʃ"
+    for x : Sigma, y : Sigma when x != y && not (x in Vowels) || y == "tʃ"
         arc q -> q [labels=(x, y), weight=substitute[x, y]]
-    for x in Sigma
-        for k in 0..2 when k < 2 && (k >= 0 || k == 1)
+    for x : Sigma
+        for k : 0..2 when k < 2 && (k >= 0 || k == 1)
             arc s[x, k] -> s[x, k + 1] [labels=(eps, "á"), weight=-1.5]
         final s[x, 2] [weight=end]
     final q [weight=stop]
@@ -406,44 +406,44 @@ def _expansion_refusal(body: str, objects: str = _HEADER) -> str:
         ),
         (
             "    state s[k : 0..2]\n"
-            "    for k in 0..2\n"
+            "    for k : 0..2\n"
             "        arc s[k] -> s[k + 1] [labels=(a, a), weight=w]\n",
             "index 2 of state 's' is outside 0..2; restrict the schema with a `when` guard",
             12,
         ),
         (
             "    state q\n"
-            "    for x in Sigma\n"
-            "        for x in Sigma\n"
+            "    for x : Sigma\n"
+            "        for x : Sigma\n"
             "            arc q -> q [labels=(x, x), weight=w]\n",
             "'x' is already bound by an enclosing schema",
             12,
         ),
         (
-            "    state q\n    for x in Missing\n        arc q -> q [labels=(x, x), weight=w]\n",
+            "    state q\n    for x : Missing\n        arc q -> q [labels=(x, x), weight=w]\n",
             "'x' ranges over 'Missing', which is not an enumerated object",
             11,
         ),
         (
-            "    state q\n    for k in 0..2 when k == a\n"
+            "    state q\n    for k : 0..2 when k == a\n"
             "        arc q -> q [labels=(a, a), weight=w]\n",
             "== compares the symbol 'a' with the integer",
             11,
         ),
         (
-            "    state q\n    for x in Sigma when x < b\n"
+            "    state q\n    for x : Sigma when x < b\n"
             "        arc q -> q [labels=(x, x), weight=w]\n",
             "< orders integers; symbols compare with == and !=",
             11,
         ),
         (
-            "    state q\n    for k in 0..2 when k in Vowels\n"
+            "    state q\n    for k : 0..2 when k in Vowels\n"
             "        arc q -> q [labels=(a, a), weight=w]\n",
             "membership in 'Vowels' tests a symbol, not the integer 0",
             11,
         ),
         (
-            "    state q\n    for k in 3..1\n        arc q -> q [labels=(a, a), weight=w]\n",
+            "    state q\n    for k : 3..1\n        arc q -> q [labels=(a, a), weight=w]\n",
             "range 3..1 of 'k' is empty in the wrong direction",
             11,
         ),
@@ -464,7 +464,7 @@ def _expansion_refusal(body: str, objects: str = _HEADER) -> str:
         ),
         (
             "    state q\n"
-            "    for x in Sigma\n"
+            "    for x : Sigma\n"
             "        arc q -> q [labels=(x, x), weight=w[x]]\n"
             "    arc q -> q [labels=(a, b), weight=w]\n",
             "weight 'w' is a scalar here and indexed by Sigma at line 12",
@@ -507,13 +507,13 @@ def test_one_weight_name_has_one_layout_across_the_module():
         "relation r [algebra=markov]\n"
         "    input Sigma\n"
         "    state q\n"
-        "    for x in Sigma\n"
+        "    for x : Sigma\n"
         "        arc q -> q [labels=(x), weight=w[x]]\n"
         "\n"
         "relation s [algebra=markov]\n"
         "    input Vowels\n"
         "    state q\n"
-        "    for x in Vowels\n"
+        "    for x : Vowels\n"
         "        arc q -> q [labels=(x), weight=w[x]]\n"
     )
     assert (
@@ -553,7 +553,7 @@ relation spell [algebra=markov]
     input Ab
     state q
     initial q [weight=1.0]
-    for x in Ab
+    for x : Ab
         arc q -> q [labels=(x), weight=emit[x]]
     final q [weight=stop]
 
@@ -561,7 +561,7 @@ relation code [algebra=markov]
     input Code
     state q
     initial q [weight=1.0]
-    for x in Code
+    for x : Code
         arc q -> q [labels=(x), weight=sound[x]]
     final q [weight=end]
 

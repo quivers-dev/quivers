@@ -280,6 +280,9 @@ def test_custom_contract_wire_roundtrip_and_strict_versioned_fields():
     with pytest.raises(SerializationError, match="wire format"):
         from_data(envelope)
     envelope["$schema"] = "qiec-json/v3"
+    with pytest.raises(SerializationError, match="wire format"):
+        from_data(envelope)
+    envelope["$schema"] = "qiec-json/v4"
     with pytest.raises(SerializationError, match="fields"):
         from_data(envelope)
     root["fields"] = [item for item in root["fields"] if item["name"] != "entries"]
@@ -436,7 +439,10 @@ export p
     value, gradient = potential.value_and_grad(torch.tensor([-1000.0]))
     assert torch.isneginf(value)
     torch.testing.assert_close(gradient, torch.zeros(1), rtol=0, atol=0)
-    with pytest.raises(ValueError, match="violates positive"):
+    with pytest.raises(
+        ValueError,
+        match="at site 'y', ProposalNormal scale must be a finite positive real number",
+    ):
         potential.check_initial(torch.tensor([-1000.0]))
 
     enabled = False

@@ -28,7 +28,8 @@ from quivers.dsl.ast_nodes._shared import OptionEntry
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.names import member_name, split_module
 from quivers.structural.patterns import PatternSyntax
-from quivers.structural.signature import Signature
+from quivers.structural.families import family_name
+from quivers.structural.signature import Constructor, Signature
 
 NOTATION_CODE = "qiec-notation"
 """The diagnostic code of every notation and quotation refusal."""
@@ -288,7 +289,8 @@ class Production(dx.Model):
     name : str
         Its name in the notation.
     syntax : str
-        The flat name of the signature its template is a term of.
+        The flat name of the signature that declares the sort its template
+        builds.
     items : tuple[ShapeItem, ...]
         Its shape.
     template : TemplateNode
@@ -454,6 +456,22 @@ def piece_edges(item: ShapeItem) -> tuple[bool, bool]:
     return True, True
 
 
+def written_member(constructor: Constructor) -> str:
+    """A constructor's name as source writes it where its sort is expected.
+
+    Parameters
+    ----------
+    constructor : Constructor
+        The constructor.
+
+    Returns
+    -------
+    str
+        The bare name, which a copy shares with what it copies.
+    """
+    return split_module(constructor.member)[1]
+
+
 class SyntaxInfo(dx.Model):
     """A binding signature as notation reads it.
 
@@ -483,6 +501,55 @@ class SyntaxInfo(dx.Model):
         """
         found = self.signature.sorts.get(sort)
         return found is not None and found.kind == "object"
+
+    def key(self, sort: str) -> tuple[str, str]:
+        """What identifies a sort across signatures.
+
+        Parameters
+        ----------
+        sort : str
+            The sort.
+
+        Returns
+        -------
+        tuple[str, str]
+            The signature that declares it, which an extension inherits it
+            from, and its name.
+        """
+        return (self.signature.owner(sort), sort)
+
+    def path(self, constructor: Constructor) -> str:
+        """The flat name of a constructor as a member of its sort's family.
+
+        Parameters
+        ----------
+        constructor : Constructor
+            A constructor of the signature.
+
+        Returns
+        -------
+        str
+            ``Sig.S.C``, which names one constructor where a sort and the
+            sort that extends it each have a ``C``.
+        """
+        return member_name(
+            family_name(*self.key(constructor.codomain)), written_member(constructor)
+        )
+
+    @property
+    def declared(self) -> tuple[Constructor, ...]:
+        """The constructors into the sorts the signature declares.
+
+        Returns
+        -------
+        tuple[Constructor, ...]
+            Its constructors without those of the signatures it extends.
+        """
+        return tuple(
+            constructor
+            for constructor in self.signature.constructors_t
+            if self.signature.owner(constructor.codomain) == self.name
+        )
 
 
 def _split_spacing(token: str) -> tuple[str, str, str]:
@@ -854,7 +921,7 @@ def read_production(
     built = Production(
         notation=notation,
         name=production.name,
-        syntax=syntax.name,
+        syntax=syntax.signature.owner(sort),
         items=tuple(items),
         template=template,
         sort=sort,
@@ -1066,7 +1133,7 @@ class NotationTable(dx.Model):
         """
         found: dict[str, tuple[SyntaxInfo, str]] = {}
         for info in self.syntaxes:
-            for constructor in info.signature.constructors_t:
+            for constructor in info.declared:
                 found[constructor.name] = (info, constructor.codomain)
         return found
 
@@ -1109,7 +1176,10 @@ class NotationTable(dx.Model):
             In activation order.
         """
         return tuple(
-            p for p in self.productions if p.syntax == syntax and p.sort == sort
+            production
+            for production in self.productions
+            if self.syntax(production.syntax).key(production.sort)
+            == self.syntax(syntax).key(sort)
         )
 
 
@@ -1193,6 +1263,8 @@ def build_table(
                 col=declaration.col,
             )
         used[info.name] = info
+        for inherited in info.signature.inherited:
+            used.setdefault(inherited.owner, syntaxes[inherited.owner])
         names: set[str] = set()
         for production in declaration.productions:
             if production.name in names:

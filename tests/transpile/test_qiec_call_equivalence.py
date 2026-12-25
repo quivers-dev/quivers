@@ -19,7 +19,7 @@ from quivers.dsl.parser import parse
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec.program_runtime import run_program
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.fixtures import _load
 from tests.transpile.probes import _protocol
 from tests.transpile.probes.church import ChurchProbe
@@ -92,6 +92,7 @@ def test_a_called_helper_scores_the_reference_joint(
     _equivalence.assert_log_density_match(
         _reference(points),
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset(backend, parse(_source()), source),
         atol=_equivalence.adaptive_atol(n_obs=len(_DATA["y"])),
         context=f"{backend}@{_FIXTURE}",
     )
@@ -107,6 +108,7 @@ def test_church_scores_a_called_helper_by_site_name(scratch: pathlib.Path) -> No
     _equivalence.assert_log_density_match(
         _reference(points),
         result.log_densities,
+        owed=0.0,
         atol=_equivalence.adaptive_atol(n_obs=len(_DATA["y"])),
         context=f"church@{_FIXTURE}",
     )

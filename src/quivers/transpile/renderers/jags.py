@@ -11,7 +11,7 @@ from __future__ import annotations
 from quivers.transpile.renderers._ranks import classify_bindings
 
 from collections.abc import Iterable
-from typing import Literal
+from typing import Literal, cast
 
 import panproto
 import torch.distributions.constraints as _torch_constraints
@@ -59,6 +59,7 @@ from quivers.transpile.ir import (
 from quivers.transpile.renderers._one_based import is_class_code_family
 from quivers.transpile.renderers._gp_bugslike import bind_kernels
 from quivers.transpile.renderers._bugs_helpers import (
+    is_position_check,
     SQRT_TWO_PI,
     TRUNCATION_FINGERPRINT,
     argument_event_plate,
@@ -85,6 +86,7 @@ from quivers.transpile.renderers._bugs_helpers import (
     reorder_pareto_dpar,
     split_event_dims,
     subscript_letexpr,
+    written_density_support,
 )
 from quivers.transpile.renderers._python_helpers import (
     marginal_support_size,
@@ -448,6 +450,7 @@ class JAGSRenderer(RendererBase):
             or any(ir_uses_family(ir.body, family) for family in _ZEROS_TRICK_FAMILIES)
             or _ir_has_bernoulli_logits(ir.body)
             or _ir_observes_class_code(ir.body)
+            or any(is_position_check(node) for node in ir.body)
         ):
             jctx.sb.constraint("src", "ptrace-0", "Cdata_block")
             jctx.sb.constraint("src", "ptrace-1", "Cmodel_block")
@@ -625,6 +628,7 @@ class JAGSRenderer(RendererBase):
                     f"{[_dim_name(d) for d in observe.plate.event_dims]!r}"
                 ],
             )
+        self._emit_support_row(ctx, observe)
         atoms = self.marginal_atoms(
             node,
             support_size=marginal_support_size(node),
@@ -1171,6 +1175,7 @@ class JAGSRenderer(RendererBase):
         if isinstance(node, IRObserve):
             if _bernoulli_logits(node):
                 self._emit_bernoulli_logits(ctx, node.name, node)
+                self._emit_support_row(ctx, node)
                 return
             if node.family in _ZEROS_TRICK_FAMILIES:
                 self._emit_closed_form_density(
@@ -1181,6 +1186,7 @@ class JAGSRenderer(RendererBase):
                     arg_names=node.arg_names,
                     plate=node.plate,
                 )
+                self._emit_support_row(ctx, node)
                 return
             if is_class_code_family(node.family):
                 self._emit_class_code_observation(ctx, node)
@@ -1197,6 +1203,9 @@ class JAGSRenderer(RendererBase):
             )
             return
         if isinstance(node, IRDeterministic):
+            if is_position_check(node):
+                self._emit_position_row(ctx, node)
+                return
             if isinstance(node.expr, LetExprFactor):
                 self._emit_factor_deterministic(ctx, node)
                 return
@@ -1473,9 +1482,7 @@ class JAGSRenderer(RendererBase):
         # the family's arg_aliases (which only renames the
         # distribution-call args). The peeled bounds are reattached
         # below as a `truncation` child of the stochastic_relation.
-        truncation_bounds: tuple[IRArg, ...] | None = half_support_truncation(
-            family, observed=observed
-        )
+        truncation_bounds: tuple[IRArg, ...] | None = half_support_truncation(family)
         if family == "TruncatedNormal":
             if len(args) != 4:
                 raise UnsupportedConstruct(
@@ -2871,7 +2878,7 @@ class JAGSRenderer(RendererBase):
         phi_name = self._fresh_helper_name(ctx, f"phi_{name}")
         ctx.decl_plates[zeros_name] = row_plate
         ctx.decl_plates[phi_name] = row_plate
-        self._emit_zeros_carrier(ctx, family, zeros_name, row_plate)
+        self._emit_observed_carrier(ctx, family, zeros_name, row_plate, 0.0)
         rate: LetExprNode
         if lifted:
             rate = LetExprBinOp(
@@ -2897,6 +2904,106 @@ class JAGSRenderer(RendererBase):
             args=(IRArgRef(name=phi_name),),
             arg_names=("rate",),
             plate=row_plate,
+            observed=True,
+        )
+
+    def _emit_support_row(self, ctx: _JAGSCtx, node: IRObserve) -> None:
+        """Give an observation outside a written density's support no mass.
+
+        The rows ``inside_<name>`` hold the indicator of the support, and an
+        observed one from ``dbern(inside_<name>)`` adds zero to the joint
+        where it is one and negative infinity where it is zero. JAGS's own
+        distributions check their observations themselves.
+
+        Parameters
+        ----------
+        ctx : _JAGSCtx
+            The render context.
+        node : IRObserve
+            The observation, whose density the renderer writes out.
+        """
+        inside = written_density_support(
+            _BACKEND,
+            family=node.family,
+            variate=node.name,
+            args=node.args,
+            arg_names=node.arg_names,
+        )
+        if inside is None:
+            return
+        self._emit_inside_row(ctx, node.name, node.family, inside, node.plate)
+
+    def _emit_position_row(self, ctx: _JAGSCtx, node: IRDeterministic) -> None:
+        """Hold an input to the positions of its finite type.
+
+        Parameters
+        ----------
+        ctx : _JAGSCtx
+            The render context.
+        node : IRDeterministic
+            The check, an application of ``finite_position``.
+        """
+        value, lower, upper = cast(LetExprCall, node.expr).args
+        inside = LetExprBinOp(
+            op="*",
+            left=LetExprBinOp(
+                op="*",
+                left=LetExprCall(
+                    func="step", args=(LetExprBinOp(op="-", left=value, right=lower),)
+                ),
+                right=LetExprCall(
+                    func="step", args=(LetExprBinOp(op="-", left=upper, right=value),)
+                ),
+            ),
+            right=LetExprCall(
+                func="equals",
+                args=(value, LetExprCall(func="trunc", args=(value,))),
+            ),
+        )
+        self._emit_inside_row(ctx, node.name, "Bernoulli", inside, node.plate)
+
+    def _emit_inside_row(
+        self,
+        ctx: _JAGSCtx,
+        name: str,
+        family: str,
+        inside: LetExprNode,
+        rows: Plate,
+    ) -> None:
+        """Observe ones that have mass only where an indicator is one.
+
+        Parameters
+        ----------
+        ctx : _JAGSCtx
+            The render context.
+        name : str
+            What the indicator is of, which names the rows.
+        family : str
+            The family scored, for a refusal's kind.
+        inside : LetExprNode
+            The indicator, one or zero.
+        rows : Plate
+            The plate whose rows it is read at.
+        """
+        plate = Plate(event_dims=(), batch_dims=rows.batch_dims)
+        inside_name = self._fresh_helper_name(ctx, f"inside_{name}")
+        ones_name = self._fresh_helper_name(ctx, f"ones_{name}")
+        ctx.decl_plates[inside_name] = plate
+        ctx.decl_plates[ones_name] = plate
+        self._emit_observed_carrier(ctx, family, ones_name, plate, 1.0)
+        self._emit_deterministic(
+            ctx,
+            IRDeterministic(
+                name=inside_name, expr=inside, constraint=CSReal(), plate=plate
+            ),
+        )
+        self._emit_sample(
+            ctx,
+            name=ones_name,
+            family="Bernoulli",
+            args=(IRArgRef(name=inside_name),),
+            arg_names=("probs",),
+            plate=plate,
             observed=True,
         )
 
@@ -3076,24 +3183,43 @@ class JAGSRenderer(RendererBase):
             ),
         )
 
-    def _emit_zeros_carrier(
+    def _emit_observed_carrier(
         self,
         ctx: _JAGSCtx,
         family: str,
-        zeros_name: str,
+        carrier_name: str,
         row_plate: Plate,
+        value: float,
     ) -> None:
-        """Bind `zeros_<name>[n] <- 0` inside the `data { ... }` block.
+        """Bind `<carrier>[n] <- <value>` inside the `data { ... }` block.
 
         JAGS evaluates the data block once before compiling the model
-        and treats every node it binds as observed, which is exactly
-        what the zeros trick's carrier has to be.
+        and treats every node it binds as observed, which is what the
+        zeros of the zeros trick and the ones of a support row have to be.
+
+        Parameters
+        ----------
+        ctx : _JAGSCtx
+            The render context.
+        family : str
+            The family scored, for a refusal's kind.
+        carrier_name : str
+            The carrier's name.
+        row_plate : Plate
+            The plate of the rows scored.
+        value : float
+            The value every row holds.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the program has no data block.
         """
         if ctx.data_block is None:
             raise UnsupportedConstruct(
                 f"qvr-{_BACKEND}",
                 [
-                    f"family:{family}:no-data-block:{zeros_name}: "
+                    f"family:{family}:no-data-block:{carrier_name}: "
                     f"the emit reached a zeros-trick site the render "
                     f"pre-pass did not see"
                 ],
@@ -3104,8 +3230,8 @@ class JAGSRenderer(RendererBase):
             self._emit_deterministic(
                 ctx,
                 IRDeterministic(
-                    name=zeros_name,
-                    expr=LetExprLiteral(value=0.0),
+                    name=carrier_name,
+                    expr=LetExprLiteral(value=value),
                     constraint=CSReal(),
                     plate=row_plate,
                 ),
@@ -3191,7 +3317,7 @@ class JAGSRenderer(RendererBase):
         # IRArgRef.
         ctx.decl_plates[c_name] = empty_plate
         ctx.decl_plates[zero_name] = empty_plate
-        self._emit_zeros_carrier(ctx, "Poisson", zero_name, empty_plate)
+        self._emit_observed_carrier(ctx, "Poisson", zero_name, empty_plate, 0.0)
         # Emit the stochastic relation `zero_<name> ~ dpois(C_<name>)`.
         self._emit_sample(
             ctx,

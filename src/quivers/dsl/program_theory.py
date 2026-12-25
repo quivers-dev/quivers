@@ -15,7 +15,7 @@ Once two programs share this protocol, panproto's structural diff,
 auto-lens-generation, and breaking-change detection apply to compiled
 programs as a whole. Two `.qvr` files that compile to structurally
 equivalent programs produce equal Schemas; two that diverge surface
-their divergence through `panproto.diff_schemas`.
+their divergence through `diff_program_schemas`.
 
 Vertex kinds
 ------------
@@ -25,10 +25,14 @@ Top-level container:
         the root vertex; one per compiled module.
 
 Discrete objects (mirrors [`quivers.core.objects`][quivers.core.objects]):
-    ``finset`` ``product_set`` ``coproduct_set`` ``free_monoid`` ``empty_set``
+    one kind per variant of [`SetObject`][quivers.core.objects.SetObject], the
+    name of its ``kind`` field: ``finset``, ``product_set``, ``value_set``
+    and so on.
 
 Continuous spaces (mirrors [`quivers.continuous.spaces`][quivers.continuous.spaces]):
-    ``euclidean`` ``simplex`` ``positive_reals`` ``product_space``
+    one kind per variant of
+    [`ContinuousSpace`][quivers.continuous.spaces.ContinuousSpace], likewise:
+    ``euclidean``, ``simplex``, ``product_space`` and so on.
 
 Top-level declarations:
     ``object_decl`` ``space_decl`` ``morphism_decl``
@@ -51,6 +55,10 @@ Edge kinds
 ``component``
     ``product_set | coproduct_set -> set_object``;
     ``product_space -> space``: structural recursion into composite types.
+    An edge is labelled with the component's position.
+``generators`` / ``alphabet``
+    ``free_monoid | free_residuated -> set_object``;
+    ``string_set -> finset``: what the words are built from.
 ``domain`` / ``codomain``
     ``morphism_decl | kernel_decl | discretize_decl | embed_decl ->
     set_object | space``.
@@ -92,7 +100,8 @@ Edge kinds
     samples and scores address.
 
 Constraint sorts carry the per-vertex scalar metadata: ``name``,
-``cardinality``, ``dim``, ``low``, ``high``, ``family``, ``modality``,
+``cardinality``, ``dim``, ``low``, ``high``, the other scalar fields of an
+object or a space, ``family``, ``modality``,
 ``morphism_kind``, ``replicate``, ``n_bins``, and for kernel vertices
 ``identity``, ``type``, ``effects``, ``role``, ``site_kind``, ``grade``,
 ``implementation``, ``total``, ``batch``, ``event``, and ``gap``.
@@ -105,29 +114,16 @@ import panproto
 
 from quivers.continuous.boundaries import Discretize, Embed
 from quivers.continuous.morphisms import ContinuousMorphism
-from quivers.continuous.spaces import (
-    ContinuousSpace,
-    Euclidean,
-    PositiveReals,
-    ProductSpace,
-    Simplex,
-)
+from quivers.continuous.spaces import ContinuousSpace
 from quivers.categorical.monoidal import EmptySet
-from quivers.core.objects import (
-    CoproductSet,
-    FinSet,
-    EnumSet,
-    FreeMonoid,
-    FreeResiduated,
-    ProductSet,
-    SetObject,
-)
+from quivers.core.objects import SetObject
 from quivers.dsl.ast_nodes import ExprIdent, ExprIdentity
 from quivers.dsl.compiler import Compiler
 from quivers.qiec.rules import ComputedRuleWeight
 from quivers.qiec.effects import EffectRow, HandlerDef
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.programs import ProgramEntry
+from quivers.qiec.serialization import JsonValue
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -148,14 +144,14 @@ from quivers.stochastic.morphisms import StochasticMorphism
 # protocol definition
 # ---------------------------------------------------------------------------
 
-_KERNEL_DECL_KINDS = [
+_KERNEL_DECL_KINDS: list[JsonValue] = [
     "effect_decl",
     "instance_decl",
     "handler_decl",
     "computation_decl",
 ]
 
-_KERNEL_KINDS = [
+_KERNEL_KINDS: list[JsonValue] = [
     *_KERNEL_DECL_KINDS,
     "operation",
     "handler_clause",
@@ -166,23 +162,20 @@ _KERNEL_KINDS = [
     "program_site",
 ]
 
-_BODY_KINDS = ["computation_decl", "handler_clause"]
+_BODY_KINDS: list[JsonValue] = ["computation_decl", "handler_clause"]
 
-_OBJECT_KINDS = [
+# A set object or a space is a vertex of the kind its union names it by, so
+# a variant of either union has a kind here. `EmptySet` joins the union of set
+# objects where its module is imported.
+_SET_OBJECT_KINDS: list[JsonValue] = [
+    str(kind) for kind in {**SetObject.__variants__, "empty_set": EmptySet}
+]
+_SPACE_KINDS: list[JsonValue] = [str(kind) for kind in ContinuousSpace.__variants__]
+
+_OBJECT_KINDS: list[JsonValue] = [
     "program",
-    # discrete
-    "finset",
-    "product_set",
-    "coproduct_set",
-    "free_monoid",
-    "empty_set",
-    "enum_set",
-    "free_residuated",
-    # continuous
-    "euclidean",
-    "simplex",
-    "positive_reals",
-    "product_space",
+    *_SET_OBJECT_KINDS,
+    *_SPACE_KINDS,
     # declarations
     "object_decl",
     "space_decl",
@@ -196,18 +189,8 @@ _OBJECT_KINDS = [
     *_KERNEL_KINDS,
 ]
 
-_SET_OBJECT_KINDS = [
-    "finset",
-    "product_set",
-    "coproduct_set",
-    "free_monoid",
-    "empty_set",
-    "enum_set",
-    "free_residuated",
-]
-_SPACE_KINDS = ["euclidean", "simplex", "positive_reals", "product_space"]
 _DOMAIN_KINDS = _SET_OBJECT_KINDS + _SPACE_KINDS
-_DECL_KINDS = [
+_DECL_KINDS: list[JsonValue] = [
     "object_decl",
     "space_decl",
     "morphism_decl",
@@ -217,14 +200,14 @@ _DECL_KINDS = [
     "output_decl",
 ]
 
-_MORPHISM_DECL_KINDS = [
+_MORPHISM_DECL_KINDS: list[JsonValue] = [
     "morphism_decl",
     "kernel_decl",
     "discretize_decl",
     "embed_decl",
 ]
 
-_EDGE_RULES = [
+_EDGE_RULES: list[JsonValue] = [
     {
         "edge_kind": "decl",
         "src_kinds": ["program"],
@@ -251,7 +234,12 @@ _EDGE_RULES = [
     {
         "edge_kind": "generators",
         "src_kinds": ["free_monoid", "free_residuated"],
-        "tgt_kinds": ["finset", "enum_set"],
+        "tgt_kinds": _SET_OBJECT_KINDS,
+    },
+    {
+        "edge_kind": "alphabet",
+        "src_kinds": ["string_set"],
+        "tgt_kinds": ["finset"],
     },
     {
         "edge_kind": "domain",
@@ -336,7 +324,7 @@ _EDGE_RULES = [
     },
 ]
 
-_CONSTRAINT_SORTS = [
+_CONSTRAINT_SORTS: list[JsonValue] = [
     "value_constraint",
     "name",
     "cardinality",
@@ -365,11 +353,27 @@ _CONSTRAINT_SORTS = [
     "event",
     "axes",
     "gap",
+    "type_name",
+    "plate_rows",
+    "intrinsic_shape",
+    "radius",
+    "rows",
+    "cols",
 ]
+
+_ENTRY_LABELS = {
+    "components": "component",
+    "elements": "element",
+    "ops": "op",
+}
+"""The edge kind or constraint sort of one entry of a field that holds several.
+
+A field that holds one value is written under its own name, and a shape is one
+value: its extents in order, separated by spaces."""
 
 QVR_PROGRAM_PROTOCOL: panproto.Protocol = panproto.define_protocol(
     {
-        "name": "qvr_program",
+        "name": "qvr_program_3",
         # Reuse the brat schema/instance theories: both shape graphs with
         # vertices, edges, and constraint metadata; the kinds and rules above
         # are what specialize them to the compiled-quivers shape.
@@ -385,6 +389,10 @@ QVR_PROGRAM_PROTOCOL: panproto.Protocol = panproto.define_protocol(
 `extract_program_schema` writes schemas in this protocol. The vertex
 kinds, edge rules, and constraint sorts are the ones the module
 docstring lists.
+
+The name identifies the wire form, and a schema carries the name of the
+protocol that wrote it. A change to what a schema writes for the same program
+takes a new name, by which `diff_program_schemas` tells the forms apart.
 """
 
 
@@ -396,13 +404,15 @@ docstring lists.
 class _SchemaWriter:
     """Helper that emits set-object / space subgraphs into a SchemaBuilder.
 
-    Each emitted SetObject / ContinuousSpace instance gets its own vertex,
-    keyed in the cache by Python object identity. Structural deduplication
-    (one vertex per ``__eq__``-equivalent value) would collapse the
-    components of e.g. ``ProductSet(components=(N, N))`` into a single
-    target, and ``component`` edges between the same source and target
-    can't repeat under panproto's edge-set semantics, so we keep distinct
-    occurrences distinct.
+    A set object or a space is a vertex of the kind its union names it by.
+    Each of its fields is written: a scalar as a constraint, an object or a
+    space as an edge to the vertex of its own. An entry of a field that
+    holds several is labelled with its position, so ``A * B`` differs from
+    ``B * A`` and ``N * N`` has two components.
+
+    An object written again is the vertex it was, told by Python identity.
+    The writer holds what it has written, so no later object can have the
+    identity of one that is gone.
 
     Parameters
     ----------
@@ -412,174 +422,66 @@ class _SchemaWriter:
 
     def __init__(self, builder: panproto.SchemaBuilder) -> None:
         self._builder = builder
-        self._object_ids: dict[int, str] = {}
-        self._counter = 0
+        self._written: dict[int, tuple[SetObject | ContinuousSpace, str]] = {}
 
-    def _fresh(self, prefix: str) -> str:
-        """Return a vertex id no earlier vertex of the writer has.
+    def write(self, value: SetObject | ContinuousSpace) -> str:
+        """Emit the vertices, edges and constraints of an object or a space.
 
         Parameters
         ----------
-        prefix : str
-            The vertex kind the id is for.
+        value : SetObject or ContinuousSpace
+            The value to write; a composite writes its parts too.
 
         Returns
         -------
         str
-            The prefix with the writer's next counter value.
+            The root vertex id, which repeats for the same value.
         """
-        self._counter += 1
-        return f"{prefix}_{self._counter}"
+        known = self._written.get(id(value))
+        if known is not None:
+            return known[1]
+        kind = str(value.kind)
+        vertex = f"{kind}_{len(self._written) + 1}"
+        self._written[id(value)] = (value, vertex)
+        self._builder.vertex(vertex, kind)
+        for field in type(value).__field_specs__:
+            if field == "kind":
+                continue
+            held = getattr(value, field)
+            if field in _ENTRY_LABELS:
+                for position, entry in enumerate(held):
+                    self._write_part(vertex, _ENTRY_LABELS[field], entry, str(position))
+            elif isinstance(held, tuple):
+                extents = " ".join(str(extent) for extent in held)
+                self._write_part(vertex, field, extents, None)
+            elif held is not None:
+                self._write_part(vertex, field, held, None)
+        return vertex
 
-    # -- discrete -------------------------------------------------------
-
-    def write_set_object(self, obj: SetObject) -> str:
-        """Emit vertices and constraints for a set object.
+    def _write_part(
+        self,
+        vertex: str,
+        label: str,
+        part: SetObject | ContinuousSpace | str | int | float,
+        position: str | None,
+    ) -> None:
+        """Emit one part of an object or a space.
 
         Parameters
         ----------
-        obj : SetObject
-            The object to write; a composite writes its components too.
-
-        Returns
-        -------
-        str
-            The root vertex id, which repeats for the same object.
-
-        Raises
-        ------
-        TypeError
-            If the object is of a variant the protocol has no kind for.
+        vertex : str
+            The vertex of the value that holds the part.
+        label : str
+            The part's edge kind or constraint sort.
+        part : SetObject, ContinuousSpace, str, int or float
+            The part.
+        position : str or None
+            Its position among several, which an edge is labelled with.
         """
-        cached = self._object_ids.get(id(obj))
-        if cached is not None:
-            return cached
-        if isinstance(obj, FinSet):
-            vid = self._fresh("finset")
-            self._builder.vertex(vid, "finset")
-            self._builder.constraint(vid, "name", obj.name)
-            self._builder.constraint(vid, "cardinality", str(obj.cardinality))
-        elif isinstance(obj, ProductSet):
-            vid = self._fresh("product_set")
-            self._builder.vertex(vid, "product_set")
-            for child in obj.components:
-                cvid = self.write_set_object(child)
-                self._builder.edge(vid, cvid, "component")
-        elif isinstance(obj, CoproductSet):
-            vid = self._fresh("coproduct_set")
-            self._builder.vertex(vid, "coproduct_set")
-            for child in obj.components:
-                cvid = self.write_set_object(child)
-                self._builder.edge(vid, cvid, "component")
-        elif isinstance(obj, FreeMonoid):
-            vid = self._fresh("free_monoid")
-            self._builder.vertex(vid, "free_monoid")
-            self._builder.constraint(vid, "max_length", str(obj.max_length))
-            gvid = self.write_set_object(obj.generators)
-            self._builder.edge(vid, gvid, "generators")
-        elif isinstance(obj, EmptySet):
-            vid = self._fresh("empty_set")
-            self._builder.vertex(vid, "empty_set")
-        elif isinstance(obj, EnumSet):
-            vid = self._fresh("enum_set")
-            self._builder.vertex(vid, "enum_set")
-            self._builder.constraint(vid, "name", obj.name)
-            for elem in obj.elements:
-                self._builder.constraint(vid, "element", elem)
-        elif isinstance(obj, FreeResiduated):
-            vid = self._fresh("free_residuated")
-            self._builder.vertex(vid, "free_residuated")
-            self._builder.constraint(vid, "depth", str(obj.depth))
-            for op in obj.ops:
-                self._builder.constraint(vid, "op", op)
-            gvid = self.write_set_object(obj.generators)
-            self._builder.edge(vid, gvid, "generators")
+        if isinstance(part, SetObject | ContinuousSpace):
+            self._builder.edge(vertex, self.write(part), label, position)
         else:
-            raise TypeError(f"unsupported SetObject variant: {type(obj).__name__}")
-        self._object_ids[id(obj)] = vid
-        return vid
-
-    # -- continuous -----------------------------------------------------
-
-    def write_space(self, space: ContinuousSpace) -> str:
-        """Emit vertices and constraints for a continuous space.
-
-        Parameters
-        ----------
-        space : ContinuousSpace
-            The space to write; a product writes its components too.
-
-        Returns
-        -------
-        str
-            The root vertex id, which repeats for the same space.
-
-        Raises
-        ------
-        TypeError
-            If the space is of a variant the protocol has no kind for.
-        """
-        cached = self._object_ids.get(id(space))
-        if cached is not None:
-            return cached
-        if isinstance(space, Euclidean):
-            vid = self._fresh("euclidean")
-            self._builder.vertex(vid, "euclidean")
-            self._builder.constraint(vid, "name", space.name)
-            self._builder.constraint(vid, "dim", str(space.dim))
-            if space.low is not None:
-                self._builder.constraint(vid, "low", str(space.low))
-            if space.high is not None:
-                self._builder.constraint(vid, "high", str(space.high))
-        elif isinstance(space, Simplex):
-            vid = self._fresh("simplex")
-            self._builder.vertex(vid, "simplex")
-            self._builder.constraint(vid, "name", space.name)
-            self._builder.constraint(vid, "dim", str(space.dim))
-        elif isinstance(space, PositiveReals):
-            vid = self._fresh("positive_reals")
-            self._builder.vertex(vid, "positive_reals")
-            self._builder.constraint(vid, "name", space.name)
-            self._builder.constraint(vid, "dim", str(space.dim))
-        elif isinstance(space, ProductSpace):
-            vid = self._fresh("product_space")
-            self._builder.vertex(vid, "product_space")
-            for child in space.components:
-                if isinstance(child, ContinuousSpace):
-                    cvid = self.write_space(child)
-                else:
-                    cvid = self.write_set_object(child)
-                self._builder.edge(vid, cvid, "component")
-        else:
-            raise TypeError(
-                f"unsupported ContinuousSpace variant: {type(space).__name__}"
-            )
-        self._object_ids[id(space)] = vid
-        return vid
-
-    def write_any(self, target: object) -> str:
-        """Emit a morphism's domain or codomain, whichever kind it is.
-
-        Parameters
-        ----------
-        target : object
-            A set object or a continuous space.
-
-        Returns
-        -------
-        str
-            The root vertex id.
-
-        Raises
-        ------
-        TypeError
-            If the target is neither.
-        """
-        if isinstance(target, ContinuousSpace):
-            return self.write_space(target)
-        if isinstance(target, SetObject):
-            return self.write_set_object(target)
-        raise TypeError(f"unsupported domain/codomain: {type(target).__name__}")
+            self._builder.constraint(vertex, label, str(part))
 
 
 def _subcomputations(computation: Computation) -> Iterator[Computation]:
@@ -603,8 +505,8 @@ def _subcomputations(computation: Computation) -> Iterator[Computation]:
     elif isinstance(computation, Handle):
         yield from _subcomputations(computation.computation)
     elif isinstance(computation, Case):
-        for branch in computation.branches:
-            yield from _subcomputations(branch.body)
+        for body in computation.bodies:
+            yield from _subcomputations(body)
     elif isinstance(computation, If):
         yield from _subcomputations(computation.then)
         yield from _subcomputations(computation.otherwise)
@@ -895,7 +797,7 @@ def extract_program_schema(compiler: Compiler) -> panproto.Schema:
     computations, and program entry points) and emits a graph of
     vertices and edges in the `QVR_PROGRAM_PROTOCOL` protocol. The
     returned schema validates against that protocol and is suitable for
-    `panproto.diff_schemas`, `panproto.auto_generate_lens`, and the rest
+    `diff_program_schemas`, `panproto.auto_generate_lens`, and the rest
     of panproto's schema-level operations.
 
     Parameters
@@ -907,7 +809,7 @@ def extract_program_schema(compiler: Compiler) -> panproto.Schema:
     Returns
     -------
     panproto.Schema
-        A program-level Schema in the ``qvr_program`` protocol.
+        A program-level Schema in the `QVR_PROGRAM_PROTOCOL` protocol.
     """
     builder = QVR_PROGRAM_PROTOCOL.schema()
     writer = _SchemaWriter(builder)
@@ -922,7 +824,7 @@ def extract_program_schema(compiler: Compiler) -> panproto.Schema:
         builder.vertex(decl_vid, "object_decl")
         builder.constraint(decl_vid, "name", name)
         builder.edge("program", decl_vid, "decl")
-        target_vid = writer.write_set_object(obj)
+        target_vid = writer.write(obj)
         builder.edge(decl_vid, target_vid, "binds_to")
 
     # space decls
@@ -931,7 +833,7 @@ def extract_program_schema(compiler: Compiler) -> panproto.Schema:
         builder.vertex(decl_vid, "space_decl")
         builder.constraint(decl_vid, "name", name)
         builder.edge("program", decl_vid, "decl")
-        target_vid = writer.write_space(space)
+        target_vid = writer.write(space)
         builder.edge(decl_vid, target_vid, "binds_to")
 
     # morphism decls: the compiler's _morphisms env holds named primitive
@@ -949,10 +851,10 @@ def extract_program_schema(compiler: Compiler) -> panproto.Schema:
         dom = getattr(morphism, "domain", None)
         cod = getattr(morphism, "codomain", None)
         if dom is not None:
-            dom_vid = writer.write_any(dom)
+            dom_vid = writer.write(dom)
             builder.edge(decl_vid, dom_vid, "domain")
         if cod is not None:
-            cod_vid = writer.write_any(cod)
+            cod_vid = writer.write(cod)
             builder.edge(decl_vid, cod_vid, "codomain")
 
     # output decl: the compiler's `_output_expr` holds the AST expression
@@ -1017,7 +919,7 @@ def _classify_morphism_kind(morphism: object) -> str:
 # ---------------------------------------------------------------------------
 
 
-_DEDUCTION_OBJECT_KINDS = [
+_DEDUCTION_OBJECT_KINDS: list[JsonValue] = [
     "deduction_system",
     "deduction_rule",
     "deduction_atom",
@@ -1025,7 +927,7 @@ _DEDUCTION_OBJECT_KINDS = [
     "deduction_conclusion",
 ]
 
-_DEDUCTION_EDGE_RULES = [
+_DEDUCTION_EDGE_RULES: list[JsonValue] = [
     {
         "edge_kind": "decl",
         "src_kinds": ["deduction_system"],
@@ -1048,7 +950,7 @@ _DEDUCTION_EDGE_RULES = [
     },
 ]
 
-_DEDUCTION_CONSTRAINT_SORTS = [
+_DEDUCTION_CONSTRAINT_SORTS: list[JsonValue] = [
     "name",
     "semiring",
     "start",
@@ -1104,7 +1006,7 @@ def extract_deduction_schema(compiler: Compiler) -> panproto.Schema:
     atom, and per-premise / per-conclusion pattern vertices. The
     returned schema validates against
     `QVR_DEDUCTION_PROTOCOL` and is suitable for
-    `panproto.diff_schemas` and
+    `diff_program_schemas` and
     `panproto.auto_generate_lens` operations over deduction
     systems.
 
@@ -1142,6 +1044,13 @@ def extract_deduction_schema(compiler: Compiler) -> panproto.Schema:
                     )
                 elif source.weight is not None:
                     builder.constraint(rule_vid, "weight", str(source.weight))
+                for position, view in enumerate(source.views):
+                    builder.constraint(
+                        rule_vid,
+                        "view",
+                        f"{position}:{view.computation}:{','.join(view.arguments)}:"
+                        f"{view.pattern!r}",
+                    )
                 if source.side_condition is not None:
                     guard = source.side_condition
                     builder.constraint(
@@ -1172,9 +1081,47 @@ def extract_deduction_schema(compiler: Compiler) -> panproto.Schema:
     return builder.build()
 
 
+def diff_program_schemas(
+    old: panproto.Schema, new: panproto.Schema
+) -> panproto.SchemaDiff:
+    """The structural diff between two extracted schemas of one wire form.
+
+    `panproto.diff_schemas` compares any two schemas. Between two wire forms
+    it reports how the forms differ along with how the programs do, so the
+    two protocols are compared first.
+
+    Parameters
+    ----------
+    old : panproto.Schema
+        The schema to compare from, by `extract_program_schema` or
+        `extract_deduction_schema`.
+    new : panproto.Schema
+        The schema to compare to, by the same extractor.
+
+    Returns
+    -------
+    panproto.SchemaDiff
+        What `new` adds to, removes from and changes in `old`.
+
+    Raises
+    ------
+    ValueError
+        If the two schemas are in different protocols.
+    """
+    if old.protocol != new.protocol:
+        raise ValueError(
+            f"the old schema is in the protocol {old.protocol!r} and the new "
+            f"one in {new.protocol!r}, so their diff would report the two "
+            "forms as changes to the program; extract both schemas again from "
+            "their sources"
+        )
+    return panproto.diff_schemas(old, new)
+
+
 __all__ = [
     "QVR_DEDUCTION_PROTOCOL",
     "QVR_PROGRAM_PROTOCOL",
+    "diff_program_schemas",
     "extract_deduction_schema",
     "extract_program_schema",
 ]

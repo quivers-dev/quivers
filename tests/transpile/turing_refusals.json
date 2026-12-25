@@ -1,0 +1,325 @@
+{
+  "axes/matrix_kronecker.qvr": [
+    "param-source:table:mn_kernel"
+  ],
+  "families/additivelogrationormal.qvr": [
+    "family:AdditiveLogRatioNormal: no Turing.jl mapping"
+  ],
+  "families/armaseries.qvr": [
+    "family:ArmaSeries: no Turing.jl mapping"
+  ],
+  "families/asymmetriclaplace.qvr": [
+    "family:AsymmetricLaplace: no Turing.jl mapping"
+  ],
+  "families/bernsteinhazard.qvr": [
+    "family:BernsteinHazard: no Turing.jl mapping"
+  ],
+  "families/complexwishart.qvr": [
+    "family:ComplexWishart: no Turing.jl mapping"
+  ],
+  "families/compoisson.qvr": [
+    "family:COMPoisson: no Turing.jl mapping"
+  ],
+  "families/covarianceseries.qvr": [
+    "family:CovarianceSeries: no Turing.jl mapping"
+  ],
+  "families/dirichletmultinomial.qvr": [
+    "family:DirichletMultinomial: no Turing.jl mapping"
+  ],
+  "families/discreteweibull.qvr": [
+    "family:DiscreteWeibull: no Turing.jl mapping"
+  ],
+  "families/exgaussian.qvr": [
+    "family:ExGaussian: no Turing.jl mapping"
+  ],
+  "families/extendedbeta.qvr": [
+    "family:ExtendedBeta: no Turing.jl mapping"
+  ],
+  "families/frechet.qvr": [
+    "family:Frechet: no Turing.jl mapping"
+  ],
+  "families/gaussianmarkov.qvr": [
+    "family:GaussianMarkov: no Turing.jl mapping"
+  ],
+  "families/generalizedextremevalue.qvr": [
+    "family:GeneralizedExtremeValue: no Turing.jl mapping"
+  ],
+  "families/generalizedpareto.qvr": [
+    "family:GeneralizedPareto: no Turing.jl mapping"
+  ],
+  "families/grouplaplace.qvr": [
+    "family:GroupLaplace: no Turing.jl mapping"
+  ],
+  "families/horseshoe.qvr": [
+    "family:Horseshoe: no Turing.jl mapping"
+  ],
+  "families/hurdlegamma.qvr": [
+    "family:HurdleGamma: no Turing.jl mapping"
+  ],
+  "families/hurdlelognormal.qvr": [
+    "family:HurdleLogNormal: no Turing.jl mapping"
+  ],
+  "families/hurdlenegativebinomial.qvr": [
+    "family:HurdleNegativeBinomial: no Turing.jl mapping"
+  ],
+  "families/hurdlepoisson.qvr": [
+    "family:HurdlePoisson: no Turing.jl mapping"
+  ],
+  "families/independent.qvr": [
+    "nested-distribution-arg:Independent: a distribution-valued draw argument is not representable in this backend's IR"
+  ],
+  "families/inversegaussian.qvr": [
+    "family:InverseGaussian: no Turing.jl mapping"
+  ],
+  "families/loggamma.qvr": [
+    "family:LogGamma: no Turing.jl mapping"
+  ],
+  "families/logisticnormal.qvr": [
+    "family:LogisticNormal: no Turing.jl mapping"
+  ],
+  "families/logitbeta.qvr": [
+    "family:LogitBeta: no Turing.jl mapping"
+  ],
+  "families/logitnormal.qvr": [
+    "family:LogitNormal: no Turing.jl mapping"
+  ],
+  "families/lowrankmvn.qvr": [
+    "family:LowRankMVN: no Turing.jl mapping"
+  ],
+  "families/mixture.qvr": [
+    "nested-distribution-arg:Mixture: a distribution-valued draw argument is not representable in this backend's IR"
+  ],
+  "families/multinomial.qvr": [
+    "family:Multinomial: no Turing.jl mapping"
+  ],
+  "families/multivariatestudentt.qvr": [
+    "family:MultivariateStudentT: no Turing.jl mapping"
+  ],
+  "families/onehotcategorical.qvr": [
+    "family:OneHotCategorical: no Turing.jl mapping"
+  ],
+  "families/orderedlogistic.qvr": [
+    "family:OrderedLogistic: no Turing.jl mapping"
+  ],
+  "families/relaxedbernoulli.qvr": [
+    "family:RelaxedBernoulli: no Turing.jl mapping"
+  ],
+  "families/relaxedonehotcategorical.qvr": [
+    "family:RelaxedOneHotCategorical: no Turing.jl mapping"
+  ],
+  "families/sarseries.qvr": [
+    "family:SarSeries: no Turing.jl mapping"
+  ],
+  "families/shiftedlognormal.qvr": [
+    "family:ShiftedLogNormal: no Turing.jl mapping"
+  ],
+  "families/skewnormal.qvr": [
+    "family:SkewNormal: no Turing.jl mapping"
+  ],
+  "families/wiener.qvr": [
+    "family:Wiener:support:_SignedSupport: from_constraint: unrecognised torch constraint kind _SignedSupport (SignedSupport())"
+  ],
+  "families/zeroinflatedasymmetriclaplace.qvr": [
+    "family:ZeroInflatedAsymmetricLaplace: no Turing.jl mapping"
+  ],
+  "families/zeroinflatedbetabinomial.qvr": [
+    "family:ZeroInflatedBetaBinomial: no Turing.jl mapping"
+  ],
+  "families/zeroinflatedbinomial.qvr": [
+    "family:ZeroInflatedBinomial: no Turing.jl mapping"
+  ],
+  "families/zeroinflatednegativebinomial.qvr": [
+    "family:ZeroInflatedNegativeBinomial: no Turing.jl mapping"
+  ],
+  "families/zeroinflatedpoisson.qvr": [
+    "family:ZeroInflatedPoisson: no Turing.jl mapping"
+  ],
+  "families/zerooneinflatedbeta.qvr": [
+    "family:ZeroOneInflatedBeta: no Turing.jl mapping"
+  ],
+  "let_expressions/let_expr_method_call.qvr": [
+    "qiec:capability:search:PCFG.run"
+  ],
+  "let_expressions/let_reduce_nested.qvr": [
+    "let-expr:axis-reduction:turing: `sum(...)` reduces the last axis of a factor over more than two binders, which the nested vector form has no single broadcast for"
+  ],
+  "let_expressions/let_slice_gather.qvr": [
+    "let-expr:nested-slice-gather:row_slice: 'row_slice' gathers slices of 2 axes from the factor table 'table', which Julia holds as a nested tower of vectors, one level per binder; a site reads such a slice with one subscript per axis, which the tower does not take"
+  ],
+  "options/option_call.qvr": [
+    "loss_decl"
+  ],
+  "options/option_string.qvr": [
+    "loss_decl"
+  ],
+  "statements/decoder_decl.qvr": [
+    "qiec:capability:neural-attachment:dec",
+    "qiec:capability:neural-attachment:dec.nll",
+    "qiec:capability:neural-attachment:enc"
+  ],
+  "statements/encoder_decl.qvr": [
+    "qiec:capability:neural-attachment:enc"
+  ],
+  "statements/loss_decl.qvr": [
+    "loss_decl"
+  ],
+  "steps/function_linear.qvr": [
+    "param-source:linear: the learned function `shift` (line 10, through shift) applies that network, whose weights are not data a target is given either, so no target can compute the value it returns. Only a `param_source=identity` function, which has no weights, transpiles."
+  ],
+  "steps/function_positions.qvr": [
+    "param-source:positions: the learned function `pos` (line 9, through pos) applies that network, whose weights are not data a target is given either, so no target can compute the value it returns. Only a `param_source=identity` function, which has no weights, transpiles."
+  ],
+  "steps/function_self_attention.qvr": [
+    "param-source:self_attention: the learned function `attn` (line 9, through attn) applies that network, whose weights are not data a target is given either, so no target can compute the value it returns. Only a `param_source=identity` function, which has no weights, transpiles."
+  ],
+  "steps/kernel_latent_weights.qvr": [
+    "param-source:linear:latent: the step at line 11 reaches `net` through net, and `net` declares `weights=latent`. Write the layers as `factor` comprehensions over sampled weight matrices to transpile the model."
+  ],
+  "steps/marginalize_body_let_chain.qvr": [
+    "marginalize:ungrouped-over-plate:z"
+  ],
+  "steps/marginalize_body_plated_let.qvr": [
+    "marginalize:ungrouped-over-plate:z"
+  ],
+  "steps/marginalize_factor_let_rows.qvr": [
+    "marginalize:ungrouped-over-plate:tau"
+  ],
+  "steps/marginalize_gathered_prior_data.qvr": [
+    "marginalize:weight-plate:theta_tok: the atom weights reference a name with no declared plate"
+  ],
+  "steps/marginalize_latent_gather.qvr": [
+    "marginalize:ungrouped-over-plate:z"
+  ],
+  "steps/marginalize_latent_value.qvr": [
+    "marginalize:ungrouped-over-plate:z"
+  ],
+  "steps/marginalize_let_probs.qvr": [
+    "marginalize:ungrouped-over-plate:z"
+  ],
+  "steps/marginalize_let_vector_probs.qvr": [
+    "marginalize:ungrouped-over-plate:z"
+  ],
+  "steps/observe_alr_reference.qvr": [
+    "family:AdditiveLogRatioNormal: no Turing.jl mapping"
+  ],
+  "steps/observe_arma_series_optional.qvr": [
+    "family:ArmaSeries: no Turing.jl mapping"
+  ],
+  "steps/observe_bernstein_hazard_log_rate.qvr": [
+    "family:BernsteinHazard: no Turing.jl mapping"
+  ],
+  "steps/observe_com_poisson_log_rate.qvr": [
+    "family:COMPoisson: no Turing.jl mapping"
+  ],
+  "steps/observe_constrained_gaussian_markov.qvr": [
+    "family:GaussianMarkov: no Turing.jl mapping"
+  ],
+  "steps/observe_continuous_bernoulli_logits.qvr": [
+    "family:ContinuousBernoulli:logits: turing has no ContinuousBernoulli parameterized by its logits; write the probability the logits name as probs"
+  ],
+  "steps/observe_covariance_series_optional.qvr": [
+    "family:CovarianceSeries: no Turing.jl mapping"
+  ],
+  "steps/observe_dirichlet_multinomial.qvr": [
+    "family:DirichletMultinomial: no Turing.jl mapping"
+  ],
+  "steps/observe_gather_matrix_row.qvr": [
+    "sample:event-axis-lift:x: the site declares the residual event axis ['Dim'] and its arguments index the surrounding batch axis. The broadcast-dot and `arraydist` forms both fix the drawn value at the family's own rank, so the residual axis has no Turing.jl spelling on either path"
+  ],
+  "steps/observe_geometric_logits.qvr": [
+    "family:Geometric:logits: turing has no Geometric parameterized by its logits; write the probability the logits name as probs"
+  ],
+  "steps/observe_intrinsic_gaussian_markov.qvr": [
+    "family:GaussianMarkov: no Turing.jl mapping"
+  ],
+  "steps/observe_logits_data.qvr": [
+    "family:Categorical:logits: the target only exposes the probability parameterization; apply softmax in QVR and pass the result as probs"
+  ],
+  "steps/observe_multinomial_logits.qvr": [
+    "family:Multinomial: no Turing.jl mapping"
+  ],
+  "steps/observe_multivariate_student_covariance.qvr": [
+    "family:MultivariateStudentT: no Turing.jl mapping"
+  ],
+  "steps/observe_multivariate_student_factor.qvr": [
+    "family:MultivariateStudentT: no Turing.jl mapping"
+  ],
+  "steps/observe_multivariate_student_precision.qvr": [
+    "family:MultivariateStudentT: no Turing.jl mapping"
+  ],
+  "steps/observe_mvn_host_factor.qvr": [
+    "family:MultivariateNormal:scale_tril: the MultivariateNormal's scale_tril is a Cholesky factor known only at run time, which turing has no Cholesky parameterization of MultivariateNormal to take; write it as a matrix literal"
+  ],
+  "steps/observe_mvn_lkj_factor.qvr": [
+    "family:MultivariateNormal:scale_tril: the MultivariateNormal's scale_tril is a Cholesky factor known only at run time, which turing has no Cholesky parameterization of MultivariateNormal to take; write it as a matrix literal"
+  ],
+  "steps/observe_negative_binomial_logits.qvr": [
+    "family:NegativeBinomial:logits: turing has no NegativeBinomial parameterized by its logits; write the probability the logits name as probs"
+  ],
+  "steps/observe_onehot_categorical_logits.qvr": [
+    "family:OneHotCategorical: no Turing.jl mapping"
+  ],
+  "steps/observe_ordered_probit.qvr": [
+    "family:OrderedProbit: no Turing.jl mapping"
+  ],
+  "steps/observe_ordinal_code.qvr": [
+    "family:OrderedLogistic: no Turing.jl mapping"
+  ],
+  "steps/observe_probs_data.qvr": [
+    "data:per-row-vector-parameter:weights: the input fills a vector-valued family parameter with one vector per row of a plate, which turing has no rendering for"
+  ],
+  "steps/observe_relaxed_bernoulli_logits.qvr": [
+    "family:RelaxedBernoulli: no Turing.jl mapping"
+  ],
+  "steps/observe_relaxed_onehot_logits.qvr": [
+    "family:RelaxedOneHotCategorical: no Turing.jl mapping"
+  ],
+  "steps/observe_sar_series_optional.qvr": [
+    "family:SarSeries: no Turing.jl mapping"
+  ],
+  "steps/observe_vector_parameter_data.qvr": [
+    "data:per-row-vector-parameter:cuts: the input fills a vector-valued family parameter with one vector per row of a plate, which turing has no rendering for"
+  ],
+  "steps/observe_weighted.qvr": [
+    "qiec:weighted-observe:weighted"
+  ],
+  "steps/sample_onehot_probs.qvr": [
+    "family:OneHotCategorical: no Turing.jl mapping"
+  ],
+  "steps/sample_onehot_sampled_probs.qvr": [
+    "family:OneHotCategorical: no Turing.jl mapping"
+  ],
+  "steps/sample_relaxed_onehot_probs.qvr": [
+    "family:RelaxedOneHotCategorical: no Turing.jl mapping"
+  ],
+  "steps/sample_wishart_host_factor.qvr": [
+    "family:Wishart:scale_tril: the Wishart's scale_tril is a Cholesky factor known only at run time, which turing has no Cholesky parameterization of Wishart to take; write it as a matrix literal"
+  ],
+  "steps/scan_bidirectional.qvr": [
+    "scan:no-lowering:cell"
+  ],
+  "steps/scan_cell_reads_matrix.qvr": [
+    "scan:no-lowering:cell"
+  ],
+  "steps/scan_cell_reads_matrix_data.qvr": [
+    "scan:no-lowering:cell"
+  ],
+  "steps/scan_cell_reads_vector.qvr": [
+    "scan:no-lowering:cell"
+  ],
+  "steps/scan_initial_binding.qvr": [
+    "scan:no-lowering:cell"
+  ],
+  "steps/scan_marginal_chain.qvr": [
+    "scan:marginal:no-lowering:cell"
+  ],
+  "steps/scan_marginal_gaussian_chain.qvr": [
+    "scan:marginal:no-lowering:cell"
+  ],
+  "steps/scan_outputs_all.qvr": [
+    "scan:no-lowering:cell"
+  ],
+  "steps/scan_reverse.qvr": [
+    "scan:no-lowering:cell"
+  ]
+}

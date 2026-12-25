@@ -1,0 +1,202 @@
+{
+ "package": "quivers 0.97.0",
+ "cases": [
+  {
+   "name": "declared-scalar",
+   "files": {
+    "main.qvr": "object Trial : FinSet 1\nobject Level : {low, mid, high}\n\nprogram scalar(v : Int) : Trial -> Trial\n    let probs <- sample Dirichlet(concentration=1.0) [over=Level]\n    let start = real(v)\n    let w <- sample Normal(loc=start, scale=1.0)\n    let mean = w * real(v % 2)\n    observe v <- Categorical(probs=probs)\n    observe y <- Normal(loc=mean, scale=1.0)\n    return v\n\nprogram table[n : Nat](v : Int[Fin n], p : Real[Fin 3]) : n -> n\n    let shifted = factor i : n in real(v[i] / 2)\n    observe v : n <- Categorical(probs=p)\n    observe y : n <- Normal(loc=shifted, scale=1.0)\n    return v\n"
+   },
+   "entry": "scalar",
+   "data": {
+    "v": 2,
+    "y": 0.3
+   },
+   "sites": [
+    "probs",
+    "w"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": 2,
+     "log_joint": -3.96978485522323
+    },
+    {
+     "seed": 1,
+     "value": 2,
+     "log_joint": -3.1940570669846706
+    },
+    {
+     "seed": 2,
+     "value": 2,
+     "log_joint": -2.929567850395476
+    },
+    {
+     "seed": 3,
+     "value": 2,
+     "log_joint": -4.4891196358467775
+    }
+   ]
+  },
+  {
+   "name": "declared-table",
+   "files": {
+    "main.qvr": "object Trial : FinSet 1\nobject Level : {low, mid, high}\n\nprogram scalar(v : Int) : Trial -> Trial\n    let probs <- sample Dirichlet(concentration=1.0) [over=Level]\n    let start = real(v)\n    let w <- sample Normal(loc=start, scale=1.0)\n    let mean = w * real(v % 2)\n    observe v <- Categorical(probs=probs)\n    observe y <- Normal(loc=mean, scale=1.0)\n    return v\n\nprogram table[n : Nat](v : Int[Fin n], p : Real[Fin 3]) : n -> n\n    let shifted = factor i : n in real(v[i] / 2)\n    observe v : n <- Categorical(probs=p)\n    observe y : n <- Normal(loc=shifted, scale=1.0)\n    return v\n"
+   },
+   "entry": "table",
+   "data": {
+    "v": [
+     0,
+     2,
+     1
+    ],
+    "p": [
+     0.2,
+     0.3,
+     0.5
+    ],
+    "y": [
+     0.1,
+     0.7,
+     -0.4
+    ]
+   },
+   "sites": [],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      0,
+      2,
+      1
+     ],
+     "log_joint": -6.393373496934
+    },
+    {
+     "seed": 1,
+     "value": [
+      0,
+      2,
+      1
+     ],
+     "log_joint": -6.393373496934
+    },
+    {
+     "seed": 2,
+     "value": [
+      0,
+      2,
+      1
+     ],
+     "log_joint": -6.393373496934
+    },
+    {
+     "seed": 3,
+     "value": [
+      0,
+      2,
+      1
+     ],
+     "log_joint": -6.393373496934
+    }
+   ]
+  },
+  {
+   "name": "sampled",
+   "files": {
+    "main.qvr": "object Class : FinSet 3\nobject Row : FinSet 3\n\nprogram counted : Row -> Class\n    let probs <- sample Dirichlet(concentration=1.0) [over=Class]\n    let grid : Class <- sample Normal(loc=0.0, scale=1.0) [over=Row, iid_over=Class]\n    let z <- sample Categorical(probs=probs)\n    let row = grid[z]\n    let half = real(z / 2) + real(z % 2)\n    let spread = exp(half)\n    observe x : Row <- Normal(loc=row, scale=spread)\n    return z\n\nprogram blocked : Row -> Row\n    let probs <- sample Dirichlet(concentration=1.0) [over=Class]\n    let mu : Class <- sample Normal(loc=0.0, scale=1.0)\n    marginalize z : Class <- Categorical(probs=probs) [reduction=logsumexp]\n        let shifted = mu[z] + real((z + 1) / 2)\n        observe x : Row <- Normal(loc=shifted, scale=1.0)\n    return x\n"
+   },
+   "entry": "counted",
+   "data": {
+    "x": [
+     0.1,
+     0.7,
+     -0.4
+    ]
+   },
+   "sites": [
+    "probs",
+    "grid",
+    "z"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": 2,
+     "log_joint": -22.536486797530834
+    },
+    {
+     "seed": 1,
+     "value": 0,
+     "log_joint": -21.80647520864097
+    },
+    {
+     "seed": 2,
+     "value": 0,
+     "log_joint": -21.579949966310835
+    },
+    {
+     "seed": 3,
+     "value": 1,
+     "log_joint": -23.55580177988398
+    }
+   ]
+  },
+  {
+   "name": "marginalized",
+   "files": {
+    "main.qvr": "object Class : FinSet 3\nobject Row : FinSet 3\n\nprogram counted : Row -> Class\n    let probs <- sample Dirichlet(concentration=1.0) [over=Class]\n    let grid : Class <- sample Normal(loc=0.0, scale=1.0) [over=Row, iid_over=Class]\n    let z <- sample Categorical(probs=probs)\n    let row = grid[z]\n    let half = real(z / 2) + real(z % 2)\n    let spread = exp(half)\n    observe x : Row <- Normal(loc=row, scale=spread)\n    return z\n\nprogram blocked : Row -> Row\n    let probs <- sample Dirichlet(concentration=1.0) [over=Class]\n    let mu : Class <- sample Normal(loc=0.0, scale=1.0)\n    marginalize z : Class <- Categorical(probs=probs) [reduction=logsumexp]\n        let shifted = mu[z] + real((z + 1) / 2)\n        observe x : Row <- Normal(loc=shifted, scale=1.0)\n    return x\n"
+   },
+   "entry": "blocked",
+   "data": {
+    "x": [
+     0.1,
+     0.7,
+     -0.4
+    ]
+   },
+   "sites": [
+    "probs",
+    "mu"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      0.1,
+      0.7,
+      -0.4
+     ],
+     "log_joint": -8.591930408437271
+    },
+    {
+     "seed": 1,
+     "value": [
+      0.1,
+      0.7,
+      -0.4
+     ],
+     "log_joint": -9.020561376125034
+    },
+    {
+     "seed": 2,
+     "value": [
+      0.1,
+      0.7,
+      -0.4
+     ],
+     "log_joint": -13.00392309207578
+    },
+    {
+     "seed": 3,
+     "value": [
+      0.1,
+      0.7,
+      -0.4
+     ],
+     "log_joint": -13.907856635467859
+    }
+   ]
+  }
+ ]
+}

@@ -19,7 +19,7 @@ import subprocess
 import pytest
 
 from quivers.dsl import parse
-from quivers.transpile import UnsupportedConstruct, transpile
+from quivers.transpile import transpile
 from tests.transpile._tools import require_tool
 
 TARGETS = (
@@ -168,22 +168,32 @@ def test_jags_compiles_the_row_program(tmp_path: pathlib.Path) -> None:
 
 
 @pytest.mark.parametrize("target", DYNAMIC_TARGETS)
-def test_a_dynamic_function_argument_renders_as_a_closure_case(target: str) -> None:
+def test_a_dynamic_function_argument_is_chosen_by_its_position(target: str) -> None:
     text = _text(DYNAMIC, target)
-    for word in _MACHINERY:
+    for word in (*_MACHINERY, "__Closure_1"):
         assert word not in text
-    assert "__Closure_1" in text
-    assert len(set(re.findall(r"__fn_lambda_\d+_\d+_1\b", text))) == 2
+    # the two functions stay apart, each called where the position names it
+    assert set(re.findall(r"\b__fn_lambda_\w+", text)) == {
+        "__fn_lambda_1_1",
+        "__fn_lambda_2_1",
+    }
+    assert "eq_int" in text
 
 
 @pytest.mark.parametrize("target", ["stan", "bugs", "jags"])
-def test_a_static_target_refuses_a_dynamic_function_by_capability(
+def test_a_static_target_chooses_a_dynamic_function_by_its_position(
     target: str,
 ) -> None:
-    with pytest.raises(UnsupportedConstruct) as raised:
-        _text(DYNAMIC, target)
-    message = str(raised.value)
-    assert ("`case`" in message) or ("computation `width`" in message)
+    text = _text(DYNAMIC, target)
+    for word in _MACHINERY:
+        assert word not in text
+    # x + 1 is taken where the flag holds, at position 1, and 2 x at 0
+    chosen = {
+        "stan": "(f == 0)?(base*2.0):(base+1.0)",
+        "bugs": "(base+1)+((f == 0)*((base*2)-(base+1)))",
+        "jags": "ifelse(f == 0,base*2,base+1)",
+    }
+    assert chosen[target] in text
 
 
 @pytest.mark.parametrize("target", ["stan", "bugs", "jags"])

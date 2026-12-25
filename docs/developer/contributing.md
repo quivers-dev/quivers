@@ -412,6 +412,16 @@ whose elaboration is not defined raises the code `qiec-program-gap`. The compile
 module without its programs and records the gap on the module. The [QIEC developer note](qiec.md)
 describes what each declaration elaborates to.
 
+A refusal writes a name as the source at the refused line would write it: bare where the item is
+declared, imported or opened there, and otherwise through the shortest path that scope has to its
+module (an import's alias or path, a module binding, or a module parameter). A refusal in a
+functor's body that arises only at one application ends with that application, as in
+`(in the instance Linking(Odd))`. A new message gets this from the pieces it is built of: state it
+as a `phrase` and mention each name, type and row through `mention_name`, `mention_static`,
+`mention_type` or `mention_row`, and never format a stored name such as `main.M:item` into the
+text. The module system's own diagnostics write a module through `written_module_at`. The reporters
+spell the mentions with the scopes elaboration records (`Module.spellings`).
+
 ### 4. Compilation
 
 `quivers.dsl.compiler.Compiler(ast).compile()` compiles each statement in order. It resolves
@@ -424,8 +434,10 @@ morphism in a `quivers.Program` and attaches the checked QIEC module from stage 
 ### Schema extraction
 
 `quivers.dsl.program_theory.extract_program_schema(compiler)` walks the resolved environment and
-emits a `panproto.Schema` over `QVR_PROGRAM_PROTOCOL`. `panproto schema diff` can then compare two
-programs, and panproto can generate migration lenses between them.
+emits a `panproto.Schema` over `QVR_PROGRAM_PROTOCOL`. `diff_program_schemas` then compares two
+programs, and panproto can generate migration lenses between them. The protocol's name identifies the
+form of the schemas. A change to that form, such as a new vertex kind or edge label, takes a new name,
+and `tests/test_program_theory.py` pins the form of each name.
 
 ## Adding a New Distribution Family
 

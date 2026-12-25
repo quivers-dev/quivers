@@ -77,7 +77,7 @@ def test_row_gather_of_prefix_preserves_extent() -> None:
     program = loads(
         """
 export define prefix(x : Real[Fin 3, Fin 2], columns : Int[Fin 3]) : Real[Fin 2] !{} =
-    return for i : Fin 2. x[i,columns[i]]
+    return for i : Fin 2. x[int(i),columns[int(i)]]
 """
     )
     x = torch.arange(6, dtype=torch.float64).reshape(2, 3).T

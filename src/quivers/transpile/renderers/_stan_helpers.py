@@ -56,7 +56,6 @@ from quivers.dsl.ast_nodes.let_expressions import LetFactorBinder
 from quivers.dsl.ast_nodes.objects import TypeName
 from quivers.dsl.let_expr_traversal import substitute_let_expr
 from quivers.transpile._api import UnsupportedConstruct
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile._builtin_spellings import kernel_field_path, native_path
 from quivers.transpile.renderers._one_based import one_based_subscript
 from quivers.transpile.renderers._ranks import let_expr_rank, record_kernel_field
@@ -884,7 +883,6 @@ def _substitute_let_expr(
             index_substitution=None
             if index_value is scalar_value
             else {name: index_value},
-            extension=AFFINE_EXPRESSION,
         )
     except TypeError as error:
         raise UnsupportedConstruct(

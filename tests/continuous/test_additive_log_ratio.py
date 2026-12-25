@@ -100,7 +100,9 @@ def _source(rows, coordinates):
     return f"""object Row : FinSet {rows}
 object Coordinate : FinSet {coordinates}
 object Component : FinSet {coordinates + 1}
-program model(loc:Real[Fin Row, Fin Coordinate], factor:Real[Fin Row, Fin Coordinate, Fin Coordinate], y:Real[Fin Row, Fin Component]):Row->Row
+object Values : Real 1
+
+program model(loc:Real[Fin Row, Fin Coordinate], factor:Real[Fin Row, Fin Coordinate, Fin Coordinate], y:Real[Fin Row, Fin Component]):Row->Values
     observe y : Row <- AdditiveLogRatioNormal(loc=loc,scale_tril=factor) [over=Component]
     return y
 export model

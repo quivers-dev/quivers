@@ -156,7 +156,8 @@ def validate_outcome_adapter(
             for constructor in constructors
         ):
             raise KernelError(
-                "deduction proof adapter must expose its checked proof declarations"
+                "deduction proof adapter must expose its checked proof declarations",
+                "qiec-foreign",
             )
         result_binders, key_type = proof_entry_type(family)
         control = INT
@@ -183,7 +184,9 @@ def validate_outcome_adapter(
         or entry.telescope != result_binders
         or tuple(field.type for field in entry.fields) != (key_type, REAL, output)
     ):
-        raise KernelError("deduction outcome adapter has an invalid result family")
+        raise KernelError(
+            "deduction outcome adapter has an invalid result family", "qiec-foreign"
+        )
     constructor_ids = dict(lexical.item_constructors)
     item_prefix = lexical.item_type.constructor.name.removesuffix(
         f"{MEMBER_SEPARATOR}Item"
@@ -205,7 +208,8 @@ def validate_outcome_adapter(
             )
         ):
             raise KernelError(
-                "deduction outcome adapter has an invalid item constructor"
+                "deduction outcome adapter has an invalid item constructor",
+                "qiec-foreign",
             )
     span_fields = registry.constructors[constructor_ids[lexical.span]].fields
     if tuple(field.type for field in span_fields) != (
@@ -214,7 +218,8 @@ def validate_outcome_adapter(
         *((lexical.item_type,) * (len(form.indices) - 2)),
     ):
         raise KernelError(
-            "deduction outcome adapter does not preserve the span arguments"
+            "deduction outcome adapter does not preserve the span arguments",
+            "qiec-foreign",
         )
     terms = [
         term
@@ -225,6 +230,7 @@ def validate_outcome_adapter(
         )
         for term in judgment.arguments[2:]
     ]
+    terms.extend(view.pattern for rule in presentation.rules for view in rule.views)
     while terms:
         term = terms.pop()
         if isinstance(term, IndexConstructor):
@@ -242,18 +248,25 @@ def validate_outcome_adapter(
             field.type for field in registry.constructors[identity].fields
         ) != ((lexical.item_type,) * arity):
             raise KernelError(
-                f"deduction outcome adapter does not preserve {label!r} at arity {arity}"
+                f"deduction outcome adapter does not preserve {label!r} at arity {arity}",
+                "qiec-foreign",
             )
 
     interface = registry.effects[definition.effect.id]
     if len(interface.operations) != 1 or len(definition.clauses) != 1:
-        raise KernelError("deduction outcome adapter must handle one query operation")
+        raise KernelError(
+            "deduction outcome adapter must handle one query operation", "qiec-foreign"
+        )
     (operation,) = interface.operations
     if len(operation.telescope) != 1:
-        raise KernelError("deduction outcome adapter needs the sentence extent")
+        raise KernelError(
+            "deduction outcome adapter needs the sentence extent", "qiec-foreign"
+        )
     (binder,) = operation.telescope
     if not isinstance(binder, IndexBinder) or binder.sort != NAT:
-        raise KernelError("deduction outcome adapter needs a Nat sentence extent")
+        raise KernelError(
+            "deduction outcome adapter needs a Nat sentence extent", "qiec-foreign"
+        )
     extent = IndexVariable(name=binder.name, sort=binder.sort)
     term_count = IndexLiteral(
         value=len(lexical.words) * (len(form.indices) - 2), sort=NAT
@@ -272,7 +285,9 @@ def validate_outcome_adapter(
         tuple(argument.type for argument in operation.arguments) != expected
         or operation.result_type != output
     ):
-        raise KernelError("deduction outcome adapter has an invalid query signature")
+        raise KernelError(
+            "deduction outcome adapter has an invalid query signature", "qiec-foreign"
+        )
 
 
 def validate_outcome_grouping(
@@ -296,11 +311,15 @@ def validate_outcome_grouping(
     """
     output = definition.output_type
     if definition.telescope or definition.input_type != output:
-        raise KernelError("deduction outcome grouping has an invalid result family")
+        raise KernelError(
+            "deduction outcome grouping has an invalid result family", "qiec-foreign"
+        )
     _validate_outcome_row_family(output, grouping, registry)
     effect = registry.effects[definition.effect.id]
     if len(effect.operations) != 1 or len(definition.clauses) != 1:
-        raise KernelError("deduction outcome grouping needs one operation")
+        raise KernelError(
+            "deduction outcome grouping needs one operation", "qiec-foreign"
+        )
     (operation,) = effect.operations
     if (
         effect.telescope
@@ -308,7 +327,9 @@ def validate_outcome_grouping(
         or tuple(argument.type for argument in operation.arguments) != (output, BOOL)
         or operation.result_type != output
     ):
-        raise KernelError("deduction outcome grouping has an invalid query signature")
+        raise KernelError(
+            "deduction outcome grouping has an invalid query signature", "qiec-foreign"
+        )
 
 
 def _validate_outcome_row_family(
@@ -343,7 +364,9 @@ def _validate_outcome_row_family(
         or tuple(field.type for field in entry.fields)
         != (grouping.key_type, REAL, output)
     ):
-        raise KernelError("deduction outcome grouping has an invalid result family")
+        raise KernelError(
+            "deduction outcome grouping has an invalid result family", "qiec-foreign"
+        )
     family = registry.families[entry.family]
     if (
         not family.closed
@@ -352,7 +375,9 @@ def _validate_outcome_row_family(
         or set(family.constructors) != {grouping.empty, grouping.entry}
         or output != TypeApplication(constructor=family.type_constructor, arguments=())
     ):
-        raise KernelError("deduction outcome grouping has an invalid result family")
+        raise KernelError(
+            "deduction outcome grouping has an invalid result family", "qiec-foreign"
+        )
 
 
 def validate_outcome_law(
@@ -376,7 +401,7 @@ def validate_outcome_law(
     """
     effect = registry.effects[definition.effect.id]
     if len(effect.operations) != 1 or len(definition.clauses) != 1:
-        raise KernelError("deduction outcome law needs one operation")
+        raise KernelError("deduction outcome law needs one operation", "qiec-foreign")
     (operation,) = effect.operations
     output = sampleable_type(law.layout.key_type)
     if (
@@ -389,7 +414,9 @@ def validate_outcome_law(
         or definition.input_type != output
         or definition.output_type != output
     ):
-        raise KernelError("deduction outcome law has an invalid query signature")
+        raise KernelError(
+            "deduction outcome law has an invalid query signature", "qiec-foreign"
+        )
     _validate_outcome_row_family(operation.arguments[0].type, law.layout, registry)
 
 

@@ -21,7 +21,7 @@ import pytest
 from quivers.dsl import load
 from quivers.program import Program
 from quivers.structural.patterns import from_term
-from quivers.structural.signature import Term, bound_var
+from quivers.structural.signature import Term, bound_var, variable_of
 from quivers.structural.theories.judgments import (
     ContextValue,
     JudgmentFailure,
@@ -100,13 +100,13 @@ def _term(term: Term, depth: int, constants: bool) -> Term:
                 args=(str(name), _type(CONSTANT_TYPES[str(name)], TO_LIBRARY)),
             )
         index = depth + len(CONSTANTS) - 1 - CONSTANTS.index(str(name))
-        return bound_var(index)
+        return bound_var(LAMBDA + "Term", index)
     if term.op == "App" and term.args[0] == Term(op="Const", args=("id",)):
         argument = term.args[1]
         assert isinstance(argument, Term)
         return _term(argument, depth, constants)
     if term.op == "BoundVar":
-        return term
+        return bound_var(LAMBDA + "Term", variable_of(term)[1])
     if term.op in ("Lam",):
         (body,) = term.args
         assert isinstance(body, Term)
@@ -174,15 +174,18 @@ def test_the_judgment_refuses_an_ill_typed_term(system: JudgmentSystem) -> None:
     top = len(CONSTANTS) - 1
     ill_typed = Term(
         op=LAMBDA + "App",
-        args=(bound_var(top - succ), bound_var(top - c)),
+        args=(
+            bound_var(LAMBDA + "Term", top - succ),
+            bound_var(LAMBDA + "Term", top - c),
+        ),
     )
     with pytest.raises(JudgmentFailure, match="cannot unify"):
         system.infer("Ty", _context(), ill_typed, None)
     well_typed = Term(
         op=LAMBDA + "App",
         args=(
-            bound_var(top - succ),
-            bound_var(top - CONSTANTS.index("zero")),
+            bound_var(LAMBDA + "Term", top - succ),
+            bound_var(LAMBDA + "Term", top - CONSTANTS.index("zero")),
         ),
     )
     (outputs,) = system.infer("Ty", _context(), well_typed, None)

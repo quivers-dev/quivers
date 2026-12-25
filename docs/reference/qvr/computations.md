@@ -327,7 +327,7 @@ pattern that matches every value of its type:
 ```qvr
 family Shape : Type
     constructor Circle : Real -> Shape
-    constructor Rect : Real * Real -> Shape
+    constructor Rect : Real, Real -> Shape
 
 define area(s : Shape) : Real !{} =
     case s
@@ -488,6 +488,60 @@ otherwise it preserves lazy branch evaluation. A checked computation need not ha
 a tensor-fitting executor. The
 [primitive API](../../api/qiec/primitives.md#checked-probability-operations)
 states external target capabilities and endpoint limits.
+
+## Totality
+
+A computation is *total* when it returns on every argument without failing. Most
+positions do not require it: `triangle` above recurs on `n - 1`, and nothing checks that
+it stops. A [rule guard](composable-deductions.md#inline-rule-guards) must be total, since a
+chart, a certificate check and the kernel all decide it, and so must every recursive
+computation a guard reaches through its calls, including a member a module parameter
+supplies. There Quivers proves totality with the size-change check
+[@lee2001sizechange], implemented by [`prove_total`](../../api/qiec/totality.md#quivers.qiec.totality.prove_total).
+
+The check reads each body abstractly and records, for every call, how each argument
+relates to the parameters of the caller: strictly smaller, no larger, or unrelated. A
+value that a `case` pattern binds from a constructor's field is strictly smaller than the
+value the `case` inspects, and a constructor applied to known values selects its branch
+when it is inspected. A sum injection of a smaller value is no larger, and a tuple
+component keeps the relation of the value it holds. Every other value, including the
+result of a call, is unrelated to the parameters. The check composes these relations
+along every path of calls to closure, and it proves the computations total when each
+cycle of calls has an argument that strictly decreases around it. Thus structural
+recursion is proved, as is recursion that swaps its arguments and mutual recursion whose
+descent passes from one computation to the other:
+
+<!-- compile: qiec -->
+```qvr
+family Category : Type deriving (Eq)
+    constructor Atom : String -> Category
+    constructor Back : Category, Category -> Category
+
+define left(c : Category) : String !{} =
+    case c
+        Atom(name) =>
+            return name
+        Back(x, y) =>
+            right(x)
+
+define right(c : Category) : String !{} =
+    case c
+        Atom(name) =>
+            return name
+        Back(x, y) =>
+            left(y)
+```
+
+A cycle with no decrease is refused, naming the call and the cycle, and so is one that
+shrinks one argument while it grows another. An abstract computation, which a functor's
+checking program holds for a module parameter's member, is taken as total, and its result
+is unrelated to its arguments.
+
+The check is sound and incomplete. It proves no recursion on an `Int`, so `triangle`
+cannot be called from a guard even though it stops, and a decrease that only the body of
+a called computation shows, such as recurring on the result of a helper that removes a
+constructor, is not seen. A recursive computation with static parameters is refused
+where totality is required, since a guard calls it at one closed type.
 
 ## Entry points
 

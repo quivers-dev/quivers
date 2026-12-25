@@ -116,7 +116,7 @@ def test_lda_offset_reference_matches_scalar_joint(tmp_path: Path) -> None:
         assert left == pytest.approx(right, rel=0, abs=1e-9)
     wrong = [_scalar_joint(dataset, point, shared_topic=True) for point in points]
     with pytest.raises(AssertionError, match="spread"):
-        _equivalence.assert_log_density_match(expected, wrong, atol=5e-4)
+        _equivalence.assert_log_density_match(expected, wrong, owed=0.0, atol=5e-4)
 
 
 def test_reference_precision_is_restored_after_a_probe_error(tmp_path: Path) -> None:

@@ -2,9 +2,8 @@
 # `mu[z]` reads the entry of `mu` each row's class picks.
 object Class : FinSet 3
 object Row : FinSet 4
-object Val : Real 1
 
-program p : Row -> Val
+program p : Row -> Class
     let mu <- sample Normal(loc=0.0, scale=2.0) [over=Class]
     let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])
     observe x : Row <- Normal(loc=mu[z], scale=1.0)

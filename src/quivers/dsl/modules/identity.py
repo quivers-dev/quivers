@@ -71,6 +71,22 @@ class SourceModule(ModuleIdentity):
     kind: Literal["source_module"] = "source_module"
 
 
+class StatedSignature(ModuleIdentity):
+    """The source a theory or a view into a signature states as a signature.
+
+    It holds the declaration of one signature, which the program names by
+    the theory or the view (`quivers.dsl.modules.theory_signatures`).
+
+    Attributes
+    ----------
+    declaration : ModuleIdentity
+        The theory or the view, as a name declared in a module.
+    """
+
+    declaration: ModuleIdentity
+    kind: Literal["stated_signature"] = "stated_signature"
+
+
 HOLE_MARK = "?"
 """Marks the display of a hole, so ``?Worlds`` never names a source module."""
 
@@ -197,8 +213,10 @@ def module_display(identity: ModuleIdentity) -> str:
 
     A nested module extends its parent's display with its name, an
     application is ``F(A,B)`` (with ``#site`` when generative), a
-    functor's parameter is ``F#W``, and a sealing is ``(M:>S)#site``; the
-    rendering is injective.
+    functor's parameter is ``F#W``, and a sealing is ``(M:>S)#site``. A
+    site is a dotted display too, so a module nested in a generative
+    application or a sealing extends the parenthesized parent,
+    ``((M:>S)#site).Inner``; the rendering is injective.
 
     Parameters
     ----------
@@ -221,7 +239,12 @@ def module_display(identity: ModuleIdentity) -> str:
     if isinstance(identity, HoleModule):
         return HOLE_MARK + ".".join(identity.path)
     if isinstance(identity, NestedModule):
-        return f"{module_display(identity.parent)}.{identity.name}"
+        parent = module_display(identity.parent)
+        if isinstance(identity.parent, SealedModule) or (
+            isinstance(identity.parent, AppliedModule) and identity.parent.instance
+        ):
+            return f"({parent}).{identity.name}"
+        return f"{parent}.{identity.name}"
     if isinstance(identity, ParameterModule):
         return f"{module_display(identity.functor)}#{identity.name}"
     if isinstance(identity, AppliedModule):
@@ -233,6 +256,8 @@ def module_display(identity: ModuleIdentity) -> str:
             f"({module_display(identity.module)}:>{identity.signature})"
             f"#{identity.instance}"
         )
+    if isinstance(identity, StatedSignature):
+        return module_display(identity.declaration)
     raise TypeError(f"no display for module identity {type(identity).__name__}")
 
 
@@ -289,6 +314,7 @@ __all__ = [
     "module_display",
     "ROOT_MODULE_NAME",
     "SourceModule",
+    "StatedSignature",
     "parse_module_path",
     "source_module",
 ]

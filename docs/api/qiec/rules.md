@@ -17,8 +17,14 @@ and the checker that checks every QIEC declaration checks the presentation:
 [`declarations`][quivers.qiec.rules.RulePresentation.declarations] lowers it to families and
 constructors, and construction runs [`validate_module`][quivers.qiec.module.validate_module] on the
 result. The presentation adds only what the checker cannot see: every variable of a conclusion and
-of a side condition is bound by the premises, and every premise pattern can be matched from left to
+of a side condition is bound by the premises and the views, and every premise pattern can be matched from left to
 right without search.
+
+A [`RuleView`][quivers.qiec.rules.RuleView] of a rule matches a pattern against the image of a
+matched value under a checked computation. It is applied once the premises are matched, before
+the scopes and the side condition, and binds the pattern's variables, which the later views,
+the condition and the conclusion may read. Since the image is a function of what the premises
+bind, a rule has no more instances than its premises have matches.
 
 ## Semantics
 
@@ -79,7 +85,10 @@ of the term.
 
 A `deduction` declaration is read once into its presentation, which the compiled
 [`DeductionSystem`][quivers.stochastic.agenda.DeductionSystem] keeps as `presentation`. A slot
-that holds a chart position is a natural number, and every other argument is a term of one closed
+that holds a chart position (one a constructor declares `Nat`, or a slot of an atom the rules make a
+position, [Grammar §2.1](../../semantics/grammar.md#21-learnable-rule-weights-learnable)) is a natural
+number, a slot declared `Int` or `String` holds an index of the integer sort or the string sort, and
+every other argument is a term of one closed
 sort, `Term`, whose constructors are the atoms and applied symbols the declaration writes. A
 deduction `T -> T` derives terms, so every item whose head holds no position, such as `X/Y` or an
 atom, is an instance of one judgment form whose argument is the term, and a variable that is an
@@ -422,7 +431,7 @@ deduction Prefix[S = std.semiring.LogProb] : Token -> Token [start=S]
         "y" : Wrap(B) = lex
 
 effect Inspect
-    read : Unit -> Real
+    read : Real
 
 instance cell : Inspect
 instance random : Random
@@ -504,8 +513,9 @@ native execution path.
 ## Binding
 
 Terms of a structural signature use de Bruijn indices.
-[`Substitution`][quivers.structural.Substitution] is a simultaneous substitution: the innermost
-variables go to replacements and the rest are shifted. [`substitute`][quivers.structural.substitute]
+[`Substitution`][quivers.structural.Substitution] is a simultaneous substitution, with a
+component for each sort of variables: the innermost variables of the sort go to replacements and
+the rest are shifted. [`substitute`][quivers.structural.substitute]
 applies it under binders by lifting it, so no replacement is captured, and
 [`then`][quivers.structural.signature.Substitution.then] composes two of them. The identity, composition and
 renaming laws are checked, and substitution agrees with textbook [capture-avoiding substitution](https://en.wikipedia.org/wiki/Lambda_calculus_definition#Substitution) on

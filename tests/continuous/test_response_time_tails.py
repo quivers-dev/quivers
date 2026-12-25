@@ -368,7 +368,9 @@ def test_checked_native_and_reference_truncation_share_tail_normalizer(
 
     args = ", ".join(f"{key}={value}" for key, value in parameters.items())
     source = f"""object Row : FinSet 1
-program model(y:Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program model(y:Real[Fin Row]) : Row -> Values
     observe y:Row <- {family}({args}) [trunc_lower={low},trunc_upper={high}]
     return y
 export model

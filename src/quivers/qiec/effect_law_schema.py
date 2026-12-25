@@ -12,6 +12,7 @@ from quivers._values import OPAQUE_BY_VALUE
 from quivers.core.laws import Assumed, Tested
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import Condition
+from quivers.qiec.handler_instances import handles_instance
 from quivers.qiec.identifiers import (
     ComputationId,
     EffectId,
@@ -174,7 +175,7 @@ class EffectLawBundle(QiecModel):
         instances = {
             item.entry.instance: item.entry.effect for item in self.module.instances
         }
-        handlers = {item.id: item.effect for item in self.module.handlers}
+        handlers = {item.id: item for item in self.module.handlers}
         computations = {item.id for item in self.module.computations}
         equations: dict[tuple[EffectId, str], EffectEquation] = {}
         subjects: set[tuple[EffectId, str, HandlerId, _CheckMethod]] = set()
@@ -184,7 +185,8 @@ class EffectLawBundle(QiecModel):
             if (
                 instance is None
                 or instance.id != eq.effect
-                or handlers.get(obligation.handler) != instance
+                or (handler := handlers.get(obligation.handler)) is None
+                or not handles_instance(handler, instance)
                 or not set(eq.operations) <= effects.get(eq.effect, set())
                 or eq.left not in computations
                 or eq.right not in computations

@@ -128,6 +128,8 @@ def test_every_released_ordinal_family_link_has_native_and_reference_density(
     family = families[kind].with_links(mu=link)
     fixed = {"disc": 1.7, **({"hu": 0.2} if hurdle else {})}
     source = formula_to_qvr("y ~ x", data=frame, family=family, fixed_parameters=fixed)
+    if "Categorical(logits=ordinal_logits)" in source:
+        assert "program model : Resp -> FormulaOrdinalCategory" in source
     compiled = loads(source)
     sites = {"intercept": 0.3, "beta_x": -0.4}
     if kind in {"cumulative", "hurdle_cumulative"}:

@@ -26,6 +26,7 @@ from quivers.qiec.module import (
     _execution_reachability,
     _validate_named_static_scope,
 )
+from quivers.qiec.phrases import mention_type, phrase
 from quivers.qiec.rules import (
     CARTESIAN,
     InterpretationDecl,
@@ -222,12 +223,12 @@ def _scoped_carriers(
         name = presentation.judgments_by_id[family].name
         try:
             _validate_named_static_scope(action.result, ())
-        except KernelError:
+        except KernelError as error:
             elaborator._fail(
                 action.clause,
                 f"scoped carrier for judgment {name!r} must be closed independently "
                 "of the ambient Type binder",
-                code="qiec-interpretation",
+                code=error.code,
             )
         expected = carriers.setdefault(family, action.result)
         if action.result != expected:
@@ -239,9 +240,15 @@ def _scoped_carriers(
                 )
             elaborator._fail(
                 action.clause,
-                f"{message}: expected {elaborator._render(expected)}, "
-                f"got {elaborator._render(action.result)}",
+                phrase(
+                    f"{message}: expected ",
+                    mention_type(expected),
+                    ", got ",
+                    mention_type(action.result),
+                ),
                 code="qiec-interpretation",
+                expected=expected,
+                actual=action.result,
             )
     missing = [
         judgment.name
@@ -405,8 +412,11 @@ def selected_scoped_interpretations(
         binding = ScopedInterpretationBinding(
             presentation=presentation,
             interpretation=InterpretationDecl(
-                id=InterpretationId.derive(
-                    module.module, declaration.name, "scoped-interpretation"
+                id=InterpretationId.owned(
+                    module.module,
+                    declaration.name,
+                    declaration.name,
+                    "scoped-interpretation",
                 ),
                 presentation=presentation.id,
                 operations=operations,

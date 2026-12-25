@@ -33,6 +33,7 @@ from quivers.qiec.module import QiecModule
 from quivers.structural.families import SignatureFamilies, signature_families
 from quivers.structural.signature import (
     Signature,
+    SortSubstitution,
     Substitution,
     Term,
     TermArg,
@@ -109,9 +110,9 @@ def _random_term(
     Term
         The term.
     """
-    variables = [i for i, s in enumerate(reversed(context)) if s == sort]
+    variables = context.count(sort)
     if variables and (size <= 0 or rng.random() < 0.3):
-        return bound_var(rng.choice(variables))
+        return bound_var(sort, rng.randrange(variables))
     options = [c for c in signature.constructors_t if c.codomain == sort]
     if size <= 0:
         options = [
@@ -160,12 +161,14 @@ def test_operations_are_generated_per_sort(compiled: _Compiled) -> None:
     names = {computation.name for computation in module.computations}
     for sort in ("Term", "Type"):
         for operation in (
-            "shift",
+            "shift.Term",
+            "shift.Type",
             "subst.Term",
             "subst.Type",
             "instantiate.Term",
             "instantiate.Type",
-            "occurs",
+            "occurs.Term",
+            "occurs.Type",
             "eq",
             "ord",
             "hash",
@@ -180,33 +183,60 @@ def test_shift_and_substitution_agree_with_the_host(compiled: _Compiled) -> None
     rng = random.Random(SEED + 1)
     for context, sort, term in _cases(signature):
         value = families.value(term, sort)
-        amount = rng.randrange(1, 4)
-        shifted = run_named(module, f"Lambda.{sort}.shift", (value, 0, amount)).value
-        assert isinstance(shifted, RuntimeConstructor)
-        assert families.term(shifted) == weaken(term, amount, signature)
+        amounts = {kind: rng.randrange(0, 4) for kind in ("Term", "Type")}
+        shifted = value
+        for kind, amount in amounts.items():
+            shifted = run_named(
+                module, f"Lambda.{sort}.shift.{kind}", (shifted, 0, amount)
+            ).value
+            assert isinstance(shifted, RuntimeConstructor)
+        new = tuple(kind for kind, amount in amounts.items() for _ in range(amount))
+        assert families.term(shifted, sort) == weaken(term, new, signature)
         bound_sort = rng.choice(("Term", "Type"))
         body = _random_term(rng, signature, (*context, bound_sort), sort, 3)
         replacement = _random_term(rng, signature, context, bound_sort, 2)
         result = run_named(
             module,
             f"Lambda.{sort}.instantiate.{bound_sort}",
-            (families.value(body, sort), families.value(replacement, bound_sort)),
+            (
+                families.value(body, sort),
+                families.value(replacement, bound_sort),
+            ),
         ).value
         assert isinstance(result, RuntimeConstructor)
-        assert families.term(result) == instantiate(body, (replacement,), signature)
+        assert families.term(result, sort) == instantiate(
+            body, (replacement,), signature
+        )
         if len(context) >= 2 and context[-2] == bound_sort:
             # The value is a term of the context without the variable it
-            # replaces, so at index 1 its variable 0 is the term's variable 0.
+            # replaces, which is the second of its sort when the innermost
+            # one shares the sort and the first otherwise.
             remaining = (*context[:-2], context[-1])
             value = _random_term(rng, signature, remaining, bound_sort, 2)
             general = run_named(
                 module,
                 f"Lambda.{sort}.subst.{bound_sort}",
-                (families.value(term, sort), 1, families.value(value, bound_sort)),
+                (
+                    families.value(term, sort),
+                    context[-1:].count(bound_sort),
+                    families.value(value, bound_sort),
+                ),
             ).value
             assert isinstance(general, RuntimeConstructor)
-            sigma = Substitution(replacements=(bound_var(0), value), shift=1)
-            assert families.term(general) == substitute(term, sigma, signature)
+            kept = context[-1:].count(bound_sort)
+            sigma = Substitution.of(
+                (
+                    SortSubstitution(
+                        sort=bound_sort,
+                        replacements=(
+                            *(bound_var(bound_sort, i) for i in range(kept)),
+                            value,
+                        ),
+                        shift=kept,
+                    ),
+                )
+            )
+            assert families.term(general, sort) == substitute(term, sigma, signature)
 
 
 def test_occurs_eq_ord_hash_and_show_agree(compiled: _Compiled) -> None:
@@ -216,14 +246,20 @@ def test_occurs_eq_ord_hash_and_show_agree(compiled: _Compiled) -> None:
     for context, sort, term in cases:
         value = families.value(term, sort)
         free = free_variables(term, signature)
-        for index in range(len(context) + 1):
-            occurs = run_named(module, f"Lambda.{sort}.occurs", (value, index)).value
-            assert bool(occurs) is (index in free)
-        printed = run_named(module, f"Lambda.{sort}.show", (value,)).value
-        assert printed == show(term, signature, naming="level")
+        for kind in ("Term", "Type"):
+            for index in range(context.count(kind) + 1):
+                occurs = run_named(
+                    module, f"Lambda.{sort}.occurs.{kind}", (value, index)
+                ).value
+                assert bool(occurs) is ((kind, index) in free)
+        if not free:
+            printed = run_named(module, f"Lambda.{sort}.show", (value,)).value
+            assert printed == show(term, signature, naming="level")
     hashes: dict[Term, int] = {}
     for (_, sort, left), (_, other, right) in zip(cases, cases[1:] + cases[:1]):
-        if sort != other:
+        if sort != other or free_variables(left, signature) | free_variables(
+            right, signature
+        ):
             continue
         one, two = families.value(left, sort), families.value(right, sort)
         equal = run_named(module, f"Lambda.{sort}.eq", (one, two)).value
@@ -234,7 +270,7 @@ def test_occurs_eq_ord_hash_and_show_agree(compiled: _Compiled) -> None:
             run_named(module, f"Lambda.{sort}.hash", (one,)).value, "hash"
         )
         assert hashes.setdefault(left, digest) == digest
-    for _, sort, term in cases[:10]:
+    for context, sort, term in cases[:10]:
         value = families.value(term, sort)
         assert bool(run_named(module, f"Lambda.{sort}.eq", (value, value)).value)
         assert (
@@ -249,10 +285,10 @@ def test_occurs_eq_ord_hash_and_show_agree(compiled: _Compiled) -> None:
 def test_program_run_converts_structural_terms(compiled: _Compiled) -> None:
     """Require Program.run to take and return structural terms."""
     program, _, signature, _ = compiled
-    term = Term(op="Let", args=(Term(op="Const", args=("a",)), bound_var(0)))
-    result = program.run("Lambda.Term.shift", term, 0, 2)
+    term = Term(op="Let", args=(Term(op="Const", args=("a",)), bound_var("Term", 0)))
+    result = program.run("Lambda.Term.shift.Term", term, 0, 2)
     assert result.value == term
-    body = Term(op="App", args=(bound_var(0), bound_var(0)))
+    body = Term(op="App", args=(bound_var("Term", 0), bound_var("Term", 0)))
     replaced = program.run(
         "Lambda.Term.instantiate.Term", body, Term(op="Const", args=("b",))
     )
@@ -272,7 +308,7 @@ syntax Lambda
         Let : Term, (x : Term).Term -> Term
 
 define stable(t : Lambda.Term) : Int !{} =
-    let shifted <- Lambda.Term.shift(t, 0, 1)
+    let shifted <- Lambda.Term.shift.Term(t, 0, 1)
     let same <- Lambda.Term.eq(t, shifted)
     if same then
         return 1
@@ -297,7 +333,7 @@ REFUSED = {
 def test_generated_operations_transpile_where_computations_do(target: str) -> None:
     """Require each capable target to render the generated operations."""
     rendered = str(transpile(parse(TRANSPILED), target=target))
-    assert "Lambda__Term__shift" in rendered and "Lambda__Term__eq" in rendered
+    assert "Lambda__Term__shift__Term" in rendered and "Lambda__Term__eq" in rendered
 
 
 @pytest.mark.parametrize("target", sorted(REFUSED))
@@ -313,7 +349,7 @@ def test_generated_operations_run_from_source(compiled: _Compiled) -> None:
     closed = Term(
         op="App", args=(Term(op="Const", args=("a",)), Term(op="Const", args=("b",)))
     )
-    opened = Term(op="Let", args=(closed, bound_var(1)))
+    opened = Term(op="Let", args=(closed, bound_var("Term", 1)))
     stable = program.run("stable", closed).value
     unstable = program.run("stable", opened).value
     assert isinstance(stable, torch.Tensor) and isinstance(unstable, torch.Tensor)
@@ -328,22 +364,39 @@ def _app(left: Term, right: Term) -> Term:
 @pytest.mark.parametrize(
     ("term", "index", "value", "expected"),
     [
-        (bound_var(2), 2, bound_var(0), bound_var(0)),
+        (bound_var("Term", 2), 2, bound_var("Term", 0), bound_var("Term", 0)),
         (
-            _app(bound_var(2), bound_var(1)),
+            _app(bound_var("Term", 2), bound_var("Term", 1)),
             2,
-            bound_var(0),
-            _app(bound_var(0), bound_var(1)),
+            bound_var("Term", 0),
+            _app(bound_var("Term", 0), bound_var("Term", 1)),
         ),
-        (bound_var(0), 0, bound_var(5), bound_var(5)),
-        (bound_var(2), 2, Term(op="Const", args=("a",)), Term(op="Const", args=("a",))),
+        (bound_var("Term", 0), 0, bound_var("Term", 5), bound_var("Term", 5)),
+        (
+            bound_var("Term", 2),
+            2,
+            Term(op="Const", args=("a",)),
+            Term(op="Const", args=("a",)),
+        ),
         # Under the binder of Let, the value is weakened by one and the
         # index it replaces is one higher.
         (
-            Term(op="Let", args=(bound_var(1), _app(bound_var(2), bound_var(3)))),
+            Term(
+                op="Let",
+                args=(
+                    bound_var("Term", 1),
+                    _app(bound_var("Term", 2), bound_var("Term", 3)),
+                ),
+            ),
             1,
-            bound_var(0),
-            Term(op="Let", args=(bound_var(0), _app(bound_var(1), bound_var(2)))),
+            bound_var("Term", 0),
+            Term(
+                op="Let",
+                args=(
+                    bound_var("Term", 0),
+                    _app(bound_var("Term", 1), bound_var("Term", 2)),
+                ),
+            ),
         ),
     ],
 )
@@ -360,10 +413,14 @@ def test_substitution_puts_the_value_in_unchanged_at_the_top(
     result = run_named(
         module,
         "Lambda.Term.subst.Term",
-        (families.value(term, "Term"), index, families.value(value, "Term")),
+        (
+            families.value(term, "Term"),
+            index,
+            families.value(value, "Term"),
+        ),
     ).value
     assert isinstance(result, RuntimeConstructor)
-    assert families.term(result) == expected
+    assert families.term(result, "Term") == expected
 
 
 NAMES_SORT = """\

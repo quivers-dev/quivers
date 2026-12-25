@@ -10,7 +10,9 @@ deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=2]
     lexicon
         "the" : S = the
 object Obs : FinSet 4
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 export prog

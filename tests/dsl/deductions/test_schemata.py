@@ -289,7 +289,7 @@ def test_both_engines_read_a_shared_weight_by_its_family() -> None:
         ),
         (
             ("forward[n <= 2] where", "forward[m <= 2] where"),
-            "schema 'forward' has no parameter 'm'",
+            "schema 'forward' has no parameter or variable 'm'",
         ),
         (
             ("forward[n <= 2] where n > 0 || e == Fwd", "forward[n <= 2]"),
@@ -320,7 +320,7 @@ def test_both_engines_read_a_shared_weight_by_its_family() -> None:
         ),
         (
             ("e == Fwd, backward", "e == Up, backward"),
-            "'Up' is neither a parameter of the schema nor a value",
+            "schema 'forward' has no parameter or variable 'Up'",
         ),
         (
             (
@@ -349,7 +349,7 @@ def test_the_compiler_reports_a_schema_error_where_it_is() -> None:
     bad = SCHEMATA.replace("forward[n <= 2] where", "forward[m <= 2] where")
     with pytest.raises(CompileError) as caught:
         Compiler(parse(bad))
-    assert "schema 'forward' has no parameter 'm'" in str(caught.value)
+    assert "schema 'forward' has no parameter or variable 'm'" in str(caught.value)
 
 
 def test_a_spine_outside_a_rule_schema_does_not_parse() -> None:

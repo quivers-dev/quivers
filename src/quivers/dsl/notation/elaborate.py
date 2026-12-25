@@ -8,7 +8,7 @@ antiquotation the host value it splices. The ordinary elaborator then
 checks the result like hand-written code, so an antiquotation of the wrong
 type is refused where it is written. A spliced value that must be weakened
 past a binder its author cannot see is bound first with the generated
-``Sig.S.shift``; a pattern cannot weaken, so such a pattern is refused.
+``Sig.S.shift.V``; a pattern cannot weaken, so such a pattern is refused.
 """
 
 from __future__ import annotations
@@ -78,12 +78,16 @@ from quivers.dsl.notation.table import (
     build_table,
     describe_notation,
     fail,
+    written_member,
 )
 from quivers.dsl.notation.show import printer_statements
 from quivers.dsl.notation.syntax_values import SyntaxValue
 from quivers.dsl.notation.tokens import read_quotation
 from quivers.dsl.parser.core import parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.syntax_extension import SyntaxExtensionError, compose_syntaxes
 from quivers.qiec.names import member_name, split_module
+from quivers.structural.binding import Binding
 from quivers.structural.families import family_name, variable_name
 from quivers.structural.signature import Term
 
@@ -179,8 +183,9 @@ class NotationProgram:
             return None
         for info in self.syntaxes.values():
             for sort in info.signature.sorts_t:
-                if family_name(info.name, sort.name) == name:
-                    return (info.name, sort.name)
+                key = info.key(sort.name)
+                if family_name(*key) == name:
+                    return key
         return None
 
 
@@ -197,6 +202,8 @@ class Quoted(dx.Model):
         Its sort, empty for a bare antiquotation.
     context : tuple[str, ...]
         The names of its free variables, outermost first.
+    context_sorts : tuple[str, ...]
+        The sort of each, empty for a name it does not use.
     reading : Reading | None
         How it was read, for tooling.
     """
@@ -205,6 +212,7 @@ class Quoted(dx.Model):
     syntax: str = ""
     sort: str = ""
     context: tuple[str, ...] = ()
+    context_sorts: tuple[str, ...] = ()
     reading: Reading | None = None
 
     def term(self) -> Term:
@@ -216,6 +224,11 @@ class Quoted(dx.Model):
             The de Bruijn term.
         """
         return core_term(self.core)
+
+    @property
+    def bindings(self) -> tuple[Binding, ...]:
+        """The name and the sort of each free variable, outermost first."""
+        return tuple(zip(self.context, self.context_sorts, strict=True))
 
 
 def read_quoted(
@@ -277,14 +290,15 @@ def read_quoted(
             (info, sort)
             for info in table.syntaxes
             for sort in sorted(variable_sorts(info))
+            if info.is_object(sort) and info.key(sort) == (info.name, sort)
         ]
         if isinstance(reading.node, ParseName):
             name = reading.node.token.text
             constants = [
                 (table.syntax(info.name), constructor.codomain)
                 for info in table.syntaxes
-                for constructor in info.signature.constructors_t
-                if not constructor.arity and split_module(constructor.name)[1] == name
+                for constructor in info.declared
+                if not constructor.arity and written_member(constructor) == name
             ]
             if constants and name not in context:
                 candidates = constants
@@ -297,9 +311,16 @@ def read_quoted(
                 col=quotation.col,
             )
         info, sort = candidates[0]
-    core = expand_reading(reading.node, table, info, sort, text.context, file=file)
+    core, sorts = expand_reading(
+        reading.node, table, info, sort, text.context, file=file
+    )
     return Quoted(
-        core=core, syntax=info.name, sort=sort, context=context, reading=reading
+        core=core,
+        syntax=info.name,
+        sort=sort,
+        context=context,
+        context_sorts=sorts,
+        reading=reading,
     )
 
 
@@ -356,9 +377,9 @@ def core_value(core: CoreNode, hoist: Hoist, *, line: int, col: int) -> LetExprN
         return core_value(core.body, hoist, line=line, col=col)
     assert isinstance(core, CoreApply)
     if not core.args:
-        return LetExprVar(name=core.op, line=line, col=col)
+        return LetExprVar(name=core.path, line=line, col=col)
     return LetExprCall(
-        func=core.op,
+        func=core.path,
         args=tuple(core_value(a, hoist, line=line, col=col) for a in core.args),
         line=line,
         col=col,
@@ -433,7 +454,7 @@ def core_pattern(core: CoreNode, *, file: str, line: int, col: int) -> QiecPatte
         return core_pattern(core.body, file=file, line=line, col=col)
     assert isinstance(core, CoreApply)
     return QiecConstructorPattern(
-        constructor=core.op,
+        constructor=core.path,
         arguments=tuple(
             core_pattern(a, file=file, line=line, col=col) for a in core.args
         ),
@@ -489,9 +510,10 @@ class _Rewriter:
         quoted = read_quoted(quotation, self.program, active, expected, file=self.file)
 
         def hoist(antiquote: CoreAntiquote, value: LetExprNode) -> LetExprNode:
-            shift = member_name(family_name(antiquote.syntax, antiquote.sort), "shift")
+            family = family_name(antiquote.syntax, antiquote.sort)
             current = value
             for step in antiquote.shifts:
+                shift = member_name(family, "shift", step.sort)
                 self.counter += 1
                 name = f"__spliced_{self.counter}"
                 sink.append(
@@ -639,6 +661,7 @@ def notation_program(
     NotationProgram
         Its notations and signatures.
     """
+    statements = _composed(Module(statements=tuple(statements)), file).statements
     from_files = dict(files or {})
     notations: dict[str, NotationDecl] = {}
     syntaxes: dict[str, SyntaxInfo] = {}
@@ -651,6 +674,39 @@ def notation_program(
                 name=statement.name, signature=_signature_from_declaration(statement)
             )
     return NotationProgram(notations, syntaxes, from_files)
+
+
+def _composed(module: Module, file_path: str) -> Module:
+    """A module with its extensions of syntaxes composed.
+
+    Parameters
+    ----------
+    module : Module
+        The module.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Returns
+    -------
+    Module
+        The module (`quivers.dsl.syntax_extension.compose_syntaxes`).
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qvr-syntax-extension`` if an extension is no signature
+        over the syntaxes it extends.
+    """
+    try:
+        return compose_syntaxes(module)
+    except SyntaxExtensionError as error:
+        raise QiecDiagnosticError(
+            str(error),
+            code="qvr-syntax-extension",
+            file=file_path,
+            line=error.line,
+            column=error.col,
+        ) from error
 
 
 def expand_notation(module: Module, *, file_path: str) -> Module:
@@ -682,6 +738,7 @@ def expand_notation(module: Module, *, file_path: str) -> Module:
     """
     if not has_notation_surface(module):
         return module
+    module = _composed(module, file_path)
     program = notation_program(module.statements, file=file_path)
     active: tuple[str, ...] = ()
     opened_at = (0, 0)
@@ -904,13 +961,13 @@ def render_core(core: CoreNode) -> str:
     -------
     str
         Its constructor tree, each variable written ``Sig.S.var(i)``, each
-        splice ``$x`` (or ``$(...)``), weakened by ``Sig.S.shift``.
+        splice ``$x`` (or ``$(...)``), weakened by ``Sig.S.shift.V`` for binders of sort ``V``.
     """
     if isinstance(core, CoreAntiquote):
         written = core.antiquote
         text = f"${written.name}" if written.name is not None else "$(...)"
         for step in core.shifts:
-            shift = member_name(family_name(core.syntax, core.sort), "shift")
+            shift = member_name(family_name(core.syntax, core.sort), "shift", step.sort)
             text = f"{_local_name(shift)}({text}, {step.cutoff}, {step.amount})"
         return text
     if isinstance(core, CoreVariable):
@@ -920,7 +977,7 @@ def render_core(core: CoreNode) -> str:
     if isinstance(core, CoreBinding):
         return render_core(core.body)
     assert isinstance(core, CoreApply)
-    head = _local_name(core.op)
+    head = core.path.rpartition(".")[2]
     if not core.args:
         return head
     return f"{head}({', '.join(render_core(a) for a in core.args)})"

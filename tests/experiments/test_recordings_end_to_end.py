@@ -28,7 +28,7 @@ MODULE = """import std.strings as S
 
 family Refs : Type
     constructor NoRefs : Refs
-    constructor MoreRefs : Reference * Refs -> Refs
+    constructor MoreRefs : Reference, Refs -> Refs
 
 record Reference {transcriber : String, text : String}
 record Recording {hyp : String, refs : Refs}
@@ -42,7 +42,7 @@ relation channel [algebra=markov]
     output Sigma
     state q
     initial q [weight=1.0]
-    for x in Sigma
+    for x : Sigma
         arc q -> q [labels=(x, x), weight=keep]
         arc q -> q [labels=(x, eps), weight=drop]
     final q [weight=stop]

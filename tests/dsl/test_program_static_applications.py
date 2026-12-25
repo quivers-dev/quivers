@@ -131,7 +131,7 @@ export applied
 
 
 @pytest.mark.parametrize(
-    "application", ["sub(Row, sigma)", "sub[Row, 0.5]()", "sub[Row](Row)"]
+    "application", ["sub(Row, sigma)", "sub[Row, sigma]()", "sub[Row](Row)"]
 )
 def test_top_level_application_rejects_misplaced_static_and_runtime_arguments(
     application: str,

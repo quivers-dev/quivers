@@ -86,3 +86,10 @@ def test_membership_is_rationality() -> None:
     assert bool(RATIONAL.contains(torch.tensor([1, 2])).all())
     finite = RATIONAL.contains(torch.tensor([0.5, float("inf"), float("nan")]))
     assert finite.tolist() == [True, False, False]
+
+
+def test_infinities_are_outside_the_rational_field() -> None:
+    endpoints = rational([float("-inf"), 0, float("inf")])
+    assert RATIONAL.contains(endpoints).tolist() == [False, True, False]
+    with pytest.raises(ArithmeticError, match="not a rational"):
+        RATIONAL.join_pair(endpoints, rational(1))

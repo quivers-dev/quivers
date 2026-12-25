@@ -197,6 +197,19 @@ def test_holes_of_an_imported_module_are_named_by_their_module() -> None:
     assert sorted(goal.name for goal in hole_goals(module)) == ["gap", "lib:gap"]
 
 
+def test_a_declaration_hole_in_a_nested_or_dotted_module_is_checked() -> None:
+    hole = "?gap(x : Int) : Int\n"
+    nested = "module N\n    " + hole
+    library = MappingLoader({"tools.lib": hole})
+    for source, expected in (
+        (nested, "main.N:gap"),
+        ("import tools.lib\n", "tools.lib:gap"),
+    ):
+        flat = interpret_source(source, loader=library)
+        module = _lower_qvr_with_companions(flat.module, module_name="root").module
+        assert [goal.name for goal in hole_goals(module)] == [expected]
+
+
 # -- the reference machine ----------------------------------------------------
 
 
@@ -554,11 +567,8 @@ def test_a_functor_with_an_unfilled_parameter_checks_around_its_holes(
     assert all(d.severity == "note" and d.code == "qiec-hole" for d in diagnostics)
     messages = [d.message for d in diagnostics]
     assert messages == [
-        "goal ?generic.Discourse:otherwise : Bool  "
-        "[n : Int, w : generic.Discourse#W:World, h : Bool] "
-        "in generic.Discourse:truth",
-        "goal ?generic.Discourse:chosen : generic.Discourse#W:World  [n : Int] "
-        "in generic.Discourse:world",
+        "goal ?otherwise : Bool  [n : Int, w : W.World, h : Bool] in truth",
+        "goal ?chosen : W.World  [n : Int] in world",
     ]
     assert [(d.line, d.col) for d in diagnostics] == [(13, 19), (16, 15)]
 
@@ -591,5 +601,5 @@ def test_a_functor_body_with_holes_is_refused_at_compilation(tmp_path: Path) -> 
         load(path)
     message = str(raised.value)
     assert message.startswith("compilation to PyTorch needs a complete module")
-    assert "?generic.Discourse:otherwise : Bool" in message
-    assert "?generic.Discourse:chosen : generic.Discourse#W:World" in message
+    assert "?otherwise : Bool" in message
+    assert "?chosen : W.World" in message

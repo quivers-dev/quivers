@@ -57,6 +57,7 @@ from quivers.inference.estimators import Reparameterized
 from quivers.qiec.serialization import to_data
 from quivers.qiec.serialization import dumps
 from quivers.qiec.serialization import from_data
+from quivers.qiec.serialization import loads
 from quivers.qiec.terms import Lambda
 from quivers.qiec.terms import Local
 from quivers.qiec.terms import RecursiveBinding
@@ -651,7 +652,14 @@ class _Codec:
                 raise TypeError(f"factory {name!r} returned the wrong class")
 
             if isinstance(value, FamilyCatalog):
-                if dumps(value.definitions) != node.get("semantic"):
+                semantic = node.get("semantic")
+                # The text is read before it is compared, so an artifact written
+                # under another wire format is refused by its name.
+                if (
+                    not isinstance(semantic, str)
+                    or loads(semantic) is None
+                    or dumps(value.definitions) != semantic
+                ):
                     raise ValueError(
                         "artifact catalog factory changed its checked semantic definitions"
                     )

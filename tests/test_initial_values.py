@@ -19,7 +19,9 @@ from quivers.inference.mcmc import MCMCCheckpoint
 _SOURCE = """
 object Obs : FinSet 3
 object Comp : FinSet 3
-program p : Obs -> Obs
+object Values : Real 1
+
+program p : Obs -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let sigma <- sample HalfNormal(scale=1.0)
     let fraction <- sample Uniform(low=-2.0, high=3.0)

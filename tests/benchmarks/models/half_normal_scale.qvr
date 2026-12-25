@@ -11,7 +11,9 @@
 # integration. Tier-6 constrained-support benchmark: every sample
 # must lie in (0, ∞); the guide-side bijector is exp / softplus.
 object Obs : FinSet 80
-program half_normal_scale : Obs -> Obs
+object Values : Real 1
+
+program half_normal_scale : Obs -> Values
     let sigma <- sample HalfNormal(scale=2.0)
     observe y : Obs <- Normal(loc=0.0, scale=sigma)
     return sigma

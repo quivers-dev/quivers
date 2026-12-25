@@ -130,7 +130,7 @@ def key_of(cache: FitCache, source: str, **changes: object) -> str:
     ("component", "source", "changes"),
     [
         ("entry", SOURCE.replace("scale_by(b, 2.0)", "scale_by(b, 3.0)"), {}),
-        ("source", SOURCE.replace("object Out : Real 1", "object Out : Real 2"), {}),
+        ("source", SOURCE.replace("FinSet _", "FinSet 3"), {}),
         ("names", rename(SOURCE, {"b": "beta"}), {}),
         ("data", SOURCE, {"data": {**DATA, "y": torch.tensor([-0.25, 0.5, 1.75])}}),
         ("configuration", SOURCE, {"method": method(steps=STEPS + 1)}),
@@ -147,15 +147,14 @@ def test_each_key_component_invalidates(
 
 
 def test_the_core_component_sees_an_object_size() -> None:
-    changed = SOURCE.replace("object Out : Real 1", "object Out : Real 2")
     core = [
         module_hashes(check_source(text.encode(), module_name="m", file_path="m.qvr"))
-        for text in (SOURCE, changed)
+        for text in (SOURCE.replace("FinSet _", f"FinSet {size}") for size in (3, 4))
     ]
     assert core[0].module != core[1].module
     assert (
-        core[0].declaration("object", "Out").hash
-        != core[1].declaration("object", "Out").hash
+        core[0].declaration("object", "Row").hash
+        != core[1].declaration("object", "Row").hash
     )
 
 

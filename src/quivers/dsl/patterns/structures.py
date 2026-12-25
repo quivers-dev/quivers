@@ -25,6 +25,7 @@ from typing import Literal, Protocol, cast
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers.qiec.abstract_families import representative
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.coverage import (
     BranchRefinement,
@@ -47,6 +48,8 @@ from quivers.qiec.terms import (
     FieldProjection,
     Local,
     Projection,
+    SumBranch,
+    SumCase,
     Value,
     VariantBranch,
     VariantCase,
@@ -57,21 +60,29 @@ from quivers.qiec.types import (
     INT,
     STRING,
     UNIT,
+    IndexLiteral,
     RecordType,
     StaticArgument,
     TypeApplication,
     TypeExpr,
     VariantType,
+    fin_extent,
+    sum_summands,
 )
+from quivers.structural.families import VariableKey
 
 
-type Lowering = Literal["case", "boolean", "product", "literal", "opaque", "custom"]
+type Lowering = Literal[
+    "case", "boolean", "position", "product", "literal", "opaque", "custom"
+]
 """How a test on a value of the type is lowered to the core.
 
 ``case`` is a core ``case`` over a declared family; ``boolean`` an ``if``;
-``product`` needs no test and reads fields by projection; ``literal`` is a
-chain of equality tests; ``opaque`` admits no test at all; ``custom`` defers
-to the structure's own [`switch`][quivers.dsl.patterns.structures.MatchStructure.switch].
+``position`` a chain of equality tests on the value's position, one per
+element of a ``Fin n`` whose extent is a number; ``product`` needs no test
+and reads fields by projection; ``literal`` is a chain of equality tests;
+``opaque`` admits no test at all; ``custom`` defers to the structure's own
+[`switch`][quivers.dsl.patterns.structures.MatchStructure.switch].
 """
 
 
@@ -89,22 +100,26 @@ class Alternative(ValueModel):
         The number of fields.
     form
         How a witness prints the alternative: a constructor applied to
-        its fields, a tuple, a record, or a bare name.
+        its fields, a tuple, a record, or a bare name; or ``"hidden"``
+        for the representative of a family a module hides, which stands
+        for the constructors no client can name and which no pattern
+        names (`quivers.qiec.abstract_families`).
     labels
         The field labels, for an alternative whose fields are labelled.
     telescope
         The static binders the alternative brings into scope, which a
         pattern may name in brackets.
     binders
-        For each field, the keys of the alternatives that build the
-        variables the field binds, in binding order; empty for a field
-        that binds nothing.
+        For each field, what builds each variable the field binds, in
+        binding order: the key of an alternative, or the name of an index
+        sort, whose variables are plain indices; empty for a field that
+        binds nothing.
     """
 
     key: str
     name: str
     arity: int
-    form: Literal["constructor", "tuple", "record", "name"] = "constructor"
+    form: Literal["constructor", "tuple", "record", "name", "hidden"] = "constructor"
     labels: tuple[str, ...] = ()
     telescope: Telescope = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
     binders: tuple[tuple[str, ...], ...] = ()
@@ -263,7 +278,7 @@ class FamilyStructure(ValueModel):
     constructors: tuple[ConstructorDecl, ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
-    bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]] = dx.field(
+    bindings: dict[ConstructorId, tuple[tuple[VariableKey, ...], ...]] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
     )
     assumptions: tuple[IndexEquation, ...] = dx.field(
@@ -304,14 +319,22 @@ class FamilyStructure(ValueModel):
         Returns
         -------
         tuple[Alternative, ...]
-            The alternatives.
+            The alternatives; the representative of a family a module hides
+            is the ``"hidden"`` alternative named by the family.
         """
+        hidden = representative(self.family)
         return tuple(
             Alternative(
                 key=str(constructor.id),
-                name=constructor.name,
+                name=self.family.name if constructor.id == hidden else constructor.name,
                 arity=len(constructor.fields),
-                form="constructor" if constructor.fields else "name",
+                form=(
+                    "hidden"
+                    if constructor.id == hidden
+                    else "constructor"
+                    if constructor.fields
+                    else "name"
+                ),
                 telescope=constructor.telescope,
                 binders=tuple(
                     tuple(str(variable) for variable in field)
@@ -504,15 +527,17 @@ class FiniteStructure(ValueModel):
     """A finite structure with no core family behind it.
 
     ``Bool`` has the alternatives ``true`` and ``false``, tested by ``if``.
-    A tuple type has one alternative whose fields are its components, and
-    ``Unit`` one alternative with no fields; neither needs a test.
+    ``Fin n`` for a number ``n`` has one alternative per element, named by
+    its position, tested by comparing positions. A tuple type has one
+    alternative whose fields are its components, and ``Unit`` one
+    alternative with no fields; neither needs a test.
 
     Parameters
     ----------
     type
         The type described.
     lowering
-        ``boolean`` or ``product``.
+        ``boolean``, ``position`` or ``product``.
     choices
         The alternatives.
     """
@@ -645,7 +670,10 @@ class FiniteStructure(ValueModel):
 
 
 class LiteralStructure(ValueModel):
-    """An infinite domain matched by literals, ``Int`` or ``String``.
+    """A domain matched by literals: ``Int``, ``String``, or ``Fin e``.
+
+    ``Fin e`` whose extent is not a number is matched by the literals below
+    its least size, compared by position; no list of literals covers it.
 
     A literal domain also stands for a type with no alternatives a pattern
     can name (``Real``, a tensor, a rigid type variable), which is the
@@ -1097,11 +1125,197 @@ class VariantStructure(ValueModel):
         )
 
 
+def injection_name(position: int) -> str:
+    """The name a pattern uses for the summand at one position of a sum.
+
+    Parameters
+    ----------
+    position : int
+        The summand's position in the sum's written order.
+
+    Returns
+    -------
+    str
+        ``inj[k]``, as the pattern ``inj[k](p)`` writes it.
+    """
+    return f"inj[{position}]"
+
+
+class SumStructure(ValueModel):
+    """The matching structure of a positional sum ``A_0 + ... + A_m``.
+
+    Each summand is an alternative with one field, its element, named by
+    the injection that builds it; a test is a core sum case.
+
+    Parameters
+    ----------
+    type
+        The sum.
+    """
+
+    type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    @property
+    def lowering(self) -> Lowering:
+        """A sum is tested by its own switch.
+
+        Returns
+        -------
+        Lowering
+            Always ``"custom"``.
+        """
+        return "custom"
+
+    def _summands(self) -> tuple[TypeExpr, ...]:
+        """The summand types, in the written order.
+
+        Returns
+        -------
+        tuple[TypeExpr, ...]
+            The summands.
+        """
+        summands = sum_summands(self.type)
+        assert summands is not None, "a sum structure describes a sum"
+        return tuple(cast(TypeExpr, summand) for summand in summands)
+
+    def alternatives(self) -> tuple[Alternative, ...]:
+        """One alternative per summand, in the written order.
+
+        Returns
+        -------
+        tuple[Alternative, ...]
+            The alternatives, keyed by position and named ``inj[k]``.
+        """
+        return tuple(
+            Alternative(key=str(position), name=injection_name(position), arity=1)
+            for position in range(len(self._summands()))
+        )
+
+    def possible(self, alternative: Alternative) -> bool:
+        """Every summand of a sum can be chosen.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            The alternative.
+
+        Returns
+        -------
+        bool
+            Always True.
+        """
+        return True
+
+    def skolems(
+        self, alternative: Alternative, scope: StaticScopeId
+    ) -> tuple[StaticArgument, ...]:
+        """A sum brings no static binder into scope.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            The alternative.
+        scope : StaticScopeId
+            Unused.
+
+        Returns
+        -------
+        tuple[StaticArgument, ...]
+            Always empty.
+        """
+        return ()
+
+    def field_types(
+        self, alternative: Alternative, statics: tuple[StaticArgument, ...]
+    ) -> tuple[TypeExpr, ...]:
+        """The summand's type, the type of the alternative's one field.
+
+        Parameters
+        ----------
+        alternative : Alternative
+            The alternative.
+        statics : tuple[StaticArgument, ...]
+            Unused.
+
+        Returns
+        -------
+        tuple[TypeExpr, ...]
+            The summand's type.
+        """
+        return (self._summands()[int(alternative.key)],)
+
+    def project(self, value: Value, alternative: Alternative, position: int) -> Value:
+        """A summand's element is bound by a test.
+
+        Parameters
+        ----------
+        value : Value
+            Unused.
+        alternative : Alternative
+            Unused.
+        position : int
+            Unused.
+
+        Returns
+        -------
+        Value
+            Never returns.
+
+        Raises
+        ------
+        TypeError
+            Always.
+        """
+        raise TypeError("a summand's element is bound by a case, not projected")
+
+    def switch(
+        self,
+        scrutinee: Value,
+        branches: tuple[tuple[Alternative, BranchBody], ...],
+    ) -> tuple[Computation, TypeExpr]:
+        """Lower a test on a sum to a core sum case.
+
+        Parameters
+        ----------
+        scrutinee : Value
+            The element tested.
+        branches : tuple[tuple[Alternative, BranchBody], ...]
+            For every summand, the function lowering its arm.
+
+        Returns
+        -------
+        tuple[Computation, TypeExpr]
+            The case and the type its arms produce.
+
+        Raises
+        ------
+        TypeError
+            If the arms are not one per summand in the written order.
+        """
+        key = _scrutinee_key(scrutinee)
+        summands = self._summands()
+        by_position = {int(alternative.key): body for alternative, body in branches}
+        if sorted(by_position) != list(range(len(summands))):
+            raise TypeError("a sum test needs one arm per summand")
+        lowered: list[SumBranch] = []
+        result: TypeExpr | None = None
+        for position, summand in enumerate(summands):
+            binder = Local(name=f"__inj{position}_{key}", type=summand)
+            computation, branch_type = by_position[position]((binder,))
+            result = branch_type if result is None else result
+            lowered.append(SumBranch(binder=binder, body=computation))
+        assert result is not None, "a sum has at least two summands"
+        return (
+            SumCase(scrutinee=scrutinee, branches=tuple(lowered), result_type=result),
+            result,
+        )
+
+
 type StructureProvider = Callable[
     [
         TypeExpr,
         KernelRegistry,
-        dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]],
+        dict[ConstructorId, tuple[tuple[VariableKey, ...], ...]],
     ],
     MatchStructure | None,
 ]
@@ -1134,6 +1348,22 @@ FALSE = Alternative(key="false", name="false", arity=0, form="name")
 
 UNIT_VALUE = Alternative(key="unit", name="unit", arity=0, form="name")
 """The only alternative of ``Unit``."""
+
+
+def position_alternative(position: int) -> Alternative:
+    """The alternative of the element of ``Fin n`` at one position.
+
+    Parameters
+    ----------
+    position : int
+        The element's position, which a literal pattern writes.
+
+    Returns
+    -------
+    Alternative
+        A nullary alternative keyed and named by the position.
+    """
+    return Alternative(key=str(position), name=str(position), arity=0, form="name")
 
 
 def tuple_alternative(arity: int) -> Alternative:
@@ -1182,7 +1412,7 @@ def branch_equations(
 def structure_of(
     type_: TypeExpr,
     registry: KernelRegistry,
-    bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]],
+    bindings: dict[ConstructorId, tuple[tuple[VariableKey, ...], ...]],
     assumptions: tuple[IndexEquation, ...] = (),
 ) -> MatchStructure:
     """Describe a type's matching structure.
@@ -1193,7 +1423,7 @@ def structure_of(
         The type a pattern is checked against.
     registry : KernelRegistry
         The registry declaring the module's families.
-    bindings : dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]]
+    bindings : dict[ConstructorId, tuple[tuple[VariableKey, ...], ...]]
         The binding arities of constructors whose fields bind variables.
     assumptions : tuple[IndexEquation, ...]
         Equations the enclosing matches established.
@@ -1203,8 +1433,8 @@ def structure_of(
     MatchStructure
         The first registered provider's answer, else the built-in one:
         a record or variant over a closed row, a declared family, ``Bool``,
-        ``Unit``, a tuple, ``Int`` or ``String`` as a literal domain, or an
-        opaque type.
+        ``Unit``, ``Fin n`` of a number, a tuple, ``Int``, ``String`` or
+        ``Fin e`` of another extent as a literal domain, or an opaque type.
     """
     for provider in _PROVIDERS:
         provided = provider(type_, registry, bindings)
@@ -1214,11 +1444,22 @@ def structure_of(
         return RecordStructure(type=type_)
     if isinstance(type_, VariantType) and type_.row.closed:
         return VariantStructure(type=type_)
+    if isinstance(type_, TypeApplication) and sum_summands(type_) is not None:
+        return SumStructure(type=type_)
     if type_ == BOOL:
         return FiniteStructure(type=type_, lowering="boolean", choices=(TRUE, FALSE))
     if type_ == UNIT:
         return FiniteStructure(type=type_, lowering="product", choices=(UNIT_VALUE,))
     if type_ in (INT, STRING):
+        return LiteralStructure(type=type_, lowering="literal")
+    extent = fin_extent(type_)
+    if isinstance(extent, IndexLiteral) and isinstance(extent.value, int):
+        return FiniteStructure(
+            type=type_,
+            lowering="position",
+            choices=tuple(position_alternative(k) for k in range(extent.value)),
+        )
+    if extent is not None:
         return LiteralStructure(type=type_, lowering="literal")
     if isinstance(type_, TypeApplication):
         if _is_product(type_):
@@ -1273,18 +1514,19 @@ def _family_of(type_: TypeApplication, registry: KernelRegistry) -> FamilyDecl |
     FamilyDecl or None
         The family, or ``None`` for a built-in type constructor.
     """
-    for family in registry.families.values():
-        if family.type_constructor.id == type_.constructor.id:
-            try:
-                registry.validate_static(type_)
-            except KernelError:
-                return None
-            return family
-    return None
+    family = registry.family_by_type_id(type_.constructor.id)
+    if family is None:
+        return None
+    try:
+        registry.validate_static(type_)
+    except KernelError:
+        return None
+    return family
 
 
 __all__ = [
     "RecordStructure",
+    "SumStructure",
     "VariantStructure",
     "Alternative",
     "BranchBody",

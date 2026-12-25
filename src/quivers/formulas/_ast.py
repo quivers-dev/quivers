@@ -33,6 +33,9 @@ from quivers.dsl.ast_nodes import (
     LetExprFactor,
     LetFactorBinder,
     LetFactorCase,
+    QiecConstructorValue,
+    QiecFinType,
+    QiecIndexLiteral,
     TypeName,
 )
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY
@@ -207,6 +210,30 @@ def _call(name: str, *args: LetExprNode) -> LetExprCall:
         Application with default source metadata.
     """
     return LetExprCall(func=name, args=tuple(args))
+
+
+def _positional(value: LetExprNode, extent: int) -> QiecConstructorValue:
+    """Read a tensor's last axis by position, ``reindex_axis[Fin n](value)``.
+
+    Parameters
+    ----------
+    value : LetExprNode
+        A tensor whose last axis is a finite type of `extent` elements, such
+        as the sum axis a ``concat`` returns.
+    extent : int
+        The number of elements of that axis.
+
+    Returns
+    -------
+    QiecConstructorValue
+        The same entries in the axis type's order, over ``Fin extent``, whose
+        coordinates an integer selects.
+    """
+    return QiecConstructorValue(
+        constructor="reindex_axis",
+        static_arguments=(QiecFinType(extent=QiecIndexLiteral(value=extent)),),
+        fields=(value,),
+    )
 
 
 def _index(name: str, *indices: LetExprNode) -> LetExprIndex:

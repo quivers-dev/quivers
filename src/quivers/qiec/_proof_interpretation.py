@@ -59,7 +59,12 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
 )
-from quivers.qiec.names import MEMBER_SEPARATOR, member_name, split_module
+from quivers.qiec.names import (
+    MEMBER_SEPARATOR,
+    member_name,
+    split_module,
+    declaration_of,
+)
 
 
 class PrefoldInterpretationDecl(InterpretationDecl):
@@ -191,7 +196,10 @@ def lower_closed_interpretation(
     if isinstance(
         interpretation, (PrefoldInterpretationDecl, PrefixScopeInterpretationDecl)
     ):
-        raise KernelError("pre_fold requires an authored lexical interpretation")
+        raise KernelError(
+            "pre_fold requires an authored lexical interpretation",
+            "qiec-interpretation",
+        )
     registry = validate_module(module)
     generated = prepare_closed_interpretation(
         registry,
@@ -256,31 +264,40 @@ def prepare_closed_interpretation(
     families, constructors = presentation.declarations()
     sources = presentation.constructors_by_id
     if interpretation.presentation != presentation.id:
-        raise KernelError("a proof fold must interpret its own presentation")
+        raise KernelError(
+            "a proof fold must interpret its own presentation", "qiec-interpretation"
+        )
     if presentation.conditions or presentation.equations or interpretation.preserves:
         raise KernelError(
-            "closed proof folds require an unconditional presentation without equations"
+            "closed proof folds require an unconditional presentation without equations",
+            "qiec-interpretation",
         )
     if any(
         premise.hypotheses for rule in presentation.rules for premise in rule.premises
     ):
         raise KernelError(
-            "closed proof folds cannot interpret a premise under hypotheses"
+            "closed proof folds cannot interpret a premise under hypotheses",
+            "qiec-interpretation",
         )
     if any(registry.families.get(family.id) != family for family in families) or any(
         registry.constructors.get(constructor.id) != constructor
         for constructor in constructors
     ):
         raise KernelError(
-            "a proof fold needs the presentation's checked proof declarations"
+            "a proof fold needs the presentation's checked proof declarations",
+            "qiec-interpretation",
         )
     declared = {family.id for family in families}
     if set(names) != declared or len(set(names.values())) != len(declared):
         raise KernelError(
-            "a proof fold needs a distinct name for every judgment family"
+            "a proof fold needs a distinct name for every judgment family",
+            "qiec-interpretation",
         )
     if set(carriers) != declared:
-        raise KernelError("a proof fold needs one result type per judgment family")
+        raise KernelError(
+            "a proof fold needs one result type per judgment family",
+            "qiec-interpretation",
+        )
     judgments = presentation.judgments_by_id
     for family in families:
         scope = StaticScope().extend(
@@ -296,7 +313,8 @@ def prepare_closed_interpretation(
     ordinary = set(sources) - ({prefix.elimination} if prefix is not None else set())
     if set(selected) != ordinary or len(selected) != len(interpretation.operations):
         raise KernelError(
-            "a proof fold needs exactly one declared operation per constructor"
+            "a proof fold needs exactly one declared operation per constructor",
+            "qiec-interpretation",
         )
     scoped_rule = None
     scoped_arity = None
@@ -311,7 +329,8 @@ def prepare_closed_interpretation(
         ):
             raise KernelError(
                 "pre_fold requires a unary lexical rule or a contiguous binary lexical "
-                "rule removing the named category prefix from its final premise"
+                "rule removing the named category prefix from its final premise",
+                "qiec-interpretation",
             )
         scoped_rule = interpretation.rule
 
@@ -465,7 +484,8 @@ def _check_prefix_scope(
         or application.values
     ):
         raise KernelError(
-            "prefix scope needs one forward application and unary removal"
+            "prefix scope needs one forward application and unary removal",
+            "qiec-interpretation",
         )
     family = presentation.judgments[0].id
     left, right = (premise.judgment for premise in application.premises)
@@ -475,7 +495,9 @@ def _check_prefix_scope(
         len(item.arguments) != 3 or item.family != family
         for item in (left, right, parent, inner)
     ):
-        raise KernelError("prefix scope needs one indexed span family")
+        raise KernelError(
+            "prefix scope needs one indexed span family", "qiec-interpretation"
+        )
     first, second, result = (item.arguments[2] for item in (left, right, parent))
     if (
         result != inner.arguments[2]
@@ -491,7 +513,8 @@ def _check_prefix_scope(
         )
     ):
         raise KernelError(
-            "prefix scope must consume the same ordered lexical categories"
+            "prefix scope must consume the same ordered lexical categories",
+            "qiec-interpretation",
         )
     (function,) = first.arguments
     if (
@@ -499,14 +522,19 @@ def _check_prefix_scope(
         or function.name != "fwd_slash"
         or function.arguments != (result.arguments[0], second.arguments[0])
     ):
-        raise KernelError("prefix scope needs the exact forward application")
+        raise KernelError(
+            "prefix scope needs the exact forward application", "qiec-interpretation"
+        )
     operation = operations[scope.application].computation
     if any(
         operations[router].computation.telescope
         or operations[router].computation.effects != EMPTY_ROW
         for router in _modal_map_rules(presentation, scope.prefix)
     ):
-        raise KernelError("a grounded modal map needs a monomorphic pure action")
+        raise KernelError(
+            "a grounded modal map needs a monomorphic pure action",
+            "qiec-interpretation",
+        )
     if (
         carriers[family] != BOOL
         or operation.telescope
@@ -514,7 +542,8 @@ def _check_prefix_scope(
         or not rows[family].contains(scope.instance)
     ):
         raise KernelError(
-            "prefix scope needs a pure Boolean application and an active named effect"
+            "prefix scope needs a pure Boolean application and an active named effect",
+            "qiec-interpretation",
         )
 
 
@@ -758,7 +787,7 @@ def _fold_signature(
         ),
     )
     return ComputationSignature(
-        id=ComputationId.derive(module, "computation", name),
+        id=ComputationId.owned(module, name, "computation", name),
         name=name,
         telescope=tuple(telescope),
         parameters=(proof,),
@@ -849,7 +878,7 @@ def _fold_branch(
         The branch with canonical rigid constructor indices and ordered calls.
     """
     path = (*origin.structural_path, "branch", constructor.name)
-    scope = StaticScopeId.derive(origin.module, path)
+    scope = StaticScopeId.owned(origin.module, declaration_of(path), path)
     skolems = constructor_skolems(constructor, scope)
     substitution = instantiate_telescope(constructor.telescope, skolems)
     fields = tuple(

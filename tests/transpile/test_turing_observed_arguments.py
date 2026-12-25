@@ -7,11 +7,12 @@ assigns the argument a new array, such as an uninitialized
 of the data: whatever the memory holds, which on one machine is a value
 near zero and on another a NaN. The check reads the rendered source of
 every fixture the Turing target renders and requires that no statement
-assigns to a model argument.
+assigns to a model argument; a fixture it refuses is pinned to its refusal.
 """
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 
@@ -49,8 +50,8 @@ def _model(source: str) -> tuple[tuple[str, ...], str]:
     return tuple(names), source[match.end() :]
 
 
-def _rendered(fixture: pathlib.Path) -> str | None:
-    """A fixture's Turing source, or ``None`` when the target refuses it.
+def _rendered(fixture: pathlib.Path) -> str:
+    """A fixture's Turing source.
 
     Parameters
     ----------
@@ -59,30 +60,40 @@ def _rendered(fixture: pathlib.Path) -> str | None:
 
     Returns
     -------
-    str | None
+    str
         The source.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the target refuses the fixture.
     """
-    try:
-        module = interpret_source(
-            fixture.read_text(), label=str(fixture), roots=(fixture.parent,)
-        ).module
-        source = transpile(module, target="turing")
-    except UnsupportedConstruct:
-        return None
-    return source if isinstance(source, str) else source.decode()
+    module = interpret_source(
+        fixture.read_text(), label=str(fixture), roots=(fixture.parent,)
+    ).module
+    return transpile(module, target="turing").decode()
 
 
-_CASES = sorted(_FIXTURES.rglob("*.qvr"))
+_CASES = {
+    str(path.relative_to(_FIXTURES)): path for path in sorted(_FIXTURES.rglob("*.qvr"))
+}
 
-
-@pytest.mark.parametrize(
-    "fixture", _CASES, ids=[str(p.relative_to(_FIXTURES)) for p in _CASES]
+_REFUSED: dict[str, list[str]] = json.loads(
+    (pathlib.Path(__file__).parent / "turing_refusals.json").read_text()
 )
-def test_no_statement_rebinds_a_model_argument(fixture: pathlib.Path) -> None:
-    source = _rendered(fixture)
-    if source is None:
-        return
-    arguments, body = _model(source)
+"""The kinds the Turing target refuses a fixture under, by its path."""
+
+
+@pytest.mark.parametrize("fixture", sorted(_CASES.keys() - _REFUSED.keys()))
+def test_no_statement_rebinds_a_model_argument(fixture: str) -> None:
+    """Every fixture without a pinned refusal renders and keeps its arguments.
+
+    Parameters
+    ----------
+    fixture : str
+        The fixture's path below the fixtures.
+    """
+    arguments, body = _model(_rendered(_CASES[fixture]))
     for name in arguments:
         rebinding = re.compile(rf"^\s*{re.escape(name)}\s*=(?!=)", re.MULTILINE)
         found = rebinding.search(body)
@@ -91,13 +102,28 @@ def test_no_statement_rebinds_a_model_argument(fixture: pathlib.Path) -> None:
         )
 
 
+@pytest.mark.parametrize("fixture", sorted(_REFUSED))
+def test_a_fixture_turing_does_not_render_is_refused_for_its_own_reason(
+    fixture: str,
+) -> None:
+    """A fixture the target refuses is refused under the kinds pinned for it.
+
+    Parameters
+    ----------
+    fixture : str
+        The fixture's path below the fixtures.
+    """
+    with pytest.raises(UnsupportedConstruct) as refused:
+        _rendered(_CASES[fixture])
+    assert refused.value.kinds == _REFUSED[fixture]
+
+
 def test_the_matrix_normal_observation_is_scored_as_given() -> None:
     """The observed matrix site that a row loop scores stays the argument."""
     for axis in ("row", "col"):
         source = _rendered(
             _FIXTURES / "steps" / f"observe_matrix_normal_{axis}_factor.qvr"
         )
-        assert source is not None
         arguments, _ = _model(source)
         assert arguments == ("v",)
         assert "v[m_Row,:,:] ~ MatrixNormal(" in source

@@ -28,7 +28,7 @@ from quivers.dsl import loads
 from quivers.dsl.parser import parse
 from quivers.qiec import broadcast_shared_data
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
 
 type Host = float | int | list[float] | list[int] | list[list[float]]
@@ -178,7 +178,7 @@ def _source(fixture: str) -> str:
 
 
 def _tensor(name: str, value: object) -> torch.Tensor:
-    """A host value as a tensor of its dtype.
+    """A host value as a tensor that holds it exactly.
 
     Parameters
     ----------
@@ -192,7 +192,7 @@ def _tensor(name: str, value: object) -> torch.Tensor:
     torch.Tensor
         The tensor.
     """
-    dtype = torch.long if name in _INTEGERS else torch.float32
+    dtype = torch.long if name in _INTEGERS else torch.float64
     return torch.as_tensor(value, dtype=dtype)
 
 
@@ -322,6 +322,33 @@ def test_both_execution_paths_score_the_independent_joint(case: str) -> None:
     assert len(_reference(case)) == len(_CASES[case][2])
 
 
+def test_an_installed_collector_keeps_its_own_validator(monkeypatch) -> None:
+    """A caller's context factory may reject an otherwise valid Fin 3 vector."""
+    from quivers.qiec.evaluator import RuntimeAttachments
+    from quivers.qiec.execution import ExecutionFailure
+    from quivers.qiec.program_runtime import ACCUMULATE_HANDLER
+
+    checked = []
+    bind = RuntimeAttachments.bind_handler
+
+    def refuse(value):
+        checked.append(value.tolist())
+        return False
+
+    def install(attachments, handler):
+        if handler.definition.name == ACCUMULATE_HANDLER:
+            create = handler.context_factory
+            handler = handler.with_(
+                context_factory=lambda: create().with_(input_validator=refuse)
+            )
+        return bind(attachments, handler)
+
+    monkeypatch.setattr(RuntimeAttachments, "bind_handler", install)
+    with pytest.raises(ExecutionFailure, match="return input of handler"):
+        _reference("logits-per-row")
+    assert checked == [[0, 2, 1, 2, 0]]
+
+
 @pytest.mark.parametrize(
     ("case", "backend"),
     [
@@ -355,6 +382,7 @@ def test_target_scores_the_reference_joint(
     _equivalence.assert_log_density_match(
         _reference(case),
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset(backend, parse(_source(fixture)), source),
         atol=_equivalence.adaptive_atol(
             n_obs=math.prod(shapes.get("y", shapes.get("choice", [1])))
         ),

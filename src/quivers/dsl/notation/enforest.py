@@ -31,6 +31,7 @@ from quivers.dsl.notation.table import (
     ShapeItem,
     SyntaxInfo,
     fail,
+    written_member,
 )
 from quivers.dsl.notation.tokens import (
     ReadToken,
@@ -40,7 +41,7 @@ from quivers.dsl.notation.tokens import (
     TokenName,
     TokenWord,
 )
-from quivers.qiec.names import split_module
+from quivers.structural.signature import Constructor
 
 type SortKey = tuple[str, str] | None
 """A signature and one of its sorts, or ``None`` when not yet known."""
@@ -628,24 +629,26 @@ class _Reader:
             self.reach(position)
         elif isinstance(token, TokenName):
             following = self.token(position + 1)
-            constructor = self.context.constructor(token)
+            constructors = self.context.constructors(token)
             if (
-                constructor is not None
+                constructors
                 and isinstance(following, TokenGroup)
                 and following.start == token.end
             ):
-                info, codomain = constructor
-                if _compatible((info.name, codomain), sort):
-                    for args in self.constructor_arguments(info, token, following):
+                for info, constructor in constructors:
+                    built = info.key(constructor.codomain)
+                    if not _compatible(built, sort):
+                        continue
+                    for args in self.constructor_arguments(
+                        info, constructor, following
+                    ):
                         found.append(
                             (
                                 position + 2,
                                 ParseConstructor(
-                                    op=self.context.flat_constructor(token),
-                                    args=args,
-                                    token=token,
+                                    op=constructor.name, args=args, token=token
                                 ),
-                                (info.name, codomain),
+                                built,
                             )
                         )
             else:
@@ -678,7 +681,7 @@ class _Reader:
         return result
 
     def constructor_arguments(
-        self, info: SyntaxInfo, head: TokenName, group: TokenGroup
+        self, info: SyntaxInfo, constructor: Constructor, group: TokenGroup
     ) -> list[tuple[ParseArgument, ...]]:
         """Read the arguments of ``Op(...)``.
 
@@ -686,8 +689,8 @@ class _Reader:
         ----------
         info : SyntaxInfo
             The constructor's signature.
-        head : TokenName
-            The constructor as written.
+        constructor : Constructor
+            The constructor.
         group : TokenGroup
             The parenthesized arguments.
 
@@ -696,7 +699,6 @@ class _Reader:
         list[tuple[ParseArgument, ...]]
             Each reading of the arguments.
         """
-        constructor = info.signature.constructors[self.context.flat_constructor(head)]
         inner = _Reader(group.items, self.context)
         partial: list[tuple[int, tuple[ParseArgument, ...]]] = [(0, ())]
         for position in range(constructor.arity):
@@ -711,6 +713,13 @@ class _Reader:
                     start = at + 1
                 if not info.is_object(argument_sort):
                     literal = inner.token(start)
+                    if (
+                        isinstance(literal, TokenName)
+                        and info.signature.sorts[argument_sort].kind == "index"
+                    ):
+                        named = ArgumentTerm(node=ParseName(token=literal))
+                        following.append((start + 1, (*args, named)))
+                        continue
                     if isinstance(literal, TokenLiteral):
                         following.append(
                             (start + 1, (*args, ArgumentLiteral(literal=literal)))
@@ -731,7 +740,7 @@ class _Reader:
                         inner.reach(cursor)
                         continue
                     for end, body, _ in inner.expression(
-                        cursor + 1, (info.name, argument_sort)
+                        cursor + 1, info.key(argument_sort)
                     ):
                         following.append(
                             (
@@ -743,7 +752,7 @@ class _Reader:
                             )
                         )
                     continue
-                for end, node, _ in inner.expression(start, (info.name, argument_sort)):
+                for end, node, _ in inner.expression(start, info.key(argument_sort)):
                     following.append((end, (*args, ArgumentTerm(node=node))))
             partial = following
         complete = [args for end, args in partial if end == len(group.items)]
@@ -766,13 +775,12 @@ class _Context:
                 continue
             self.by_level.setdefault(table.level(production), []).append(production)
         self.inner_failure: _Reader | None = None
-        self.local_constructors: dict[str, list[tuple[str, SyntaxInfo, str]]] = {}
+        self.local_constructors: dict[str, list[tuple[SyntaxInfo, Constructor]]] = {}
         for info in table.syntaxes:
-            for constructor in info.signature.constructors_t:
-                _, local = split_module(constructor.name)
-                self.local_constructors.setdefault(local, []).append(
-                    (constructor.name, info, constructor.codomain)
-                )
+            for constructor in info.declared:
+                self.local_constructors.setdefault(
+                    written_member(constructor), []
+                ).append((info, constructor))
 
     def note_inner(self, reader: _Reader) -> None:
         current = self.inner_failure
@@ -796,20 +804,16 @@ class _Context:
         ]
 
     def sort_of(self, production: Production) -> SortKey:
-        return (production.syntax, production.sort)
+        return self.table.syntax(production.syntax).key(production.sort)
 
     def operand_sort(self, production: Production, hole: str) -> SortKey:
-        return (production.syntax, production.hole(hole).sort)
+        info = self.table.syntax(production.syntax)
+        return info.key(production.hole(hole).sort)
 
-    def constructor(self, token: TokenName) -> tuple[SyntaxInfo, str] | None:
-        found = self.local_constructors.get(token.text, [])
-        if not found:
-            return None
-        _, info, codomain = found[0]
-        return info, codomain
-
-    def flat_constructor(self, token: TokenName) -> str:
-        return self.local_constructors[token.text][0][0]
+    def constructors(
+        self, token: TokenName
+    ) -> tuple[tuple[SyntaxInfo, Constructor], ...]:
+        return tuple(self.local_constructors.get(token.text, ()))
 
 
 def _uses(node: ParseNode) -> list[tuple[ParseUse, int, ParseNode]]:

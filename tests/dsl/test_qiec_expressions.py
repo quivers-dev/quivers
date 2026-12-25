@@ -325,7 +325,7 @@ def test_factor_cases_bind_their_labels_as_indices() -> None:
 object K : FinSet 3
 
 define table(offset : Real, xs : Real[Fin 3]) : Real[Fin 3, Fin 2] !{} =
-    let rows = factor i : K in { 2 -> [xs[i], real(i)], 0 -> [xs[i], real(i)], 1 -> (factor j : FinSet 2 in xs[i + j]) + real(i) }
+    let rows = factor i : K in { 2 => [xs[i], real(i)], 0 => [xs[i], real(i)], 1 => (factor j : FinSet 2 in xs[i + j]) + real(i) }
     return rows + offset
 """
     module = lower_qvr_to_qiec(parse(source), file_path="factor-cases.qvr")

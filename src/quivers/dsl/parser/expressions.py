@@ -62,36 +62,31 @@ from quivers.dsl.ast_nodes import (
     ObjectProduct,
     ObjectSlash,
 )
+from quivers.dsl.ast_nodes.declarations import ObjectOfType
+from quivers.dsl.ast_nodes.qiec import (
+    QiecIndexLiteral,
+    QiecProductType,
+    QiecStaticArgument,
+    QiecSumType,
+    QiecTypeApplication,
+    QiecTypeName,
+)
 from quivers.dsl.parser._helpers import _required_field, _required_text
 from quivers.dsl.ast_nodes.objects import (
     ObjectFeatures,
+    ObjectNegated,
     ObjectOffset,
     ObjectScope,
     ObjectText,
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_member_path
+from quivers.dsl.spaces import SPACE_NAMES
 from quivers.qiec.names import quoted_member_name, unquote_member
 
 # ---------------------------------------------------------------------------
 # type expressions
 # ---------------------------------------------------------------------------
-
-_CONTINUOUS_CTORS = frozenset(
-    {
-        "Real",
-        "Simplex",
-        "Sphere",
-        "Ball",
-        "CholeskyFactor",
-        "Covariance",
-        "Correlation",
-        "Orthogonal",
-        "Stiefel",
-        "LowerTriangular",
-        "Diagonal",
-    }
-)
 
 
 def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
@@ -105,11 +100,16 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
         # program's string literal does, so the two denote one value.
         return ObjectText(value=t.text(vid)[1:-1], line=line, col=col)
     if k == "object_atom":
+        # `Real` and `Complex` as type arguments are atoms of one keyword.
         kids = t.positional(vid)
-        if not kids:
-            raise ParseError(f"object_atom {vid} has no child")
-        return TypeName(name=t.text(kids[0]), line=line, col=col)
-    if k == "object_paren":
+        return TypeName(name=t.text(kids[0] if kids else vid), line=line, col=col)
+    if k in ("object_sum", "object_difference"):
+        return ObjectCoproduct(components=tuple(_sum_terms(t, vid)), line=line, col=col)
+    if k == "object_negative":
+        return ObjectNegated(
+            value=_walk_type(t, t.positional(vid)[0]), line=line, col=col
+        )
+    if k in ("object_paren", "object_number_paren"):
         return _walk_type(t, t.positional(vid)[0])
     if k == "object_product":
         return ObjectProduct(
@@ -168,10 +168,9 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
         if base_vid is None or offset_vid is None:
             raise ParseError(f"object_offset missing base/offset at {vid}")
         base = _walk_type(t, base_vid)
-        if not isinstance(base, TypeName) or base.name.isdigit():
-            raise ParseError(
-                f"line {line}, col {col}: `+ {t.text(offset_vid)}` adds a numeral "
-                "to a variable, as in `N + 1`"
+        if not isinstance(base, TypeName):
+            return ObjectCoproduct(
+                components=tuple(_sum_terms(t, vid)), line=line, col=col
             )
         return ObjectOffset(
             variable=base.name, offset=int(t.text(offset_vid)), line=line, col=col
@@ -211,8 +210,8 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
         )
     if k == "continuous_constructor":
         ctor = _constructor_name(t, vid)
-        if ctor not in _CONTINUOUS_CTORS:
-            raise ParseError(f"unknown continuous constructor {ctor!r} at {vid}")
+        if ctor not in SPACE_NAMES:
+            raise ParseError(f"unknown space constructor {ctor!r} at {vid}")
         args, kwargs = _walk_constructor_args(t, vid)
         return ContinuousConstructor(
             constructor=ctor,  # type: ignore[arg-type]
@@ -222,6 +221,131 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
             col=col,
         )
     raise ParseError(f"unexpected type-expression kind: {k}")
+
+
+def _walk_object_position(t: _Tree, vid: str) -> ObjectExpr:
+    """Walk a domain or codomain, whose applied names are types.
+
+    ``P[R, 3]`` is an atom at features in a deduction's rules; where an
+    object stands it is the type ``P`` at its static arguments, naming the
+    object of that type's values.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The object expression.
+
+    Returns
+    -------
+    ObjectExpr
+        The expression, an `ObjectOfType` for each applied name.
+
+    Raises
+    ------
+    ParseError
+        If an argument is no type and no index.
+    """
+    return _objects_of_types(_walk_type(t, vid))
+
+
+def _objects_of_types(expr: ObjectExpr) -> ObjectExpr:
+    """Read the applied names of an object expression as types.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The expression.
+
+    Returns
+    -------
+    ObjectExpr
+        The expression with each applied name an `ObjectOfType`.
+
+    Raises
+    ------
+    ParseError
+        If an argument is no type and no index.
+    """
+    if isinstance(expr, ObjectProduct | ObjectCoproduct):
+        return expr.with_(
+            components=tuple(_objects_of_types(item) for item in expr.components)
+        )
+    if isinstance(expr, ObjectFeatures):
+        return ObjectOfType(type_expr=_applied_type(expr), line=expr.line, col=expr.col)
+    return expr
+
+
+def _applied_type(expr: ObjectFeatures) -> QiecTypeApplication:
+    """The type application an applied name writes.
+
+    Parameters
+    ----------
+    expr : ObjectFeatures
+        The name at its arguments.
+
+    Returns
+    -------
+    QiecTypeApplication
+        The application.
+
+    Raises
+    ------
+    ParseError
+        If an argument is no type and no index.
+    """
+    return QiecTypeApplication(
+        constructor=expr.atom,
+        static_arguments=tuple(_applied_argument(item) for item in expr.features),
+        line=expr.line,
+        col=expr.col,
+    )
+
+
+def _applied_argument(expr: ObjectExpr) -> QiecStaticArgument:
+    """The static argument an object expression writes in an applied type.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The argument.
+
+    Returns
+    -------
+    QiecStaticArgument
+        An index literal for a numeral, a type for a name, an applied
+        name, or a product or sum of types.
+
+    Raises
+    ------
+    ParseError
+        If the expression is another form, such as a constructor call.
+    """
+    if isinstance(expr, TypeName):
+        if expr.name.isdigit():
+            return QiecIndexLiteral(value=int(expr.name), line=expr.line, col=expr.col)
+        return QiecTypeName(name=expr.name, line=expr.line, col=expr.col)
+    if isinstance(expr, ObjectFeatures):
+        return _applied_type(expr)
+    if isinstance(expr, ObjectProduct):
+        return QiecProductType(
+            components=tuple(_applied_argument(item) for item in expr.components),
+            line=expr.line,
+            col=expr.col,
+        )
+    if isinstance(expr, ObjectCoproduct):
+        return QiecSumType(
+            summands=tuple(_applied_argument(item) for item in expr.components),
+            line=expr.line,
+            col=expr.col,
+        )
+    raise ParseError(
+        f"line {expr.line}, col {expr.col}: an argument of a type in a domain or "
+        "codomain is a type or an index: a name, a numeral, an applied type, or a "
+        "product or sum of these; for another argument, declare the type as "
+        "`family T : Type = ...` and name `T`"
+    )
 
 
 def _constructor_name(t: _Tree, vid: str) -> str:
@@ -300,6 +424,47 @@ def _constructor_kwarg_value(t: _Tree, vid: str) -> float | int | str:
             return float(text)
         raise ParseError(f"unexpected signed_number child kind {inner_kind!r} at {vid}")
     raise ParseError(f"unexpected constructor kwarg value kind: {k}")
+
+
+def _sum_terms(t: _Tree, vid: str) -> list[ObjectExpr]:
+    """The terms of a sum of numbers or strings, in the order written.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        A sum, a difference, or one term.
+
+    Returns
+    -------
+    list[ObjectExpr]
+        The terms its left-associative spine adds, a subtracted one an
+        `ObjectNegated`; a parenthesized sum is one term.
+
+    Raises
+    ------
+    ParseError
+        If a sum lacks an operand.
+    """
+    k = t.kind(vid)
+    if k not in (
+        "object_offset",
+        "object_coproduct",
+        "object_sum",
+        "object_difference",
+    ):
+        return [_walk_type(t, vid)]
+    first, last = ("base", "offset") if k == "object_offset" else ("left", "right")
+    left_vid = t.field(vid, first)
+    right_vid = t.field(vid, last)
+    if left_vid is None or right_vid is None:
+        raise ParseError(f"{k} missing {first}/{last} at {vid}")
+    right = _walk_type(t, right_vid)
+    if k == "object_difference":
+        line, col = t.line_col(right_vid)
+        right = ObjectNegated(value=right, line=line, col=col)
+    return [*_sum_terms(t, left_vid), right]
 
 
 def _flatten_type(t: _Tree, vid: str, op_kind: str) -> list[ObjectExpr]:
@@ -407,7 +572,10 @@ def _walk_expr(t: _Tree, vid: str) -> Expr:
             raise ParseError(f"morphism_call missing callee at {vid}")
         reference, members = split_member_path(t, callee_vid)
         arg_vids = tuple(t.fields(vid, "args"))
-        static_args = tuple(t.text(av) for av in t.fields(vid, "static_args"))
+        static_args = tuple(
+            _QIEC_STATIC_WALKERS[t.kind(av)](t, av)
+            for av in t.fields(vid, "static_args")
+        )
         if members:
             if static_args:
                 raise ParseError(
@@ -815,6 +983,11 @@ _BINARY_OPERATORS = frozenset(
 )
 
 
+_QIEC_STATIC_WALKERS: dict[str, Callable[[_Tree, str], QiecStaticArgument]] = {}
+"""The walker of a ``qiec_static_argument`` wrapper, registered by the QIEC
+parser module on import for the same reason as `_QIEC_VALUE_WALKERS`."""
+
+
 _QIEC_VALUE_WALKERS: dict[str, Callable[[_Tree, str], LetExprNode]] = {}
 """Walkers for the QIEC value forms that sit inside the expression tree.
 
@@ -825,11 +998,29 @@ expressions in turn.
 
 
 def _walk_let_arguments(
-    t: _Tree, vid: str
+    t: _Tree, vid: str, field: str = "args"
 ) -> tuple[tuple[LetExprNode, ...], tuple[str, ...]]:
+    """Walk the arguments of an application, positional or named.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The application vertex.
+    field : str
+        The field its arguments sit under.
+
+    Returns
+    -------
+    tuple[tuple[LetExprNode, ...], tuple[str, ...]]
+        The argument values in written order, and their parallel names
+        with an empty name for a positional argument; the names are empty
+        when every argument is positional.
+    """
     args: list[LetExprNode] = []
     names: list[str] = []
-    for argument in t.fields(vid, "args"):
+    for argument in t.fields(vid, field):
         if t.kind(argument) == "let_named_argument":
             names.append(t.text(_required_field(t, argument, "name")))
             args.append(_walk_let_arith(t, _required_field(t, argument, "value")))

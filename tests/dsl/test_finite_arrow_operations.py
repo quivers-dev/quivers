@@ -31,9 +31,12 @@ object C : FinSet 4
 object D : FinSet 2
 object AB : A * B
 object AC : A * C
-object Out : Real 1
+object Three : Real 3
+object Four : Real 4
+object Six : Real 6
+object Fans : Real 32
 
-export program arrows(p : Mor[A, A], f : Mor[B, C], g : Mor[B, D], h : Mor[AC, B], packed : Mor[AB, AC]) : A -> Out
+export program arrows(p : Mor[A, A], f : Mor[B, C], g : Mor[B, D], h : Mor[AC, B], packed : Mor[AB, AC]) : A -> Three * Three * Four * Four * Six * Fans
     let forward = p @ f >> h
     let reverse = h << p @ f
     let diagonal = (p @ f).trace(A)

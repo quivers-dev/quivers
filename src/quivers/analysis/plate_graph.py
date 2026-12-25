@@ -39,6 +39,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.dsl.let_expr_traversal import free_let_names
 from quivers.dsl.ast_nodes import (
     DrawArg,
     DrawArgDist,
@@ -46,6 +47,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgList,
     DrawArgName,
     DrawArgNamed,
+    DrawArgValue,
     LetStep,
     MarginalizeStep,
     ObserveStep,
@@ -286,7 +288,8 @@ def _step_args(step: object) -> tuple[str, ...]:
     """Variable references a step depends on. Pattern-matches each
     `DrawArg` tagged variant to its structured content: a
     `DrawArgName` contributes one identifier; a `DrawArgIndex`
-    contributes its base name plus every index identifier. Numeric
+    contributes its base name plus every index identifier, and a
+    `DrawArgValue` every name its expression reads. Numeric
     literals (`DrawArgScalar`), nested distribution calls
     (`DrawArgDist`), and list literals (`DrawArgList`) contribute
     no plate-graph edges. Legacy bare-string args from
@@ -309,9 +312,12 @@ def _step_args(step: object) -> tuple[str, ...]:
         if isinstance(a, DrawArgIndex):
             if a.name:
                 out.append(a.name)
-            out.extend(a.indices)
+            for index in a.indices:
+                out.extend(free_let_names(index))
         elif isinstance(a, DrawArgName):
             out.append(a.text)
+        elif isinstance(a, DrawArgValue):
+            out.extend(free_let_names(a.value))
         elif isinstance(a, str):
             out.append(a)
 

@@ -1,0 +1,12 @@
+{
+  "package": "quivers 0.97.0",
+  "axis": {
+    "source": "index Dir = Fwd | Bwd\n\ndefine weights() : Real[Dir] !{} =\n    return for d : Dir. 1.5\n\ndefine shift(x : Real[Dir, Fin 2]) : Real[Dir, Fin 2] !{} =\n    return for d : Dir, j : Fin 2. x[d, j] + real(int(j))\n\ndefine main() : Real !{} =\n    let w <- weights()\n    let x = for d : Dir, j : Fin 2. 10.0 * real(int(j)) + 1.0\n    let y <- shift(x)\n    return w[Fwd] + 2.0 * w[Bwd] + y[Bwd, 1]\n",
+    "value": 16.5
+  },
+  "program": {
+    "source": "index Dir = Fwd | Bwd\n\nobject Row : FinSet 1\nobject Out : Real 1\n\ndefine table() : Real[Dir] !{} =\n    return for d : Dir. 2.0\n\ndefine weighted() : Real !{} =\n    let t <- table()\n    return t[Fwd] + 3.0 * t[Bwd]\n\nprogram p : Row -> Out\n    let total <- weighted()\n    observe y <- Normal(loc=total, scale=1.0)\n    return total\nexport p\n",
+    "value": 8.0,
+    "log_joint": -29.043938533204674
+  }
+}

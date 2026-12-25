@@ -17,9 +17,12 @@
 ; ---------------------------------------------------------------------------
 
 [
+  "Complex"
   "Fin"
+  "FinSet"
   "Int"
   "Item"
+  "Real"
   "aff"
   "algebra"
   "along"
@@ -93,6 +96,7 @@
   "for"
   "forall"
   "foreign"
+  "formers"
   "forwards"
   "free"
   "freeze"
@@ -220,6 +224,7 @@
   "unary"
   "union"
   "unique"
+  "unit"
   "unknown"
   "update"
   "using"
@@ -250,6 +255,7 @@
 [
   "Ball"
   "CholeskyFactor"
+  "Complex"
   "Correlation"
   "Covariance"
   "Diagonal"
@@ -314,7 +320,6 @@
     "InverseWishart"
     "Kumaraswamy"
     "LKJCholesky"
-    "LKJCorrelationFactor"
     "Laplace"
     "LogGamma"
     "LogNormal"
@@ -561,6 +566,7 @@
     "re"
     "real"
     "reciprocal"
+    "reindex_axis"
     "relu"
     "relu6"
     "resample_poly"
@@ -842,6 +848,7 @@
 ; Object atoms in expression position.
 (object_atom (identifier) @type)
 (object_effect_apply effect: (identifier) @type)
+(option_type constructor: (identifier) @type)
 
 ; Latent / kernel morphism families (initializer).
 (morphism_init_family family: (identifier) @type)
@@ -856,6 +863,7 @@
 ; Structural-compression declarations.
 (syntax_decl      name: (identifier) @type)
 (syntax_decl      params: (identifier) @type.parameter)
+(syntax_decl      extends: (identifier) @type)
 (sort_decl        name: (identifier) @type)
 (constructor_decl name: (identifier) @constructor)
 (constructor_decl codomain: (identifier) @type)
@@ -864,6 +872,7 @@
 (argument_variable sort: (identifier) @type)
 (argument_variable annotation: (identifier) @variable.parameter)
 (equation_decl    name: (identifier) @function)
+(law_decl         name: (identifier) @function)
 (object_term_application head: (identifier) @constructor)
 (object_term_instantiation head: (identifier) @variable)
 (object_term_abstraction names: (identifier) @variable.parameter)

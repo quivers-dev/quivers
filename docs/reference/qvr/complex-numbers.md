@@ -101,7 +101,9 @@ Both families take a `Real` argument wherever they take a `Complex` one (a real 
 object Dim : FinSet 2
 object One : FinSet 1
 
-program spectral(mu : Complex[Fin Dim]) : One -> One
+object ComplexValues : Complex 1
+
+program spectral(mu : Complex[Fin Dim]) : One -> ComplexValues
     let z <- sample ComplexNormal(loc=mu, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=Dim]
     return z
 

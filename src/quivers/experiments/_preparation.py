@@ -13,6 +13,7 @@ import torch
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 
+from quivers.dsl.modules.elaborate import written_message, written_refusal
 from quivers.dsl.ast_nodes import (
     Module,
     QiecCallComputation,
@@ -26,7 +27,7 @@ from quivers.dsl.ast_nodes.experiments import (
 )
 from quivers.dsl._row_elaboration import match_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
+from quivers.dsl.term_elaboration import checked_elaborator
 from quivers.dsl.row_inference import InferenceError, _Inference
 from quivers.experiments._dependencies import content_path
 from quivers.experiments.data import checked_data_reader
@@ -56,7 +57,6 @@ from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
     reached_handlers,
-    validate_module,
 )
 from quivers.qiec.numbers import NumberDomain, machine_value
 from quivers.qiec.program_runtime import foreign_handler_configuration
@@ -109,26 +109,7 @@ class _Bindings:
     """Elaborate experiment expressions against the checked module."""
 
     def __init__(self, source: Module, module: QiecModule, file: str) -> None:
-        self.lowerer = _Elaborator(
-            QvrQiecSource(
-                syntax=source,
-                module_name=module.module,
-                file_path=file,
-                distribution_families=module.distribution_families,
-            )
-        )
-        lowerer = self.lowerer
-        lowerer.registry = validate_module(module)
-        lowerer.index_sorts.update((item.name, item) for item in module.index_sorts)
-        lowerer.families.update((item.name, item) for item in module.families)
-        lowerer.constructors.update((item.name, item) for item in module.constructors)
-        lowerer.effects.update((item.ref.name, item) for item in module.effects)
-        lowerer.instances.update((item.name, item) for item in module.instances)
-        lowerer.handlers.update((item.name, item) for item in module.handlers)
-        lowerer.computation_signatures.update(
-            (item.name, lowerer.registry.computation(item.id))
-            for item in module.computations
-        )
+        self.lowerer = checked_elaborator(module, source, file)
         self.file = file
 
     def input_types(
@@ -248,8 +229,8 @@ class _Bindings:
                 f"expected {render_static(expected)}",
             )
         return NamedComputation(
-            id=ComputationId.derive(
-                lowerer.source.module_name, "experiment-binding", entry
+            id=ComputationId.owned(
+                lowerer.source.module_name, entry, "experiment-binding", entry
             ),
             name=entry,
             telescope=(),
@@ -369,6 +350,45 @@ def check_experiment_scope(
         If the entry is not in the module, a typed input's type differs
         from the parameter it fills, or a let or null clause does not
         check.
+    """
+    try:
+        return _experiment_scope(
+            module, syntax, file, experiment, entry=entry, upstream_types=upstream_types
+        )
+    except ExperimentError as error:
+        # the checker names a type's parts by their flat names
+        raise error.with_message(
+            written_message(error.message, error.line, syntax.spellings)
+        ) from error
+    except QiecDiagnosticError as error:
+        raise error.with_message(written_refusal(error, syntax.spellings)) from error
+
+
+def _experiment_scope(
+    module: QiecModule,
+    syntax: Module,
+    file: str,
+    experiment: ExperimentDecl,
+    *,
+    entry: str | None = None,
+    upstream_types: Mapping[str, TypeExpr] | None = None,
+) -> ExperimentScope:
+    """The scope `check_experiment_scope` gives, its refusals naming flat names.
+
+    Parameters
+    ----------
+    module, syntax, file, experiment, entry, upstream_types
+        As `check_experiment_scope` takes them.
+
+    Returns
+    -------
+    ExperimentScope
+        The scope.
+
+    Raises
+    ------
+    ExperimentError
+        As `check_experiment_scope` raises it, before its names are written.
     """
     target_name = experiment.program if entry is None else entry
     program = next((item for item in module.entries if item.name == target_name), None)

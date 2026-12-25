@@ -69,6 +69,14 @@ which the QIEC checker checks with the rest of the program. It checks exactly wh
 called at the specified type and its effects are among the specified ones, which is the subtyping
 of the computation item: $w_f$ *is* the coercion.
 
+A [theory](theories.md) $T$ without dependent sorts denotes a signature $\llbracket T \rrbracket$: an
+abstract type for each sort, a function for each operation, and the theory's equations as laws. A
+module that matches $\llbracket T \rrbracket$ is a model of $T$, and a model
+$\mathcal{M}$ of $T$ is the module whose items are the declarations that interpret $T$'s symbols, so
+$\mathcal{M}$ matches $\llbracket T \rrbracket$. A view $v : T \to S$ into a signature adds the
+equations $v(l) = v(r)$ to the laws of $S$: a module satisfies them exactly when its reduct along
+$v$ is a model of $T$.
+
 Transparent ascription `M : S` keeps $M$'s identity and exports only $S$'s items, so the realization
 stays visible [@leroy1995applicative]. Sealing `M :> S` is the coercion followed by packing: the
 result is a new identity $(\iota_M :> S)\#s$ whose abstract families are known only through $S$.
@@ -87,11 +95,22 @@ Static interpretation produces two programs from one module graph.
   computation is a postulate, `define f(x̄) : B !{ε} = f(x̄)`, which has its specified type and is
   never run; a manifest item is its declaration; a family equal to a type or constrained by
   sharing is that type. Each functor's body, and each computation with module parameters, is
-  included once at its own parameters, $\sigma(\iota_F\#x) = \iota_F\#x$. And every match adds its
+  included once at its own parameters, $\sigma(\iota_F\#x) = \iota_F\#x$, and a functor's body is
+  matched there against its result signature, when it has one. And every match adds its
   witnesses.
 
 Compiling the checking program checks generic code against its parameters' signatures alone,
 client code against sealed signatures alone, and every match.
+
+The checking program records its postulates as its *abstract computations*
+([`QiecModule.abstract`](../api/qiec/module.md)), and it is marked as a checking program, the only
+kind of module that may have them. A signature states a computation's type, not every property code may
+need of it. Where code needs such a property of a computation it calls, as a
+[rule guard](../reference/qvr/composable-deductions.md) needs the computations it calls to
+terminate, the checking program checks the code relative to the postulate, taking the property
+as given. The run-time program replaces each postulate by the argument's computation, so each
+instance checks the property on the computation it supplies, and an argument without it is
+refused at the application that supplies it.
 
 ## Functors and the purity rule
 
@@ -132,7 +151,9 @@ and the witnesses. The argument that checking one licenses running the other has
    quantifier is instantiated by a known module.
 2. **Matches are checked where they occur.** Every application, ascription, sealing, and implicit
    resolution adds its match, so every realization $\theta$ used by the run-time program has been
-   checked.
+   checked. A functor's result ascription $F(\overline{x} : \overline{S}) : R$ is matched at the
+   skolems, so by step 1 it holds at every application, and no application refuses what the
+   functor's own match accepts.
 3. **Abstraction is respected.** The checker types clients of a sealed module against the
    sealing's skolems. The resulting typing holds for every realization of the sealed signature.
    By parametricity for modules [@crary2017modules; @sterling2021logical], a client computes
@@ -146,6 +167,19 @@ things are not checked here. Effect laws stated in a signature are local theorie
 instance, checked for every handler installed for it ([effects](effects.md)); and a deduction
 stated by its header is matched by its header alone, so generic code can use it only through
 items the signature declares.
+
+A signature's `equations` add a law obligation to a match
+([module calculus](module-calculus.md)): a concrete module is checked or tested as a model of the
+laws once the run-time program is compiled. A module known by its signature alone inside generic
+code (a parameter, a module item of one, a hole, a sealing of generic code) has no values to test
+a law on. It is known to satisfy the laws its signature states and no others, so a law owed of it is
+decided where the generic code is checked: one of those laws must relate the same sides, read
+through the realization $\theta$ up to the names of the variables and the direction, hold under the
+same guard or none, and be an equality or hold within the same or a smaller tolerance. This is
+sound, since every argument for the parameter is checked against its signature's laws where it is
+matched, and incomplete: a law that follows from the stated ones in any other way is refused. Any
+other generic module, a functor's body or an application at a parameter, owes its laws at each
+application, where $\theta$ makes it concrete.
 
 ## Generativity and identity
 

@@ -170,8 +170,14 @@ def plate_extents(run: RunContext) -> dict[str, int]:
     Raises
     ------
     ValueError
-        If two sites give one plate different extents.
+        If two sites give one plate different extents, or the program runs
+        its checked computation, which scores no subset of the rows.
     """
+    if run.kernel.program.no_steps is not None:
+        raise ValueError(
+            f"a plate cannot be subsampled here: {run.kernel.program.no_steps}, "
+            "which scores every row of a plate"
+        )
     extents: dict[str, int] = {}
     for step in run.kernel.steps:
         plates: tuple[tuple[str, int | None], ...] = ()

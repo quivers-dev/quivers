@@ -350,7 +350,7 @@ deduction Reading : Word -> Word [start=S]
     lexicon
         "item" : A = semantics
 
-program fit : A -> B [learnable]
+program fit : A -> B [posterior_of=categories]
     return categories
 
 ---
@@ -422,6 +422,8 @@ program fit : A -> B [learnable]
       (identifier))
     (option_block
       (option_entry
+        (identifier)
         (identifier)))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))

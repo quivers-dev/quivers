@@ -1,0 +1,422 @@
+{
+ "package": "quivers 0.97.0",
+ "cases": [
+  {
+   "name": "truth-as-real",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(x)\n    return r\nexport prog\n",
+   "site": false,
+   "value": 0.0,
+   "log_joint": -0.8658929371800754
+  },
+  {
+   "name": "truth-as-real",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(x)\n    return r\nexport prog\n",
+   "site": true,
+   "value": 1.0,
+   "log_joint": -0.5458929371800754
+  },
+  {
+   "name": "truth-negated",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(not x)\n    return r\nexport prog\n",
+   "site": false,
+   "value": 1.0,
+   "log_joint": -0.8658929371800754
+  },
+  {
+   "name": "truth-negated",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(not x)\n    return r\nexport prog\n",
+   "site": true,
+   "value": 0.0,
+   "log_joint": -0.5458929371800754
+  },
+  {
+   "name": "truth-as-int",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(int(x) + 1)\n    return r\nexport prog\n",
+   "site": false,
+   "value": 1.0,
+   "log_joint": -0.8658929371800754
+  },
+  {
+   "name": "truth-as-int",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(int(x) + 1)\n    return r\nexport prog\n",
+   "site": true,
+   "value": 2.0,
+   "log_joint": -0.5458929371800754
+  },
+  {
+   "name": "truth-aliased",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let t = x\n    let r = real(t)\n    return r\nexport prog\n",
+   "site": false,
+   "value": 0.0,
+   "log_joint": -0.8658929371800754
+  },
+  {
+   "name": "truth-aliased",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let t = x\n    let r = real(t)\n    return r\nexport prog\n",
+   "site": true,
+   "value": 1.0,
+   "log_joint": -0.5458929371800754
+  },
+  {
+   "name": "truth-passed",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let t <- flipped(x)\n    let r = real(t)\n    return r\nexport prog\n",
+   "site": false,
+   "value": 1.0,
+   "log_joint": -0.8658929371800754
+  },
+  {
+   "name": "truth-passed",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let t <- flipped(x)\n    let r = real(t)\n    return r\nexport prog\n",
+   "site": true,
+   "value": 0.0,
+   "log_joint": -0.5458929371800754
+  },
+  {
+   "name": "truth-scored",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    score s = real(x)\n    let r = 1.0\n    return r\nexport prog\n",
+   "site": false,
+   "value": 1.0,
+   "log_joint": -0.8658929371800754
+  },
+  {
+   "name": "truth-scored",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    score s = real(x)\n    let r = 1.0\n    return r\nexport prog\n",
+   "site": true,
+   "value": 1.0,
+   "log_joint": 0.45410706281992463
+  },
+  {
+   "name": "count-as-real",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(x)\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 3.0,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-as-real",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(x)\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 4.0,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-remainder",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(x % 2)\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 1.0,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-remainder",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(x % 2)\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 0.0,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-nested",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real((x + 1) % 3)\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 1.0,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-nested",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real((x + 1) % 3)\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 2.0,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-derived",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let k = x + 1\n    let r = real(k % 3)\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 1.0,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-derived",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let k = x + 1\n    let r = real(k % 3)\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 2.0,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-twice-derived",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let k = x + 1\n    let m = k * 2\n    let r = real(m % 5)\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 3.0,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-twice-derived",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let k = x + 1\n    let m = k * 2\n    let r = real(m % 5)\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 0.0,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-selecting",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = v[x]\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 3.5,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-selecting",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = v[x]\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 4.5,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-selecting-later",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = v[x + 1]\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 4.5,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-arithmetic",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = 0.5 * x + 1\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 2.5,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-arithmetic",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = 0.5 * x + 1\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 3.0,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-divided",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = x / 2\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 1,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-divided",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = x / 2\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 2,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-divides",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = 7 / x\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 2,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-divides",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = 7 / x\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 1,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-ordered",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(x < 3)\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 0.0,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-ordered",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = real(x < 3)\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 0.0,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-returned",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    return x\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 3,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-returned",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    return x\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 4,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-derived-divided",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let k = x + 2\n    let r = 0.5 * (k / 2)\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 1.0,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-derived-divided",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let k = x + 2\n    let r = 0.5 * (k / 2)\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 1.5,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-divided-by-real",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = x / 2.0\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 1.5,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-divided-by-real",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = x / 2.0\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 2.0,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-argument-derived",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let k = x + 1\n    let z <- sample Binomial(total_count=k, probs=1.0)\n    let r = real(z)\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 4.0,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-argument-derived",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    let x <- sample kernel\n    let k = x + 1\n    let z <- sample Binomial(total_count=k, probs=1.0)\n    let r = real(z)\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 5.0,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "count-observed",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    observe x <- kernel\n    let r = real(x % 2)\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "value": 1.0,
+   "log_joint": -3.0896341814991746
+  },
+  {
+   "name": "count-observed",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    observe x <- kernel\n    let r = real(x % 2)\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "value": 0.0,
+   "log_joint": -4.619922434316079
+  },
+  {
+   "name": "truth-observed",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    observe x <- kernel\n    let r = real(x)\n    return r\nexport prog\n",
+   "site": false,
+   "value": 0.0,
+   "log_joint": -0.8658929371800754
+  },
+  {
+   "name": "truth-observed",
+   "source": "object In : Real 1\nobject Draw : FinSet 2\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Bernoulli\n\nprogram prog(v : Real[Fin 5], y : Real) : In -> Out\n    observe x <- kernel\n    let r = real(x)\n    return r\nexport prog\n",
+   "site": true,
+   "value": 1.0,
+   "log_joint": -0.5458929371800754
+  },
+  {
+   "name": "count-drawn-in-place",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram inner : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    let r = real(x % 2)\n    return r\n\nprogram prog : In -> Out\n    let z <- program inner()\n    let r = 1.0 * z\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "site_name": "z$x",
+   "value": 1.0,
+   "log_joint": -4.053572714703847
+  },
+  {
+   "name": "count-drawn-in-place",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram inner : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    let r = real(x % 2)\n    return r\n\nprogram prog : In -> Out\n    let z <- program inner()\n    let r = 1.0 * z\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "site_name": "z$x",
+   "value": 0.0,
+   "log_joint": -5.583860967520752
+  },
+  {
+   "name": "count-returned-in-place",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram inner : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    let r = real(x % 2)\n    return x\n\nprogram prog : In -> Out\n    let z <- program inner()\n    let r = 1.0 * z\n    return r\nexport prog\n",
+   "site": [
+    3
+   ],
+   "site_name": "z",
+   "value": 3.0,
+   "log_joint": -4.053572714703847
+  },
+  {
+   "name": "count-returned-in-place",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\ndefine flipped(b : Bool) : Bool !{} =\n    return not b\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram inner : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    let r = real(x % 2)\n    return x\n\nprogram prog : In -> Out\n    let z <- program inner()\n    let r = 1.0 * z\n    return r\nexport prog\n",
+   "site": [
+    4
+   ],
+   "site_name": "z",
+   "value": 4.0,
+   "log_joint": -5.583860967520752
+  }
+ ]
+}

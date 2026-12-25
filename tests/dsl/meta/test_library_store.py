@@ -42,7 +42,7 @@ LATER_PROCESS = textwrap.dedent(
     phase._check_library = refuse
     source = '''family Shape : Type deriving (Eq, Show)
         constructor Dot : Shape
-        constructor Box : Int * Int -> Shape
+        constructor Box : Int, Int -> Shape
 
     define same(x : Shape, y : Shape) : Bool !{} =
         let result <- Shape.eq(x, y)

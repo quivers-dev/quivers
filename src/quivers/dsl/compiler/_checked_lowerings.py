@@ -24,6 +24,10 @@ import didactic.api as dx
 from quivers.dsl.ast_nodes import Module, Statement
 from quivers.dsl.ast_nodes.qiec import QiecRelationDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
+from quivers.dsl._effect_law_declarations import (
+    AssumedEffectInterchange,
+    AssumedEffectLaw,
+)
 from quivers.dsl.meta.provenance import GeneratedDeclaration, MetaProvenance
 from quivers.dsl.qiec_lowering import CheckedQvrQiec
 from quivers.qiec.module import QiecModule
@@ -186,7 +190,7 @@ def lowering_key(
     return tagged_digest(LOWERING_TAG, form)
 
 
-LOWERING_FORMAT = "checked-lowering/v2"
+LOWERING_FORMAT = "checked-lowering/v3"
 """The layout of a stored lowering; a payload of another layout is rebuilt."""
 
 
@@ -195,9 +199,10 @@ def encode_lowering(lowering: CheckedQvrQiec) -> bytes:
 
     The checked module and its interpretation bindings are written as one
     QIEC node table (`quivers.qiec.serialization.to_shared_data`), which
-    writes each distinct subterm once, and the
+    writes each distinct subterm once, the
     declarations the meta phase generated as the JSON of their surface
-    statements and provenance. The whole form is read back once and
+    statements and provenance, and the records of the effect laws and
+    interchanges taken as assumed as JSON. The whole form is read back once and
     compared with the lowering before it is handed out, which confirms the
     QIEC round trip of a module leaving the process as `exported` does.
     Reading the form back decodes data alone; no part of it names code to
@@ -238,6 +243,14 @@ def encode_lowering(lowering: CheckedQvrQiec) -> bytes:
                 for item in lowering.generated_declarations
             ],
             "local_arrow_programs": list(lowering.local_arrow_programs),
+            "assumed_effect_laws": [
+                json.loads(item.model_dump_json())
+                for item in lowering.assumed_effect_laws
+            ],
+            "assumed_effect_interchanges": [
+                json.loads(item.model_dump_json())
+                for item in lowering.assumed_effect_interchanges
+            ],
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -297,6 +310,14 @@ def decode_lowering(payload: bytes) -> CheckedQvrQiec:
             packed_interpretations=packed,
             generated_declarations=generated,
             local_arrow_programs=tuple(data["local_arrow_programs"]),
+            assumed_effect_laws=tuple(
+                AssumedEffectLaw.model_validate_json(json.dumps(item))
+                for item in data["assumed_effect_laws"]
+            ),
+            assumed_effect_interchanges=tuple(
+                AssumedEffectInterchange.model_validate_json(json.dumps(item))
+                for item in data["assumed_effect_interchanges"]
+            ),
         )
     except SerializationError:
         raise

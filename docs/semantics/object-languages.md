@@ -29,6 +29,24 @@ The standard library's `std.syntax.lambda` is a complete instance: a simply type
 calculus with products and a [monad](https://ncatlab.org/nlab/show/monad), its computation rules as oriented equations, and a paper
 notation (`λx. f x`, `⟨a, b⟩`, `m >>= λx. n`); `std.syntax.types` adds its typing judgment.
 
+## Extension
+
+`syntax Σ' extends Σ_1, ..., Σ_n` denotes the signature $\Sigma' = \Delta \cup \bigcup_i \Sigma_i$,
+where $\Delta$ holds the declared sorts, constructors and equations and the union identifies symbols by
+the syntax that declares them, so a shared $\Sigma_i$ is included once. Every constructor of $\Delta$
+builds a sort of $\Delta$. A term of an inherited sort $S$ is thus a term of the $\Sigma_i$ that
+declares it,
+
+$$
+T_{\Sigma'}(\Gamma)_S = T_{\Sigma_i}(\Gamma|_{\Sigma_i})_S,
+$$
+
+where $\Gamma|_{\Sigma_i}$ keeps the variables whose sorts $\Sigma_i$ has. The inclusion
+$\Sigma_i \hookrightarrow \Sigma'$ is conservative in both senses: it adds no term to an inherited sort,
+and since every equation of $\Delta$ relates terms of a sort of $\Delta$, no equality between
+inherited terms. The family $\Sigma'.S$ is therefore the family $\Sigma_i.S$, and a function defined by
+recursion on it stays total.
+
 ## 1. The layers and where they run
 
 Every layer elaborates to something the checked core can run or the host can decide, and nothing
@@ -79,10 +97,10 @@ exactly one solution.
 
 Terms are stored in [de Bruijn](https://en.wikipedia.org/wiki/De_Bruijn_index) form [@debruijn1972lambda]. Alpha-equivalent terms are thus
 the same value, and alpha-equality, hashing, and ordering are structural. Renaming and
-substitution are defined once for every signature by recursion on the binding arities, as in
-Autosubst [@stark2019autosubst], over one context in which the bound variables of every sort share
-one index space, where Autosubst 2 keeps one scope per sort of variables; the compiler generates them per sort as checked computations
-(`Σ.S.shift`, `Σ.S.subst.V`, `Σ.S.instantiate.V`, `Σ.S.occurs`), together with the structural
+substitution are defined once for every signature by recursion on the binding arities, with one
+index space for each sort of variables, as in Autosubst 2 [@stark2019autosubst]; the compiler
+generates them per sort as checked computations
+(`Σ.S.shift.V`, `Σ.S.subst.V`, `Σ.S.instantiate.V`, `Σ.S.occurs.V`), together with the structural
 `Σ.S.eq`, `Σ.S.ord`, and `Σ.S.hash`, and `Σ.S.show`, which prints with fresh names. Each generated
 operation agrees with its host counterpart in
 [`quivers.structural.binding`][quivers.structural.binding] on every term, which the test suite checks

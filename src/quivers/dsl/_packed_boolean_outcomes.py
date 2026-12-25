@@ -89,7 +89,9 @@ def declare_packed_boolean_computations(
             )
         token_type, _, mode, *table = low_level.parameters
         signature = ComputationSignature(
-            id=ComputationId.derive(elaborator.source.module_name, "computation", name),
+            id=ComputationId.owned(
+                elaborator.source.module_name, name, "computation", name
+            ),
             name=name,
             telescope=low_level.telescope,
             parameters=(token_type, mode, *table),

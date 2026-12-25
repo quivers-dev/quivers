@@ -198,8 +198,9 @@ including Barker's, and four with at most one.
 reads each goal item as a value that `reading` accepts, and
 [`host_result`](../api/structural/runtime.md#quivers.structural.runtime.host_result)
 returns the normal form as a term. We compare each normal form with a
-term that we construct independently, in which index zero refers to the
-innermost binder.
+term that we construct independently. A bound variable records its sort
+and its index among the binders of that sort. Here every binder has sort
+`Term`, and index zero refers to the innermost binder.
 
 ```python
 import itertools
@@ -219,7 +220,8 @@ ded = program.deductions["QScope"]
 const = lambda name: ("Const", name, ("Unknown", name))
 app = lambda f, a: ("App", f, a)
 lam = lambda body: ("Lam", body)
-var = lambda index: ("BoundVar", index)
+TERM_SORT = "Term"
+var = lambda index: ("BoundVar", TERM_SORT, index)
 
 
 def local_names(term):
@@ -276,7 +278,7 @@ def no_redex(term):
 
 def closed(term, depth=0):
     if term[0] == "BoundVar":
-        return 0 <= term[1] < depth
+        return term[1] == TERM_SORT and 0 <= term[2] < depth
     if term[0] == "Lam":
         return closed(term[1], depth + 1)
     if term[0] == "App":
@@ -317,7 +319,7 @@ def denote(term, model, env=()):
     if tag == "Const":
         return model[term[1]]
     if tag == "BoundVar":
-        return env[term[1]]
+        return env[term[2]]
     if tag == "Lam":
         return lambda individual: denote(term[1], model, (individual, *env))
     return denote(term[1], model, env)(denote(term[2], model, env))

@@ -53,6 +53,7 @@ from quivers.qiec.relations import (
     RationalRelationSpec,
 )
 from quivers.qiec.types import REAL, UNIT, TypeExpr
+from quivers.qiec.names import declaration_of
 
 
 _RELATION_SCORE_HANDLER_PREFIX = "__relation_score_"
@@ -93,7 +94,7 @@ def _relation_score_handler_id(
 
         fingerprint = fingerprint(relation)
         path += ("authored_topology", fingerprint)
-    return HandlerId.derive(module, *path, "handler")
+    return HandlerId.owned(module, declaration_of(path), *path, "handler")
 
 
 def _relation_score_handler_name(name: str) -> str:

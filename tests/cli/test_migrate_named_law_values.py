@@ -21,6 +21,7 @@ from quivers.qiec import (
     run_named,
 )
 from quivers.qiec.families import FAMILIES, FamilyParameter
+from quivers.qiec.serialization import FINGERPRINT_FORMAT, QIEC_WIRE_FORMAT
 
 
 _PREDECESSOR_CASES = json.loads(
@@ -67,15 +68,22 @@ def test_migrated_law_values_have_the_verified_v3_encoding(name):
 
     The cross-version comparison accounted for the ABI change, nominal ID
     derivation, effect-row order, generated member names, the added source
-    structures, and empty computation predicates. The v2 digests still
-    identify the original outputs of the pinned predecessor checker.
+    structures, and empty computation predicates; for the identity of a
+    generated handler, which its declaring module gives; for an index of a
+    draw argument, held as the expression a `let` holds; and for an
+    observed mixture, a measure whose mass the step divides out.
+    The v0.98.0 check also accounts for the finite classes and explicit
+    integer positions of the HMM and LDA, and the structural path of the
+    observation in the Gaussian mixture. The v2 digests still identify
+    the original outputs of the pinned predecessor checker.
     """
     case = _PREDECESSOR_CASES[name]
     migrated = compose_migration("v0.71.0", "HEAD")(case["source"].encode())
     checked = lower_qvr_to_qiec(parse(migrated), module_name=name)
     wire = _without_source_positions(json.loads(dumps(checked)))
+    assert wire["$schema"] == QIEC_WIRE_FORMAT
+    wire["$schema"] = FINGERPRINT_FORMAT
     encoded = json.dumps(wire, sort_keys=True, separators=(",", ":")).encode()
-    assert wire["$schema"] == "qiec-json/v3"
     assert hashlib.sha256(encoded).hexdigest() == case["migrated_v3_sha256"]
 
 
@@ -375,7 +383,7 @@ define supplied() : Sampleable[Real] !{} =
     migrated = compose_migration("v0.71.0", "HEAD")(source)
     assert migrated == source.replace(
         b"Normal(0.0, 1.0)", b"Normal(loc=0.0, scale=1.0)"
-    )
+    ).replace(b"read_law : Unit -> Sampleable[Real]", b"read_law : Sampleable[Real]")
     result = run_named(lower_qvr_to_qiec(parse(migrated)), "supplied")
     assert isinstance(result.value, RuntimeDistribution)
     assert float(result.value.log_prob(0.0)) == pytest.approx(

@@ -29,7 +29,7 @@ define transform[n : Nat, d : Nat, h : Nat, g : Nat, k : Nat, f : Nat](x : Real[
     let queries = matmul(z,q)
     let keys = matmul(z,key)
     let values = matmul(z,val)
-    let heads = for j : Fin h. j
+    let heads = for j : Fin h. int(j)
     let attended <- traverse(heads,j -> lookup(queries[j],keys[ix[j]],values[ix[j]],mask))
     let combined = sum over j : Fin h. matmul(attended[j],out[j])
     let y = x + combined

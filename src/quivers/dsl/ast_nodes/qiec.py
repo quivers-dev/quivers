@@ -17,7 +17,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers.dsl.ast_nodes._shared import OptionEntry, Statement
+from quivers.dsl.ast_nodes._shared import OptionEntry, OptionValue, Statement
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
 
@@ -47,6 +47,28 @@ class QiecTypeKind(QiecKindExpr):
     line: int = 0
     col: int = 0
     kind: Literal["qiec_type_kind"] = "qiec_type_kind"
+
+
+class QiecFiniteKind(QiecKindExpr):
+    """The kind ``FinSet`` of the value types with finitely many values.
+
+    A signature's ``family T : FinSet`` is matched by any type a tensor axis
+    ranges over, so generic code uses ``T`` as an axis, a ``for`` range or a
+    plate, its size known only where a module is given.
+
+    Parameters
+    ----------
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"qiec_finite_kind"``.
+    """
+
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_finite_kind"] = "qiec_finite_kind"
 
 
 class QiecEffectKind(QiecKindExpr):
@@ -229,10 +251,11 @@ class QiecUserIndexSort(QiecIndexSort):
     ----------
     name
         The sort's name.
-    scope
-        For a sort of a syntax written ``S[n]``, the variable ``n``: the
+    scopes
+        For a sort of a syntax written ``S[n, ...]``, the variables between
+        the brackets, one for each sort of variables its terms can hold: the
         binder ranges over the terms whose free variables all lie below
-        ``n``. ``None`` when unscoped.
+        them. Empty when unscoped.
     line
         The 1-based source line, or 0 when unknown.
     col
@@ -242,7 +265,7 @@ class QiecUserIndexSort(QiecIndexSort):
     """
 
     name: str
-    scope: str | None = None
+    scopes: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["qiec_user_index_sort"] = "qiec_user_index_sort"
@@ -391,13 +414,36 @@ class QiecTypeApplication(QiecTypeExpr):
     kind: Literal["qiec_type_application"] = "qiec_type_application"
 
 
+class OptionType(OptionValue):
+    """An option key bound to an applied type, such as ``type=D.Option[Int]``.
+
+    Parameters
+    ----------
+    type
+        The written type.
+    kind
+        The discriminator; always ``"option_type"``.
+    """
+
+    type: QiecTypeApplication
+    kind: Literal["option_type"] = "option_type"
+
+
 class QiecProductType(QiecTypeExpr):
-    """A finite product of value types.
+    """A finite product ``A * B * C``, one component per factor of an unparenthesized chain.
+
+    A parenthesized product is one component: ``(A * B) * C`` has two
+    components, the first of them a product, while ``A * B * C`` has three.
+    A component that is itself a product therefore always comes from
+    parentheses. In a static argument the same node is the size product
+    ``2 * n`` when the binder it instantiates is an index binder, so a
+    component there may be an index literal; elsewhere a component is a
+    type.
 
     Parameters
     ----------
     components
-        The component types, in order.
+        The factors, in order: at least two.
     line
         The 1-based source line, or 0 when unknown.
     col
@@ -406,10 +452,38 @@ class QiecProductType(QiecTypeExpr):
         The discriminator; always ``"qiec_product_type"``.
     """
 
-    components: tuple[QiecTypeExpr, ...]
+    components: tuple[QiecStaticArgument, ...]
     line: int = 0
     col: int = 0
     kind: Literal["qiec_product_type"] = "qiec_product_type"
+
+
+class QiecSumType(QiecTypeExpr):
+    """A positional sum ``A + B + C``, one summand per term of an unparenthesized chain.
+
+    A parenthesized sum is one summand: ``(A + B) + C`` has two summands,
+    the first of them a sum, while ``A + B + C`` has three. ``*`` binds
+    tighter than ``+``, so a summand may be a product. In a static argument
+    the same node is the size sum ``n + 1`` when the binder it instantiates
+    is an index binder, so a summand there may be an index literal;
+    elsewhere a summand is a type.
+
+    Parameters
+    ----------
+    summands
+        The summands, in order: at least two.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"qiec_sum_type"``.
+    """
+
+    summands: tuple[QiecStaticArgument, ...]
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_sum_type"] = "qiec_sum_type"
 
 
 class DerivingClass(dx.Model):
@@ -518,7 +592,11 @@ class QiecValueParameter(dx.Model):
     col: int = 0
 
 
-class QiecModuleSharing(dx.Model):
+class QiecModuleConstraint(dx.TaggedUnion, discriminator="kind"):
+    """A sharing constraint on a module parameter's signature."""
+
+
+class QiecModuleSharing(QiecModuleConstraint):
     """``with family T = U`` on a module parameter's signature.
 
     Parameters
@@ -531,12 +609,39 @@ class QiecModuleSharing(dx.Model):
         The 1-based source line, or 0 when unknown.
     col
         The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"qiec_module_sharing"``.
     """
 
     name: str
     type_expr: QiecTypeExpr
     line: int = 0
     col: int = 0
+    kind: Literal["qiec_module_sharing"] = "qiec_module_sharing"
+
+
+class QiecModuleAlphabetSharing(QiecModuleConstraint):
+    """``with alphabet A = B`` on a module parameter's signature.
+
+    Parameters
+    ----------
+    name
+        The alphabet item of the signature.
+    alphabet
+        The path of the alphabet it equals, as written.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"qiec_module_alphabet_sharing"``.
+    """
+
+    name: str
+    alphabet: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["qiec_module_alphabet_sharing"] = "qiec_module_alphabet_sharing"
 
 
 class QiecModuleBinder(dx.Model):
@@ -550,7 +655,7 @@ class QiecModuleBinder(dx.Model):
         The signature's name, as name resolution reads it; empty for a
         deduction parameter.
     constraints
-        Its ``with family`` constraints.
+        Its ``with family`` and ``with alphabet`` constraints, in order.
     core
         For ``module D : Deduction extends S``, the deduction signature
         ``S`` every deduction passed for it extends; empty otherwise.
@@ -570,7 +675,7 @@ class QiecModuleBinder(dx.Model):
 
     name: str
     signature: str
-    constraints: tuple[QiecModuleSharing, ...] = ()
+    constraints: tuple[QiecModuleConstraint, ...] = ()
     implicit: bool = False
     position: int = 0
     line: int = 0
@@ -652,21 +757,27 @@ isomorphic ones.
 
 
 class QiecConstructorValue(LetExprNode):
-    """A constructor applied to explicit static arguments, ``C[..](..)``.
+    """A constructor or function applied to explicit static arguments, ``C[..](..)``.
 
-    A constructor applied without static arguments is an ordinary call,
+    An application without static arguments is an ordinary call,
     [`LetExprCall`][quivers.dsl.ast_nodes.LetExprCall], resolved to the
-    constructor during elaboration.
+    constructor during elaboration. The head may also name a computation or
+    a builtin that takes static arguments, as in ``inj[1](x)`` or
+    ``reindex_axis[Fin 6](x, axis=0)``.
 
     Parameters
     ----------
     constructor
-        The constructor's name, qualified by its family as in
+        The constructor's or function's name, qualified by its family as in
         ``Vec.Cons`` when the bare name is ambiguous.
     static_arguments
         The family parameters and constructor-local static arguments.
     fields
-        The field values, in declaration order.
+        The argument values, in the order written.
+    field_names
+        The names of named arguments, parallel to ``fields``, with an empty
+        name for a positional argument; empty when every argument is
+        positional, as for [`LetExprCall`][quivers.dsl.ast_nodes.LetExprCall].
     line
         The 1-based source line.
     col
@@ -678,6 +789,7 @@ class QiecConstructorValue(LetExprNode):
     constructor: str
     static_arguments: tuple[QiecStaticArgument, ...] = ()
     fields: tuple[QiecValue, ...] = ()
+    field_names: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["qiec_constructor_value"] = "qiec_constructor_value"
@@ -774,6 +886,11 @@ class QiecConstructorPattern(QiecPattern):
         The constructor or pattern synonym named.
     static_binders
         The names the constructor's own static telescope binds.
+    positions
+        The static positions written instead of binders, as in the
+        injection ``inj[1](p)`` into the second summand of a sum; empty
+        when the brackets bind names or are absent. At most one of
+        ``static_binders`` and ``positions`` is non-empty.
     arguments
         The sub-patterns, one per field, in declaration order.
     line
@@ -786,6 +903,7 @@ class QiecConstructorPattern(QiecPattern):
 
     constructor: str
     static_binders: tuple[QiecTypeName, ...] = ()
+    positions: tuple[int, ...] = ()
     arguments: tuple[QiecPattern, ...] = ()
     line: int = 0
     col: int = 0
@@ -1702,6 +1820,10 @@ class QiecEffectLawDecl(Statement):
         The discriminator, always `"effect_law_decl"`.
     method
         The checking method requested for each listed handler.
+    assumed
+        Whether the author takes the law as an axiom: a law the method
+        cannot decide is then recorded as assumed rather than refused. A
+        law the method decides is decided either way.
     """
 
     name: str
@@ -1715,6 +1837,7 @@ class QiecEffectLawDecl(Statement):
     col: int = 0
     kind: Literal["effect_law_decl"] = "effect_law_decl"
     method: Literal["finite", "polynomial", "rational"] = "finite"
+    assumed: bool = False
 
 
 class QiecBernoulliCompletionDecl(Statement):
@@ -1891,6 +2014,10 @@ class QiecHandlerInterchangeDecl(Statement):
         The 1-based source line and 0-based column.
     kind
         The discriminator, always `"handler_interchange_decl"`.
+    assumed
+        Whether the author takes the interchange as an axiom: one the
+        finite method cannot decide is then recorded as assumed rather
+        than refused. One the method decides is decided either way.
     """
 
     name: str
@@ -1901,6 +2028,7 @@ class QiecHandlerInterchangeDecl(Statement):
     line: int = 0
     col: int = 0
     kind: Literal["handler_interchange_decl"] = "handler_interchange_decl"
+    assumed: bool = False
 
 
 type QiecHandlerImplementation = Literal["authored", "foreign"]
@@ -2002,6 +2130,12 @@ class QiecComputationDecl(Statement):
         each with its position among all parameters. Static interpretation
         specializes the computation at every module argument and removes
         them, so no compiled computation has one.
+    of_prelude
+        Whether the meta-phase library generated the computation as a class
+        instance at a builtin type, such as ``String.eq``. No module declares
+        a builtin type, so none declares the instance: it belongs to the
+        prelude, whichever program it is generated in and however often that
+        program is expanded. No source form sets it.
     """
 
     name: str
@@ -2016,6 +2150,7 @@ class QiecComputationDecl(Statement):
     kind: Literal["computation_decl"] = "computation_decl"
     locals: tuple[QiecComputationDecl, ...] = ()
     module_parameters: tuple[QiecModuleBinder, ...] = ()
+    of_prelude: bool = False
 
 
 class QiecDistributionDecl(Statement):
@@ -2665,6 +2800,7 @@ class QiecStringGraphScoreDecl(Statement):
 
 __all__ = [
     "QiecKindExpr",
+    "QiecFiniteKind",
     "QiecTypeKind",
     "QiecEffectKind",
     "QiecIndexExpr",
@@ -2681,6 +2817,8 @@ __all__ = [
     "QiecTypeBinder",
     "QiecIndexBinder",
     "QiecModuleBinder",
+    "QiecModuleAlphabetSharing",
+    "QiecModuleConstraint",
     "QiecModuleSharing",
     "QiecEffectBinder",
     "QiecIndexConstructor",
@@ -2689,6 +2827,7 @@ __all__ = [
     "QiecTypeName",
     "QiecTypeApplication",
     "QiecProductType",
+    "QiecSumType",
     "QiecFunctionType",
     "QiecEffectRef",
     "QiecRowEntry",

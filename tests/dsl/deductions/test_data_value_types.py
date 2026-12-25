@@ -69,7 +69,7 @@ syntax S
         Index : data [type=Int]
     constructors
         Hyp : Index -> Proof
-        Mark : -> Proof
+        Mark : Proof
         Use : Proof, Term -> Proof
         Pair : Proof, Proof -> Proof
         One : (h : Proof).Proof -> Proof
@@ -116,15 +116,15 @@ syntax S
         Proof : object
         Index : data [type=Int]
     constructors
-        Q : -> Formula
+        Q : Formula
         All : (x : Term).Formula -> Formula
         Hyp : Index -> Proof
         Gen : (x : Term).Proof -> Proof
 
 deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
     atoms done
-    constructor infer : Int * S.Proof -> Item
-    constructor has : Int * S.Proof * S.Formula -> Item
+    constructor infer : Nat, S.Proof -> Item
+    constructor has : Nat, S.Proof, S.Formula -> Item
     rule generalize : infer(N, Gen(x. P[x])), has(N + 1, P[S.Term.var(N)], M[S.Term.var(N)]) |- has(N, Gen(x. P[x]), All(x. M[x]))
 """
     + _QUERIES

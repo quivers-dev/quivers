@@ -29,7 +29,7 @@ syntax Logic
         All : (x : Term).Formula -> Formula
 
 deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
-    constructor has : Int * Logic.Formula -> Item
+    constructor has : Int, Logic.Formula -> Item
     constructor term : Logic.Term -> Item
 """
 

@@ -388,7 +388,9 @@ define trajectory(a : Real[Fin 2, Fin 2], b : Real[Fin 2], ts : Real[Fin {ODE_ST
 {binding}    let xs <- scan(ts, x0, x -> t -> {method}_step({name}, {ODE_STEP}, t, x))
     return xs
 
-program growth(a : Real[Fin 2, Fin 2], b : Real[Fin 2], ts : Real[Fin Step], x0 : Real[Fin 2]) : One -> One
+object Values : Real 1
+
+program growth(a : Real[Fin 2, Fin 2], b : Real[Fin 2], ts : Real[Fin Step], x0 : Real[Fin 2]) : One -> Values
     let path <- trajectory(a, b, ts, x0)
     let level = map(path, row -> row[0])
     let w <- sample Normal(loc=0.0, scale=1.0)
@@ -505,7 +507,9 @@ define trajectory(c : Real, ts : Real[Fin 5], x0 : Real[Fin 1]) : Real[Fin 5, Fi
     let xs <- scan(ts, x0, x -> t -> rk4_step(f, 0.1, t, x))
     return xs
 
-program growth(c : Real, ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> One
+object Values : Real 1
+
+program growth(c : Real, ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> Values
     let path <- trajectory(c, ts, x0)
     let level = map(path, row -> row[0])
     let w <- sample Normal(loc=0.0, scale=1.0)

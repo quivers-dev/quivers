@@ -8,7 +8,9 @@ deduction PCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=2]
     lexicon
         "the" : S = the
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Flags : Bool
+
+program prog : Resp -> Flags
     let x <- sample Bernoulli(probs=0.5)
     return x
 loss reconstruction [weight=1.0, on=program(prog)]

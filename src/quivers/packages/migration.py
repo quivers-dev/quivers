@@ -887,6 +887,8 @@ class DependencyMigrator:
         new_package = _dependency_package(
             workspace, new_build, dependency, new, "manifest"
         )
+        old_package = workspace.read_package(old_package, old_build)
+        new_package = workspace.read_package(new_package, new_build)
         old_interface = package_version_interface(
             Path(old_package.directory), workspace.cache
         ).interface

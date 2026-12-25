@@ -26,10 +26,12 @@ Together these tests close the verification gap between the
 
 from __future__ import annotations
 import textwrap
+from collections.abc import Callable
 
 import pytest
 import torch
 
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.dsl.compiler import CompileError
 from quivers.inference import (
@@ -55,8 +57,10 @@ def _two_class_mixture_model() -> str:
     object Resp : FinSet 8
     object Class : FinSet 2
 
-    program two_class_mix : Resp -> Resp
-        let probs : Class <- sample HalfNormal(scale=1.0)
+    object Values : Real 1
+
+    program two_class_mix : Resp -> Values
+        let probs <- sample Dirichlet(concentration=1.0) [over=Class]
         let mu_shift <- sample Normal(loc=0.0, scale=1.0)
         marginalize cls : Class <- Categorical(probs=probs) [over=Item]
             observe r : Resp <- Normal(loc=mu_shift, scale=1.0) [via=idx]
@@ -103,7 +107,9 @@ def test_grouped_categorical_logits_use_log_softmax() -> None:
     object Resp : FinSet 4
     object Class : FinSet 2
 
-    program mix : Resp -> Resp
+    object Values : Real 1
+
+    program mix : Resp -> Values
         let logits : Class <- sample Normal(loc=0.0, scale=1.0)
         marginalize cls : Class <- Categorical(logits=logits) [over=Item]
             observe r : Resp <- Normal(loc=0.0, scale=1.0) [via=idx]
@@ -200,6 +206,27 @@ def test_svi_gradients_flow_into_continuous_latent_guide_params() -> None:
     assert torch.isfinite(mu_scale_grad).all()
 
 
+def _recovery_model() -> str:
+    """One group of forty rows whose class weights SVI fits."""
+    return """
+    composition log_prob [level=algebra]
+
+    object Item : FinSet 1
+    object Resp : FinSet 40
+    object Class : FinSet 2
+
+    object Values : Real 1
+
+    program recovery : Resp -> Values
+        let probs <- sample Dirichlet(concentration=1.0) [over=Class]
+        let mu_shift <- sample Normal(loc=0.0, scale=1.0)
+        marginalize cls : Class <- Categorical(probs=probs) [over=Item]
+            observe r : Resp <- Normal(loc=mu_shift, scale=1.0) [via=idx]
+        return probs
+    export recovery
+    """
+
+
 def test_grouped_marginalize_recovers_mixture_proportions() -> None:
     """Verify SVI on a grouped-marginalize model recovers the
     true mixture proportions.
@@ -213,21 +240,7 @@ def test_grouped_marginalize_recovers_mixture_proportions() -> None:
     Tolerance is loose because mean-field VI on a mixture is biased
     toward the more populous component. The test checks only that this
     component receives the larger weight."""
-    src = """
-    composition log_prob [level=algebra]
-
-    object Item : FinSet 1
-    object Resp : FinSet 40
-    object Class : FinSet 2
-
-    program recovery : Resp -> Resp
-        let probs : Class <- sample HalfNormal(scale=1.0)
-        let mu_shift <- sample Normal(loc=0.0, scale=1.0)
-        marginalize cls : Class <- Categorical(probs=probs) [over=Item]
-            observe r : Resp <- Normal(loc=mu_shift, scale=1.0) [via=idx]
-        return probs
-    export recovery
-    """
+    src = _recovery_model()
     torch.manual_seed(0)
     model = loads(textwrap.dedent(src)).morphism
     # Generate synthetic data: 30 row-likelihoods from class 0,
@@ -288,14 +301,50 @@ def _two_task_mixture_model() -> str:
     object RespB : FinSet 6
     object Class : FinSet 2
 
-    program two_task_mix : Item -> Item
-        let probs : Class <- sample HalfNormal(scale=1.0)
+    object Values : Real 1
+
+    program two_task_mix : Item -> Values
+        let probs <- sample Dirichlet(concentration=1.0) [over=Class]
         marginalize cls : Class <- Categorical(probs=probs) [over=Item]
             observe r_a : RespA <- HalfNormal(scale=1.0) [via=idx_a]
             observe r_b : RespB <- HalfNormal(scale=1.0) [via=idx_b]
         return probs
     export two_task_mix
     """
+
+
+@pytest.mark.parametrize("reduction", ["logsumexp", "sum"])
+def test_grouped_half_normal_includes_mass_at_each_row_and_class(
+    reduction: str,
+) -> None:
+    """Every class has the same emission, so its density factors out."""
+    source = textwrap.dedent(_two_task_mixture_model()).replace(
+        "[over=Item]", f"[over=Item, reduction={reduction}]"
+    )
+    model = loads(source).morphism
+    assert isinstance(model, MonadicProgram)
+    probs = torch.tensor([0.6, 0.4], dtype=torch.float64)
+    response = torch.linspace(0.1, 1.4, 14, dtype=torch.float64, requires_grad=True)
+    data = {
+        "probs": probs,
+        "idx_a": torch.tensor([1, 0] * 4),
+        "idx_b": torch.tensor([1, 0] * 3),
+        "r_a": response[:8],
+        "r_b": response[8:],
+    }
+    actual = model.log_joint(probs.new_zeros(1, 1), data).sum()
+    # The uniform Dirichlet prior over two classes has density one.
+    expected = (
+        torch.distributions.HalfNormal(probs.new_tensor(1.0)).log_prob(response).sum()
+    )
+    if reduction == "sum":
+        # Sum log weights for both classes at each of the four units.
+        expected = 4 * probs.log().sum() + 2 * expected
+    torch.testing.assert_close(actual, expected, atol=1e-12, rtol=1e-12)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, response)[0],
+        torch.autograd.grad(expected, response)[0],
+    )
 
 
 def test_two_task_mixture_compiles() -> None:
@@ -415,3 +464,73 @@ def test_two_task_mixture_recovers_joint_proportions() -> None:
     last_loss = svi.step(torch.zeros(1, 1), obs)
     assert torch.isfinite(torch.tensor(last_loss))
     assert last_loss < first_loss + 1e-3
+
+
+def _half_normal_probs(source: str) -> str:
+    """The same model with the class weights drawn from a half-normal prior.
+
+    Parameters
+    ----------
+    source : str
+        A model whose ``probs`` has a Dirichlet prior over ``Class``.
+
+    Returns
+    -------
+    str
+        The model with ``let probs : Class <- sample HalfNormal(scale=1.0)``.
+    """
+    old = "let probs <- sample Dirichlet(concentration=1.0) [over=Class]"
+    assert old in source
+    return source.replace(old, "let probs : Class <- sample HalfNormal(scale=1.0)")
+
+
+@pytest.mark.parametrize(
+    "model, observations",
+    [
+        (
+            _two_class_mixture_model,
+            {
+                "idx": torch.tensor([0, 0, 1, 1, 2, 2, 3, 3]),
+                "mu_shift": torch.tensor([0.5]),
+                "r": torch.zeros(8),
+                "_grouped_ll_cls_0": torch.zeros(8, 2),
+            },
+        ),
+        (
+            _recovery_model,
+            {
+                "idx": torch.zeros(40, dtype=torch.long),
+                "mu_shift": torch.tensor([0.5]),
+                "r": torch.zeros(40),
+                "_grouped_ll_cls_0": torch.zeros(40, 2),
+            },
+        ),
+        (
+            _two_task_mixture_model,
+            {
+                "idx_a": torch.tensor([0, 0, 1, 1, 2, 2, 3, 3]),
+                "idx_b": torch.tensor([0, 1, 2, 3, 0, 1]),
+                "r_a": torch.ones(8),
+                "r_b": torch.ones(6),
+                "_grouped_ll_cls_0": torch.zeros(8, 2),
+                "_grouped_ll_cls_1": torch.zeros(6, 2),
+            },
+        ),
+    ],
+    ids=["two_class", "recovery", "two_task"],
+)
+def test_half_normal_class_weights_off_the_simplex_are_refused(
+    model: Callable[[], str], observations: dict[str, torch.Tensor]
+) -> None:
+    """A half-normal draw is not a point of the simplex, and nothing divides it
+    by its sum: the model scores a simplex point and refuses a typical draw."""
+    program = loads(textwrap.dedent(_half_normal_probs(model()))).morphism
+    assert isinstance(program, MonadicProgram)
+    on = program.log_joint(
+        torch.zeros(1, 1), {**observations, "probs": torch.tensor([0.75, 0.25])}
+    )
+    assert torch.isfinite(on).all()
+    with pytest.raises(ValueError, match="point of the probability simplex"):
+        program.log_joint(
+            torch.zeros(1, 1), {**observations, "probs": torch.tensor([0.6, 0.9])}
+        )

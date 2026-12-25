@@ -2,7 +2,9 @@
 # `rate` holds one value per `Resp` row, so a target that scores Gamma by
 # its scale takes the reciprocal of every row.
 object Resp : FinSet 4
-program regress : Resp -> Resp
+object Values : Real 1
+
+program regress : Resp -> Values
     let nu <- sample Gamma(concentration=2.0, rate=0.5)
     let rate = nu / x
     observe y : Resp <- Gamma(concentration=nu, rate=rate)

@@ -95,7 +95,7 @@ def test_mapped_block_keeps_batch_distinct_from_banks():
         SOURCE
         + """
 define many[m : Nat](x : Real[Fin m,Fin 5,Fin 7], q : Real[Fin 4,Fin 7,Fin 3], key : Real[Fin 2,Fin 7,Fin 3], val : Real[Fin 2,Fin 7,Fin 3], out : Real[Fin 4,Fin 3,Fin 7], ix : Int[Fin 4], mask : Bool[Fin 5,Fin 5], a : Real[Fin 7], b : Real[Fin 7], up : Real[Fin 7,Fin 9], down : Real[Fin 9,Fin 7]) : Real[Fin m,Fin 5,Fin 7] !{} =
-    let ids = for i : Fin m. i
+    let ids = for i : Fin m. int(i)
     traverse(ids, i -> transform(x[i],q,key,val,out,ix,mask,a,b,up,down))
 """
     )
@@ -224,7 +224,7 @@ def test_prefix_gather_and_effects_are_not_elided():
     p = loads("""
 instance source : Param
 define partial(x:Real[Fin 4]) : Real[Fin 3] !{} =
-    return for i : Fin 3. x[i]
+    return for i : Fin 3. x[int(i)]
 define request(x:Real[Fin 4]) : Real[Fin 4] !{source} =
     let w <- perform source.get[Real[Fin 4]]("weight")
     return x * w
@@ -357,7 +357,7 @@ def test_identity_traversal_materializes_independent_rows():
 define identity(x : Real[Fin 3]) : Real[Fin 3] !{} =
     return x
 define copy[n : Nat](x : Real[Fin n, Fin 3]) : Real[Fin n,Fin 3] !{} =
-    let ids = for i : Fin n. i
+    let ids = for i : Fin n. int(i)
     traverse(ids, i -> identity(x[i]))
 """)
     x = torch.randn(3, 4, dtype=torch.float64).mT.requires_grad_()
@@ -399,7 +399,7 @@ define ratio(x : Real[Fin 3], d : Real[Fin 3]) : Real[Fin 3] !{} =
 # requests contains a head traversal and a nested normalization call.
 STATE = """
 effect Cell[T : Type]
-    get : Unit -> T
+    get : T
     put : T -> Unit
 
 handler state[T : Type, A : Type] for Cell[T] : A -> A with (s : T) [coverage=total, forwards=none, implementation=authored]
@@ -630,3 +630,35 @@ def test_materialized_input_adjoint_bound(rows, width, block, expand):
             torch.randn(4, width, block, dtype=torch.float64),
         ),
     )
+
+
+POSITIONS = """
+define gather(x:Real[Fin 3]) : Real[Fin 3] !{} =
+    return for i : Fin 3. x[from_int[Fin 3](int(i))]
+define wider(x:Real[Fin 4]) : Real[Fin 4] !{} =
+    return for i : Fin 4. x[int(from_int[Fin 3](int(i)))]
+define pick(x:Real[Fin 3], ks:Int[Fin 2]) : Real[Fin 2] !{} =
+    return for j : Fin 2. x[from_int[Fin 3](ks[j])]
+"""
+
+
+def test_a_position_projection_compiles_only_where_its_check_holds():
+    """A projection compiles over an axis within its extent; any other is refused with its reason.
+
+    The compiled entry has no run-time check of its own, so a projection
+    whose position may fall outside the extent is refused by
+    ``compile_tensor`` with that reason, and the reference machine runs
+    it with the check.
+    """
+    p = loads(POSITIONS)
+    x = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64)
+    torch.testing.assert_close(p.compile_tensor("gather")(x), x)
+    for name in ("wider", "pick"):
+        with pytest.raises(TensorCompileError, match="^a checked position projection$"):
+            p.compile_tensor(name)
+    with pytest.raises(ExecutionFailure, match="a position is outside Fin 3"):
+        p.run("wider", torch.zeros(4, dtype=torch.float64), fuel=1000)
+    picked = p.run("pick", x, torch.tensor([2, 0]), fuel=1000).value
+    assert picked.tolist() == [3.0, 1.0]
+    with pytest.raises(ExecutionFailure, match="a position is outside Fin 3"):
+        p.run("pick", x, torch.tensor([3, 0]), fuel=1000)

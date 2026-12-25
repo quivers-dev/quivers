@@ -284,6 +284,15 @@ reads the module $\mathcal E(M)$ produced from the checked module $M$ by five pa
    the corresponding closure family as a static argument. Copies are keyed by the constructor,
    and the keys of one module are finite.
 
+These passes act on the bodies of named computations and on each handler's
+return and operation clauses. A clause binds the handler parameters followed
+by its own parameters. Thus a lambda in the clause may close over arguments
+of the handler and of the operation. It cannot capture the resumption, since
+the checker clears the resumption under a lambda. A handler with a fixed
+binder has one copy per instantiation of its fixed arguments. The tests in
+`tests/qiec/test_clause_elimination.py` compare the values of these programs
+before translation, after each strategy and after handler discharge.
+
 The result is validated by the same checker as any module, and contains no record, variant, row,
 predicate, lambda, or application; `quivers.qiec.elimination.is_first_order` decides this.
 
@@ -314,7 +323,10 @@ reaches export or an iteration open is refused. Second, polymorphic recursion ov
 since it has no finite set of copies. Third, a function type must be closed once templates are
 specialized: a template called where a fixed binder's argument is a skolem a pattern binds, or a
 lambda whose own type mentions such a skolem, has no closure family, and the translation refuses
-it, naming the computation and the call or the function. Such a program still runs on the
+it, naming the computation and the call or the function. This restriction
+also applies to a function type in an operation signature. If the type mentions
+a binder of the operation or its effect, the translation refuses the request
+with `qiec-open-operation`. Such a program still runs on the
 reference machine, and the compiler records the refusal against each program of the module, at the
 first step of its body, for the uses that need the compiled runtime. Fourth, a target without a
 `case` on families accepts a function value only when the function is known at its call.

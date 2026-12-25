@@ -37,9 +37,9 @@ from quivers._positions import demand, evaluating
 from quivers._aten_graph import recording_aten
 from quivers._traced import checked_factorization, known_lower_cholesky, opaque_call
 from quivers.qiec.tensor_kernels import (
+    HostOption,
     KernelCall,
     KernelExample,
-    HostOption,
     KernelNative,
     KernelSpelling,
     KernelTypeError,
@@ -48,8 +48,8 @@ from quivers.qiec.tensor_kernels import (
     OptionSpec,
     SingularSystem,
     TensorKernelSpec,
-    axis_product,
     broadcast_batch,
+    product_dimension,
     record,
     require_axis,
     same_field,
@@ -58,7 +58,8 @@ from quivers.qiec.tensor_kernels import (
     tensor,
 )
 from quivers.qiec.terms import KernelOptionValue
-from quivers.qiec.types import INT, REAL, IndexTerm, TypeExpr, render_static
+from quivers.qiec.types import INT, REAL, IndexTerm, TypeExpr
+from quivers.qiec.phrases import mention_static, phrase
 
 if TYPE_CHECKING:
     from quivers.special import _native_library
@@ -188,7 +189,11 @@ def _real_parameter(
     if element != REAL:
         raise KernelTypeError(
             f"kernel:{kernel}:operand",
-            f"{kernel} takes {operand} as a Real, not {render_static(element)}",
+            phrase(
+                f"{kernel} takes {operand} as a Real, not ", mention_static(element)
+            ),
+            expected=REAL,
+            actual=element,
         )
     return broadcast_batch(kernel, batch, axes)
 
@@ -449,7 +454,8 @@ def _kron_rule(typing: KernelTyping) -> TypeExpr:
     same_field("kron", field, other)
     batch = broadcast_batch("kron", left_batch, right_batch)
     return tensor(
-        field, (*batch, axis_product("kron", a, c), axis_product("kron", b, d))
+        field,
+        (*batch, product_dimension("kron", a, c), product_dimension("kron", b, d)),
     )
 
 

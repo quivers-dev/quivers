@@ -35,7 +35,7 @@ open std.data
 
 Constructors:
 
-- `MapCons`: `constructor MapCons : K * V * FiniteMap[K, V] -> FiniteMap[K, V]`
+- `MapCons`: `constructor MapCons : K, V, FiniteMap[K, V] -> FiniteMap[K, V]`
 - `MapNil`: `constructor MapNil : FiniteMap[K, V]`
 
 A finite map from keys to values: its entries in strictly increasing
@@ -55,7 +55,7 @@ expect FiniteMap.show(K=Int, V=Bool, show_K=show_int, show_V=show_bool, x=MapCon
 
 Constructors:
 
-- `Cons`: `constructor Cons : A * List[A] -> List[A]`
+- `Cons`: `constructor Cons : A, List[A] -> List[A]`
 - `Nil`: `constructor Nil : List[A]`
 
 A finite sequence: `Nil`, or an element `Cons`ed onto a list.
@@ -74,7 +74,7 @@ expect List.map(A=Int, A_to=Option[Int], f=Some, x=Cons(1, Cons(2, Nil))) == Con
 
 `family NonEmpty[A : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)`
 
-`constructor NonEmpty : A * List[A] -> NonEmpty[A]`
+`constructor NonEmpty : A, List[A] -> NonEmpty[A]`
 
 A list with at least one element: its first element and the rest.
 
@@ -131,7 +131,7 @@ expect Result.show(E=Bool, A=Int, show_E=show_bool, show_A=show_int, x=Err(false
 
 Constructors:
 
-- `SetCons`: `constructor SetCons : K * Set[K] -> Set[K]`
+- `SetCons`: `constructor SetCons : K, Set[K] -> Set[K]`
 - `SetNil`: `constructor SetNil : Set[K]`
 
 A finite set: its elements in strictly increasing order.

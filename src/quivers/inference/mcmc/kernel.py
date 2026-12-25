@@ -31,7 +31,6 @@ from typing import TYPE_CHECKING
 import didactic.api as dx
 import torch
 from torch.distributions import Distribution
-from torch.distributions import constraints as _constraints
 
 from quivers._aten_graph import (
     AtenGraphs,
@@ -44,7 +43,6 @@ from quivers._aten_graph import (
 from quivers._lazy import lazy_module
 from quivers._positions import evaluating, map_positions, rejects_position
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
-from quivers.continuous.program_steps import Draw, Observe
 from quivers.continuous.programs import MonadicProgram
 from quivers.effects.base import fixed_site_values
 from quivers.effects.joint_plan import (
@@ -92,12 +90,7 @@ def _check_observed_support(
         If an observed value is not finite, or lies outside the support
         of its site's distribution, naming the site and the values.
     """
-    for spec in model.steps:
-        if not isinstance(spec, Draw | Observe) or len(spec.names) != 1:
-            continue
-        (name,) = spec.names
-        if name not in observations:
-            continue
+    for name in sorted(model.site_names().intersection(observations)):
         value = torch.as_tensor(observations[name])
         if value.dtype.is_floating_point and not bool(torch.isfinite(value).all()):
             bad = value[~torch.isfinite(value)]
@@ -105,11 +98,8 @@ def _check_observed_support(
                 f"{consumer}: observed site {name!r} holds non-finite values "
                 f"{bad.flatten()[:5].tolist()}"
             )
-        morphism = model.step_module(spec)
-        support = getattr(morphism, "support", None)
-        if not isinstance(support, _constraints.Constraint) or (
-            _constraints.is_dependent(support)
-        ):
+        support = model.site_support(name)
+        if support is None:
             continue
         inside = support.check(value)
         if not bool(inside.all()):

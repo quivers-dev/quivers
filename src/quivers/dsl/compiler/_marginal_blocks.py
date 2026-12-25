@@ -19,12 +19,19 @@ import torch
 from torch.distributions import Distribution, constraints as _constraints
 
 from quivers._observation import ObservationEvent
+from quivers._simplex import demand_simplex
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous._closed_probability import _count_log
 from quivers.continuous._observation_events import event_log_prob
 from quivers.continuous.inline import _discrete_sample, _discrete_value
 from quivers.continuous.marginal import GroupLevel, draw_classes
-from quivers.continuous.measure import Independent, Mixture, truncated_law
+from quivers.continuous.measure import (
+    Independent,
+    Measure,
+    Mixture,
+    normalize_at_boundary,
+    truncated_law,
+)
 from quivers.continuous.morphisms import BoundEvent, ContinuousMorphism
 from quivers.continuous.plate import (
     VectorisedObserve,
@@ -96,30 +103,39 @@ def _binary_log_prior(
 def _categorical_log_prior(
     weight: torch.Tensor, parameterization: str | None
 ) -> torch.Tensor:
-    """Normalized log weights of a categorical prior.
+    """Log probabilities of a categorical prior.
 
     Parameters
     ----------
     weight : torch.Tensor
-        Nonnegative weights or logits, with categories on the trailing axis.
+        Logits, or a point of the probability simplex, with categories on
+        the trailing axis.
     parameterization : str | None
-        ``"logits"`` for logits, otherwise probability weights.
+        ``"logits"`` for logits, otherwise probabilities.
 
     Returns
     -------
     torch.Tensor
-        Normalized log weights, retaining impossible atoms as negative infinity.
+        The log probabilities: the log softmax of logits, or the logarithm
+        of the probabilities, retaining impossible atoms as negative
+        infinity. Their derivative with respect to probabilities is that of
+        ``log(p_k / sum(p))``, as for an observed categorical.
 
     Raises
     ------
     ValueError
-        If the weights do not define a categorical distribution.
+        If logits are not real, or probabilities are not a point of the
+        simplex (`quivers._simplex`).
     """
     if parameterization == "logits":
         _validate_parameter(weight, _constraints.real)
         return torch.log_softmax(weight, dim=-1)
-    _validate_parameter(weight, _constraints.nonnegative)
-    probs = torch.distributions.Categorical(probs=weight, validate_args=True).probs
+    demand_simplex(weight, "Categorical", "probs")
+    # The point is on the simplex, so dividing by its total changes the
+    # value by at most the bound `demand_simplex` allows; it gives the
+    # derivative the observation path's categorical gives, that of
+    # ``log(p_k / sum(p))``.
+    probs = weight / weight.sum(dim=-1, keepdim=True)
     return _count_log(torch.ones_like(probs), probs)
 
 
@@ -363,7 +379,7 @@ class _ParameterBuilder(Protocol):
     _param_spec: list[tuple[str, float | None]]
     _discrete: bool
 
-    def _dist_builder(self, params: list[torch.Tensor]) -> Distribution:
+    def build(self, params: list[torch.Tensor]) -> Distribution:
         """Build the family's distribution.
 
         Parameters
@@ -407,7 +423,9 @@ class GroupedObservation(ValueModel):
     group_sizes : tuple[int, ...]
         The extent of each axis of the grouping plate.
     index_maps : tuple[str, ...]
-        The name of each axis's index map.
+        The name of each axis's index map; empty when the observation is
+        plated over the grouping object itself, whose rows the identity
+        maps to the units.
     weights : str or float or None
         The likelihood powers of the rows.
     event : ObservationEvent or None
@@ -539,6 +557,11 @@ class GroupedObservation(ValueModel):
         CompileError
             If an index map has no value.
         """
+        if not self.index_maps:
+            # The identity of the grouping object: row ``r`` is unit ``r``,
+            # whose position on each axis is read row-major.
+            rows = torch.arange(self.rows, dtype=torch.long)
+            return tuple(torch.unravel_index(rows, self.group_sizes))
         maps: list[torch.Tensor] = []
         for name in self.index_maps:
             index = _index_map_tensor(env, name)
@@ -754,10 +777,14 @@ class GroupedObservation(ValueModel):
         torch.Tensor
             The log densities at the law's batch layout.
         """
+        # A half-family lowers to a restricted measure. As with an ordinary
+        # observation, normalize each row at each class before reducing.
         if roles is None:
+            if isinstance(distribution, Measure):
+                return distribution.log_prob_normalized(target)
             return distribution.log_prob(target)
         return event_log_prob(
-            distribution,
+            normalize_at_boundary(distribution),
             target,
             **_aligned_roles(roles, rows, len(distribution.batch_shape), 1),
         )
@@ -936,7 +963,7 @@ class GroupedObservation(ValueModel):
                 }
             )
         if self.crosses:
-            distribution = self._builder._dist_builder(
+            distribution = self._builder.build(
                 self._class_parameters(parts, row_parts, rows)
             )
             # Singleton axes after the rows make the response, which does
@@ -1016,7 +1043,7 @@ class GroupedObservation(ValueModel):
             # Row-only arguments keep their rows even when an intermediate
             # let has no checked plate width: their resolved values reach
             # the builder, which never reads their rows as shared features.
-            distribution = self._builder._dist_builder(self._shared_parameters(parts))
+            distribution = self._builder.build(self._shared_parameters(parts))
             target = self._typed(response, parts)
             while target.dim() < len(distribution.batch_shape) + len(
                 distribution.event_shape
@@ -1050,7 +1077,7 @@ class GroupedObservation(ValueModel):
             A law with one batch axis, the rows; independent coordinates
             of a row are its event.
         """
-        law = self._builder._dist_builder(parameters)
+        law = normalize_at_boundary(self._builder.build(parameters))
         axes = len(law.batch_shape)
         if roles is not None:
             law = truncated_law(law, _aligned_roles(roles, rows, axes, axes))
@@ -2319,6 +2346,43 @@ def _conditioned(
     )
 
 
+def _one_unit(observation: EnumeratedObservation) -> StepFunction:
+    """The map of a nested block's rows to the unit of the block around it.
+
+    Parameters
+    ----------
+    observation : EnumeratedObservation
+        The nested block's observation.
+
+    Returns
+    -------
+    StepFunction
+        From the bindings to a zero per row: the enclosing block has one
+        latent, which all the rows share.
+    """
+
+    def rows(env: Environment) -> torch.Tensor:
+        """The unit of each row.
+
+        Parameters
+        ----------
+        env : Environment
+            The bindings.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(rows,)``, all zero.
+        """
+        return torch.zeros(
+            observation.row_count(),
+            dtype=torch.long,
+            device=env[observation.response].device,
+        )
+
+    return reading(rows, (observation.response,))
+
+
 class EnumeratedObservation(ValueModel):
     """The observation of a block scored by running its body at each atom.
 
@@ -2340,6 +2404,9 @@ class EnumeratedObservation(ValueModel):
         without a plate.
     array_shape : tuple[int, ...]
         The extents of the independent array each row holds.
+    entry_rows : bool
+        Whether the parameters are given one row per entry of every row's
+        array, rather than one row per observation row.
     index_map : str or None
         The index map from rows to units; ``None`` when each row is its
         own unit, or every row belongs to the one unit.
@@ -2368,6 +2435,7 @@ class EnumeratedObservation(ValueModel):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     array_shape: tuple[int, ...] = ()
+    entry_rows: bool = False
     index_map: str | None = None
     unit_names: frozenset[str] = frozenset()
     latent_names: frozenset[str] = frozenset()
@@ -2417,6 +2485,7 @@ class EnumeratedObservation(ValueModel):
             self.family,
             self.placeholder if response is None else response,
             array_shape=self.array_shape,
+            entry_rows=self.entry_rows,
         )
 
     def kept_rows(self, conditions: RunConditions) -> torch.Tensor | None:
@@ -2561,7 +2630,7 @@ class EnumeratedObservation(ValueModel):
         weights = self.weights if powers else None
         if kept is not None:
             return self._kept_scores(env, theta, response, weights, kept)
-        if weights is None and self.event is None:
+        if weights is None and self.event is None and not self.array_shape:
             score = self.family.log_prob(theta, response)
         else:
             declared = self.declared(response)
@@ -2637,10 +2706,10 @@ class EnumeratedObservation(ValueModel):
         response = response.index_select(0, active.to(response.device))
         arrays = tuple(torch.arange(extent) for extent in self.array_shape)
         roles = self.roles(env)
-        if theta.dim() and int(theta.shape[0]) not in (
-            1,
-            int(declared.response.shape[0]),
-        ):
+        given = int(declared.response.shape[0]) * (
+            math.prod(self.array_shape) if self.entry_rows else 1
+        )
+        if theta.dim() and int(theta.shape[0]) not in (1, given):
             # A shared parameter without a row axis.
             theta = theta.unsqueeze(0)
         score = (
@@ -2746,6 +2815,9 @@ class EnumeratedBlock(ValueModel):
         The body's observation.
     body_reads : frozenset[str]
         The names the body reads.
+    inner : tuple[EnumeratedBlock, ...]
+        The blocks nested in the body, each run at every atom of this
+        block's latent. Its weight there joins this block's.
     """
 
     latent: str
@@ -2762,6 +2834,9 @@ class EnumeratedBlock(ValueModel):
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     body_reads: frozenset[str] = frozenset()
+    inner: tuple[EnumeratedBlock, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @property
     def units(self) -> int:
@@ -2786,11 +2861,15 @@ class EnumeratedBlock(ValueModel):
         -------
         torch.Tensor
             The parameter at its own layout; a binary prior that every
-            unit shares is laid out along the units.
+            unit shares is laid out along the units, and a vector of class
+            weights is the one row of the block's one latent, whatever
+            size its program declares for it.
         """
         value = _lookup_arg(env, self.prior)
         if self.binary and self.axes and value.numel() == 1:
             return value.reshape(1).expand(self.units)
+        if not self.binary and value.dim() == 1:
+            return value.unsqueeze(0)
         return value
 
     def log_prior(self, env: Environment) -> torch.Tensor:
@@ -2918,11 +2997,19 @@ class EnumeratedBlock(ValueModel):
         """
         weighted = self.log_prior(env)
         observation = self.observation
+        atoms = self.atoms(env)
+        for block in self.inner:
+            weighted = weighted + torch.stack(
+                [
+                    block.unit_weights(atom, powers=powers, conditions=conditions).sum()
+                    for atom in atoms
+                ]
+            )
         if observation is not None and observation.response not in conditions.fixed:
             scores = torch.stack(
                 [
                     observation.row_scores(atom, powers=powers, conditions=conditions)
-                    for atom in self.atoms(env)
+                    for atom in atoms
                 ],
                 dim=-1,
             )
@@ -2961,8 +3048,13 @@ class EnumeratedBlock(ValueModel):
         Returns
         -------
         str or None
-            The reason, or ``None`` when the atoms are summed out.
+            The reason, or ``None`` when the atoms are summed out, here and
+            in every block nested in the body.
         """
+        for block in self.inner:
+            reason = block.density_obstacle()
+            if reason is not None:
+                return reason
         if self.reduction == "logsumexp":
             return None
         return (
@@ -2978,15 +3070,45 @@ class EnumeratedBlock(ValueModel):
         Returns
         -------
         frozenset[str]
-            The prior's and the body's names, the response, and the
-            likelihood powers.
+            The prior's and the body's names, the response, the
+            likelihood powers, and what the nested blocks read, without
+            the names the block binds at each atom.
         """
-        names: set[str] = {"_x_input", *self.body_reads, *self._prior_reads}
+        names: set[str] = {"_x_input", *self.body_reads}
+        for block in self.inner:
+            names |= block.score_reads
         if self.observation is not None:
             names |= {self.observation.response, *self.observation.parameter_reads}
             if isinstance(self.observation.weights, str):
                 names.add(self.observation.weights)
-        return frozenset(names)
+        return self._prior_reads | (names - self.bound_names)
+
+    @property
+    def bound_names(self) -> frozenset[str]:
+        """The names the block binds at an atom.
+
+        Returns
+        -------
+        frozenset[str]
+            The latent and the body's deterministic bindings.
+        """
+        return frozenset((self.latent, *(name for name, _ in self.lets)))
+
+    @property
+    def observations(self) -> tuple[EnumeratedObservation, ...]:
+        """The observations of the nested blocks, at every depth.
+
+        Returns
+        -------
+        tuple[EnumeratedObservation, ...]
+            Each nested block's observation, then those nested in it.
+        """
+        found: list[EnumeratedObservation] = []
+        for block in self.inner:
+            if block.observation is not None:
+                found.append(block.observation)
+            found.extend(block.observations)
+        return tuple(found)
 
     @property
     def _prior_reads(self) -> frozenset[str]:
@@ -3112,6 +3234,27 @@ class EnumeratedBlock(ValueModel):
                         positions=_row_positions(units),
                     ),
                 )
+        for nested in self.observations:
+            weighted = weighted or nested.weights is not None
+            units = _one_unit(nested)
+            rows = (
+                *rows,
+                UnitRows(
+                    response=nested.response,
+                    units=units,
+                    one_row_per_unit=self._one_row_per_unit(nested.row_axis),
+                ),
+            )
+            if nested.row_axis is not None:
+                members = (
+                    *members,
+                    PlateMembers(
+                        plate=nested.row_axis,
+                        extent=nested.row_count(),
+                        units=units,
+                        positions=_row_positions(units),
+                    ),
+                )
         declared = reading(weights, self.score_reads)
         return _conditioned(
             UnitFactorization(
@@ -3159,11 +3302,17 @@ class EnumeratedBlock(ValueModel):
             f"program: {form}"
         )
 
-    def response_law(self) -> ResponseLaw:
+    def response_law(self, *enclosing: EnumeratedBlock) -> ResponseLaw:
         """The law of the block's response.
 
         A draw reads the latent the run drew before the block, so the
         response agrees with the latent and the bindings of the same run.
+
+        Parameters
+        ----------
+        *enclosing : EnumeratedBlock
+            The blocks this one is nested in, outermost first, each with
+            one latent. The marginal law sums their latents out too.
 
         Returns
         -------
@@ -3189,17 +3338,32 @@ class EnumeratedBlock(ValueModel):
             Raises
             ------
             ValueError
-                If the block does not sum its latent out.
+                If a block does not sum its latent out.
             """
-            reason = self.density_obstacle()
-            if reason is not None:
-                raise ValueError(f"the response has no marginal law: {reason}")
-            probabilities = self.log_prior(env).exp()
-            if not self.axes:
-                probabilities = probabilities[0]
-            elif observation.index_map is not None:
-                probabilities = probabilities[self.unit_rows(env)]
-            return observation.marginal(self.atoms(env), probabilities)
+            for block in (*enclosing, self):
+                reason = block.density_obstacle()
+                if reason is not None:
+                    raise ValueError(f"the response has no marginal law: {reason}")
+            outer: list[tuple[Environment, torch.Tensor | float]] = [(env, 0.0)]
+            for block in enclosing:
+                outer = [
+                    (atom, weight + own)
+                    for local, weight in outer
+                    for atom, own in zip(
+                        block.atoms(local), block.log_prior(local)[0], strict=True
+                    )
+                ]
+            environments: list[Environment] = []
+            weights: list[torch.Tensor] = []
+            for local, weight in outer:
+                prior = self.log_prior(local)
+                if not self.axes:
+                    prior = prior[0]
+                elif observation.index_map is not None:
+                    prior = prior[self.unit_rows(local)]
+                environments.extend(self.atoms(local))
+                weights.append(prior + weight)
+            return observation.marginal(environments, torch.cat(weights, dim=-1).exp())
 
         def draw(env: Environment) -> torch.Tensor:
             """Draw the rows at the latent the run drew.
@@ -3221,6 +3385,9 @@ class EnumeratedBlock(ValueModel):
             *self.body_reads,
             *observation.parameter_reads,
         }
+        for block in reversed(enclosing):
+            marginal_reads -= block.bound_names
+            marginal_reads |= {*block._prior_reads, *block.body_reads}
         return ResponseLaw(
             marginal=reading(marginal, marginal_reads),
             draw=reading(

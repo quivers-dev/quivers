@@ -55,7 +55,7 @@ object Values : Real 64
 
 define encode(starts : Real[Fin 64], queries : Real[Fin 64], weights : Real[Fin 64]) : Real[Fin 64] !{} =
     let basis = lag -> [1.0 + lag]
-    return flatten(ordered_window_sum(starts, starts, weights, queries, 1.0, 0.0, 0.125, false, [0.0], basis))
+    return reindex_axis[Fin 64](flatten(ordered_window_sum(starts, starts, weights, queries, 1.0, 0.0, 0.125, false, [0.0], basis)))
 
 program run(starts : Real[Fin 64], queries : Real[Fin 64], weights : Real[Fin 64]) : Runs -> Values
     let result <- encode(starts, queries, weights)
@@ -120,7 +120,7 @@ def main() -> None:
     law_source = parse(
         """\
 effect Read
-    get : Unit -> Bool
+    get : Bool
 
 instance reader : Read
 
@@ -163,7 +163,7 @@ define both(a : Bool, b : Bool) : Bool !{} =
         return false
 
 effect Branch
-    select : Bool * Bool -> Bool
+    select : Bool, Bool -> Bool
 
 instance branch : Branch
 
@@ -184,7 +184,7 @@ define entry() : Bool !{} =
     long_total = total_source.replace(
         b"resume [false, true] using (either, both)",
         b"total i : 2 of [a, b][i] * resume([false, true][i]) using (either, both)",
-    )
+    ).replace(b"select : Bool, Bool ->", b"select : Bool * Bool ->")
     if compose_migration("weighted-total-long", "HEAD")(long_total) != total_source:
         raise SystemExit("installed-wheel migration changed the weighted resumption")
 
@@ -327,7 +327,7 @@ export counts
     if missing:
         raise SystemExit(f"wheel is missing parser assets for: {sorted(missing)}")
     for revision in CHAIN:
-        migration_grammar.registry_for(revision)
+        migration_grammar.load(revision)
 
     source = b"bundle installed_wheel = [first, second]\n"
     expected = b"bundle installed_wheel : [first, second]\n"

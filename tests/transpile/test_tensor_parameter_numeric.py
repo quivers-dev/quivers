@@ -23,7 +23,7 @@ import torch.distributions as D
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
 
 type Host = float | int | list[float] | list[int] | list[list[float]]
@@ -367,6 +367,7 @@ def test_target_scores_the_reference_joint(
     _equivalence.assert_log_density_match(
         _reference(case),
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset(backend, parse(_source(fixture)), source),
         atol=_equivalence.adaptive_atol(n_obs=math.prod(shapes.get("y", [1]))),
         context=f"{backend}@{case}",
     )

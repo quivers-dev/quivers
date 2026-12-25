@@ -13,11 +13,17 @@ from quivers.qiec._string_graph_contract import validate_string_graph
 from quivers.qiec._text_relation_contract import validate_text_relation
 import didactic.api as dx
 
-from collections.abc import Mapping
-from functools import lru_cache
+from collections.abc import Iterable, Mapping
+from functools import cached_property, lru_cache
+from types import MappingProxyType
 from typing import TYPE_CHECKING, get_args
 import weakref
 
+from quivers.qiec._recheck_reads import (
+    RecordingRegistry,
+    rechecked_alike,
+    reuse_witnessed,
+)
 from quivers.qiec.checking import (
     HOLE_OBSERVER,
     ComputationSignature,
@@ -29,6 +35,7 @@ from quivers.qiec.checking import (
 from quivers.qiec.holes import holes_in
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.axes import FiniteAxisError, registration_order
+from quivers.qiec.erasure import is_axis_erased
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
@@ -97,10 +104,13 @@ from quivers.qiec.terms import (
     LetRec,
     Traverse,
     Loop,
+    SumCase,
     VariantCase,
     VariantSplit,
     Bind,
+    BijectorValue,
     Call,
+    DistributionValue,
     CallAddress,
     Case,
     CaseMotive,
@@ -116,6 +126,7 @@ from quivers.qiec.terms import (
     WithTraceAddresses,
 )
 from quivers.qiec.types import (
+    NAT,
     REAL,
     EffectRef,
     EffectVariable,
@@ -130,6 +141,7 @@ from quivers.qiec.types import (
     render_static,
 )
 from quivers.qiec.names import member_name
+from quivers.qiec.phrases import joined, mention_row, mention_static, phrase
 
 if TYPE_CHECKING:
     from quivers.qiec.rules import RulePresentation
@@ -342,6 +354,18 @@ class QiecModule(QiecModel):
         programs and deductions, relations, losses, encoders, decoders,
         and every other declaration the compiled runtime reads beside the
         computations, in source order.
+    checking
+        Whether the module is a checking program: it checks generic code
+        at its module parameters' signatures and is never run.
+    abstract
+        The computations a checking program states and does not define:
+        the members of its module parameters and sealed modules, each with
+        its specified type and a body that is never run. A property that
+        code needs of such a member, such as the totality a guard needs of
+        what it calls, cannot be proved from a signature, so the code is
+        checked relative to the member, and each instance's check
+        discharges the property on the member it supplies. Only a
+        checking program has abstract computations.
     gap
         The diagnostic of a program the module lowered without, because
         it uses a construct whose elaboration is not yet defined; empty
@@ -389,8 +413,65 @@ class QiecModule(QiecModel):
     declared_bijectors: tuple[DeclaredBijector, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    checking: bool = False
+    abstract: tuple[ComputationId, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     gap: str = ""
     abi: str = QIEC_ABI
+
+    @cached_property
+    def abstract_computations(self) -> Mapping[ComputationId, NamedComputation]:
+        """The computations the module states and does not define, by identity.
+
+        Returns
+        -------
+        Mapping[ComputationId, NamedComputation]
+            Each abstract computation's declaration, at its specified
+            type; empty unless the module is a checking program.
+        """
+        abstract = frozenset(self.abstract)
+        return MappingProxyType(
+            {item.id: item for item in self.computations if item.id in abstract}
+        )
+
+    def abstract_among(
+        self,
+        computations: Iterable[NamedComputation],
+        copies: Mapping[ComputationId, ComputationId] = MappingProxyType({}),
+    ) -> tuple[ComputationId, ...]:
+        """The abstract computations among those a rewriting of the module keeps.
+
+        A rewriting that drops a computation drops it from the abstract
+        ones, and a copy of an abstract computation, such as its
+        specialization at a call's static arguments, is abstract: its body
+        is the placeholder its source states.
+
+        Parameters
+        ----------
+        computations : Iterable[NamedComputation]
+            The rewritten module's computations.
+        copies : Mapping[ComputationId, ComputationId]
+            What each computation that is a copy was copied from, which may
+            itself be a copy; every other computation has its own identity.
+
+        Returns
+        -------
+        tuple[ComputationId, ...]
+            The identity of each computation that is abstract or a copy of
+            an abstract one, in the computations' order.
+        """
+        abstract = frozenset(self.abstract)
+        if not abstract:
+            return ()
+        found: list[ComputationId] = []
+        for item in computations:
+            source = item.id
+            while source in copies:
+                source = copies[source]
+            if source in abstract:
+                found.append(item.id)
+        return tuple(found)
 
     @dx.model_validator()
     def _validate_record(self) -> None:
@@ -404,8 +485,9 @@ class QiecModule(QiecModel):
             well as at the wire envelope so a module built in process
             cannot claim a version it was not built for. Also if a
             structure declaration's identity is not derived from the
-            module or repeats, or a structure term refers to a
-            declaration the module does not have.
+            module or repeats, a structure term refers to a declaration
+            the module does not have, or a module that is not a checking
+            program has an abstract computation.
         """
         if not isinstance(self.module, str) or not self.module:
             raise ValueError("a QIEC module name cannot be empty")
@@ -445,6 +527,14 @@ class QiecModule(QiecModel):
             (computation.name for computation in self.computations),
             subject="computation name",
         )
+        if self.abstract and not self.checking:
+            raise ValueError(
+                "a QIEC module that is run defines every computation; only a "
+                "checking program has abstract computations"
+            )
+        _require_unique(self.abstract, subject="abstract computation")
+        if not set(self.abstract) <= {item.id for item in self.computations}:
+            raise ValueError("an abstract computation is not one of the module's")
 
         declared_constructors = {
             constructor.id: constructor for constructor in self.constructors
@@ -586,12 +676,12 @@ def _structural_children(term: Computation) -> tuple[Computation, ...]:
     elif isinstance(term, Handle):
         nested = (term.computation,)
     elif isinstance(term, Case):
-        nested = tuple(branch.body for branch in term.branches)
+        nested = term.bodies
     elif isinstance(term, If):
         nested = (term.then, term.otherwise)
     elif isinstance(term, NewInstance | WithTraceAddresses | Mask | Traverse | Loop):
         nested = (term.body,)
-    elif isinstance(term, VariantCase):
+    elif isinstance(term, VariantCase | SumCase):
         nested = tuple(branch.body for branch in term.branches)
     elif isinstance(term, VariantSplit):
         nested = (term.left.body, term.right.body)
@@ -603,6 +693,84 @@ def _structural_children(term: Computation) -> tuple[Computation, ...]:
     else:
         nested = ()
     return (*nested, *_value_functions(term))
+
+
+_NAMED_LAWS = "_quivers_named_laws"
+"""Where a body keeps the family and bijector names `_named_laws` found in it."""
+
+
+def _named_laws(body: Computation) -> frozenset[str]:
+    """The distribution families and bijectors a body constructs.
+
+    A body is immutable, so it is walked once and keeps what was found.
+
+    Parameters
+    ----------
+    body : Computation
+        The body to walk.
+
+    Returns
+    -------
+    frozenset[str]
+        The name of every family and bijector constructed, at any depth.
+    """
+    kept = body.__dict__.get(_NAMED_LAWS)
+    if kept is not None:
+        return kept
+    names: set[str] = set()
+    pending: list[object] = [body]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, _STATIC_TERMS):
+            continue
+        if isinstance(item, DistributionValue):
+            names.add(item.name)
+        elif isinstance(item, BijectorValue):
+            names.add(item.bijector)
+        pending.extend(_children(item))
+    found = frozenset(names)
+    body.__dict__[_NAMED_LAWS] = found
+    return found
+
+
+_REFERENCES = "_quivers_references"
+"""Where a body keeps the calls and handlers `_references` found in it."""
+
+
+def _references(
+    body: Computation,
+) -> tuple[frozenset[ComputationId], frozenset[HandlerId]]:
+    """The computations a body calls and the handlers it installs, directly.
+
+    A body is immutable, so it is walked once and keeps what was found.
+
+    Parameters
+    ----------
+    body : Computation
+        The body to walk.
+
+    Returns
+    -------
+    tuple[frozenset[ComputationId], frozenset[HandlerId]]
+        The callee of every call and pure application, and the handler of
+        every ``Handle``, at any depth.
+    """
+    kept = body.__dict__.get(_REFERENCES)
+    if kept is not None:
+        return kept
+    calls: set[ComputationId] = set()
+    handlers: set[HandlerId] = set()
+    pending: list[Computation] = [body]
+    while pending:
+        term = pending.pop()
+        if isinstance(term, Call | ApplyPure):
+            calls.add(term.callee)
+        elif isinstance(term, Handle):
+            handlers.add(term.handler)
+        pending.extend(_structural_children(term))
+    found = (frozenset(calls), frozenset(handlers))
+    body.__dict__[_REFERENCES] = found
+    return found
 
 
 def called_computations(body: Computation) -> frozenset[ComputationId]:
@@ -618,14 +786,7 @@ def called_computations(body: Computation) -> frozenset[ComputationId]:
     frozenset[ComputationId]
         The callee of every call and pure application in the body, at any depth.
     """
-    found: set[ComputationId] = set()
-    pending: list[Computation] = [body]
-    while pending:
-        term = pending.pop()
-        if isinstance(term, Call | ApplyPure):
-            found.add(term.callee)
-        pending.extend(_structural_children(term))
-    return frozenset(found)
+    return _references(body)[0]
 
 
 def installed_handlers(body: Computation) -> frozenset[HandlerId]:
@@ -641,14 +802,7 @@ def installed_handlers(body: Computation) -> frozenset[HandlerId]:
     frozenset[HandlerId]
         The handler of every ``Handle`` in the body, at any depth.
     """
-    found: set[HandlerId] = set()
-    pending: list[Computation] = [body]
-    while pending:
-        term = pending.pop()
-        if isinstance(term, Handle):
-            found.add(term.handler)
-        pending.extend(_structural_children(term))
-    return frozenset(found)
+    return _references(body)[1]
 
 
 def _first_handled_call(
@@ -691,7 +845,9 @@ def reached_handlers(module: QiecModule, root: ComputationId) -> frozenset[Handl
 
     Every computation the root reaches through calls is walked, and so is
     every clause of an authored handler one of them installs, since a
-    clause body may call and install further.
+    clause body may call and install further. A law of a declared family,
+    or a declared bijector, runs its members, which are walked where it is
+    constructed.
 
     Parameters
     ----------
@@ -740,8 +896,13 @@ def _execution_reachability(
     -------
     tuple
         The reached computations and installed handlers, respectively.
-        Reachability is conservative across branches and handler clauses.
+        Reachability is conservative across branches, handler clauses, and
+        the members of a declared law constructed.
     """
+    members = {
+        declaration.name: tuple(member.computation for member in declaration.members)
+        for declaration in (*module.declared_families, *module.declared_bijectors)
+    }
     computations = {computation.id: computation for computation in module.computations}
     handlers = {handler.id: handler for handler in module.handlers}
     seen_computations: set[ComputationId] = set()
@@ -759,6 +920,9 @@ def _execution_reachability(
             break
         body = bodies.pop()
         pending.extend(called_computations(body))
+        if members:
+            for name in _named_laws(body):
+                pending.extend(members.get(name, ()))
         for handler in installed_handlers(body):
             if handler in found:
                 continue
@@ -867,7 +1031,9 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
     -------
     KernelRegistry
         Its families, constructors, effects, instance names, computation
-        signatures, and handlers, against which a body can be checked.
+        signatures, and handlers, against which a body can be checked, and
+        whether it is axis-erased, which decides the type system its
+        bodies are checked in.
 
     Raises
     ------
@@ -882,6 +1048,7 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
         ),
         bijectors=declared_bijector_table(module),
         computation_bodies={item.id: item.body for item in module.computations},
+        axis_erased=is_axis_erased(module),
     )
     for family in module.families:
         registry.register_family(family)
@@ -890,7 +1057,10 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
     try:
         constructors = registration_order(module.families, module.constructors)
     except FiniteAxisError as error:
-        raise KernelError(error.message, error.code) from error
+        raise KernelError(
+            error.message if error.phrase is None else error.phrase,
+            error.code,
+        ) from error
     for constructor in constructors:
         registry.register_constructor(constructor)
     for effect in module.effects:
@@ -901,7 +1071,8 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
         declared = registry.effects.get(instance.entry.effect.id)
         if declared is None or not declared.matches(instance.entry.effect):
             raise KernelError(
-                f"unknown effect interface for instance {instance.name!r}"
+                f"unknown effect interface for instance {instance.name!r}",
+                "qiec-unbound",
             )
         registry.instance_names[instance.entry.instance] = instance.name
     # Every computation signature is registered before any body is
@@ -1018,17 +1189,24 @@ def _check_member_signature(
         If the telescope, a parameter, the result, or the row differs.
     """
     actual = tuple(local.type for local in computation.parameters)
-    wanted = ", ".join(render_static(item) for item in parameters)
     if computation.telescope != telescope or actual != parameters:
         raise KernelError(
-            f"member {role!r} of {owner!r} must take the declaration's binders "
-            f"and ({wanted})",
+            phrase(
+                f"member {role!r} of {owner!r} must take the declaration's binders "
+                "and (",
+                *joined([mention_static(item) for item in parameters], ", "),
+                ")",
+            ),
             "qiec-declared-law",
         )
     if computation.type.result != result:
         raise KernelError(
-            f"member {role!r} of {owner!r} must return {render_static(result)}, "
-            f"not {render_static(computation.type.result)}",
+            phrase(
+                f"member {role!r} of {owner!r} must return ",
+                mention_static(result),
+                ", not ",
+                mention_static(computation.type.result),
+            ),
             "qiec-declared-law",
         )
     entries = computation.type.effects.entries
@@ -1061,7 +1239,7 @@ def validate_declared_laws(module: QiecModule) -> None:
     ------
     KernelError
         If a role is unknown, repeated, or missing, a member's signature
-        differs from its role's, a binder is fixed by no shape, two
+        differs from its role's, a bijector's binder is fixed by no shape, two
         declarations share a name, or a bijector has a registered
         bijector's name.
     """
@@ -1087,15 +1265,6 @@ def validate_declared_laws(module: QiecModule) -> None:
                 f"distribution {family.name!r} must give log_density, and each "
                 f"member at most once, among {', '.join(FAMILY_MEMBER_ROLES)}; "
                 f"unknown {unknown}, missing {missing}",
-                "qiec-declared-law",
-            )
-        unfixed = unfixed_binders(
-            family.telescope, (*family.parameter_types, family.value_type)
-        )
-        if unfixed:
-            raise KernelError(
-                f"distribution {family.name!r} binds {', '.join(unfixed)}, which "
-                "no parameter's or value's shape fixes",
                 "qiec-declared-law",
             )
         for member in family.members:
@@ -1193,7 +1362,7 @@ def validate_module(module: QiecModule) -> KernelRegistry:
     """
 
     if module.abi != QIEC_ABI:
-        raise KernelError(f"unsupported QIEC ABI {module.abi!r}")
+        raise KernelError(f"unsupported QIEC ABI {module.abi!r}", "qiec-route")
     rechecked = _RECHECKED in module.__dict__
     if not rechecked:
         _validate_index_sorts(module)
@@ -1203,7 +1372,8 @@ def validate_module(module: QiecModule) -> KernelRegistry:
     ]
     if len(set(names)) != len(names) or any(name in FAMILIES for name in names):
         raise KernelError(
-            "custom distribution contracts must have distinct nonbuiltin names"
+            "custom distribution contracts must have distinct nonbuiltin names",
+            "qiec-declared-law",
         )
     validate_declared_laws(module)
     registry = declaration_registry(module)
@@ -1303,41 +1473,111 @@ def _check_deduction_guard_scope(
     Raises
     ------
     KernelError
-        If a guard or its captured declarations disagree with the containing module.
+        If a guard or its captured declarations disagree with the containing
+        module, the guards call abstractly a computation that is not one
+        of the module's abstract computations, the recursive computations
+        the presentation carries are not exactly those the guards' calls
+        reach in the module, or the size-change check does not prove them
+        total.
     """
     if guard_bodies is None:
         guard_bodies = {body.id: body for body in module.computations}
+    abstract = module.abstract_computations
+    for callee in presentation.abstract:
+        outer = abstract.get(callee.id)
+        if (
+            outer is None
+            or _deduction_guards._guard_in_scope(outer, presentation.name) != callee
+        ):
+            raise KernelError(
+                f"deduction rule guards call {callee.name!r} abstractly, which "
+                "is not an abstract computation of the containing module; only "
+                "a checking program states abstract computations",
+                "qiec-deduction-rule-guard",
+            )
+    carried: dict[ComputationId, NamedComputation] = {}
     for guard in presentation.conditions:
         outer = guard_bodies.get(guard.id)
         scoped = None
         if outer is not None:
             if isinstance(guard, _deduction_guards._TermGuard):
-                owner = FamilyId.derive(
-                    module.module, "family", member_name(presentation.name, "Item")
+                owner = FamilyId.owned(
+                    module.module,
+                    member_name(presentation.name, "Item"),
+                    "family",
+                    member_name(presentation.name, "Item"),
                 )
-                family = registry.families.get(guard.item_family.id)
+                families, constructors = guard.declarations
                 if (
                     guard.item_family.id != owner
-                    or family != guard.item_family
+                    or any(registry.families.get(item.id) != item for item in families)
                     or any(
                         registry.constructors.get(item.id) != item
-                        for item in guard.item_constructors
+                        for item in constructors
                     )
                 ):
                     raise KernelError(
                         f"deduction term guard {guard.name!r} must capture "
-                        "its exact outer item declarations"
+                        "its exact outer declarations",
+                        "qiec-deduction-rule-guard",
                     )
-                scoped = _deduction_guards._term_guard_in_scope(
-                    outer, presentation.name, guard.item_family, guard.item_constructors
-                )
+                try:
+                    scoped = _deduction_guards._term_guard_in_scope(
+                        outer,
+                        presentation.name,
+                        _deduction_guards.GuardScope(
+                            item_family=guard.item_family,
+                            item_constructors=guard.item_constructors,
+                            term_labels=guard.term_labels,
+                            data_label_types=guard.data_label_types,
+                            families=tuple(registry.families.values()),
+                            constructors=tuple(registry.constructors.values()),
+                        ),
+                        module.abstract_computations,
+                        guard_bodies,
+                    )
+                except _deduction_guards.RuleError as error:
+                    raise KernelError(
+                        str(error), error.code or "qiec-deduction-rule-guard"
+                    ) from error
+                except dx.ValidationError as error:
+                    raise KernelError(
+                        str(error), "qiec-deduction-rule-guard"
+                    ) from error
             else:
                 scoped = _deduction_guards._guard_in_scope(outer, presentation.name)
         if scoped != guard:
             raise KernelError(
                 f"deduction rule guard {guard.name!r} must match "
-                "the outer module's checked computation"
+                "the outer module's checked computation",
+                "qiec-deduction-rule-guard",
             )
+        try:
+            reached = _deduction_guards.total_callees(
+                guard, guard_bodies, abstract, presentation.name
+            )
+            if not isinstance(guard, _deduction_guards._TermGuard):
+                _deduction_guards.check_total_callees(
+                    guard,
+                    {item.id: item for item in reached},
+                    _deduction_guards.GuardCarriers.of(
+                        registry.families.values(), registry.constructors.values()
+                    ),
+                    abstract,
+                )
+        except _deduction_guards.RuleError as error:
+            raise KernelError(
+                str(error), error.code or "qiec-deduction-rule-guard"
+            ) from error
+        carried.update((item.id, item) for item in reached)
+    if tuple(carried[identity] for identity in sorted(carried, key=str)) != (
+        presentation.total
+    ):
+        raise KernelError(
+            "deduction rule guards must carry exactly the outer module's "
+            "checked computations their recursive calls reach",
+            "qiec-deduction-rule-guard",
+        )
     return guard_bodies
 
 
@@ -1415,6 +1655,7 @@ def _recheck_bodies(
         instance.entry.instance: instance.entry.effect for instance in module.instances
     }
     observations: list[HoleObservation] = []
+    recording = RecordingRegistry(registry)
     for handler in module.handlers:
         _validate_effect_instances(
             handler.introduced,
@@ -1424,70 +1665,99 @@ def _recheck_bodies(
             source_protocol=module.source_protocol,
         )
     for computation in module.computations:
-        _validate_named_static_scope(computation, computation.telescope)
-        registry.validate_computation_type(computation.type)
-        _validate_effect_instances(
-            computation.type.effects,
-            instance_interfaces,
-            subject=f"declared row of computation {computation.name!r}",
-            module=module.module,
-            source_protocol=module.source_protocol,
-        )
-        _validate_effect_instances(
-            computation.body,
-            instance_interfaces,
-            subject=f"body of computation {computation.name!r}",
-            module=module.module,
-            source_protocol=module.source_protocol,
-        )
-        for parameter in computation.parameters:
-            registry.validate_type(parameter.type)
-        check_tunneling(
-            computation.type,
-            computation.parameters,
-            computation.body,
-            subject=f"computation {computation.name!r}",
-        )
-        if holes_in(computation.body):
-
-            def observe(
-                hole: HoleValue, context: CheckContext, owner: str = computation.name
-            ) -> None:
-                """Record one hole the recheck met.
-
-                Parameters
-                ----------
-                hole : HoleValue
-                    The hole.
-                context : CheckContext
-                    The context it is checked in.
-                owner : str
-                    The computation it is in.
-                """
-                observations.append((owner, hole, context))
-
-            token = HOLE_OBSERVER.set(observe)
-            try:
-                actual = _infer_named_body(computation, registry)
-            finally:
-                HOLE_OBSERVER.reset(token)
-        else:
-            actual = _infer_named_body(computation, registry)
-        expected = computation.type
-        description = "type"
-        if isinstance(computation, _WeakenedComputation):
-            expected = expected.with_(effects=computation.body_effects)
-            description = "body type"
-            conforms = actual == expected
-        else:
-            conforms = computation_type_conforms(actual, expected)
-        if not conforms:
-            raise KernelError(
-                f"computation {computation.name!r} has type "
-                f"{render_computation_type(actual, registry.instance_names)}, "
-                f"not declared {description} "
-                f"{render_computation_type(expected, registry.instance_names)}"
+        with reuse_witnessed(computation.name, computation):
+            # A term guard's captured families are checked as families of the
+            # module, each under its own telescope; the computation's own scope
+            # covers its signature and body.
+            _validate_named_static_scope(
+                (computation.parameters, computation.type, computation.body),
+                computation.telescope,
             )
+            registry.validate_computation_type(computation.type)
+            _validate_effect_instances(
+                computation.type.effects,
+                instance_interfaces,
+                subject=f"declared row of computation {computation.name!r}",
+                module=module.module,
+                source_protocol=module.source_protocol,
+            )
+            _validate_effect_instances(
+                computation.body,
+                instance_interfaces,
+                subject=f"body of computation {computation.name!r}",
+                module=module.module,
+                source_protocol=module.source_protocol,
+            )
+            for parameter in computation.parameters:
+                registry.validate_type(parameter.type)
+            check_tunneling(
+                computation.type,
+                computation.parameters,
+                computation.body,
+                subject=f"computation {computation.name!r}",
+            )
+            holed = bool(holes_in(computation.body))
+            if holed:
+
+                def observe(
+                    hole: HoleValue,
+                    context: CheckContext,
+                    owner: str = computation.name,
+                ) -> None:
+                    """Record one hole the recheck met.
+
+                    Parameters
+                    ----------
+                    hole : HoleValue
+                        The hole.
+                    context : CheckContext
+                        The context it is checked in.
+                    owner : str
+                        The computation it is in.
+                    """
+                    observations.append((owner, hole, context))
+
+                token = HOLE_OBSERVER.set(observe)
+                try:
+                    actual = _infer_named_body(computation, registry)
+                finally:
+                    HOLE_OBSERVER.reset(token)
+            elif rechecked_alike(computation, registry):
+                continue
+            else:
+                recording.restart()
+                actual = _infer_named_body(computation, recording.registry)
+            expected = computation.type
+            description = "type"
+            if isinstance(computation, _WeakenedComputation):
+                expected = expected.with_(effects=computation.body_effects)
+                description = "body type"
+                conforms = actual == expected
+            else:
+                conforms = computation_type_conforms(actual, expected)
+            if not conforms:
+                raise KernelError(
+                    phrase(
+                        f"computation {computation.name!r} has type ",
+                        mention_static(actual.result),
+                        " ",
+                        mention_row(actual.effects, registry.instance_names),
+                        f", not declared {description} ",
+                        mention_static(expected.result),
+                        " ",
+                        mention_row(expected.effects, registry.instance_names),
+                    ),
+                    # A result that conforms leaves the row as what differs.
+                    "qiec-row"
+                    if computation_type_conforms(
+                        actual.with_(effects=expected.effects), expected
+                    )
+                    else "qiec-type",
+                    expected=expected.result,
+                    actual=actual.result,
+                )
+            if not holed:
+                recording.keep(computation)
     return tuple(observations)
 
 
@@ -1784,10 +2054,13 @@ def _validate_effect_instances(
         """
         declared = scope.get(instance, interfaces.get(instance))
         if declared is None:
-            raise KernelError(f"{subject} uses an undeclared lexical effect instance")
+            raise KernelError(
+                f"{subject} uses an undeclared lexical effect instance", "qiec-unbound"
+            )
         if effect is not None and declared != effect:
             raise KernelError(
-                f"{subject} assigns the wrong interface to a lexical effect instance"
+                f"{subject} assigns the wrong interface to a lexical effect instance",
+                "qiec-row",
             )
 
     pending: list[tuple[object, dict[EffectInstanceId, EffectRef]]] = [(value, {})]
@@ -1807,17 +2080,23 @@ def _validate_effect_instances(
         if isinstance(node, EffectRequest):
             require(node.instance, scope, node.effect)
             if not isinstance(node.origin, SiteProvenance):
-                raise KernelError(f"{subject} has malformed request provenance")
+                raise KernelError(
+                    f"{subject} has malformed request provenance", "qiec-malformed"
+                )
             request_origin = node.origin.origin
             if not isinstance(request_origin, SourceOrigin):
-                raise KernelError(f"{subject} has malformed request provenance")
+                raise KernelError(
+                    f"{subject} has malformed request provenance", "qiec-malformed"
+                )
             if request_origin.module != module:
                 raise KernelError(
-                    f"{subject} has request provenance from another QIEC module"
+                    f"{subject} has request provenance from another QIEC module",
+                    "qiec-malformed",
                 )
             if request_origin.source_protocol != source_protocol:
                 raise KernelError(
-                    f"{subject} has request provenance from another source protocol"
+                    f"{subject} has request provenance from another source protocol",
+                    "qiec-malformed",
                 )
         elif isinstance(node, Handle):
             require(node.instance, scope)
@@ -1827,7 +2106,8 @@ def _validate_effect_instances(
                 or node.origin.source_protocol != source_protocol
             ):
                 raise KernelError(
-                    f"{subject} has incompatible trace address provenance"
+                    f"{subject} has incompatible trace address provenance",
+                    "qiec-malformed",
                 )
         for child in reversed(_children(node)):
             pending.append((child, scope))
@@ -1859,7 +2139,8 @@ def _validate_closed_effect_instance(instance: NamedEffectInstance) -> None:
             identity = "identity-bearing" if node.identity is not None else "free named"
             raise KernelError(
                 f"module-level effect instance {instance.name!r} contains an "
-                f"{identity} static variable {node.name!r}"
+                f"{identity} static variable {node.name!r}",
+                "qiec-unbound" if node.identity is None else "qiec-skolem-escape",
             )
         pending.extend(reversed(_children(node)))
 
@@ -1914,10 +2195,13 @@ def _validate_index_sorts(module: QiecModule) -> None:
         if isinstance(node, UserIndexSort):
             expected = declared.get(node.name)
             if expected is None:
-                raise KernelError(f"undeclared user index sort {node.name!r}")
+                raise KernelError(
+                    f"undeclared user index sort {node.name!r}", "qiec-unbound"
+                )
             if node != expected:
                 raise KernelError(
-                    f"embedded index sort {node.name!r} disagrees with its declaration"
+                    f"embedded index sort {node.name!r} disagrees with its declaration",
+                    "qiec-index",
                 )
             continue
         pending.extend(reversed(_children(node)))
@@ -1937,7 +2221,9 @@ def _validate_named_static_scope(value: object, telescope: Telescope) -> None:
     ------
     KernelError
         If a free named variable is not bound by the telescope, or is
-        bound at a different kind or sort than it is used at.
+        bound at a different kind or sort than it is used at, or the
+        size of an abstract family is not a ``Nat``. Such a size is a
+        constant of the declaration, which no telescope binds.
     """
 
     def bindings(
@@ -1979,17 +2265,37 @@ def _validate_named_static_scope(value: object, telescope: Telescope) -> None:
         node, (type_binders, index_binders, effect_binders) = pending.pop()
         if isinstance(node, TypeVariable) and node.identity is None:
             binder = type_binders.get(node.name)
-            if binder is None or binder.kind != node.kind:
-                raise KernelError(f"unbound or mistyped type variable {node.name!r}")
+            if binder is None:
+                raise KernelError(
+                    f"unbound type variable {node.name!r}", "qiec-unbound"
+                )
+            if binder.kind != node.kind:
+                raise KernelError(
+                    f"type variable {node.name!r} has another kind than its binder",
+                    "qiec-kind",
+                )
+            continue
+        if isinstance(node, IndexVariable) and node.size_of is not None:
+            if node.sort != NAT:
+                raise KernelError(f"the size {node.name!r} is not a Nat", "qiec-index")
             continue
         if isinstance(node, IndexVariable) and node.identity is None:
             index_binder = index_binders.get(node.name)
-            if index_binder is None or index_binder.sort != node.sort:
-                raise KernelError(f"unbound or mistyped index variable {node.name!r}")
+            if index_binder is None:
+                raise KernelError(
+                    f"unbound index variable {node.name!r}", "qiec-unbound"
+                )
+            if index_binder.sort != node.sort:
+                raise KernelError(
+                    f"index variable {node.name!r} has another sort than its binder",
+                    "qiec-index",
+                )
             continue
         if isinstance(node, EffectVariable) and node.identity is None:
             if node.name not in effect_binders:
-                raise KernelError(f"unbound effect variable {node.name!r}")
+                raise KernelError(
+                    f"unbound effect variable {node.name!r}", "qiec-unbound"
+                )
             continue
         if isinstance(node, CaseMotive):
             nested_types = dict(type_binders)

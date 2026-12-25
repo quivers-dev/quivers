@@ -32,9 +32,11 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     OptionNumber,
     OptionString,
+    OptionType,
     OptionValue,
 )
 from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl.emit import _emit_qiec_type
 
 # Keys that belong to a continuous-space constructor's brace-delimited
 # keyword block (``Real 1 {low=-1.0, high=1.0}``).  When one of these
@@ -168,6 +170,8 @@ def _render_option_value(value: OptionValue) -> str:
     if isinstance(value, OptionCall):
         args = ", ".join(_render_option_value(a) for a in value.args)
         return f"{value.func}({args})"
+    if isinstance(value, OptionType):
+        return _emit_qiec_type(value.type)
     raise CompileError(
         f"option value of kind {type(value).__name__!r} has no surface text",
         0,

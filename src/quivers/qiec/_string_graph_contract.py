@@ -281,7 +281,9 @@ def _validate_ranked(
     try:
         family = registry.family_for_type(ranked_list)
     except (KeyError, ValueError, TypeError) as error:
-        raise KernelError("a ranking requires its declared list family") from error
+        raise KernelError(
+            "a ranking requires its declared list family", "qiec-foreign"
+        ) from error
     empty, extend = ranked
     declared = {
         item.id: item
@@ -294,7 +296,9 @@ def _validate_ranked(
         or len(declared[extend].fields) != 2
         or len(ranked_list.arguments) != 1
     ):
-        raise KernelError("a ranking requires a list family of its ranked records")
+        raise KernelError(
+            "a ranking requires a list family of its ranked records", "qiec-foreign"
+        )
 
 
 def validate_string_graph(
@@ -320,7 +324,8 @@ def validate_string_graph(
     for words, word_type in zip(adapter.words, adapter.word_types, strict=True):
         if word_family(words, registry) != word_type:
             raise KernelError(
-                "a string graph variable requires its nominal observation family"
+                "a string graph variable requires its nominal observation family",
+                "qiec-foreign",
             )
     relations = (
         adapter.factors
@@ -332,7 +337,9 @@ def validate_string_graph(
             relation_layout(relation.relation).algebra
             is not relation_layout(relations[0].relation).algebra
         ):
-            raise KernelError("string graph factors require one shared algebra")
+            raise KernelError(
+                "string graph factors require one shared algebra", "qiec-foreign"
+            )
     if adapter.ranked is not None:
         assert adapter.ranked_list is not None
         _validate_ranked(adapter.ranked, adapter.ranked_list, registry)
@@ -360,7 +367,8 @@ def validate_string_graph(
         or definition.return_clause is not None
     ):
         raise KernelError(
-            "string graph query requires its once-resuming Compute signature"
+            "string graph query requires its once-resuming Compute signature",
+            "qiec-foreign",
         )
 
 

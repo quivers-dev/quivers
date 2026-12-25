@@ -28,10 +28,15 @@ Flags:
   the project cache when the program, every module it imports, and the tables it reads are
   unchanged ([Execution and tooling](../reference/qvr/execution-and-tooling.md)).
 
+A diagnostic writes each name as the source at its line would write it: bare where the item is
+declared, listed by an import, or opened, and otherwise through the shortest path the scope has to
+its module (an import's alias or path, a module binding, or a module parameter). A refusal in a
+functor's body that arises only at one application names that application.
+
 Diagnostic codes:
 
 - `parse`: tree-sitter rejected the source.
-- `compile`: the compiler raised `CompileError`.
+- `compile`: the compiler refused a declaration for a condition with no code of its own.
 - `residuated_constraint`: a slash category appears outside a
   residuated context, that is, outside a schema parameterized by a
   declared `FreeResiduated` set of categories.
@@ -46,7 +51,31 @@ Diagnostic codes:
 - `qiec-route`: the didactic lowering route from the QVR source protocol
   to the QIEC core ABI is unavailable or does not match.
 - `qiec-kind`: a static argument or binder has the wrong kind.
+- `qiec-type`: a value or computation has a type its position does not
+  accept: another type than the one required, or a type outside those the
+  position admits.
+- `qiec-rule-assert`: the rules of a deduction fail a static assertion stated in
+  its body or in a signature it extends, or the assertion is not shown total.
+- `qiec-unbound`: a name or reference resolves to no declaration in scope.
+- `qiec-duplicate`: a declaration, binder, label, or registration reuses a
+  name already bound in its namespace.
+- `qiec-call-arity`: an application of a computation, constructor, or operation
+  supplies another number of static or value arguments than it takes.
+- `qiec-value`: a literal's value is not one its type admits.
+- `qiec-malformed`: an input the core accepts from outside the compiler (a
+  QIEC module read as JSON, a trace address, a provenance record) is not a
+  form the core defines.
+- `qiec-foreign`: a foreign handler's semantics (a chart, witness, quotient,
+  outcome adapter, linear goal, string graph, or text relation) does not
+  match the families, constructors, or query signature of the handler it
+  interprets.
+- `qiec-forward-shape`: a computation or instance given to forward
+  differentiation lies outside the fragment the transform accepts.
+- `qiec-reverse-shape`: a computation or carrier given to single-shot reverse
+  differentiation lies outside the fragment the transform accepts.
 - `qiec-index`: an index expression has the wrong sort or constructor shape.
+- `qiec-chain-entry`: a marginalized chain runs over a sequence whose entries are
+  not of the type its cell reads.
 - `qiec-row`: an effect row violates instance identity, unification, or a
   `lacks` constraint.
 - `qiec-coverage`: indexed case branches are incomplete, duplicated, or not
@@ -59,7 +88,17 @@ Diagnostic codes:
 - `qiec-backend`: a requested backend boundary cannot preserve a QIEC form.
 - `qiec:capability:FEATURE:COMPUTATION`: `--target` selected a backend that
   cannot preserve `FEATURE` in the named computation.
+- `kernel:KERNEL:PART`: an application of the tensor kernel `KERNEL` breaks the
+  rule `PART` of that kernel, such as `kernel:solve:axis`; `kernel:unknown`
+  is a name no kernel has.
+- `internal-error`: a term the compiler itself elaborated breaks an invariant
+  every such term keeps. This is a defect of Quivers and not of the program; the
+  message asks for a report. Another command that meets one prints it and exits
+  with status 70.
 - `io`: a file-system error, such as a missing or unreadable file.
+
+A refusal that is reported again by an enclosing check keeps the code it was
+raised with, so a code names the condition that failed and not the pass that met it.
 
 ## `qvr migrate PATHS...`
 
@@ -123,8 +162,9 @@ the package containing the working directory, or the one `--package DIR` names.
 - `qvr notify-grants --dry-run` lists pending requests. Use `--email ADDRESS`
   or `--mention HANDLE --bot AT_URL` for
   [maintainer notifications](../reference/qvr/packages.md#notify-index-maintainers).
-- `qvr lock`: resolve `qvr.toml` by minimal version selection, check every module of every
-  package, and write `qvr.lock` with each module's content hashes, the atproto grants and
+- `qvr lock`: resolve `qvr.toml` by minimal version selection, check every module of the root
+  package and every exposed module of each path or git dependency as `qvr test` and
+  `quivers.dsl.load` check a module, and write `qvr.lock` with each module's content hashes, the atproto grants and
   handles resolution read, the [successions](../reference/qvr/packages.md#moving-a-package) a
   build crosses with their evidence, and the
   [workspace releases](../reference/qvr/packages.md#depending-on-a-workspace) it selects. A
@@ -198,7 +238,11 @@ diagnostics of that transpile target beside the module's own, as
 ## `qvr run FILE [ENTRY [ARGUMENTS...]]`
 
 Execute one entry point of a checked module: a `define` computation or a
-`program`. With no entry name, or with `--list`, the command prints every
+`program`. The module is checked first as `quivers.dsl.load` and `qvr test` check it
+([`check_flat_program`][quivers.dsl.check_flat_program]), on the data the run binds with
+`--data`, so an object whose size the data give is checked at that size; a module the check
+refuses does not run.
+With no entry name, or with `--list`, the command prints every
 entry point with its signature. A computation's signature gives its value
 parameters, static parameters, performed effects, and result type. A program's
 gives its [data inputs](../reference/qvr/probabilistic-programs.md#host-data), its result type, and the sample sites a run may
@@ -310,17 +354,20 @@ Execution failures use stable codes including `qiec-run-computation`,
 
 Run the [`test`, `property` and `example` declarations](../reference/qvr/testing.md) of every
 module named: a `.qvr` file is one module, and a directory is a package of every module under it.
-Tests run on the reference machine, exactly over the rationals unless a test declares floating
-numbers. The command exits with 0 when every module loads and every test passes, and 1 otherwise.
+Each module is first checked as `quivers.dsl.load`, `qvr check`, `qvr lock`, and `qvr build`
+check it ([`check_flat_program`][quivers.dsl.check_flat_program]), whether or not it
+declares tests. Tests run on the reference machine, exactly over the rationals unless a test
+declares floating numbers. The command exits with 0 when every module loads and every test passes,
+and 1 otherwise.
 
 Flags:
 
 - `--json`: print the machine-readable report of
   [`TestReport.to_data`][quivers.testing.runner.TestReport.to_data] on stdout.
 - `--match TEXT`: run only the tests whose title contains `TEXT`.
-- `--no-cache`: run every test and lower every program afresh; by default a test whose content,
-  code, and options are unchanged since it passed is reported from the cache, and a program's
-  checked lowering is read from the project cache.
+- `--no-cache`: run every test and check and lower every program afresh; by default a test whose
+  content, code, and options are unchanged since it passed is reported from the cache, and a
+  program's checked lowering and the verdict of its check are read from the project cache.
 - `--mutate`: run each module's tests against every mutant of its rules, lexical entries, and
   constants ([`mutate_module`][quivers.testing.mutation.mutate_module]), and report the mutants
   that survive; the exit status is 1 when any does.

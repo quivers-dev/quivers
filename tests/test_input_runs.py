@@ -41,7 +41,9 @@ Y = torch.linspace(-1.0, 2.0, ROWS)
 
 CONJUGATE = f"""
 object Obs : FinSet {ROWS}
-program p : Obs -> Obs
+object Values : Real 1
+
+program p : Obs -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=1.0)
     return mu
@@ -50,7 +52,9 @@ export p
 
 LOCATION_SCALE = f"""
 object Obs : FinSet {ROWS}
-program p : Obs -> Obs
+object Values : Real 1
+
+program p : Obs -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let sigma <- sample HalfNormal(scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=sigma)
@@ -92,7 +96,7 @@ object Val : Real 1
 program p : Resp -> Val
     let w <- sample Dirichlet(concentration=1.0) [over=K]
     let m <- sample Normal(loc=0.0, scale=2.0) [over=K]
-    marginalize c : Resp <- Categorical(probs=w) [reduction=logsumexp]
+    marginalize c <- Categorical(probs=w) [reduction=logsumexp]
         let loc = m[c]
         observe y : Resp <- Normal(loc=loc, scale=1.0)
     return w
@@ -119,8 +123,8 @@ export ssm
 """
 
 CLASSES = (
-    "object Class : FinSet 3\nobject Row : FinSet 4\nobject Val : Real 1\n"
-    "program p : Row -> Val\n"
+    "object Class : FinSet 3\nobject Row : FinSet 4\n"
+    "program p : Row -> Class\n"
     "    let probs <- sample Dirichlet(concentration=1.0) [over=Class]\n"
 )
 GATHERED = (

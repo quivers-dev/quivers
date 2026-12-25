@@ -57,8 +57,8 @@ from quivers.qiec.types import (
     IndexTerm,
     TypeExpr,
     multiply_indices,
-    render_static,
 )
+from quivers.qiec.phrases import mention_static, phrase
 
 _FAMILY = "special"
 
@@ -102,7 +102,12 @@ def _real(
     if element != REAL:
         raise KernelTypeError(
             f"kernel:{kernel}:element",
-            f"{kernel} takes {operand} with Real entries, not {render_static(element)}",
+            phrase(
+                f"{kernel} takes {operand} with Real entries, not ",
+                mention_static(element),
+            ),
+            expected=REAL,
+            actual=element,
         )
     return axes
 
@@ -159,8 +164,11 @@ def _knot_columns(kernel: str, knots: IndexTerm, removed: int) -> IndexTerm:
     if count is None:
         raise KernelTypeError(
             f"kernel:{kernel}:knots",
-            f"{kernel} reads its number of columns from the knot count, and "
-            f"{render_static(knots)} knots is not known statically",
+            phrase(
+                f"{kernel} reads its number of columns from the knot count, and ",
+                mention_static(knots),
+                " knots is not known statically",
+            ),
         )
     if count - removed < 1:
         raise KernelTypeError(

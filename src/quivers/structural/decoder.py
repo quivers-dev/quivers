@@ -54,6 +54,7 @@ from .signature import (
     Term,
     TermArg,
     bound_var,
+    variable_of,
 )
 
 
@@ -100,7 +101,9 @@ class Decoder(nn.Module):
     Raises
     ------
     ValueError
-        If ``depth`` is not positive.
+        If ``depth`` is not positive, or if a constructor of the signature
+        takes a constant, whose values have no embedding
+        (`Signature.neural_refusal`).
     """
 
     def __init__(
@@ -118,6 +121,9 @@ class Decoder(nn.Module):
         data_vocab: dict[str, list[DataLeaf]],
         modules_owned: list[nn.Module] | None = None,
     ) -> None:
+        refusal = signature.neural_refusal("decoder")
+        if refusal is not None:
+            raise ValueError(f"decoder {name!r}: {refusal}")
         super().__init__()
         self.name = name
         self.signature = signature
@@ -269,7 +275,7 @@ class Decoder(nn.Module):
         ctx: Context,
         sort: str,
     ) -> Term:
-        return bound_var(self._decode_index(vec, ctx, sort))
+        return bound_var(sort, self._decode_index(vec, ctx, sort))
 
     def _decode_op(
         self,
@@ -655,11 +661,16 @@ class Decoder(nn.Module):
                 self._structure_logits(vec, sort, cands),
                 dim=-1,
             )[cands.index(BOUND_VAR_OP)]
-            if len(term.args) != 1 or not isinstance(term.args[0], int):
+            try:
+                own, index = variable_of(term)
+            except ValueError as error:
+                raise RuntimeError(f"decoder {self.name!r}: {error}") from error
+            if own != sort:
                 raise RuntimeError(
-                    f"decoder {self.name!r}: malformed BoundVar args {term.args!r}"
+                    f"decoder {self.name!r}: a variable of sort {own!r} stands "
+                    f"where a term of sort {sort!r} is required"
                 )
-            var_lp = self._logp_index(vec, ctx, sort, term.args[0])
+            var_lp = self._logp_index(vec, ctx, sort, index)
             return structure_lp + var_lp
 
         if term.op not in cands:

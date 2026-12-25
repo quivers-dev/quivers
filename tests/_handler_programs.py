@@ -13,11 +13,11 @@ __all__: list[str] = []
 
 HANDLERS = """
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 effect Read
-    ask : Unit -> Real
+    ask : Real
 
 effect Tell
     tell : Real -> Unit

@@ -175,7 +175,7 @@ define fit_inputs(rows : D.Result[String, D.List[ProjectedRow]]) : FitData !{} =
             return {ready = false, tenure = [0.0, 0.0], y = [0.0, 0.0]}
 
 define predictor(values : Real[Fin 2], include : Bool) : Real[Fin 2] !{} =
-    return for o : Fin 2. select(include, values[o], 0.0)
+    return for o : Fin 2. select(include, values[int(o)], 0.0)
 
 define report(inputs : FitData) : FitData !{} =
     return inputs

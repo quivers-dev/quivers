@@ -613,7 +613,7 @@ State.put : S -> Unit
 cell.put : Int -> Unit
 
 > :type random.sample
-random.sample[a : Type] : Site[a] * Sampleable[a] -> a
+random.sample[a : Type] : Site[a], Sampleable[a] -> a
 ```
 
 #### `:shape PROGRAM`

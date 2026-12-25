@@ -13,7 +13,9 @@ from quivers.qiec.program_runtime import run_program
 
 _COLLIDING_NAMES = """\
 object Obs : FinSet 4
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let __step_1 = 2.0
     let x <- sample Normal(loc=0.0, scale=1.0)
     score first = x * x

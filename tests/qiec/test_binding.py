@@ -38,6 +38,7 @@ from quivers.qiec.rules import (
 )
 from quivers.qiec.serialization import dumps, loads
 from quivers.structural.signature import (
+    SortSubstitution,
     Substitution,
     SubstitutionError,
     free_indices,
@@ -84,21 +85,23 @@ def pair(first: int, second: int, rule: str = "pair") -> OpenDerivation:
 def test_substitution_does_not_capture() -> None:
     """Require a free variable substituted under a binder to stay free."""
     term = fixture.abs_(fixture.app(fixture.var(0), fixture.var(1)))
-    sigma = Substitution(replacements=(fixture.var(0),), shift=1)
+    sigma = Substitution.of(
+        (SortSubstitution(sort="T", replacements=(fixture.var(0),), shift=1),)
+    )
     found = substitute(term, sigma, fixture.LAMBDA)
     assert found == fixture.abs_(fixture.app(fixture.var(0), fixture.var(1)))
-    swapped = Substitution.renaming((1, 0), 2)
+    swapped = Substitution.renaming({"T": (1, 0)}, {"T": 2})
     assert substitute(
         fixture.app(fixture.var(0), fixture.var(1)), swapped, fixture.LAMBDA
     ) == (fixture.app(fixture.var(1), fixture.var(0)))
-    assert free_indices(term, fixture.LAMBDA) == frozenset({0})
+    assert free_indices(term, fixture.LAMBDA) == frozenset({("T", 0)})
     assert free_indices(fixture.abs_(fixture.var(0)), fixture.LAMBDA) == frozenset()
 
 
 def test_weakening_shifts_free_variables_only() -> None:
     """Require a weakening to move free variables and keep bound ones."""
     term = fixture.abs_(fixture.app(fixture.var(0), fixture.var(3)))
-    weakened = substitute(term, Substitution.weakening(2), fixture.LAMBDA)
+    weakened = substitute(term, Substitution.weakening(("T", "T")), fixture.LAMBDA)
     assert weakened == fixture.abs_(fixture.app(fixture.var(0), fixture.var(5)))
 
 
@@ -107,7 +110,7 @@ def test_substitution_refuses_undeclared_operations() -> None:
     with pytest.raises(SubstitutionError):
         substitute(fixture.from_tuple(("Other",)), Substitution(), fixture.LAMBDA)
     with pytest.raises(dx.ValidationError):
-        Substitution(shift=-1)
+        SortSubstitution(sort="T", shift=-1)
 
 
 @pytest.mark.parametrize(

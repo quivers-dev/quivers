@@ -22,7 +22,7 @@ from quivers.qiec import (
 
 _SOURCE = """
 effect Cell
-    read_cell : Unit -> Bool
+    read_cell : Bool
     write_cell : Bool -> Unit
 
 instance cell : Cell
@@ -308,11 +308,11 @@ def test_pure_side_does_not_execute_the_row_witness(module: QiecModule) -> None:
 def test_state_and_choice_exchange_changes_the_reference_result() -> None:
     shared = """
 effect Store
-    read_cell : Unit -> Bool
+    read_cell : Bool
     write_cell : Bool -> Unit
 
 effect Choice
-    choose : Unit -> Bool
+    choose : Bool
 
 instance store : Store
 instance choice : Choice

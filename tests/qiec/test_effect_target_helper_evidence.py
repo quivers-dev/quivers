@@ -40,7 +40,9 @@ define unavailable(v : Real) : Real !{} =
 
 object Obs : FinSet 4
 
-program plain : Obs -> Obs
+object Values : Real 1
+
+program plain : Obs -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 """
@@ -284,7 +286,7 @@ define answer() : Int !{} =
 """
 _GRAPH_PROGRAM = """\
 effect Ask
-    get : Unit -> Int
+    get : Int
 
 instance ask : Ask
 
@@ -293,7 +295,9 @@ define read() : Int !{ask} =
 
 object Resp : FinSet 4
 
-program prog : Resp -> Resp
+object Flags : Bool
+
+program prog : Resp -> Flags
     let x <- sample Bernoulli(probs=0.5)
     return x
 

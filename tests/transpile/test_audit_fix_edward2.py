@@ -59,16 +59,18 @@ def test_pareto_shape_keyword_is_concentration() -> None:
     assert "alpha=" not in out
 
 
-def test_lkj_cholesky_prepends_dimension_and_flags_cholesky() -> None:
-    """LKJCholesky emits ``LKJ(<dim>, <concentration>,
-    input_output_cholesky=True, ...)``; the dimension comes from the
-    correlation-matrix event axis (size 4)."""
+def test_lkj_cholesky_is_the_law_of_the_factor() -> None:
+    """LKJCholesky emits ``CholeskyLKJ(<dim>, <concentration>, ...)``; the
+    dimension comes from the correlation-matrix event axis (size 4).
+    TFP's ``LKJ`` scores the correlation matrix even when it reads a
+    factor, so its density is another one."""
     out = _emit_file("docs/examples/source/lkj_cholesky_correlation.qvr")
     ast.parse(out)
-    assert "edward2.LKJ(4,eta,input_output_cholesky=True" in out.replace(" ", "")
+    assert "edward2.CholeskyLKJ(4,eta," in out.replace(" ", "")
+    assert "input_output_cholesky" not in out
     # The bare single-arg form (concentration bound to dimension) is
     # gone.
-    assert "edward2.LKJ(eta" not in out.replace(" ", "")
+    assert "LKJ(eta" not in out.replace(" ", "")
 
 
 def test_halfstudentt_retains_support_and_folded_normalization() -> None:

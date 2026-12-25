@@ -53,7 +53,9 @@ _X = torch.zeros(1, 1)
 _HIERARCHY = """\
 object Item : FinSet 6
 
-program hierarchy : Item -> Item
+object Values : Real 1
+
+program hierarchy : Item -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let z : Item <- sample Normal(loc=mu, scale=1.0)
     observe y : Item <- Normal(loc=z, scale=0.5)
@@ -219,7 +221,9 @@ object Row : FinSet 3
 object Col : FinSet 2
 object One : FinSet 1
 
-program plates : Row -> Row
+object Values : Real 1
+
+program plates : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let w : Row <- sample Normal(loc=mu, scale=1.0) [over=[Col, One]]
     let v : Col <- sample Normal(loc=mu, scale=2.0)
@@ -275,7 +279,9 @@ _CONJUGATE_N = 40
 _CONJUGATE = f"""\
 object Item : FinSet {_CONJUGATE_N}
 
-program mean : Item -> Item
+object Values : Real 1
+
+program mean : Item -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Item <- Normal(loc=mu, scale=1.0)
     return mu
@@ -352,7 +358,7 @@ def test_minibatch_svi_fits_local_latents_in_the_subsampled_plate() -> None:
     size = 20
     program = loads(
         f"object Item : FinSet {size}\n\n"
-        "program local : Item -> Item\n"
+        "object Values : Real 1\nprogram local : Item -> Values\n"
         "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let z : Item <- sample Normal(loc=mu, scale=1.0)\n"
         "    observe y : Item <- Normal(loc=z, scale=1.0)\n"
@@ -470,7 +476,9 @@ def test_the_delta_guide_scores_subsampled_latents() -> None:
 _LOCAL = """\
 object Item : FinSet 6
 
-program local : Item -> Item
+object Values : Real 1
+
+program local : Item -> Values
     let z : Item <- sample Normal(loc=0.0, scale=1.0)
     observe y : Item <- Normal(loc=z, scale=0.5)
     return z

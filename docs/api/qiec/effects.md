@@ -1070,7 +1070,7 @@ instance except the selected one.
 
 ```qvr
 effect Reader
-    read_value : Unit -> Real
+    read_value : Real
 
 instance reader : Reader
 instance other : Reader
@@ -1286,14 +1286,14 @@ from quivers.qiec import ForwardDiffInstance, elaborate_forward_diff, run_named
 
 declarations = """
 family Number : Type
-    constructor Jet : Real * Real -> Number
+    constructor Jet : Real, Real -> Number
 
 effect Diff
-    seed : Real * Real -> Number
-    add : Number * Number -> Number
-    mul : Number * Number -> Number
-    div : Number * Number -> Number
-    less : Number * Number -> Bool
+    seed : Real, Real -> Number
+    add : Number, Number -> Number
+    mul : Number, Number -> Number
+    div : Number, Number -> Number
+    less : Number, Number -> Bool
     stop_primal : Number -> Real
     stop_tangent : Number -> Real
 
@@ -1395,13 +1395,13 @@ from quivers.qiec.numbers import host_value
 
 source = """
 family Number : Type
-    constructor Vertex : Real * Int -> Number
+    constructor Vertex : Real, Int -> Number
 
 effect Reverse
-    seed : Int * Real -> Number
-    add : Int * Number * Number -> Number
-    mul : Int * Number * Number -> Number
-    less : Number * Number -> Bool
+    seed : Int, Real -> Number
+    add : Int, Number, Number -> Number
+    mul : Int, Number, Number -> Number
+    less : Number, Number -> Bool
     stop : Number -> Number
 
 instance d : Reverse
@@ -1497,13 +1497,13 @@ from quivers.qiec.numbers import host_value
 
 source = """
 family Number : Type
-    constructor Vertex : Real * Int -> Number
+    constructor Vertex : Real, Int -> Number
 
 effect Reverse
-    seed : Int * Real -> Number
-    add : Int * Number * Number -> Number
-    mul : Int * Number * Number -> Number
-    div : Int * Number * Number -> Number
+    seed : Int, Real -> Number
+    add : Int, Number, Number -> Number
+    mul : Int, Number, Number -> Number
+    div : Int, Number, Number -> Number
     stop : Number -> Number
 
 effect Choice
@@ -1727,7 +1727,7 @@ distinguish $F(w_0v_0+w_1v_1)$ from $w_0F(v_0)+w_1F(v_1)$.
 ```python
 weighted_source = source + """
 effect Weighted
-    pick : Bool * Bool -> Bool
+    pick : Bool, Bool -> Bool
 
 instance choice : Weighted
 
@@ -1899,7 +1899,7 @@ define parity(a : Bool, b : Bool) : Bool !{} =
         return b
 
 effect WeightedThree
-    pick : Bool * Bool * Bool -> Bool
+    pick : Bool, Bool, Bool -> Bool
 
 instance branches : WeightedThree
 
@@ -2165,7 +2165,7 @@ define act(weight : Bool, v : (Bool * Bool)) : (Bool * Bool) !{} =
         return (false, false)
 
 effect WeightedBranches
-    pick : Bool * Bool * Bool -> Bool
+    pick : Bool, Bool, Bool -> Bool
 
 instance choices : WeightedBranches
 
@@ -2352,25 +2352,32 @@ the first resumption updates the outer cell before the second reads it.
 inner cell starts from the captured initial state. The certificate
 concerns the returned value for this body. Trace observations and
 other computations require their own evidence. Add
-`effect_law independent_cells [interchange=[cells_lr, cells_rl]]` and
-`effect_law state_choice [interchange=[state_first, choice_first]]` to
-declare these checks in source. Each declaration names two distinct
-computation wrappers in the same module. `Compiler.effect_plan` reports
-the claim name and a checked, refuted, or unresolved outcome.
-`interchanges=...` can still request additional finite comparisons from
-Python. Ordinary discharge uses its own rules.
+`effect_law independent_cells [interchange=[cells_lr, cells_rl]]` to
+declare the first check in source. Each declaration names two distinct
+computation wrappers in the same module. A declared interchange is a
+stated law like any other, decided at compile time: one the finite method
+refutes is refused with `qiec-effect-interchange` and the separating
+assignment, so `effect_law state_choice [interchange=[state_first,
+choice_first]]` does not compile. One the method cannot decide, such as a
+pair whose sides change a handler installation, is refused unless its
+options end in `assumed`, which records it as an axiom; the marker never
+weakens a decided check. `Compiler.effect_plan` reports, under the claim's
+name, the judgement compilation made of it: checked, or unresolved with
+the reason for an assumed one. `interchanges=...` requests further finite
+comparisons from Python, which report checked, refuted, or unresolved
+within the plan's bounds. Ordinary discharge uses its own rules.
 
 <!-- compile: qiec -->
 ```qvr
 effect Cell
-    get : Unit -> Bool
+    get : Bool
     put : Bool -> Unit
 
 instance left_cell : Cell
 instance right_cell : Cell
 
 effect Choice
-    pick : Unit -> Bool
+    pick : Bool
 
 instance choice : Choice
 

@@ -26,8 +26,12 @@ from quivers.qiec._tensor_operands import _gather_chain, _tabulation
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.elimination import free_locals
 from quivers.qiec.evaluator import _instantiate_computation
-from quivers.qiec.execution import parse_static_arguments
-from quivers.qiec.module import QiecModule, validate_module
+from quivers.qiec.execution import (
+    ExecutionFailure,
+    parse_static_arguments,
+    untensored_argument,
+)
+from quivers.qiec.module import QiecModule, declaration_registry, validate_module
 from quivers.qiec.numbers import NumberDomain, static_shape
 from quivers.qiec.primitives import _real_sqrt, _refuse_zero_divisor, primitive
 from quivers.qiec.terms import (
@@ -36,10 +40,14 @@ from quivers.qiec.terms import (
     Comprehension,
     Computation,
     FieldProjection,
+    FromOrdinal,
     Gather,
     LetValue,
     LiteralValue,
     Local,
+    Ordinal,
+    SumCase,
+    SumInjection,
     PrimitiveApplication,
     RecordValue,
     Reduction,
@@ -57,6 +65,7 @@ from quivers.qiec.types import (
     IndexTerm,
     RecordType,
     TypeExpr,
+    fin_extent,
 )
 from quivers.qiec.evaluator import RuntimeRecord
 
@@ -704,6 +713,10 @@ class _Lower:
                 # an identity traversal must not expose the input storage.
                 return _Expr("copy", lifted.shape, (lifted,))
             return lifted
+        if isinstance(c, SumCase):
+            # An element of a positional sum is a summand's element with its
+            # position, which no tensor holds.
+            raise TensorCompileError("a case on an element of a positional sum")
         raise TensorCompileError(f"unsupported computation {type(c).__name__}")
 
     def value(self, v: Value, env: dict[Local, _Expr]) -> _Expr:
@@ -752,6 +765,33 @@ class _Lower:
             if source.op != "record" or v.label not in source.labels:
                 raise TensorCompileError("unresolved record projection")
             return source.args[source.labels.index(v.label)]
+        if isinstance(v, SumInjection):
+            raise TensorCompileError("an element of a positional sum")
+        if isinstance(v, Ordinal):
+            # An element of Fin e is held as its position; an element of any
+            # other finite type is a value no tensor holds.
+            if fin_extent(v.axis) is None:
+                raise TensorCompileError("the position of an element of a named type")
+            return self.value(v.value, env)
+        if isinstance(v, FromOrdinal):
+            shape = tensor_shape(v.result_type)
+            if fin_extent(v.result_type if shape is None else shape[0]) is None:
+                raise TensorCompileError("an element of a named type at a position")
+            extent = fin_extent(v.result_type)
+            position = self.value(v.value, env)
+            # The projection's check holds by construction exactly when the
+            # position ranges over an axis no longer than the extent; any
+            # other position keeps its run-time check, which no tensor
+            # operation here performs.
+            if (
+                position.op == "axis"
+                and extent is not None
+                and isinstance(extent, IndexLiteral)
+                and isinstance(extent.value, int)
+                and position.number <= extent.value
+            ):
+                return position
+            raise TensorCompileError("a checked position projection")
         if isinstance(v, Gather):
             x = self.value(v.value, env)
             index = self.value(v.index, env)
@@ -1135,6 +1175,9 @@ def compile_tensor(
     ------
     TensorCompileError
         The entry is outside the supported tensor fragment.
+    ExecutionFailure
+        With code ``qiec-run-argument``, at the computation's origin, if a
+        parameter holds an element of a sum, which has no tensor form.
     """
     validate_module(module)
     function = next((c for c in module.computations if c.name == name), None)
@@ -1144,6 +1187,13 @@ def compile_tensor(
         raise TensorCompileError("expected a closed pure computation")
     static = parse_static_arguments(module, name, static_arguments)
     ps, body = _instantiate_computation(function, static)
+    registry = declaration_registry(module)
+    for parameter in ps:
+        refusal = untensored_argument(
+            function, parameter.name, parameter.type, registry
+        )
+        if refusal is not None:
+            raise ExecutionFailure(refusal)
     if isinstance(function.type.result, RecordType):
         from quivers.qiec._tensor_records import prepare_record
 

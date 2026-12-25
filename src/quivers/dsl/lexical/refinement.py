@@ -50,8 +50,10 @@ from quivers.dsl.ast_nodes import (
     QiecTypeName,
     SequentRule,
 )
+from quivers.dsl.ast_nodes.deduction_parts import LABEL_SEPARATOR
 from quivers.dsl.ast_nodes.lexical import CategoryBinder
 from quivers.dsl.emit import static_argument_to_source
+from quivers.dsl.structure_terms import rename_identifiers
 from quivers.dsl.lexical.errors import LexicalError
 from quivers.qiec.names import member_name
 from quivers.dsl.lexical.terms import (
@@ -182,6 +184,27 @@ class Refinement(ValueModel):
         )
 
 
+def sort_images(refined: DeductionDecl, base: DeductionDecl) -> dict[str, str]:
+    """Pair the internal labels of each inherited sort in the two families."""
+    return {
+        f"{member_name(refined.name, sort.name)}{LABEL_SEPARATOR}{member_name(refined.name, symbol)}": f"{sort.family}{LABEL_SEPARATOR}{member_name(base.name, symbol)}"
+        for sort in base.declared_sorts
+        for symbol in sort.symbols
+    }
+
+
+def _relabel(base: DeductionDecl, refined: DeductionDecl) -> DeductionDecl:
+    """Retarget constructor labels in inherited rule patterns and entries."""
+    labels = {target: source for source, target in sort_images(refined, base).items()}
+    if not labels:
+        return base
+
+    return base.with_(
+        rules=tuple(rename_identifiers(rule, labels) for rule in base.rules),
+        lexicon=tuple(rename_identifiers(entry, labels) for entry in base.lexicon),
+    )
+
+
 def inherit(
     refined: DeductionDecl,
     base: DeductionDecl,
@@ -225,6 +248,7 @@ def inherit(
             refined.line,
             refined.col,
         )
+    base = _relabel(base, refined)
     restated_rules = {rule.name for rule in refined.rules}
     rules = [
         *refined.rules,

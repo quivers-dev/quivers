@@ -161,7 +161,7 @@ def test_logsumexp_and_argmax_along_an_axis(axis: int) -> None:
     np.testing.assert_allclose(value.numpy(), from_scipy, rtol=1e-12)
     for name, oracle in (("argmax", np.argmax), ("argmin", np.argmin)):
         positions = _run(
-            f"{name}(x, axis={axis})",
+            f"int({name}(x, axis={axis}))",
             _type("Int", _without(_SHAPE, axis)),
             _nested(_CUBE),
         )
@@ -201,12 +201,14 @@ def test_shape_keeping_operations_along_every_axis_match_numpy(
 @pytest.mark.parametrize("axis", [0, 1, 2])
 def test_argsort_and_descending_sort_are_stable(axis: int) -> None:
     ties = np.round(_CUBE)
-    order = _run(f"argsort(x, axis={axis})", _type("Int", _SHAPE), _nested(ties))
+    order = _run(f"int(argsort(x, axis={axis}))", _type("Int", _SHAPE), _nested(ties))
     np.testing.assert_array_equal(
         order.numpy(), np.argsort(ties, axis=axis, kind="stable")
     )
     down = _run(
-        f"argsort(x, axis={axis}, descending=true)", _type("Int", _SHAPE), _nested(ties)
+        f"int(argsort(x, axis={axis}, descending=true))",
+        _type("Int", _SHAPE),
+        _nested(ties),
     )
     # Descending and stable: equal entries keep their order, which the
     # stable ascending sort of the negation states.
@@ -238,7 +240,7 @@ def test_topk_keeps_the_extremes_in_order() -> None:
     )
     np.testing.assert_allclose(values.numpy(), -np.sort(-_CUBE, axis=1)[:, :2, :])
     indices = _run(
-        "topk(x, k=3, largest=false).indices",
+        "int(topk(x, k=3, largest=false).indices)",
         "Int[Fin 2, Fin 3, Fin 3]",
         _nested(_CUBE),
     )
@@ -338,7 +340,11 @@ def test_windows_at_run_time_starts_and_along_an_axis() -> None:
         params="s : Int",
     )
     np.testing.assert_allclose(last.numpy(), _CUBE[..., 1:4])
-    joined = _run("concat(x, x, axis=0)", "Real[Fin 4, Fin 3, Fin 4]", _nested(_CUBE))
+    joined = _run(
+        "reindex_axis[Fin 4](concat(x, x, axis=0), axis=0)",
+        "Real[Fin 4, Fin 3, Fin 4]",
+        _nested(_CUBE),
+    )
     np.testing.assert_allclose(joined.numpy(), np.concatenate([_CUBE, _CUBE], axis=0))
 
 
@@ -442,7 +448,7 @@ def test_axis_spellings_of_one_axis_are_one_term() -> None:
         ("slice(x, 1, 5, axis=1)", "Real", "kernel:slice:length", "does not fit"),
         ('interpolate(x, x, padding="mirror")', "Real", "kernel:interpolate", "mirror"),
         ("sort(x, axis=1.5)", "Real", "kernel:sort", "axis"),
-        ("argsort(x > 0.0)", "Real", "kernel:argsort:element", "Bool"),
+        ("int(argsort(x > 0.0))", "Real", "kernel:argsort:element", "Bool"),
     ],
 )
 def test_static_refusals_name_the_builtin(

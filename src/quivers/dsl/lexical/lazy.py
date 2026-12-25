@@ -28,9 +28,11 @@ a specialized application to its source rule's.
 
 A specialized rule carries neither its source's guard nor its computed
 weight (`OPERATION_OPTIONS`), whose signatures are the source rule's
-telescope: the agenda engine runs the source rule's, read through the
+telescope, nor the computations of its views, which read variables of the
+source rule: the agenda engine runs the source rule's, read through the
 plan's record of the rule's source, on the specialized rule's bindings and
-the variables the specialization fixed.
+the variables the specialization fixed. A specialized view states only
+which of the specialized rule's variables its value depends on.
 
 A premise whose category is a variable nothing else constrains, or a
 premise that is a bare variable, unifies with every instance, so it is
@@ -240,6 +242,12 @@ def specialize(
                 conclusion,
                 chosen,
                 unifier,
+                tuple(
+                    from_object(
+                        view.pattern, is_atom, owner=f"{owner}: rule {rule.name!r}"
+                    )
+                    for view in rule.views
+                ),
                 f"{rule.name}__{suffix}{number}",
                 wrap,
             )
@@ -483,6 +491,7 @@ def _specialized_rule(
     conclusion: Term,
     chosen: dict[int, tuple[Instance, str]],
     unifier: dict[str, Term],
+    images: Sequence[Term],
     name: str,
     wrap: Callable[[Term], Term] | None,
 ) -> SequentRule:
@@ -500,6 +509,8 @@ def _specialized_rule(
         The instance and placeholder at each specialized premise.
     unifier : dict[str, Term]
         Their joint unifier.
+    images : Sequence[Term]
+        The pattern each of its views matches, as a term.
     name : str
         The specialized rule's name.
     wrap : Callable[[Term], Term] | None
@@ -530,9 +541,10 @@ def _specialized_rule(
         else:
             written.append(substitute(premise, unifier))
     result = substitute(conclusion, unifier)
-    kept = {v for term in (*written, result) for v in variables_of(term)}
+    matched = [substitute(image, unifier) for image in images]
+    kept = {v for term in (*written, *matched, result) for v in variables_of(term)}
     source_variables = {
-        v for term in (*premises, conclusion) for v in variables_of(term)
+        v for term in (*premises, *images, conclusion) for v in variables_of(term)
     }
     fixed = tuple(
         FixedBinding(
@@ -552,6 +564,22 @@ def _specialized_rule(
         line=line,
         col=col,
         weight_source=SpecializedWeight(rule=rule.name, bindings=fixed),
+        views=tuple(
+            view.with_(
+                pattern=to_object(image, line, col),
+                arguments=tuple(
+                    dict.fromkeys(
+                        variable
+                        for argument in view.arguments
+                        for variable in variables_of(
+                            substitute(Variable(name=argument), unifier)
+                        )
+                    )
+                ),
+                computation="",
+            )
+            for view, image in zip(rule.views, matched, strict=True)
+        ),
     )
 
 

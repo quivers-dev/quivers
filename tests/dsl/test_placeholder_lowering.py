@@ -45,7 +45,7 @@ family Color : Type
 family Term : Type
     constructor Var : Int -> Term
     constructor Lam : Term -> Term
-    constructor App : Term * Term -> Term
+    constructor App : Term, Term -> Term
 
 define wide(a : Color, b : Color) : Real !{} =
     case (a, b)

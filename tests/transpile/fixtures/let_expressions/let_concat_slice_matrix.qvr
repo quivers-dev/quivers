@@ -3,10 +3,12 @@
 object H : FinSet 3
 object Step : FinSet 2
 
-program p : Step -> Step
+object Values : Real 1
+
+program p : Step -> Values
     let h : H <- sample Normal(loc=0.0, scale=1.0)
     let table = factor k : Step, j : H in real(k + 1) * h[j]
-    let wide = concat(table, table)
+    let wide = reindex_axis[Fin 6](concat(table, table))
     let window = slice(wide, 2, 2)
     let rows = factor k : Step in sum(window[k])
     observe y : Step <- Normal(loc=rows, scale=1.0)

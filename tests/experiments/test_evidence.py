@@ -36,7 +36,9 @@ Y = np.array([0.1, 0.2, 0.3, 0.4])
 
 PROGRAM = """object Obs : FinSet 4
 
-export program regression(scale : Real, shift : Real) : Obs -> Obs
+object Values : Real 1
+
+export program regression(scale : Real, shift : Real) : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=scale)
     let m = a + shift
     observe y : Obs <- Normal(loc=m, scale=0.5)

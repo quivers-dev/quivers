@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field as dataclass_field
 from functools import cache
-from graphlib import CycleError, TopologicalSorter
+from graphlib import CycleError
 import re
 from typing import Literal, cast
 
@@ -235,8 +235,8 @@ def _slot_identity(module_name: str, slot: WeightSlot | None, name: str) -> Para
     # a scalar weight keeps the identity it has always had; an entry of an
     # indexed weight is named by its entry; a constant is shared by value
     if slot is not None and slot.constant is not None:
-        return ParameterId.derive(module_name, "relation_constant", name)
-    return ParameterId.derive(module_name, "relation_weights", name)
+        return ParameterId.owned(module_name, name, "relation_constant", name)
+    return ParameterId.owned(module_name, name, "relation_weights", name)
 
 
 def _transform_spec(
@@ -396,14 +396,89 @@ def _layout_text(field: WeightField) -> str:
     return "indexed by " + ", ".join(axis.label for axis in field.axes)
 
 
+def _cause(error: TypeError | ValueError | dx.ValidationError) -> str:
+    """The reason a relation specification was refused.
+
+    Parameters
+    ----------
+    error : TypeError | ValueError | dx.ValidationError
+        The refusal. A validation error reports each failed check of the
+        specification it could not build.
+
+    Returns
+    -------
+    str
+        The failed checks' own messages, each prefixed by the field it
+        concerns when it concerns one, one per line.
+    """
+    if not isinstance(error, dx.ValidationError):
+        return str(error)
+    return "\n".join(
+        f"{'.'.join(str(part) for part in entry.loc)}: {entry.msg}"
+        if entry.loc
+        else entry.msg
+        for entry in error.entries
+    )
+
+
+def dependencies_first(
+    dependencies: Mapping[str, tuple[str, ...]],
+) -> tuple[str, ...]:
+    """The relations in source order, each after the operands it reaches.
+
+    A relation is built once its operands are, and otherwise in the order
+    it is declared, so the first refusal is the earliest declaration whose
+    own construction fails.
+
+    Parameters
+    ----------
+    dependencies : Mapping[str, tuple[str, ...]]
+        Each relation's operands, in source order; every operand is a key.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Every relation once.
+
+    Raises
+    ------
+    CycleError
+        If a relation reaches itself; its second argument is the cycle.
+    """
+    order: dict[str, None] = {}
+    active: list[str] = []
+
+    def visit(name: str) -> None:
+        if name in order:
+            return
+        if name in active:
+            cycle = [*active[active.index(name) :], name]
+            raise CycleError("cyclic authored relation", cycle)
+        active.append(name)
+        for operand in dependencies[name]:
+            visit(operand)
+        active.pop()
+        order[name] = None
+
+    for name in dependencies:
+        visit(name)
+    return tuple(order)
+
+
 def authored_relation_specs(
     syntax: Module,
     module_name: str,
     file_path: str,
     expansions: dict[str, ExpandedRelation] | None = None,
     read_tables: bool = True,
+    refused: dict[str, QiecDiagnosticError] | None = None,
 ) -> dict[str, AuthoredRelationSpec]:
     """Build checked primitive and derived relation specifications from source.
+
+    A relation whose own construction fails is refused; one that reaches a
+    refused relation is not built, since its operand's refusal is the
+    cause. Of several refusals the earliest declaration's is the one
+    reported.
 
     Parameters
     ----------
@@ -420,11 +495,22 @@ def authored_relation_specs(
         Whether to read the files of table-backed relations. Tooling that
         needs only each relation's tapes passes False, which gives a
         table-backed relation its declared tapes and no arcs.
+    refused : dict or None
+        When given, receives each refused relation's diagnostic by name, in
+        declaration order, in place of raising the first; the relations
+        built are returned.
 
     Returns
     -------
     dict
-        Each relation's specification, in declaration order.
+        Each relation's specification, in declaration order; without
+        ``refused``, every relation's.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        For a duplicate, unknown, or cyclic relation, and, without
+        ``refused``, the earliest declaration's refusal.
     """
     if expansions is None:
         expansions = {}
@@ -449,6 +535,7 @@ def authored_relation_specs(
         relation_declarations(syntax.statements, lifted=False)
     )
     primitive: dict[str, RationalRelationSpec] = {}
+    found: dict[str, QiecDiagnosticError] = {}
     symbols = symbol_alphabets(syntax)
     layouts: dict[str, tuple[str, WeightField]] = {}
     for declaration in _with_lifted(syntax.statements):
@@ -469,39 +556,51 @@ def authored_relation_specs(
             try:
                 _weight_namespace(declaration)
             except ValueError as error:
-                raise diagnostic(declaration, str(error)) from error
+                found[declaration.name] = diagnostic(declaration, str(error))
+                continue
 
         if isinstance(declaration, QiecRelationDecl):
             try:
                 expanded = _expansion(
                     declaration, objects, symbols, file_path, read_tables
                 )
-                primitive[declaration.name] = _specification(
-                    declaration, expanded, objects, module_name
-                )
+                built = _specification(declaration, expanded, objects, module_name)
             except RelationExpansionError as error:
-                raise QiecDiagnosticError(
+                found[declaration.name] = QiecDiagnosticError(
                     str(error),
                     code="qiec-relation-declaration",
                     file=file_path,
                     line=error.line or declaration.line,
                     column=error.col if error.line else declaration.col,
-                ) from error
+                )
+                continue
             except (TypeError, ValueError, dx.ValidationError) as error:
-                raise diagnostic(declaration, str(error)) from error
+                found[declaration.name] = diagnostic(declaration, _cause(error))
+                continue
+            clash = next(
+                (
+                    (name, used, layouts[name])
+                    for name, used in expanded.fields.items()
+                    if name in layouts and not layouts[name][1].same_layout(used)
+                ),
+                None,
+            )
+            if clash is not None:
+                name, used, (owner, known) = clash
+                found[declaration.name] = QiecDiagnosticError(
+                    f"weight {name!r} has one layout per module; it is "
+                    f"{_layout_text(used)} in relation {declaration.name!r} and "
+                    f"{_layout_text(known)} in relation {owner!r}",
+                    code="qiec-relation-declaration",
+                    file=file_path,
+                    line=used.line or declaration.line,
+                    column=used.col if used.line else declaration.col,
+                )
+                continue
+            primitive[declaration.name] = built
             expansions[declaration.name] = expanded
             for name, used in expanded.fields.items():
-                owner, known = layouts.setdefault(name, (declaration.name, used))
-                if not known.same_layout(used):
-                    raise QiecDiagnosticError(
-                        f"weight {name!r} has one layout per module; it is "
-                        f"{_layout_text(used)} in relation {declaration.name!r} and "
-                        f"{_layout_text(known)} in relation {owner!r}",
-                        code="qiec-relation-declaration",
-                        file=file_path,
-                        line=used.line or declaration.line,
-                        column=used.col if used.line else declaration.col,
-                    )
+                layouts.setdefault(name, (declaration.name, used))
 
     dependencies = {
         name: _operands(declaration) for name, declaration in declarations.items()
@@ -513,7 +612,7 @@ def authored_relation_specs(
                     declarations[name], f"unknown authored relation {operand!r}"
                 )
     try:
-        order = tuple(TopologicalSorter(dependencies).static_order())
+        order = dependencies_first(dependencies)
     except CycleError as error:
         names = tuple(cast(list[str], error.args[1]))
         raise diagnostic(
@@ -544,8 +643,12 @@ def authored_relation_specs(
         )
 
     result: dict[str, AuthoredRelationSpec] = {}
+    blocked = set(found)
     for name in order:
         declaration = declarations[name]
+        if name in blocked or any(operand in blocked for operand in dependencies[name]):
+            blocked.add(name)
+            continue
         if isinstance(declaration, QiecRelationDecl):
             result[name] = primitive[name]
             continue
@@ -566,12 +669,18 @@ def authored_relation_specs(
                 other = primitive[operands[1]] if len(operands) == 2 else None
                 result[name] = _transform_spec(declaration, source, other)
         except (TypeError, ValueError, dx.ValidationError) as error:
-            raise diagnostic(declaration, str(error)) from error
+            found[name] = diagnostic(declaration, _cause(error))
+            blocked.add(name)
+    written = [(name, found[name]) for name in declarations if name in found]
+    if written and refused is None:
+        raise written[0][1]
+    if refused is not None:
+        refused.update(written)
     # a recipe lifted from an operand is reached only through its owner
     return {
         name: result[name]
         for name, declaration in declarations.items()
-        if declaration.name not in lifted
+        if declaration.name not in lifted and name in result
     }
 
 
@@ -638,7 +747,11 @@ def _reached(
 
 
 def text_relations(
-    syntax: Module, module_name: str, file_path: str, read_tables: bool = True
+    syntax: Module,
+    module_name: str,
+    file_path: str,
+    read_tables: bool = True,
+    refused: dict[str, QiecDiagnosticError] | None = None,
 ) -> dict[str, TextRelation]:
     """Select the relations whose result tapes read and render text.
 
@@ -657,6 +770,9 @@ def text_relations(
     read_tables : bool
         Whether to read the files of table-backed relations; see
         `authored_relation_specs`.
+    refused : dict or None
+        When given, receives each refused relation's diagnostic in place of
+        raising the first; see `authored_relation_specs`.
 
     Returns
     -------
@@ -671,10 +787,12 @@ def text_relations(
     symbols = symbol_alphabets(syntax)
     expansions: dict[str, ExpandedRelation] = {}
     specs = authored_relation_specs(
-        syntax, module_name, file_path, expansions, read_tables
+        syntax, module_name, file_path, expansions, read_tables, refused
     )
     result = {}
     for name, declaration in declarations.items():
+        if name not in specs:
+            continue
         tapes = relation_layout(specs[name]).tapes
         alphabets = tuple(symbols.get(tape.alphabet.name) for tape in tapes)
         if all(alphabet is not None for alphabet in alphabets):

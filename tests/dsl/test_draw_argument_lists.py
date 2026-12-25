@@ -38,14 +38,14 @@ type Oracle = Callable[[Mapping[str, torch.Tensor]], torch.Tensor]
 #: Each case: the program body, its data, its site values, and its oracle.
 CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
     "Categorical probs": (
-        "program p : One -> One\n"
+        "program p : One -> K\n"
         "    observe c <- Categorical(probs=[0.2, 0.3, 0.5])\n    return c",
         {"c": 2},
         {},
         lambda v: D.Categorical(probs=torch.tensor([0.2, 0.3, 0.5])).log_prob(v["c"]),
     ),
     "Categorical logits": (
-        "program p : One -> One\n"
+        "program p : One -> K\n"
         "    observe c <- Categorical(logits=[0.2, -0.3, 0.5])\n    return c",
         {"c": 1},
         {},

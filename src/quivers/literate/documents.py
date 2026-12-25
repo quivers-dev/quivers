@@ -34,10 +34,15 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers.dsl import Compiler, check_module_language, load, loads, lower_flat_to_qiec
+from quivers.dsl import check_flat_program, load, loads, lower_flat_to_qiec
 from quivers.dsl.literate.blocks import CUMULATIVE_MODES, FencedBlock, scan_blocks
 from quivers.dsl.literate.tangle import is_literate_path, module_stem
-from quivers.dsl.modules import interpret, interpret_source, load_file_graph
+from quivers.dsl.modules import (
+    FlatProgram,
+    interpret,
+    interpret_source,
+    load_file_graph,
+)
 from quivers.packages.manifest import find_package_root, read_manifest
 
 type UnitRoute = Literal["module", "qiec", "package", "refused"]
@@ -273,6 +278,29 @@ class _NotRefused(Exception):
     """A unit marked refused that the compiler accepted."""
 
 
+def _check_qiec(
+    flat: FlatProgram, *, module_name: str, file_path: str, allow_holes: bool = False
+) -> None:
+    """Check every statement and the exact core, sharing the checked lowering.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted document unit.
+    module_name : str
+        The stable name of the unit.
+    file_path : str
+        The location of its diagnostics.
+    allow_holes : bool
+        Whether a package file may still need a link.
+    """
+    checked = check_flat_program(flat, module_name=module_name, file_path=file_path)
+    # A unit with no QIEC surface has no run-time core. Its exact lowering
+    # still has to succeed. A package may contain a file awaiting a link.
+    if checked.runtime is None and not (allow_holes and flat.unfilled):
+        lower_flat_to_qiec(flat, module_name=module_name, file_path=file_path)
+
+
 def _check_refused(unit: DocumentUnit, root: Path) -> None:
     """Compile a unit that must be refused, and check its diagnostic.
 
@@ -298,10 +326,7 @@ def _check_refused(unit: DocumentUnit, root: Path) -> None:
     try:
         loads(unit.source, roots=(root,), file_path=unit.document)
         flat = interpret_source(unit.source, label=unit.document, roots=(root,))
-        check_module_language(
-            flat, module_name=module_stem(unit.document), file_path=unit.document
-        )
-        lower_flat_to_qiec(
+        _check_qiec(
             flat,
             module_name=f"docs.{module_stem(unit.document)}.{unit.line}",
             file_path=unit.document,
@@ -348,18 +373,12 @@ def _check_package(unit: DocumentUnit) -> None:
         for file in unit.files:
             flat = interpret(load_file_graph(root / file.path, roots=(root,)))
             label = f"{unit.document}[{file.path}]"
-            check_module_language(
-                flat, module_name=module_stem(file.path), file_path=label
+            _check_qiec(
+                flat,
+                module_name=f"docs.{module_stem(unit.document)}.{module_stem(file.path)}",
+                file_path=label,
+                allow_holes=True,
             )
-            if not flat.unfilled:
-                Compiler(
-                    flat.module, module_name=module_stem(file.path), file_path=label
-                )
-                lower_flat_to_qiec(
-                    flat,
-                    module_name=f"docs.{module_stem(unit.document)}.{module_stem(file.path)}",
-                    file_path=label,
-                )
 
 
 def compile_unit(unit: DocumentUnit) -> None:
@@ -390,7 +409,7 @@ def compile_unit(unit: DocumentUnit) -> None:
                 else:
                     loads(unit.source, roots=(root,), file_path=unit.document)
             else:
-                lower_flat_to_qiec(
+                _check_qiec(
                     interpret_source(unit.source, label=unit.document, roots=(root,)),
                     module_name=f"docs.{module_stem(unit.document)}.{unit.line}",
                     file_path=unit.document,

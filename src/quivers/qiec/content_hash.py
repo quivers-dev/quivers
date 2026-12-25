@@ -115,6 +115,7 @@ from quivers.qiec.substitution import StaticSubstitution
 from quivers.qiec.terms import (
     Bind,
     Call,
+    Case,
     CaseBranch,
     Comprehension,
     Traverse,
@@ -133,6 +134,7 @@ from quivers.qiec.terms import (
     ParameterName,
     SiteValue,
     Var,
+    SumBranch,
     VariantBranch,
     VariantRest,
 )
@@ -456,9 +458,10 @@ _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     UserIndexSort: {"name": "name", "constructors": "name"},
     IndexConstructor: {"name": "name"},
     IndexLiteral: {"value": "name"},
-    # An axis's label is display: the extent is identified by its type.
+    # An axis's label is display: the extent is identified by its type,
+    # which also determines an abstract extent's size polynomial.
     AxisExtent: {"value": "name", "label": "metadata"},
-    AbstractAxisExtent: {"label": "metadata"},
+    AbstractAxisExtent: {"label": "metadata", "size": "metadata"},
     TypeBinder: {"name": "name"},
     IndexBinder: {"name": "name"},
     EffectBinder: {"name": "name"},
@@ -576,6 +579,7 @@ _BINDING_FORMS: dict[type[dx.Model], _BindingForm] = {
     LetValue: _BindingForm(binders="bindings", scope=("body",), sequential=True),
     Lambda: _BindingForm(binders="parameter", scope=("body",)),
     VariantBranch: _BindingForm(binders="binder", scope=("body",)),
+    SumBranch: _BindingForm(binders="binder", scope=("body",)),
     VariantRest: _BindingForm(binders="binder", scope=("body",)),
     LetRec: _BindingForm(binders="bindings", scope=("body",), recursive=True),
     Traverse: _BindingForm(binders="binder", scope=("body",)),
@@ -671,6 +675,8 @@ def _fields(value: dx.Model) -> Iterator[tuple[str, QiecDatum]]:
             in (
                 "nat_fields",
                 "text_fields",
+                "int_fields",
+                "variable_sorts",
                 "binding_fields",
                 "variable_constructors",
                 "reference_fields",
@@ -681,6 +687,16 @@ def _fields(value: dx.Model) -> Iterator[tuple[str, QiecDatum]]:
             continue
         if isinstance(value, Rule) and name == "scopes" and not value.scopes:
             # Preserve the canonical encoding of rules without scopes.
+            continue
+        if isinstance(value, Case) and name == "otherwise" and value.otherwise is None:
+            # Preserve the canonical encoding of cases that name every constructor.
+            continue
+        if (
+            isinstance(value, DistributionValue)
+            and name == "static_arguments"
+            and not value.static_arguments
+        ):
+            # Preserve the canonical encoding of laws whose shapes fix them.
             continue
         field = cast(QiecDatum, getattr(value, name))
         if isinstance(value, DistributionFamily) and name == "targets":

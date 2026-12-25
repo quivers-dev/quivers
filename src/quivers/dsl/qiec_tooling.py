@@ -24,6 +24,8 @@ from quivers.dsl._string_graph_members import (
     string_graph_members,
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.ast_nodes.module import Spellings
+from quivers.dsl.modules.elaborate import written_refusal
 from quivers.qiec._relation_layout import relation_layout
 from quivers.dsl.ast_nodes import LetExprLambda, Module, ProgramDecl, Statement
 from quivers.dsl.ast_nodes.program_steps import CallStep, MarginalizeStep
@@ -44,20 +46,11 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecHandlerReturnClause,
     QiecHandlerOperationClause,
     QiecHandleComputation,
-    QiecAsPattern,
-    QiecBinderPattern,
     QiecCaseComputation,
-    QiecConstructorPattern,
     QiecLocalBinding,
-    QiecNamePattern,
-    QiecOrPattern,
-    QiecPattern,
     QiecPatternBind,
     QiecPatternBinding,
     QiecPatternSynonymDecl,
-    QiecRecordPattern,
-    QiecTuplePattern,
-    QiecTypeName,
     QiecIfComputation,
     QiecBindComputation,
     QiecEffectDecl,
@@ -69,11 +62,16 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecIndexMapDecl,
 )
 from quivers.dsl.compiler import Compiler, CompileError
+from quivers.dsl._effect_law_declarations import (
+    AssumedEffectInterchange,
+    AssumedEffectLaw,
+)
 from quivers.dsl.compiler._prelude import ProgramGapError
 from quivers.dsl.program_elaboration import GAP_CODE
 from quivers.dsl._data_inference import has_inferred_objects
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.emit import module_to_source, static_argument_to_source
+from quivers.dsl.let_expr_traversal import pattern_bound_names
 from quivers.dsl.meta.provenance import GeneratedDeclaration
 from quivers.dsl.meta.provenance import MetaProvenance
 from quivers.dsl.qiec_lowering import (
@@ -87,9 +85,10 @@ from quivers.qiec import QiecModule
 from quivers.qiec.builtins import BUILTIN_EFFECTS
 from quivers.qiec.effects import EffectDef, OperationDef
 from quivers.qiec.families import FAMILIES
+from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.kinds import ArrowKind, EffectBinder, IndexBinder, TypeBinder
 from quivers.qiec.names import member_name
-from quivers.qiec.types import render_static
+from quivers.qiec.types import FunctionType, TypeExpr, render_static
 
 
 type QiecBindingKind = Literal[
@@ -117,6 +116,13 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
     {
         "qiec-route",
         "qiec-kind",
+        "qiec-type",
+        "qiec-unbound",
+        "qiec-duplicate",
+        "qiec-malformed",
+        "qiec-foreign",
+        "qiec-forward-shape",
+        "qiec-reverse-shape",
         "qiec-index",
         "qiec-row",
         "qiec-coverage",
@@ -142,6 +148,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-string-graph-declaration",
         "qiec-string-graph-score",
         "qiec-static-assert",
+        "qiec-rule-assert",
         "qiec-splice",
         "qiec-deriving",
         "qiec-phase",
@@ -152,6 +159,83 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-hole-fill",
         "qiec-axis",
         "qiec-theory",
+        "qiec-ambiguous",
+        "qiec-arrow",
+        "qiec-bijector",
+        "qiec-capability",
+        "qiec-chain-entry",
+        "qiec-collection:filter:arguments",
+        "qiec-cumulative",
+        "qiec-declared-law",
+        "qiec-deduction",
+        "qiec-deduction-linear-goal",
+        "qiec-deduction-rule-guard",
+        "qiec-deduction-rule-weight",
+        "qiec-distribution",
+        "qiec-effect-checkpoint-derivative",
+        "qiec-effect-completion",
+        "qiec-effect-derivative",
+        "qiec-effect-implicit-derivative",
+        "qiec-effect-interchange",
+        "qiec-effect-law",
+        "qiec-elaboration",
+        "qiec-forward-comparison-use",
+        "qiec-forward-limit",
+        "qiec-first-order",
+        "qiec-function",
+        "qiec-ir",
+        "qiec-json",
+        "qiec-lexicon",
+        "qiec-linearity",
+        "qiec-lowering",
+        "qiec-module-graph",
+        "qiec-notation",
+        "qiec-open-operation",
+        "qiec-pattern",
+        "qiec-primitive",
+        "qiec-program",
+        "qiec-pullback-observation",
+        "qiec-pullback-source",
+        "qiec-pure-application",
+        "qiec-redundant",
+        "qiec-relation-signature",
+        "qiec-relation-word",
+        "qiec-reverse-compile-limit",
+        "qiec-reverse-limit",
+        "qiec-reverse-multishot-limit",
+        "qiec-reverse-multishot-shape",
+        "qiec-reverse-sink-limit",
+        "qiec-row-open",
+        "qiec-row-overlap",
+        "qiec-run-argument",
+        "qiec-parameter",
+        "qiec-run-arity",
+        "qiec-run-cache",
+        "qiec-run-computation",
+        "qiec-run-config",
+        "qiec-run-data",
+        "qiec-run-evaluation",
+        "qiec-run-fuel",
+        "qiec-run-module",
+        "qiec-run-provider",
+        "qiec-run-result",
+        "qiec-run-resume",
+        "qiec-run-site",
+        "qiec-run-static",
+        "qiec-run-type",
+        "qiec-run-unhandled",
+        "qiec-run-validator",
+        "qiec-semiring",
+        "qiec-share",
+        "qiec-simplex",
+        "qiec-site-estimator",
+        "qiec-static",
+        "qiec-structural-law",
+        "qiec-structure",
+        "qiec-tunnel",
+        "qiec-unreachable",
+        "qiec-value",
+        "qiec-weighted-total",
     }
 )
 
@@ -266,7 +350,12 @@ class QiecBinding(QiecModel):
 
 
 class ToolingAnalysis(QiecModel):
-    """The two elaboration products needed by user-facing tools."""
+    """The two elaboration products needed by user-facing tools.
+
+    ``assumed_effect_laws`` and ``assumed_effect_interchanges`` are the
+    records of the laws and interchanges the source takes as assumed, empty
+    when its QIEC surface did not lower.
+    """
 
     compiler: Compiler = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     env: dict[str, HeldValue] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
@@ -277,6 +366,12 @@ class ToolingAnalysis(QiecModel):
     )
     compile_error: CompileError | None = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    assumed_effect_laws: tuple[AssumedEffectLaw, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    assumed_effect_interchanges: tuple[AssumedEffectInterchange, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
 
@@ -336,13 +431,16 @@ def analyze_module(
     ToolingAnalysis
         The compiler, its environment, the non-QIEC projection, the
         lowered QIEC module when lowering succeeded, the QIEC
-        diagnostics, and the compiler error when one occurred. Nothing
-        raises: a tool needs whichever half succeeded even when the other
-        failed.
+        diagnostics, and the compiler error when one occurred. A refused
+        half does not raise: a tool needs whichever half succeeded even
+        when the other failed. An exception that is no refusal
+        (`refusal_code`) does.
     """
 
     qiec_module: QiecModule | None = None
     qiec_diags: list[QiecToolingDiagnostic] = []
+    assumed_laws: tuple[AssumedEffectLaw, ...] = ()
+    assumed_interchanges: tuple[AssumedEffectInterchange, ...] = ()
     non_qiec_module = non_qiec_projection(module)
     try:
         compiler = Compiler(
@@ -352,10 +450,12 @@ def analyze_module(
             members=members,
         )
         qiec_module = compiler.qiec_module
+        assumed_laws = compiler.assumed_effect_laws
+        assumed_interchanges = compiler.assumed_effect_interchanges
     except Exception as error:
-        if not has_qiec_surface(module):
+        if not has_qiec_surface(module) or refusal_code(error) is None:
             raise
-        qiec_diags.append(qiec_diagnostic(error))
+        qiec_diags.append(qiec_diagnostic(error, module.spellings))
         # Composing deductions generates QIEC declarations of its own (a
         # signature's item family, inclusions, and folds), so the ordinary
         # declarations are those of the composed program.
@@ -376,7 +476,7 @@ def analyze_module(
         if compile_categorical:
             compiler._compile_exports()
     except CompileError as error:
-        compile_error = error
+        compile_error = error.with_message(written_refusal(error, module.spellings))
         env = {}
     # A program gap is one diagnostic at its step: the compile error when
     # compiling stopped at it, and a QIEC diagnostic otherwise.
@@ -388,7 +488,7 @@ def analyze_module(
         gap = compiler._qiec_gaps[qiec_module.gap]
         qiec_diags.append(
             QiecToolingDiagnostic(
-                message=gap.message,
+                message=written_refusal(gap, module.spellings),
                 code=GAP_CODE,
                 line=gap.line,
                 col=gap.col,
@@ -403,6 +503,8 @@ def analyze_module(
         qiec_module=qiec_module,
         qiec_diagnostics=tuple(qiec_diags),
         compile_error=compile_error,
+        assumed_effect_laws=assumed_laws,
+        assumed_effect_interchanges=assumed_interchanges,
     )
 
 
@@ -420,7 +522,60 @@ def compile_error_code(error: CompileError) -> str:
         The program-gap code for a gap the compiler stopped at, and
         ``"compile"`` for any other error.
     """
-    return GAP_CODE if isinstance(error, ProgramGapError) else "compile"
+    return GAP_CODE if isinstance(error, ProgramGapError) else error.code
+
+
+KERNEL_CODE = re.compile(r"kernel:[a-z0-9_]+(:[a-z0-9_-]+)?")
+"""The codes of the tensor kernels' own rules, ``kernel:KERNEL:PART``, and
+``kernel:unknown`` for a name no kernel has."""
+
+INTERNAL_CODE = "internal-error"
+"""The code a tool reports an `InternalInvariantError` under: a defect of
+Quivers, which no change to the program is asked to repair."""
+
+
+def is_published_code(code: str) -> bool:
+    """Whether a code is one a refusal of a program may carry.
+
+    Parameters
+    ----------
+    code : str
+        A diagnostic code.
+
+    Returns
+    -------
+    bool
+        True for a member of `QIEC_DIAGNOSTIC_CODES`, a tensor kernel's
+        code, and ``compile``.
+    """
+    return (
+        code in QIEC_DIAGNOSTIC_CODES
+        or code == "compile"
+        or KERNEL_CODE.fullmatch(code) is not None
+    )
+
+
+def refusal_code(error: Exception) -> str | None:
+    """The code an exception met while checking a module is reported under.
+
+    Parameters
+    ----------
+    error : Exception
+        The exception.
+
+    Returns
+    -------
+    str | None
+        The published code it carries, the compile code of a compile
+        error, or the internal code of a broken invariant; None for any
+        other exception, which is no refusal and is raised.
+    """
+    if isinstance(error, InternalInvariantError):
+        return INTERNAL_CODE
+    if isinstance(error, CompileError):
+        return compile_error_code(error)
+    code = getattr(error, "code", None)
+    return code if isinstance(code, str) and is_published_code(code) else None
 
 
 def target_diagnostics(
@@ -482,27 +637,38 @@ def target_diagnostics(
     return ()
 
 
-def qiec_diagnostic(error: Exception) -> QiecToolingDiagnostic:
-    """Normalize lowerer/kernel exceptions into the public QIEC code set.
+def qiec_diagnostic(
+    error: Exception, spellings: Spellings | None
+) -> QiecToolingDiagnostic:
+    """The diagnostic of a refusal the lowerer or the kernel raised.
 
     Parameters
     ----------
     error : Exception
         The exception raised by the lowerer or the kernel.
+    spellings : Spellings | None
+        How the analyzed module's scopes write the names a refusal
+        mentions (`Module.spellings`).
 
     Returns
     -------
     QiecToolingDiagnostic
-        A diagnostic whose code is drawn from the published set. An
-        exception carrying a recognised code keeps it; anything else is
-        classified by its text, so a caller always receives a stable code
-        rather than an implementation detail.
-    """
+        A diagnostic under the code the refusal carries (`refusal_code`).
+        A QIEC refusal's message names each item as its line's scope
+        writes it (`written_refusal`).
 
-    raw_code = str(getattr(error, "code", "") or "")
-    code = raw_code if raw_code in QIEC_DIAGNOSTIC_CODES else _infer_code(error)
+    Raises
+    ------
+    Exception
+        The exception itself, when it is no refusal.
+    """
+    code = refusal_code(error)
+    if code is None:
+        raise error
     return QiecToolingDiagnostic(
-        message=str(getattr(error, "message", "") or error),
+        message=written_refusal(error, spellings)
+        if isinstance(error, QiecDiagnosticError | CompileError)
+        else str(getattr(error, "message", "") or error),
         code=code,
         line=max(0, int(getattr(error, "line", 0) or 0)),
         col=max(
@@ -510,40 +676,6 @@ def qiec_diagnostic(error: Exception) -> QiecToolingDiagnostic:
             int(getattr(error, "col", None) or getattr(error, "column", 0) or 0),
         ),
     )
-
-
-def _infer_code(error: Exception) -> str:
-    """Classify an exception that carries no stable code of its own.
-
-    Parameters
-    ----------
-    error : Exception
-        The exception to classify.
-
-    Returns
-    -------
-    str
-        A member of the published code set. The tests are ordered from
-        most specific to least, and ``"qiec-kind"`` is the fallback,
-        since a failure that matches nothing more specific is a kinding
-        failure more often than anything else.
-    """
-    text = f"{type(error).__name__} {error}".lower()
-    if "route" in text or "protocol" in text or "lowering" in text:
-        return "qiec-route"
-    if "coverage" in text or "exhaust" in text or "unreachable" in text:
-        return "qiec-coverage"
-    if "skolem" in text or "escape" in text:
-        return "qiec-skolem-escape"
-    if "handler" in text or "resumption" in text or "resume" in text:
-        return "qiec-handler"
-    if "unhandled" in text:
-        return "qiec-unhandled-effect"
-    if "row" in text or "effect instance" in text or "lacks" in text:
-        return "qiec-row"
-    if "index" in text or "constructor" in text or "family" in text:
-        return "qiec-index"
-    return "qiec-kind"
 
 
 def qiec_bindings(
@@ -900,72 +1032,6 @@ def _walk_computation_bindings(
         return
 
 
-def pattern_bound_names(
-    pattern: QiecPattern,
-) -> tuple[QiecLocalBinding | QiecTypeName, ...]:
-    """The names a pattern may bind, as the parser sees them.
-
-    A bare name in a pattern is a variable unless the matched type
-    declares a nullary constructor of that name, which only elaboration
-    can tell; tools offer every bare name as a possible binder.
-
-    Parameters
-    ----------
-    pattern : QiecPattern
-        The pattern.
-
-    Returns
-    -------
-    tuple[QiecLocalBinding | QiecTypeName, ...]
-        The value names as local bindings (with their annotations) and the
-        static names as type names, in source order.
-    """
-    if isinstance(pattern, QiecNamePattern):
-        return (
-            QiecLocalBinding(
-                name=pattern.name,
-                type_expr=pattern.type_expr,
-                line=pattern.line,
-                col=pattern.col,
-            ),
-        )
-    if isinstance(pattern, QiecConstructorPattern):
-        return (
-            *pattern.static_binders,
-            *(name for item in pattern.arguments for name in pattern_bound_names(item)),
-        )
-    if isinstance(pattern, QiecBinderPattern):
-        return (
-            *(
-                QiecLocalBinding(name=name, line=pattern.line, col=pattern.col)
-                for name in pattern.binders
-            ),
-            *pattern_bound_names(pattern.body),
-        )
-    if isinstance(pattern, QiecTuplePattern):
-        return tuple(
-            name for item in pattern.items for name in pattern_bound_names(item)
-        )
-    if isinstance(pattern, QiecRecordPattern):
-        names: list[QiecLocalBinding | QiecTypeName] = []
-        for field in pattern.fields:
-            if field.pattern is None:
-                names.append(
-                    QiecLocalBinding(name=field.label, line=field.line, col=field.col)
-                )
-            else:
-                names.extend(pattern_bound_names(field.pattern))
-        return tuple(names)
-    if isinstance(pattern, QiecOrPattern):
-        return pattern_bound_names(pattern.alternatives[0])
-    if isinstance(pattern, QiecAsPattern):
-        return (
-            *pattern_bound_names(pattern.pattern),
-            QiecLocalBinding(name=pattern.name, line=pattern.line, col=pattern.col),
-        )
-    return ()
-
-
 def qiec_local_bindings(module: Module) -> tuple[QiecBinding, ...]:
     """Every binder local to a declaration body, in source order.
 
@@ -1229,18 +1295,37 @@ def render_operation(operation: OperationDef) -> str:
     Returns
     -------
     str
-        ``name[binders] : Arg * Arg -> Result``, the arguments joined by
-        ``*`` as the surface writes them, or ``name : Result`` for an
-        operation with no arguments.
+        ``name[binders] : Arg, Arg -> Result``, the arguments separated by
+        commas as the surface writes them, or ``name : Result`` for an
+        operation with no arguments. An argument that is a function type is
+        parenthesized, as is the result of an operation with no arguments
+        when it is one, since the first arrow ends the arguments.
     """
     head = f"{operation.name}{_render_telescope(operation.telescope)}"
     result = render_static(operation.result_type)
     if not operation.arguments:
-        return f"{head} : {result}"
-    arguments = " * ".join(
-        render_static(argument.type) for argument in operation.arguments
+        return f"{head} : {_arity_entry(operation.result_type)}"
+    arguments = ", ".join(
+        _arity_entry(argument.type) for argument in operation.arguments
     )
     return f"{head} : {arguments} -> {result}"
+
+
+def _arity_entry(type_: TypeExpr) -> str:
+    """Render one entry of an operation's arity.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The entry's type.
+
+    Returns
+    -------
+    str
+        The type, parenthesized when it is a function type.
+    """
+    rendered = render_static(type_)
+    return f"({rendered})" if isinstance(type_, FunctionType) else rendered
 
 
 def render_effect(effect: EffectDef) -> str:
@@ -1617,7 +1702,7 @@ def qualified_operation_signature(module: Module, spelling: str) -> str | None:
     str | None
         The operation's declaration line under the given spelling, with
         an instance's static arguments substituted for the interface's
-        binders (``cell.get : Unit -> Int`` for ``instance cell :
+        binders (``cell.get : Int`` for ``instance cell :
         State[Int]``), or ``None`` when nothing of that spelling exists.
     """
     owner, _, member = spelling.partition(".")
@@ -1677,6 +1762,27 @@ def qualified_operation_signature(module: Module, spelling: str) -> str | None:
     for binder, argument in zip(binders, arguments):
         line = re.sub(rf"\b{re.escape(binder)}\b", argument, line)
     return f"{spelling}{line[len(member) :]}"
+
+
+def root_module_name(module: Module, file_path: str | Path | None) -> str:
+    """The module name the root of a program's identities derive from.
+
+    Parameters
+    ----------
+    module : Module
+        The flat program.
+    file_path : str or pathlib.Path or None
+        The root's file, as `qiec_module_name` takes it.
+
+    Returns
+    -------
+    str
+        The root's module path when the program imports modules, and
+        otherwise the name `qiec_module_name` gives its file.
+    """
+    if module.imported is not None:
+        return module.imported.sources[0]
+    return qiec_module_name(file_path)
 
 
 def qiec_module_name(file_path: str | Path | None) -> str:

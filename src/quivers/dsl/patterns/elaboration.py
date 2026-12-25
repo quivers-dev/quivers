@@ -21,7 +21,6 @@ returns the selected branch and its bindings as a value, and one flat
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
 
@@ -29,7 +28,10 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import ast_nodes as surface
-from quivers.dsl._symbol_families import symbol_family
+from quivers.dsl._symbol_families import (
+    declare_index_constructor_families,
+    symbol_family,
+)
 from quivers.dsl.pure_builtins import HOST_ONLY_BUILTINS, PURE_BUILTINS
 from quivers.dsl.patterns.coverage import Clause, Redundancy, check_coverage
 from quivers.dsl.patterns.decision import (
@@ -72,6 +74,14 @@ from quivers.dsl.patterns.unification import (
     unify,
     unsolved,
 )
+from quivers.qiec.phrases import (
+    Mention,
+    joined,
+    mention_name,
+    mention_static,
+    mention_type,
+    phrase,
+)
 from quivers.qiec.checking import (
     CheckContext,
     ComputationSignature,
@@ -99,6 +109,7 @@ from quivers.qiec.names import (
     split_member,
     split_module,
     value_reading,
+    declaration_of,
 )
 from quivers.qiec.substitution import (
     StaticSubstitution,
@@ -116,6 +127,7 @@ from quivers.qiec.terms import (
     If,
     LiteralValue,
     Local,
+    Ordinal,
     Return,
     Value,
     Var,
@@ -124,6 +136,7 @@ from quivers.qiec.types import (
     BOOL,
     INT,
     REAL,
+    STRING,
     UNIT,
     EffectVariable,
     IndexVariable,
@@ -131,7 +144,7 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
     TypeVariable,
-    render_static,
+    fin_extent,
 )
 
 if TYPE_CHECKING:
@@ -570,6 +583,7 @@ class _PatternElaboration:
             family-qualified ``F.c``: the constructor of family ``F`` named
             ``c`` in ``F``'s module.
         """
+        declare_index_constructor_families(self, name)
         found: list[ConstructorDecl] = []
         for constructor in self.constructors.values():
             if constructor.name == name and constructor not in found:
@@ -678,10 +692,7 @@ class _PatternElaboration:
         bool
             True when its constructor is a family's type constructor.
         """
-        return any(
-            family.type_constructor.id == type_.constructor.id
-            for family in self.registry.families.values()
-        )
+        return self.registry.family_by_type_id(type_.constructor.id) is not None
 
     def _family_by_id(self: _Elaborator, family: FamilyId) -> FamilyDecl:
         """A registered family by identity.
@@ -791,7 +802,7 @@ class _PatternElaboration:
                 authored,
                 f"constructor {constructor.name!r} takes {len(constructor.fields)} "
                 f"field(s), got {len(fields)}",
-                code="qiec-kind",
+                code="qiec-call-arity",
             )
         metas = metavariables(
             binders,
@@ -806,7 +817,7 @@ class _PatternElaboration:
                     authored,
                     f"constructor {constructor.name!r} expects {len(binders)} "
                     "static arguments",
-                    code="qiec-kind",
+                    code="qiec-call-arity",
                 )
             for argument, binder, meta in zip(statics, binders, metas, strict=True):
                 lowered = self._lower_static_argument(
@@ -827,9 +838,15 @@ class _PatternElaboration:
         if expected is not None and not unify(result_type, expected, solution):
             self._fail(
                 authored,
-                f"constructor {constructor.name!r} builds "
-                f"{_render_partial(apply(result_type, solution))}, but "
-                f"{render_static(expected)} is expected",
+                phrase(
+                    "constructor ",
+                    mention_name(constructor.name, quoted=True),
+                    " builds ",
+                    *_render_partial(apply(result_type, solution)),
+                    ", but ",
+                    mention_static(expected),
+                    " is expected",
+                ),
                 code="qiec-index",
             )
         for meta_name, value in explicit.items():
@@ -840,10 +857,15 @@ class _PatternElaboration:
                 binder = binders[[_name_of(m) for m in metas].index(meta_name)]
                 self._fail(
                     authored,
-                    f"static argument {binder.name!r} of constructor "
-                    f"{constructor.name!r} is given as {render_static(value)} but "
-                    f"inferred as {render_static(apply(inferred, solution))} from "
-                    f"the expected type {render_static(cast(TypeExpr, expected))}",
+                    phrase(
+                        f"static argument {binder.name!r} of constructor "
+                        f"{constructor.name!r} is given as ",
+                        mention_static(value),
+                        " but inferred as ",
+                        mention_static(apply(inferred, solution)),
+                        " from the expected type ",
+                        mention_static(cast(TypeExpr, expected)),
+                    ),
                     code="qiec-index",
                 )
             solution[meta_name] = value
@@ -878,9 +900,12 @@ class _PatternElaboration:
             if not unify(cast(TypeExpr, normal(current)), actual, solution):
                 self._fail(
                     field_source,
-                    f"field {position + 1} of {constructor.name!r} has type "
-                    f"{render_static(actual)}, expected "
-                    f"{render_static(cast(TypeExpr, apply(current, solution)))}",
+                    phrase(
+                        f"field {position + 1} of {constructor.name!r} has type ",
+                        mention_static(actual),
+                        ", expected ",
+                        mention_static(cast(TypeExpr, apply(current, solution))),
+                    ),
                     code="qiec-index",
                 )
             vocabulary = self.vocabulary_checks.get(constructor.id)
@@ -973,9 +998,17 @@ class _PatternElaboration:
                 family = self._family_by_id(candidates[0].family)
                 self._fail(
                     authored,
-                    f"constructor {name!r} builds {family.name}, but "
-                    f"{render_static(expected)} is expected",
+                    phrase(
+                        "constructor ",
+                        mention_name(name, quoted=True),
+                        " builds ",
+                        mention_name(family.name),
+                        ", but ",
+                        mention_type(expected),
+                        " is expected",
+                    ),
                     code="qiec-index",
+                    operand=expected,
                 )
         if len(candidates) == 1:
             return candidates[0]
@@ -983,15 +1016,19 @@ class _PatternElaboration:
             f"{self._family_by_id(candidate.family).name}.{candidate.name}"
             for candidate in candidates
         )
-        where = (
-            "where no type is expected"
+        where_pieces = (
+            ("where no type is expected",)
             if expected is None
-            else f"against {render_static(expected)}"
+            else ("against ", mention_static(expected))
         )
         self._fail(
             authored,
-            f"constructor {name!r} is ambiguous {where}: it is declared as "
-            f"{listing}; qualify it or annotate the value as (e : T)",
+            phrase(
+                f"constructor {name!r} is ambiguous ",
+                *where_pieces,
+                ": it is declared as "
+                f"{listing}; qualify it or annotate the value as (e : T)",
+            ),
             code="qiec-ambiguous",
         )
 
@@ -1040,8 +1077,12 @@ class _PatternElaboration:
         if actual != annotated:
             self._fail(
                 authored,
-                f"the value has type {render_static(actual)}, but is annotated "
-                f"{render_static(annotated)}",
+                phrase(
+                    "the value has type ",
+                    mention_static(actual),
+                    ", but is annotated ",
+                    mention_static(annotated),
+                ),
                 code="qiec-index",
             )
         if (
@@ -1051,8 +1092,12 @@ class _PatternElaboration:
         ):
             self._fail(
                 authored,
-                f"the annotation {render_static(annotated)} differs from the "
-                f"expected type {render_static(expected)}",
+                phrase(
+                    "the annotation ",
+                    mention_static(annotated),
+                    " differs from the expected type ",
+                    mention_static(expected),
+                ),
                 code="qiec-index",
             )
         return value
@@ -1148,6 +1193,22 @@ class _PatternElaboration:
                 return argument
             return surface.LetExprVar(
                 name=pattern.name, line=pattern.line, col=pattern.col
+            )
+        if isinstance(pattern, surface.QiecConstructorPattern) and pattern.positions:
+            return surface.QiecConstructorValue(
+                constructor=pattern.constructor,
+                static_arguments=tuple(
+                    surface.QiecIndexLiteral(
+                        value=position, line=pattern.line, col=pattern.col
+                    )
+                    for position in pattern.positions
+                ),
+                fields=tuple(
+                    self._synonym_expression(synonym, argument, environment)
+                    for argument in pattern.arguments
+                ),
+                line=pattern.line,
+                col=pattern.col,
             )
         if isinstance(pattern, surface.QiecConstructorPattern):
             return surface.LetExprCall(
@@ -1561,7 +1622,7 @@ class _PatternElaboration:
         except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
             self._fail_kernel(authored.first, error)
         local = Local(
-            name=_fresh(f"__let_{authored.line}_{authored.col}", context),
+            name=self._fresh_anf_name("let", context),
             type=inferred.result,
         )
         inner = context.extend(local)
@@ -1641,39 +1702,74 @@ class _PatternElaboration:
             try:
                 resolved.append(resolver.resolve(clause.pattern, scrutinee_type))
             except PatternError as error:
-                self._fail(error.node, error.message, code=error.code)
+                self._fail(
+                    error.node,
+                    error.message if error.phrase is None else error.phrase,
+                    code=error.code,
+                    operand=error.operand,
+                )
             self._check_pattern_vocabularies(resolved[-1])
-        report = check_coverage(
-            tuple(
-                Clause(pattern=pattern, guarded=clause.guard is not None)
-                for pattern, clause in zip(resolved, clauses, strict=True)
-            ),
-            scrutinee_type,
-            self._structure,
-            given_equations(context.givens),
-        )
-        if report.redundant:
-            self._report_redundancy(
-                report.redundant[0],
-                clauses,
-                resolved,
+        # An instance of generic code is not judged again: the checking
+        # program judged this analysis once, against the bound, which may
+        # admit constructors the instance lacks, so a last case the bound
+        # requires is never redundant at an instance.
+        if not self._cases_decided:
+            report = check_coverage(
+                tuple(
+                    Clause(pattern=pattern, guarded=clause.guard is not None)
+                    for pattern, clause in zip(resolved, clauses, strict=True)
+                ),
                 scrutinee_type,
+                self._structure,
                 given_equations(context.givens),
             )
-        if report.witnesses:
-            listing = ", ".join(report.witnesses)
-            if subject == "let":
-                message = (
-                    "the pattern of this let does not match every value of "
-                    f"{render_static(scrutinee_type)}; it misses {listing}. Use a "
-                    "case with a branch for each"
+            if report.redundant:
+                self._report_redundancy(
+                    report.redundant[0],
+                    clauses,
+                    resolved,
+                    scrutinee_type,
+                    given_equations(context.givens),
                 )
-            else:
-                message = (
-                    f"case is not exhaustive: no branch matches {listing}; add a "
-                    "branch for it"
+            unmatched = phrase(
+                *(
+                    piece
+                    for index, witness in enumerate(report.witnesses)
+                    for piece in ((", ", witness) if index else (witness,))
                 )
-            self._fail(authored, message, code="qiec-coverage")
+            )
+            if report.hidden:
+                verb = "is" if len(report.hidden) == 1 else "are"
+                self._fail(
+                    authored,
+                    phrase(
+                        f"{'the pattern of this let' if subject == 'let' else 'case'} "
+                        "is not exhaustive: ",
+                        *joined((mention_name(name) for name in report.hidden), ", "),
+                        f" {verb} abstract here, so a value built by a constructor no "
+                        "client can name reaches no branch; add a wildcard or variable "
+                        "arm (no branch matches ",
+                        unmatched,
+                        ")",
+                    ),
+                    code="qiec-coverage",
+                )
+            if report.witnesses:
+                if subject == "let":
+                    message = phrase(
+                        "the pattern of this let does not match every value of ",
+                        mention_static(scrutinee_type),
+                        "; it misses ",
+                        unmatched,
+                        ". Use a case with a branch for each",
+                    )
+                else:
+                    message = phrase(
+                        "case is not exhaustive: no branch matches ",
+                        unmatched,
+                        "; add a branch for it",
+                    )
+                self._fail(authored, message, code="qiec-coverage")
         tree = compile_match(
             tuple(
                 (pattern, clause.guard is not None)
@@ -1771,8 +1867,11 @@ class _PatternElaboration:
         if alone.redundant:
             self._fail(
                 node,
-                f"the branch at line {line} is unreachable: the index equations "
-                f"its constructors establish contradict {render_static(scrutinee_type)}",
+                phrase(
+                    f"the branch at line {line} is unreachable: the index equations "
+                    "its constructors establish contradict ",
+                    mention_static(scrutinee_type),
+                ),
                 code="qiec-unreachable",
             )
         self._fail(
@@ -1890,21 +1989,26 @@ class _PatternElaboration:
         """
         values: list[tuple[ValueBinding, Value, TypeExpr]] = []
         for binding in leaf.values:
+            value: Value
+            type_: TypeExpr
             if binding.variable is not None:
-                constructor = self.registry.constructor(
-                    _constructor_id(self, binding.variable)
-                )
-                family = self._family_by_id(constructor.family)
-                type_: TypeExpr = TypeApplication(
-                    constructor=family.type_constructor,
-                    arguments=tuple(constructor.result_indices),
-                )
-                value: Value = ConstructorValue(
-                    constructor=constructor.id,
-                    static_arguments=(),
-                    fields=(LiteralValue(value=binding.index, type=INT),),
-                    result_type=type_,
-                )
+                index = LiteralValue(value=binding.index, type=INT)
+                identity = _constructor_id(self, binding.variable)
+                if identity is None:
+                    value, type_ = index, INT
+                else:
+                    constructor = self.registry.constructor(identity)
+                    family = self._family_by_id(constructor.family)
+                    type_ = TypeApplication(
+                        constructor=family.type_constructor,
+                        arguments=tuple(constructor.result_indices),
+                    )
+                    value = ConstructorValue(
+                        constructor=constructor.id,
+                        static_arguments=(),
+                        fields=(index,),
+                        result_type=type_,
+                    )
             else:
                 value = env.values[binding.occurrence]
                 type_ = env.types[binding.occurrence]
@@ -1929,8 +2033,15 @@ class _PatternElaboration:
             if annotated != type_:
                 self._fail(
                     binding,
-                    f"branch field has type {annotated!r}, expected {type_!r}",
+                    phrase(
+                        "branch field has type ",
+                        mention_type(annotated),
+                        ", expected ",
+                        mention_type(type_),
+                    ),
                     code="qiec-index",
+                    expected=type_,
+                    actual=annotated,
                 )
         return values, statics, binders
 
@@ -2129,7 +2240,9 @@ class _PatternElaboration:
         if not context.converts(guard_type, BOOL):
             self._fail(
                 guard_node,
-                f"a guard has type {render_static(guard_type)}; it must be Bool",
+                phrase(
+                    "a guard has type ", mention_static(guard_type), "; it must be Bool"
+                ),
                 code="qiec-primitive",
             )
         holds = Local(name=_fresh("__guard", env.context), type=BOOL)
@@ -2326,8 +2439,12 @@ class _PatternElaboration:
                         continue
                     parameters.append(variable)
         names = tuple(f"p{position}" for position in range(len(parameters)))
-        family_id = FamilyId.derive(
-            self.source.module_name, "selector", match.path, node
+        family_id = FamilyId.owned(
+            self.source.module_name,
+            declaration_of(match.path),
+            "selector",
+            match.path,
+            node,
         )
         family_name = _generated_name("__select", family_id)
         constructors: dict[int, ConstructorDecl] = {}
@@ -2390,6 +2507,7 @@ class _PatternElaboration:
         QiecDiagnosticError
             If the kernel rejects the declarations.
         """
+        self._generated_families.append((family, constructors))
         if family.id in self.registry.families:
             return
         try:
@@ -2444,8 +2562,14 @@ class _PatternElaboration:
         for arm_index in sorted(region.arms):
             arm = region.arms[arm_index]
             constructor = selector.constructors[arm_index]
-            scope_id = StaticScopeId.derive(
-                self.source.module_name, match.path, "select", node, "branch", arm_index
+            scope_id = StaticScopeId.owned(
+                self.source.module_name,
+                declaration_of(match.path),
+                match.path,
+                "select",
+                node,
+                "branch",
+                arm_index,
             )
             skolems = constructor_skolems(constructor, scope_id)
             substitution = _selector_substitution(selector, constructor, skolems)
@@ -2485,8 +2609,13 @@ class _PatternElaboration:
             elif env.expected is None and body_type != result:
                 self._fail(
                     match.clauses[arm_index].node,
-                    f"case branches produce {render_static(result)} and "
-                    f"{render_static(body_type)}; both must agree",
+                    phrase(
+                        "case branches produce ",
+                        mention_static(result),
+                        " and ",
+                        mention_static(body_type),
+                        "; both must agree",
+                    ),
                     code="qiec-primitive",
                 )
             branches.append(
@@ -2555,6 +2684,8 @@ class _PatternElaboration:
             otherwise, other_type = self._lower_node(match, arms["false"], env, region)
             self._agree(match, env, then_type, other_type)
             return If(condition=value, then=then, otherwise=otherwise), then_type
+        if structure.lowering == "position":
+            return self._lower_position_switch(match, switch, env, region, value, type_)
         if structure.lowering == "product":
             (branch,) = switch.branches
             alternative = alternatives[cast(str, branch.key)]
@@ -2600,8 +2731,13 @@ class _PatternElaboration:
         if env.expected is None and left != right:
             self._fail(
                 match.node,
-                f"case branches produce {render_static(left)} and "
-                f"{render_static(right)}; both must agree",
+                phrase(
+                    "case branches produce ",
+                    mention_static(left),
+                    " and ",
+                    mention_static(right),
+                    "; both must agree",
+                ),
                 code="qiec-primitive",
             )
 
@@ -2629,24 +2765,79 @@ class _PatternElaboration:
         value : Value
             The value tested.
         type_ : TypeExpr
-            Its type, ``Int`` or ``String``.
+            Its type: ``Int``, ``String``, or ``Fin e``, whose literals are
+            positions and are compared with the value's position.
 
         Returns
         -------
         tuple[Computation, TypeExpr]
             The chain and the type it produces.
         """
-        primitive = "eq_int" if type_ == INT else "eq_string"
+        primitive = "eq_string" if type_ == STRING else "eq_int"
+        literal_type = STRING if type_ == STRING else INT
+        if fin_extent(type_) is not None:
+            value = Ordinal(value=value, axis=type_, result_type=INT)
         result, result_type = self._lower_node(
             match, cast(int, switch.default), env, region
         )
         for branch in reversed(switch.branches):
-            literal = LiteralValue(value=branch.literal, type=type_)
+            literal = LiteralValue(value=branch.literal, type=literal_type)
             test = self._primitive(
                 primitive,
                 (value, literal),
                 match.node,
                 (*match.path, "literal", switch.id, repr(branch.literal)),
+            )
+            then, then_type = self._lower_node(match, branch.target, env, region)
+            self._agree(match, env, then_type, result_type)
+            result = If(condition=test, then=then, otherwise=result)
+        return result, result_type
+
+    def _lower_position_switch(
+        self: _Elaborator,
+        match: _Match,
+        switch: Switch,
+        env: _Env,
+        region: _Region,
+        value: Value,
+        type_: TypeExpr,
+    ) -> tuple[Computation, TypeExpr]:
+        """Lower a test of an element of ``Fin n`` to a chain on its position.
+
+        Each branch names one position; the last arm is the default when
+        the switch has one, and otherwise the last branch, which every
+        element the earlier tests leave is, since coverage lists them all.
+
+        Parameters
+        ----------
+        match : _Match
+            The match.
+        switch : Switch
+            The switch.
+        env : _Env
+            The environment.
+        region : _Region
+            How leaves are lowered.
+        value : Value
+            The element tested.
+        type_ : TypeExpr
+            Its type, ``Fin n`` for a number ``n``.
+
+        Returns
+        -------
+        tuple[Computation, TypeExpr]
+            The chain and the type it produces.
+        """
+        position = Ordinal(value=value, axis=type_, result_type=INT)
+        branches = list(switch.branches)
+        last = switch.default if switch.default is not None else branches.pop().target
+        result, result_type = self._lower_node(match, last, env, region)
+        for branch in reversed(branches):
+            test = self._primitive(
+                "eq_int",
+                (position, LiteralValue(value=int(cast(str, branch.key)), type=INT)),
+                match.node,
+                (*match.path, "position", switch.id, str(branch.key)),
             )
             then, then_type = self._lower_node(match, branch.target, env, region)
             self._agree(match, env, then_type, result_type)
@@ -2956,8 +3147,12 @@ class _PatternElaboration:
                         continue
                     parameters.append(variable)
         names = tuple(f"p{position}" for position in range(len(parameters)))
-        family_id = FamilyId.derive(
-            self.source.module_name, "stage", match.path, switch.id
+        family_id = FamilyId.owned(
+            self.source.module_name,
+            declaration_of(match.path),
+            "stage",
+            match.path,
+            switch.id,
         )
         family_name = _generated_name("__stage", family_id)
         stage_constructors: dict[str, ConstructorDecl] = {}
@@ -3062,8 +3257,13 @@ class _PatternElaboration:
             alternative = alternatives[cast(str, branch.key)]
             stage = stage_constructors[alternative.key]
             item = inputs[alternative.key]
-            scope_id = StaticScopeId.derive(
-                self.source.module_name, match.path, "stage", switch.id, alternative.key
+            scope_id = StaticScopeId.owned(
+                self.source.module_name,
+                declaration_of(match.path),
+                match.path,
+                "stage",
+                switch.id,
+                alternative.key,
             )
             skolems = constructor_skolems(stage, scope_id)
             substitution = StaticSubstitution(
@@ -3140,8 +3340,13 @@ class _PatternElaboration:
                     scope=scope_id,
                 )
             )
-        default_scope = StaticScopeId.derive(
-            self.source.module_name, match.path, "stage", switch.id, "default"
+        default_scope = StaticScopeId.owned(
+            self.source.module_name,
+            declaration_of(match.path),
+            match.path,
+            "stage",
+            switch.id,
+            "default",
         )
         body, body_type = self._lower_node(
             match,
@@ -3200,11 +3405,17 @@ class _PatternElaboration:
         """
         if switch.occurrence == () and switch.id == match.tree.root:
             position = _first_clause(match.resolved, alternative.key)
-            return StaticScopeId.derive(
-                self.source.module_name, match.path, "branch", position, constructor.id
+            return StaticScopeId.owned(
+                self.source.module_name,
+                declaration_of(match.path),
+                match.path,
+                "branch",
+                position,
+                constructor.id,
             )
-        return StaticScopeId.derive(
+        return StaticScopeId.owned(
             self.source.module_name,
+            declaration_of(match.path),
             match.path,
             "test",
             switch.id,
@@ -3275,8 +3486,8 @@ class _PatternElaboration:
         return tuple(names)
 
 
-def _render_partial(term: StaticArgument) -> str:
-    """Render a static term, writing ``_`` for each unsolved metavariable.
+def _render_partial(term: StaticArgument) -> tuple[str | Mention, ...]:
+    """A static term, writing ``_`` for each unsolved metavariable.
 
     Parameters
     ----------
@@ -3285,10 +3496,10 @@ def _render_partial(term: StaticArgument) -> str:
 
     Returns
     -------
-    str
-        Its surface spelling.
+    tuple[str | Mention, ...]
+        The one piece of a phrase that mentions it.
     """
-    return re.sub(r"\?[^,\[\]()\s]+", "_", render_static(term))
+    return (mention_static(term, blank_unsolved=True),)
 
 
 def _name_of(term: StaticArgument) -> str:
@@ -3623,25 +3834,26 @@ def _root_uses(tree: DecisionTree) -> int:
     return uses
 
 
-def _constructor_id(elaborator: _Elaborator, key: str) -> ConstructorId:
-    """The constructor an alternative key names.
+def _constructor_id(elaborator: _Elaborator, key: str) -> ConstructorId | None:
+    """The constructor that builds a bound variable.
 
     Parameters
     ----------
     elaborator : _Elaborator
         The elaborator.
     key : str
-        The key, a constructor identity's text.
+        A constructor identity's text, or the name of an index sort.
 
     Returns
     -------
-    ConstructorId
-        The identity.
+    ConstructorId or None
+        The identity; ``None`` for an index sort, whose variables are plain
+        indices.
     """
     for identity in elaborator.registry.constructors:
         if str(identity) == key:
             return identity
-    raise KeyError(key)
+    return None
 
 
 def _fresh_indices(family: FamilyDecl, result: TypeExpr) -> Telescope:

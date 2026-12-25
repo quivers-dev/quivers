@@ -14,7 +14,7 @@ def test_recursive_equality_survives_a_wire_round_trip() -> None:
             """\
 family Tree : Type
     constructor Leaf : Int -> Tree
-    constructor Branch : Tree * Tree -> Tree
+    constructor Branch : Tree, Tree -> Tree
 
 object Input : FinSet 1
 object Output : Real 1
@@ -25,7 +25,9 @@ define same(x : Int, y : Int) : Bool !{} =
     let different = (Branch(Leaf(1), Leaf(x)) : Tree)
     return left == right && left != different && x == y
 
-export program compare(x : Int, y : Int) : Input -> Output
+object Flags : Bool
+
+export program compare(x : Int, y : Int) : Input -> Flags
     let result <- same(x, y)
     return result
 """

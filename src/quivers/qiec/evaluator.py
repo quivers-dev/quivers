@@ -33,6 +33,9 @@ import didactic.api as dx
 import torch
 
 from quivers._lazy import lazy_module
+from quivers._domain_errors import ParameterDomainError
+from quivers._parameter_domains import demand_parameters
+from quivers.qiec.handler_instances import instantiate_handler
 from quivers._positions import (
     branch,
     demand,
@@ -69,6 +72,7 @@ from quivers.qiec.effects import (
     ResumptionInterval,
     _has_resumption_interval,
 )
+from quivers.qiec.index_sort_types import static_element
 from quivers.qiec.identifiers import (
     AttachmentId,
     ComputationId,
@@ -87,6 +91,9 @@ from quivers.qiec.holes import holes_in
 from quivers.qiec.terms import (
     Apply,
     FieldProjection,
+    FromOrdinal,
+    StaticElement,
+    Ordinal,
     HoleValue,
     Lambda,
     LetRec,
@@ -99,6 +106,8 @@ from quivers.qiec.terms import (
     RecordRestriction,
     RecordValue,
     RecursiveBinding,
+    SumCase,
+    SumInjection,
     VariantCase,
     VariantEmbed,
     VariantInjection,
@@ -152,11 +161,22 @@ from quivers.qiec.terms import (
     TensorKernel,
     BijectorValue,
     Comprehension,
+    LetBinding,
     LetValue,
     Value,
     Var,
 )
 from quivers.qiec._distribution_axes import distribution_axes
+from quivers.qiec.axes import (
+    ElementTree,
+    abstract_alphabets,
+    axis_cardinality,
+    constructor_field_types,
+    element_at,
+    element_ordinal,
+    family_of,
+    product_components,
+)
 from quivers.qiec.canonical import sampled_element, tensor_shape
 from quivers.core.algebras import LOG_PROB
 from quivers.core._directed_tree import directed_tree_log_partition
@@ -200,8 +220,6 @@ from quivers.qiec.substitution import (
     StaticSubstitution,
     instantiate_telescope,
     substitute_computation,
-    substitute_effect,
-    substitute_row,
     substitute_type,
 )
 from quivers.qiec.checking import CheckContext, KernelRegistry, infer_computation
@@ -212,8 +230,14 @@ from quivers.qiec.module import (
     _return_observes_address,
 )
 from quivers.qiec.types import (
+    BOOL,
+    INT,
+    fin_extent,
+    sum_summands,
+    render_axis,
     EffectVariable,
     IndexLiteral,
+    IndexTerm,
     IndexVariable,
     RecordType,
     StaticArgument,
@@ -342,6 +366,25 @@ It returns the value the resumed computation receives in place of the reply.
 
 type EvaluationTraceHook = Callable[[str, Mapping[str, object]], None]
 """A callback receiving each evaluator event's name and detail mapping."""
+
+
+def _site_name(origin: SourceOrigin) -> str | None:
+    """The draw or observation a term of a program belongs to.
+
+    Parameters
+    ----------
+    origin : SourceOrigin
+        The term's origin.
+
+    Returns
+    -------
+    str | None
+        The site's name, or ``None`` for a term outside every site.
+    """
+    path = origin.structural_path
+    if "sites" not in path[:-1]:
+        return None
+    return str(path[path.index("sites") + 1]) or None
 
 
 class EvaluationError(RuntimeError):
@@ -529,7 +572,7 @@ def _immutable_parts(value: HeldValue) -> tuple[HeldValue, ...] | None:
         return value.fields
     if isinstance(value, RuntimeRecord):
         return value.values
-    if isinstance(value, RuntimeVariant):
+    if isinstance(value, RuntimeVariant | RuntimeInjection):
         return (value.payload,)
     if isinstance(value, RuntimeDistribution):
         return tuple(value.arguments.values())
@@ -651,6 +694,31 @@ class RuntimeVariant(QiecModel):
             Local keys and children traversed by the model's explicit stack.
         """
         return self._comparison_key(self.label, _runtime_field_value(self.payload))
+
+
+class RuntimeInjection(QiecModel):
+    """Erased runtime representation of an element of a positional sum.
+
+    Parameters
+    ----------
+    position
+        The summand, counted from zero in the sum's written order.
+    payload
+        The element of that summand.
+    """
+
+    position: int
+    payload: HeldValue = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+    def _local_key(self) -> tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]:
+        """Compare sum elements as constructor data is compared.
+
+        Returns
+        -------
+        tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]
+            Local keys and children traversed by the model's explicit stack.
+        """
+        return self._comparison_key(self.position, _runtime_field_value(self.payload))
 
 
 class RuntimeClosure(QiecModel):
@@ -1011,6 +1079,36 @@ class RuntimeHandler(QiecModel):
             and self.fork_context is None
         ):
             raise InvalidHandlerError("a mutable duplicable handler needs fork_context")
+
+
+class _ParametricContexts(QiecModel):
+    """A provider's context factory for a handler with a static telescope.
+
+    Parameters
+    ----------
+    default
+        Original context factory, for callers working at the declaration.
+    specialize
+        Build the provider's prototype at the instantiated declaration. Its
+        own context factory then makes each fresh installation.
+    """
+
+    default: Callable[[], RuntimeHandler] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    specialize: Callable[[HandlerDef], RuntimeHandler] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    def __call__(self) -> RuntimeHandler:
+        """Make a fresh context at the original declaration.
+
+        Returns
+        -------
+        RuntimeHandler
+            The installation the provider would make without specialization.
+        """
+        return self.default()
 
 
 class RuntimeAttachments(QiecModel):
@@ -2025,6 +2123,62 @@ class ClauseContext:
             delimiter,
         )
 
+    def call(
+        self, computation: ComputationId, arguments: tuple[HeldValue, ...]
+    ) -> object:
+        """Run a computation of the running module on values, in the outer context.
+
+        A foreign handler that needs what a module computes, such as the
+        normal form of a term, runs the module's computation here, as a
+        call would: its parameters are bound to the values, and a
+        delimiter keeps the run inside the handler, as in `evaluate`.
+
+        Parameters
+        ----------
+        computation : ComputationId
+            A computation of the running module with no static
+            parameters.
+        arguments : tuple[HeldValue, ...]
+            One value per parameter.
+
+        Returns
+        -------
+        object
+            What the computation produced.
+
+        Raises
+        ------
+        UnknownComputationError
+            If the running module has no such computation.
+        EvaluationError
+            If it takes static arguments or another number of values.
+        """
+        callee = self._evaluator._computations.get(computation)
+        if callee is None:
+            raise UnknownComputationError(
+                f"a handler calls computation {computation}, which this "
+                "evaluator has no body for"
+            )
+        if callee.telescope:
+            raise EvaluationError(
+                f"a handler calls {callee.name!r}, which takes static arguments"
+            )
+        if len(arguments) != len(callee.parameters):
+            raise EvaluationError(
+                f"a handler supplies {len(arguments)} arguments to "
+                f"{callee.name!r}, which takes {len(callee.parameters)}"
+            )
+        delimiter = _DelimiterFrame()
+        stack = [*self._outer_stack, delimiter]
+        return self._evaluator._evaluate_delimited(
+            callee.body,
+            Scope(zip(callee.parameters, arguments, strict=True)),
+            stack,
+            self._outer_stack,
+            self._resumption_path,
+            delimiter,
+        )
+
     def attach(
         self,
         value: object,
@@ -2562,6 +2716,33 @@ def trip_count(value: object) -> int:
     return value
 
 
+def _literal_size(size: IndexTerm, family: str) -> IndexLiteral:
+    """A static argument of a declared family, at evaluation time.
+
+    Parameters
+    ----------
+    size : IndexTerm
+        The argument.
+    family : str
+        The family, for the diagnostic.
+
+    Returns
+    -------
+    IndexLiteral
+        The argument, a literal.
+
+    Raises
+    ------
+    EvaluationError
+        If the argument is not a literal once every binder is instantiated.
+    """
+    if isinstance(size, IndexLiteral):
+        return size
+    raise EvaluationError(
+        f"a static argument of distribution {family!r} has no literal size"
+    )
+
+
 def _extent(axis: PlateAxis) -> int:
     """The literal extent of a plate axis.
 
@@ -2992,7 +3173,7 @@ def _map_tensors(
                 for item in value.values
             )
         )
-    if isinstance(value, RuntimeVariant):
+    if isinstance(value, RuntimeVariant | RuntimeInjection):
         return value.rebound(
             payload=_map_tensors(value.payload, replace, all_tensors=all_tensors)
         )
@@ -3323,7 +3504,16 @@ def _gathers_host_entries(
     A tensor of values with no tensor form (`_tabulable`) is a tuple of
     host values, and a table cannot select from a tuple by its index. A
     comprehension whose body selects such an entry by its index is
-    evaluated an index at a time.
+    evaluated an index at a time. The indices of a comprehension nested in
+    the body count as its own: a table takes a nested comprehension that
+    reads its indices as further axes of one table (`hoist_tables`), so a
+    selection by the nested indices is a selection by the table's. A
+    selection index varies with the table's axes when it reads any local
+    that does (`_varying_locals`): an index, a ``let`` bound to a value
+    that reads one, or a fold's accumulator that starts from or steps by
+    one. Decoding a position to a host value or reading its ordinal
+    also needs an individual index, even if the comprehension ultimately
+    returns numbers.
 
     Parameters
     ----------
@@ -3338,16 +3528,70 @@ def _gathers_host_entries(
     -------
     bool
         ``True`` when a selection in the body reads a host entry at an
-        index that varies with the comprehension's.
+        index that varies with the comprehension's or a nested one's.
     """
-    axes, body = comprehension_axes(value)
-    binders = frozenset(axis.binder for axis in axes)
-    return any(
-        isinstance(node, Gather)
-        and binders & reads(node.index)
-        and not _tabulable(node.result_type, records, laws=laws)
-        for node in nodes(body)
-    )
+    _, body = comprehension_axes(value)
+    varying = _varying_locals(value)
+    for node in nodes(body):
+        if isinstance(node, Gather):
+            if varying & reads(node.index) and not _tabulable(
+                node.result_type, records, laws=laws
+            ):
+                return True
+        elif isinstance(node, FromOrdinal | Ordinal):
+            element = (
+                node.axis
+                if isinstance(node, Ordinal)
+                else _element_type(node.result_type)
+            )
+            if (
+                element != BOOL
+                and fin_extent(element) is None
+                and varying & reads(node.value)
+            ):
+                return True
+    return False
+
+
+def _varying_locals(value: Comprehension) -> frozenset[Local]:
+    """The locals of a comprehension whose values vary with its table's axes.
+
+    The table's axes are the comprehension's indices and those of every
+    comprehension nested in its body, which `hoist_tables` fuses into the
+    same table. A local bound in the body varies when the value it is
+    bound to reads a local that varies: a ``let`` by its value, a fold's
+    or scan's accumulator by its initial value and its step. A fold's own
+    index is a single position at each step, the same at every entry of
+    the table, so it varies only through the locals it is read with.
+
+    Parameters
+    ----------
+    value : Comprehension
+        The comprehension.
+
+    Returns
+    -------
+    frozenset[Local]
+        The varying locals.
+    """
+    _, body = comprehension_axes(value)
+    varying: set[Local] = set()
+    sources: list[tuple[Local, tuple[Value, ...]]] = []
+    for node in (value, *nodes(body)):
+        if isinstance(node, Comprehension):
+            varying.update(axis.binder for axis in comprehension_axes(node)[0])
+        elif isinstance(node, LetBinding):
+            sources.append((node.binder, (node.value,)))
+        elif isinstance(node, IndexFold | IndexScan):
+            sources.append((node.binders[0], (node.initial, node.body)))
+    changed = True
+    while changed:
+        changed = False
+        for local, read in sources:
+            if local not in varying and any(varying & reads(part) for part in read):
+                varying.add(local)
+                changed = True
+    return frozenset(varying)
 
 
 def _tabulable(type_: TypeExpr, records: _RecordLayouts, *, laws: bool) -> bool:
@@ -3549,12 +3793,28 @@ class _VariantEntry(ValueModel):
     payload: _EntryLayout = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
+class _InjectionEntry(ValueModel):
+    """An entry that is an element of one summand of a positional sum.
+
+    Parameters
+    ----------
+    position : int
+        The summand, one at every index.
+    payload : _EntryLayout
+        How the summand's element is held.
+    """
+
+    position: int
+    payload: _EntryLayout = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
 type _EntryLayout = (
     _TensorEntry
     | _ItemsEntry
     | _RecordEntry
     | _LabeledEntry
     | _VariantEntry
+    | _InjectionEntry
     | _ConstantEntry
     | _DistributionEntry
 )
@@ -3606,6 +3866,11 @@ def _packable_entry(
         if carried is None:
             return None
         return carried[0], _VariantEntry(label=value.label, payload=carried[1])
+    if isinstance(value, RuntimeInjection):
+        carried = _packable_entry(value.payload)
+        if carried is None:
+            return None
+        return carried[0], _InjectionEntry(position=value.position, payload=carried[1])
     parts: tuple[object, ...]
     if isinstance(value, tuple):
         parts = value
@@ -3693,6 +3958,10 @@ def _entry_of(layout: _EntryLayout, leaves: Iterator[torch.Tensor]) -> object:
     if isinstance(layout, _VariantEntry):
         return RuntimeVariant(
             label=layout.label, payload=_entry_of(layout.payload, leaves)
+        )
+    if isinstance(layout, _InjectionEntry):
+        return RuntimeInjection(
+            position=layout.position, payload=_entry_of(layout.payload, leaves)
         )
     if isinstance(layout, _DistributionEntry):
         return RuntimeDistribution(
@@ -3813,6 +4082,192 @@ def _row_labels(type_: TypeExpr) -> tuple[str, ...]:
             "a row operation reached the machine at a type whose row is not closed"
         )
     return type_.row.labels
+
+
+def element_tree(axis: TypeExpr, held: object, registry: KernelRegistry) -> ElementTree:
+    """The structure of one run-time element of a finite type.
+
+    Parameters
+    ----------
+    axis : TypeExpr
+        The type.
+    held : object
+        The element as the machine holds it.
+    registry : KernelRegistry
+        The declarations in scope.
+
+    Returns
+    -------
+    ElementTree
+        The element's tree, the form its position is read from
+        ([`element_ordinal`][quivers.qiec.axes.element_ordinal]).
+
+    Raises
+    ------
+    EvaluationError
+        If the value is not held as an element of the type.
+    """
+    if fin_extent(axis) is not None or axis == BOOL:
+        # held_element returns host scalars when it has no number domain.
+        scalar = (
+            held
+            if isinstance(held, int)
+            else _tensor_operand(held, "an element").item()
+        )
+        if axis == BOOL:
+            return ElementTree(kind="bool", head="true" if scalar else "false")
+        return ElementTree(kind="position", head=str(int(scalar)))
+    if axis == UNIT:
+        return ElementTree(kind="unit")
+    components = product_components(axis)
+    if components is not None and isinstance(held, tuple):
+        return ElementTree(
+            kind="tuple",
+            parts=tuple(
+                element_tree(component, item, registry)
+                for component, item in zip(components, held, strict=True)
+            ),
+        )
+    if isinstance(axis, RecordType) and isinstance(held, RuntimeRecord):
+        return ElementTree(
+            kind="record",
+            labels=axis.row.labels,
+            parts=tuple(
+                element_tree(field.type, held.field(field.label), registry)
+                for field in axis.row.fields
+            ),
+        )
+    if isinstance(axis, VariantType) and isinstance(held, RuntimeVariant):
+        payload = {field.label: field.type for field in axis.row.fields}
+        return ElementTree(
+            kind="variant",
+            head=held.label,
+            parts=(element_tree(payload[held.label], held.payload, registry),),
+        )
+    summands = sum_summands(axis)
+    if summands is not None and isinstance(held, RuntimeInjection):
+        return ElementTree(
+            kind="injection",
+            head=str(held.position),
+            parts=(
+                element_tree(
+                    cast(TypeExpr, summands[held.position]),
+                    held.payload,
+                    registry,
+                ),
+            ),
+        )
+    if isinstance(axis, TypeApplication) and isinstance(held, RuntimeConstructor):
+        family = family_of(axis, registry)
+        constructor = registry.constructors[held.constructor]
+        assert family is not None, "a constructor value inhabits a family"
+        fields = constructor_field_types(family, constructor, axis)
+        return ElementTree(
+            kind="constructor",
+            head=constructor.name,
+            parts=tuple(
+                element_tree(field, item, registry)
+                for field, item in zip(fields, held.fields, strict=True)
+            ),
+        )
+    raise EvaluationError(
+        f"a value held as {type(held).__name__} is not an element of "
+        f"{render_axis(axis)}"
+    )
+
+
+def held_element(
+    axis: TypeExpr,
+    tree: ElementTree,
+    registry: KernelRegistry,
+    numbers: NumberDomain | None,
+) -> object:
+    """One element of a finite type, as the machine holds it.
+
+    This is the element `from_int` decodes at a position, and the element
+    a host gives as its position: one value form for every entry that
+    reads an element by its ordinal (`element_at`).
+
+    Parameters
+    ----------
+    axis : TypeExpr
+        The type.
+    tree : ElementTree
+        The element's structure.
+    registry : KernelRegistry
+        The declarations in scope.
+    numbers : NumberDomain or None
+        The run's numbers, which hold a Boolean and a position; None keeps
+        them as Python values.
+
+    Returns
+    -------
+    object
+        The element: a Boolean, a position, unit, a tuple, a record, a
+        variant, an injection, or a constructor value.
+
+    Raises
+    ------
+    EvaluationError
+        If the type's elements have no value form, as an index sort's
+        terms do not.
+    """
+    if tree.kind == "bool":
+        truth = tree.head == "true"
+        return truth if numbers is None else machine_value(BOOL, truth, numbers)
+    if tree.kind == "position":
+        position = int(tree.head)
+        return position if numbers is None else machine_value(INT, position, numbers)
+    if tree.kind == "unit":
+        return None
+    if tree.kind == "tuple":
+        components = product_components(axis)
+        assert components is not None, "a tuple element is a product's"
+        return tuple(
+            held_element(component, part, registry, numbers)
+            for component, part in zip(components, tree.parts, strict=True)
+        )
+    if tree.kind == "record" and isinstance(axis, RecordType):
+        return RuntimeRecord(
+            labels=axis.row.labels,
+            values=tuple(
+                held_element(field.type, part, registry, numbers)
+                for field, part in zip(axis.row.fields, tree.parts, strict=True)
+            ),
+        )
+    if tree.kind == "variant" and isinstance(axis, VariantType):
+        payload = {field.label: field.type for field in axis.row.fields}
+        return RuntimeVariant(
+            label=tree.head,
+            payload=held_element(payload[tree.head], tree.parts[0], registry, numbers),
+        )
+    summands = sum_summands(axis)
+    if tree.kind == "injection" and summands is not None:
+        position = int(tree.head)
+        return RuntimeInjection(
+            position=position,
+            payload=held_element(
+                cast(TypeExpr, summands[position]), tree.parts[0], registry, numbers
+            ),
+        )
+    if tree.kind == "constructor" and isinstance(axis, TypeApplication):
+        family = family_of(axis, registry)
+        assert family is not None, "a constructor element is a family's"
+        for identity in family.constructors:
+            constructor = registry.constructors[identity]
+            if constructor.name != tree.head:
+                continue
+            fields = constructor_field_types(family, constructor, axis)
+            return RuntimeConstructor(
+                constructor=identity,
+                static_arguments=axis.arguments,
+                fields=tuple(
+                    held_element(field, part, registry, numbers)
+                    for field, part in zip(fields, tree.parts, strict=True)
+                ),
+                result_type=axis,
+            )
+    raise EvaluationError(f"the elements of {render_axis(axis)} have no value form")
 
 
 class Evaluator:
@@ -4284,6 +4739,16 @@ class Evaluator:
                 name: self._value(argument, environment)
                 for name, argument in value.arguments
             }
+            try:
+                demand_parameters(
+                    value.name,
+                    ((item.name, item.constraint) for item in record.parameters),
+                    record.conditions,
+                    arguments,
+                )
+            except ParameterDomainError as error:
+                error.site = _site_name(value.origin)
+                raise EvaluationError(str(error)) from error
             batch = tuple(
                 _extent(axis)
                 for axis in distribution_axes(value, families=self._family_registry)[0]
@@ -4292,7 +4757,14 @@ class Evaluator:
                 backend=self.distributions
                 if declared is None or self._module is None
                 else DeclaredFamilyBackend(
-                    self._module, declared, self._evaluate_member, self.distributions
+                    self._module,
+                    declared,
+                    self._evaluate_member,
+                    self.distributions,
+                    tuple(
+                        _literal_size(size, declared.name)
+                        for size in value.static_arguments
+                    ),
                 ),
                 numbers=self.numbers,
                 family=value.name,
@@ -4569,11 +5041,212 @@ class Evaluator:
             return RuntimeVariant(
                 label=value.label, payload=self._value(value.payload, environment)
             )
+        if isinstance(value, SumInjection):
+            return RuntimeInjection(
+                position=value.position,
+                payload=self._value(value.payload, environment),
+            )
         if isinstance(value, VariantEmbed):
             return self._variant(value.variant, environment)
         if isinstance(value, Lambda):
             return RuntimeClosure(function=value, environment=environment)
+        if isinstance(value, Ordinal):
+            return self._ordinal(value, environment)
+        if isinstance(value, FromOrdinal):
+            return self._from_ordinal(value, environment)
+        if isinstance(value, StaticElement):
+            element = static_element(value.index)
+            if isinstance(element, StaticElement):
+                raise EvaluationError(
+                    "a static term read as a value is evaluated only once its "
+                    "computation's static arguments are given, and "
+                    f"{value.index!r} is open"
+                )
+            return self._value(element, environment)
         raise TypeError(f"unsupported QIEC value {type(value).__name__}")
+
+    def _finite_declarations(self, axis: TypeExpr) -> KernelRegistry:
+        """The declarations that order a finite type no axis erases.
+
+        Parameters
+        ----------
+        axis : TypeExpr
+            A finite type that is not ``Fin e``.
+
+        Returns
+        -------
+        KernelRegistry
+            The run's declarations.
+
+        Raises
+        ------
+        EvaluationError
+            If no program is running, so no declarations order the type, or
+            the type reaches an abstract family, whose elements' positions
+            are fixed only where it is realized.
+        """
+        registry = self._registry
+        if registry is None:
+            raise EvaluationError(
+                f"the positions of {render_axis(axis)} are read from the "
+                "declarations of a running program"
+            )
+        if abstract_alphabets(axis, registry):
+            raise EvaluationError(
+                f"the position of an element of {render_axis(axis)} is "
+                "fixed only where its type is realized"
+            )
+        return registry
+
+    def _ordinal(self, value: Ordinal, environment: Mapping[Local, object]) -> object:
+        """The position of an element of a finite type, entrywise on a tensor.
+
+        Parameters
+        ----------
+        value : Ordinal
+            The term.
+        environment : Mapping[Local, object]
+            The bindings in scope.
+
+        Returns
+        -------
+        object
+            The ``Int`` position, or the tensor of positions: an element of
+            ``Fin e`` is held as its position already.
+
+        Raises
+        ------
+        EvaluationError
+            If the type's positions are fixed only where it is realized, or
+            no program's declarations order it.
+        """
+        held = self._value(value.value, environment)
+        if fin_extent(value.axis) is not None:
+            return held
+        registry = self._finite_declarations(value.axis)
+        if value.axis == BOOL and isinstance(held, torch.Tensor):
+            return held.to(self.numbers.dtype("integer"))
+        shape = tensor_shape(value.result_type)
+        rank = 0 if shape is None else len(shape[1])
+
+        def position(entry: object, depth: int) -> object:
+            """The positions of the elements one held entry has.
+
+            Parameters
+            ----------
+            entry : object
+                An element, or a tuple of entries.
+            depth : int
+                The axes the entry still has.
+
+            Returns
+            -------
+            object
+                The element's position, or the entries' positions stacked.
+
+            Raises
+            ------
+            EvaluationError
+                If an entry with axes is not a tuple.
+            """
+            if depth == 0:
+                tree = element_tree(value.axis, entry, registry)
+                return self.numbers.number(
+                    "integer", element_ordinal(value.axis, tree, registry)
+                )
+            if not isinstance(entry, tuple):
+                raise EvaluationError(
+                    f"a tensor of {render_axis(value.axis)} is not held as its entries"
+                )
+            return _stacked(
+                [position(item, depth - 1) for item in entry],
+                value.result_type,
+                self.numbers,
+            )
+
+        return position(held, rank)
+
+    def _from_ordinal(
+        self, value: FromOrdinal, environment: Mapping[Local, object]
+    ) -> object:
+        """The element of a finite type at a position, entrywise on a tensor.
+
+        Parameters
+        ----------
+        value : FromOrdinal
+            The projection.
+        environment : Mapping[Local, object]
+            The bindings in scope.
+
+        Returns
+        -------
+        object
+            The element: for ``Fin e`` the position itself, its run-time
+            form; for any other finite type the element its order puts
+            there, and the tensor of elements as nested entries.
+
+        Raises
+        ------
+        EvaluationError
+            If the position is not an ``Int`` or is outside ``0`` to
+            ``|T| - 1``, or the type's elements are fixed only where it is
+            realized or have no value form.
+        """
+        shape = tensor_shape(value.result_type)
+        element = value.result_type if shape is None else shape[0]
+        extent = fin_extent(element)
+        registry: KernelRegistry | None = None
+        if extent is not None:
+            size = _extent(PlateAxis(name="position", size=extent))
+        else:
+            registry = self._finite_declarations(element)
+            size = axis_cardinality(element, registry)
+        position = self._value(value.value, environment)
+        selector = _tensor_operand(position, "position")
+        if selector.dtype.is_floating_point or selector.dtype == torch.bool:
+            raise EvaluationError(
+                f"a position projected onto {render_axis(element)} is not an Int"
+            )
+        demand(
+            (selector >= 0) & (selector < size),
+            lambda: EvaluationError(
+                f"a position is outside {render_axis(element)}, whose "
+                f"positions are 0 to {size - 1}"
+            ),
+        )
+        if registry is None:
+            return position
+        if element == BOOL:
+            # Booleans have a tensor representation even under a mapped
+            # index, where a host read of the selector is unavailable.
+            return selector.to(torch.bool)
+
+        def decode(entry: object) -> object:
+            """The elements at the positions one list entry has.
+
+            Parameters
+            ----------
+            entry : object
+                A position, or a list of entries.
+
+            Returns
+            -------
+            object
+                The element, or a tuple of the entries' elements.
+
+            Raises
+            ------
+            AssertionError
+                If a position is not an integer.
+            """
+            if isinstance(entry, list):
+                return tuple(decode(item) for item in entry)
+            assert isinstance(entry, int), "a position tensor holds integers"
+            return held_element(
+                element, element_at(element, entry, registry), registry, self.numbers
+            )
+
+        return decode(selector.tolist())
 
     def _record(
         self, value: Value, environment: Mapping[Local, object]
@@ -4855,7 +5528,7 @@ class Evaluator:
             if all(a is b for a, b in zip(values, held.values)):
                 return held
             return held.with_(values=values)
-        if isinstance(held, RuntimeVariant):
+        if isinstance(held, RuntimeVariant | RuntimeInjection):
             payload = self._determinate(held.payload)
             return held if payload is held.payload else held.with_(payload=payload)
         return held
@@ -4891,7 +5564,7 @@ class Evaluator:
             return held.with_(
                 values=tuple(self._settle(item, open_holes) for item in held.values)
             )
-        if isinstance(held, RuntimeVariant):
+        if isinstance(held, RuntimeVariant | RuntimeInjection):
             return held.with_(payload=self._settle(held.payload, open_holes))
         return held
 
@@ -5485,6 +6158,11 @@ class Evaluator:
             return RuntimeVariant(
                 label=value.label, payload=self._held(value.payload, environment)
             )
+        if isinstance(value, SumInjection):
+            return RuntimeInjection(
+                position=value.position,
+                payload=self._held(value.payload, environment),
+            )
         if isinstance(value, TransportValue):
             return self._held(value.value, environment)
         if isinstance(value, LetValue):
@@ -5549,7 +6227,7 @@ class Evaluator:
         elif isinstance(current, Apply):
             self._head(self._held(current.function, env))
             held = (current.argument,)
-        elif isinstance(current, VariantCase | VariantSplit):
+        elif isinstance(current, VariantCase | VariantSplit | SumCase):
             operands = (current.scrutinee,)
         elif isinstance(current, Handle):
             operands = current.arguments
@@ -6427,6 +7105,12 @@ class Evaluator:
             )
             if definition.implementation == "authored":
                 handler = self._authored_runtime(handler, definition)
+            elif isinstance(handler.context_factory, _ParametricContexts):
+                handler = handler.context_factory.specialize(definition)
+                if handler.definition != definition:
+                    raise InvalidHandlerError(
+                        f"specialization of {definition.name!r} changed its checked definition"
+                    )
             arguments = tuple(
                 self._value(argument, env) for argument in current.arguments
             )
@@ -6473,14 +7157,9 @@ class Evaluator:
                 raise EvaluationError(
                     "QIEC case scrutinee did not evaluate to a constructor"
                 )
-            branch = next(
-                (
-                    candidate
-                    for candidate in current.branches
-                    if candidate.constructor == scrutinee.constructor
-                ),
-                None,
-            )
+            branch = current.branch(scrutinee.constructor)
+            if branch is None and current.otherwise is not None:
+                return current.otherwise, env, resumption_path
             if branch is None:
                 raise EvaluationError(
                     f"no reachable case branch for constructor {scrutinee.constructor}"
@@ -6671,6 +7350,18 @@ class Evaluator:
                 )
             env = env.bind(chosen.binder, variant.payload)
             current = chosen.body
+            return current, env, resumption_path
+        if isinstance(current, SumCase):
+            element = self._value(current.scrutinee, env)
+            if not isinstance(element, RuntimeInjection) or not (
+                0 <= element.position < len(current.branches)
+            ):
+                raise EvaluationError(
+                    "a case on a sum met a value that is not an element of it"
+                )
+            chosen_summand = current.branches[element.position]
+            env = env.bind(chosen_summand.binder, element.payload)
+            current = chosen_summand.body
             return current, env, resumption_path
         if isinstance(current, VariantSplit):
             variant = self._variant(current.scrutinee, env)
@@ -7862,62 +8553,11 @@ class Evaluator:
             ill-kinded.
         """
         try:
-            substitution = instantiate_telescope(
-                definition.telescope,
-                arguments,
-            )
+            return instantiate_handler(definition, arguments)
         except (TypeError, ValueError) as error:
             raise InvalidHandlerError(
                 f"invalid static arguments for handler {definition.name!r}: {error}"
             ) from error
-        if not definition.telescope:
-            return definition
-        return definition.with_(
-            effect=substitute_effect(definition.effect, substitution),
-            clauses=tuple(
-                clause.with_(
-                    parameters=tuple(
-                        Local(
-                            name=local.name,
-                            type=substitute_type(local.type, substitution),
-                        )
-                        for local in clause.parameters
-                    ),
-                    body=(
-                        None
-                        if clause.body is None
-                        else substitute_computation(clause.body, substitution)
-                    ),
-                )
-                for clause in definition.clauses
-            ),
-            input_type=substitute_type(definition.input_type, substitution),
-            output_type=substitute_type(definition.output_type, substitution),
-            introduced=substitute_row(definition.introduced, substitution),
-            parameters=tuple(
-                Local(
-                    name=local.name,
-                    type=substitute_type(local.type, substitution),
-                )
-                for local in definition.parameters
-            ),
-            telescope=(),
-            return_clause=(
-                None
-                if definition.return_clause is None
-                else definition.return_clause.with_(
-                    binder=Local(
-                        name=definition.return_clause.binder.name,
-                        type=substitute_type(
-                            definition.return_clause.binder.type, substitution
-                        ),
-                    ),
-                    body=substitute_computation(
-                        definition.return_clause.body, substitution
-                    ),
-                )
-            ),
-        )
 
     @staticmethod
     def _drop_local_handlers(
@@ -8108,6 +8748,7 @@ __all__ = [
     "RuntimeConstructor",
     "RuntimeRecord",
     "RuntimeVariant",
+    "RuntimeInjection",
     "RuntimeHandler",
     "RuntimeRequest",
     "RuntimeTypeMismatch",

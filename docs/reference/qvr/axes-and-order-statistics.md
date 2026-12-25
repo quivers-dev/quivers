@@ -87,7 +87,7 @@ A segment reduction groups the entries of one axis by an id computed at run time
 
 ### Windows and joins
 
-`slice(x, start, length, axis=k)` keeps `length` consecutive entries from `start`. The length is static. The start is an `Int` computed at run time, or a tensor of starts of shape $S$, which yields one window per start with $S$ leading the result. `concat(a, b, ..., axis=k)` joins two to sixty-four tensors whose other extents agree, and the extents along the axis add. A `slice` whose bounds are both integer literals, and a `concat` without `axis`, keep the terms they have always had.
+`slice(x, start, length, axis=k)` keeps `length` consecutive entries from `start`. The length is static. The start is an `Int` computed at run time, or a tensor of starts of shape $S$, which yields one window per start with $S$ leading the result. `concat(a, b, ..., axis=k)` joins two to sixty-four tensors whose other axes agree into one whose axis $k$ ranges over the [sum](finite-axes.md#sum-axes) of theirs, `A + B + ...`. A `slice` whose bounds are both integer literals, and a `concat` without `axis` of parts of literal sizes, are written as selections at fixed positions.
 
 ### Ordered window reductions
 

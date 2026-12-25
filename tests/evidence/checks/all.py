@@ -20,6 +20,7 @@ from tests.evidence.checks import (
     roadmap,
     span,
     terms,
+    updates,
     work,
 )
 from tests.evidence.checks._registry import CHECKS, add
@@ -40,6 +41,7 @@ MODULES = (
     roadmap,
     span,
     terms,
+    updates,
     work,
 )
 """The modules whose checks are registered."""

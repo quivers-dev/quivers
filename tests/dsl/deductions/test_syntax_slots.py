@@ -27,7 +27,7 @@ LOGIC = """export syntax Propositional
         Formula : object
         Name : data
     constructors
-        Top : -> Formula
+        Top : Formula
         Atom : Name -> Formula
         Conj : Formula, Formula -> Formula
         Imp : Formula, Formula -> Formula
@@ -162,14 +162,14 @@ def test_an_item_renders_its_term():
 
 
 def test_a_slot_refuses_terms_it_cannot_tell_apart():
-    """Equations make two spellings one term, which a slot's equality on
-    spellings cannot tell apart."""
+    """Equations make two spellings one term, so a slot whose constructor
+    states no ``terms`` reading is refused."""
     logic = LOGIC + "    equations\n        swap : Conj(a, b) = Conj(b, a)\n"
     with pytest.raises(QiecDiagnosticError) as raised:
         _outcomes(SOURCE, logic)
     assert (
         "slot 1 of item constructor 'hyp' has type logic:Propositional.Formula, "
-        "which a slot cannot hold: its terms contain terms of "
+        "which a slot cannot hold as it stands: its terms contain terms of "
         "logic:Propositional.Formula, on which an equation of syntax "
         "'logic:Propositional' acts"
     ) in str(raised.value)
@@ -213,8 +213,9 @@ def test_only_sorts_an_equation_reaches_are_refused():
         with pytest.raises(CompileError) as raised:
             loads(LAMBDA.replace("{sort}", sort))
         assert (
-            f"has type {sort}, which a slot cannot hold: its terms contain terms "
-            "of Lambda.Term, on which an equation of syntax 'Lambda' acts"
+            f"has type {sort}, which a slot cannot hold as it stands: its terms "
+            "contain terms of Lambda.Term, on which an equation of syntax "
+            "'Lambda' acts"
         ) in str(raised.value)
 
 

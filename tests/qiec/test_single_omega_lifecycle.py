@@ -104,7 +104,7 @@ def test_owner_postlude_precedes_terminal_reclamation():
     source = (
         """\
 effect Audit
-    stamp : Unit -> Unit
+    stamp : Unit
 instance audit : Audit
 handler record for Audit : Real -> Real [coverage=total, implementation=foreign]
     stamp resumes 1
@@ -194,7 +194,7 @@ def test_foreign_resume_delimiter_prevents_a_terminal_owner_claim():
     source = (
         """\
 effect Host
-    enter : Unit -> Unit
+    enter : Unit
 instance host : Host
 handler bridge_host for Host : Real -> Real [coverage=total, implementation=foreign]
     enter resumes 1

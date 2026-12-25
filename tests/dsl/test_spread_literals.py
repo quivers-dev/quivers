@@ -28,15 +28,17 @@ from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 SOURCE = """object Row : FinSet 2
 object Coordinate : FinSet 3
 
-program mvn(L : Real[Fin Coordinate, Fin Coordinate], y : Real[Fin Row, Fin Coordinate]) : Row -> Row
+object Values : Real 1
+
+program mvn(L : Real[Fin Coordinate, Fin Coordinate], y : Real[Fin Row, Fin Coordinate]) : Row -> Values
     observe y : Row <- MultivariateNormal(loc=0.5, scale_tril=L) [over=Coordinate]
     return y
 
-program student(L : Real[Fin Coordinate, Fin Coordinate], y : Real[Fin Row, Fin Coordinate]) : Row -> Row
+program student(L : Real[Fin Coordinate, Fin Coordinate], y : Real[Fin Row, Fin Coordinate]) : Row -> Values
     observe y : Row <- MultivariateStudentT(df=4.0, loc=-0.25, scale_tril=L) [over=Coordinate]
     return y
 
-program lowrank(F : Real[Fin Coordinate, Fin Coordinate], y : Real[Fin Row, Fin Coordinate]) : Row -> Row
+program lowrank(F : Real[Fin Coordinate, Fin Coordinate], y : Real[Fin Row, Fin Coordinate]) : Row -> Values
     observe y : Row <- LowRankMVN(loc=0.0, cov_factor=F, cov_diag=2.0) [over=Coordinate]
     return y
 
@@ -170,11 +172,13 @@ export bad
 MIXTURE = """object Row : FinSet 2
 object Component : FinSet 3
 
-program mix(w : Real[Fin Component], m : Real[Fin Component], y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program mix(w : Real[Fin Component], m : Real[Fin Component], y : Real[Fin Row]) : Row -> Values
     observe y : Row <- MixtureNormal(weights=w, loc=m, scale=0.5)
     return y
 
-program centred(w : Real[Fin Component], y : Real[Fin Row]) : Row -> Row
+program centred(w : Real[Fin Component], y : Real[Fin Row]) : Row -> Values
     observe y : Row <- MixtureNormal(weights=w, loc=0.0, scale=[0.5, 1.0, 2.0])
     return y
 
@@ -251,7 +255,9 @@ def test_mixture_components_of_different_counts_are_refused() -> None:
 
 TARGET_SOURCE = """object Row : FinSet 2
 object Coordinate : FinSet 3
-program mvn(L : Real[Fin Coordinate, Fin Coordinate], y : Real[Fin Row, Fin Coordinate]) : Row -> Row
+object Values : Real 1
+
+program mvn(L : Real[Fin Coordinate, Fin Coordinate], y : Real[Fin Row, Fin Coordinate]) : Row -> Values
     observe y : Row <- MultivariateNormal(loc=LOC, scale_tril=L) [over=Coordinate]
     return y
 export mvn

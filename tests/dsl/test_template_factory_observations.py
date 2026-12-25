@@ -126,7 +126,7 @@ program component[n : Nat](s : Real) : n -> Out
     let z <- sample Normal(loc=0.0, scale=1.0)
     observe y : n <- Normal(loc=z, scale=s)
     return z
-program outer[n : Nat](s : Real) : n -> Out
+program outer[n : Nat](s : Real) : n -> Out * Out
     let a <- program component[n](s)
     let b <- program component[n](s)
     return (a, b)

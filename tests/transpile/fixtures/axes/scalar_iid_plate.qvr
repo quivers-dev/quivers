@@ -2,7 +2,9 @@
 # the sample step).
 object N : FinSet 8
 object Obs : FinSet 8
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let xs : N <- sample Normal(loc=0.0, scale=1.0)
     return xs
 export prog

@@ -8,7 +8,9 @@
 # that handle a positive-support latent: the bijector for Gamma is
 # exp / softplus.
 object Obs : FinSet 80
-program gamma_exponential : Obs -> Obs
+object Values : Real 1
+
+program gamma_exponential : Obs -> Values
     let rate <- sample Gamma(concentration=2.0, rate=1.0)
     observe y : Obs <- Exponential(rate=rate)
     return rate

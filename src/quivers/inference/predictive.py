@@ -15,14 +15,15 @@ from typing import TYPE_CHECKING
 import torch
 
 from quivers._lazy import lazy_module
-from quivers.continuous.programs import MonadicProgram
+from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.inference._posterior import sample_count
-from quivers.effects.interpreter import values_per_run
+from quivers.effects.interpreter import run_layout
 from quivers.inference.forward import forward_runs
 from quivers.inference.guides import Guide
 from quivers.inference.mcmc.driver import MCMCResult
 from quivers.inference.prior import PriorDraws
 from quivers.inference.trace import Trace, _replay_trace
+from quivers.qiec.host_values import host_observations
 from quivers.effects.observation_scoring import observation_scoring
 
 if TYPE_CHECKING:
@@ -133,7 +134,7 @@ def posterior_expectations(
     if mc_samples is not None:
         sample_count(mc_samples)
     shape = draw_count(posterior, num_samples)
-    values = dict(observations or {})
+    values = host_observations(observations)
     draws = constrained_draws(posterior, x, num_samples=num_samples, seed=seed)
     declared_shapes = {}
     if model.input_contract is not None:
@@ -283,7 +284,7 @@ class Predictive:
     def __call__(
         self,
         x: torch.Tensor,
-        observations: dict[str, torch.Tensor] | None = None,
+        observations: Mapping[str, GivenValue] | None = None,
     ) -> dict[str, torch.Tensor]:
         """Draw posterior predictive samples.
 
@@ -291,7 +292,7 @@ class Predictive:
         ----------
         x : torch.Tensor
             Program input. Shape ``(batch, ...)``.
-        observations : dict[str, torch.Tensor] or None
+        observations : Mapping[str, GivenValue] or None
             Additional observed data to condition on.
 
         Returns
@@ -318,12 +319,12 @@ class Predictive:
         # Every predictive draw is ``rows`` runs, the draws one after
         # another along the run axis; a value given one per row is read by
         # each draw's runs, a shared value by every run.
-        per_row = values_per_run(self.model, observations, rows)
+        values, per_row = run_layout(self.model, observations, rows)
         given = {
             name: value.repeat(count, *([1] * (value.dim() - 1)))
-            if per_row[name]
+            if per_row[name] and isinstance(value, torch.Tensor)
             else value
-            for name, value in observations.items()
+            for name, value in values.items()
         }
         inputs = x.repeat(count, *([1] * (x.dim() - 1)))
         ran = forward_runs(self.model, inputs, {**latents, **given})

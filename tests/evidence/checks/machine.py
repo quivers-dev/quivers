@@ -264,7 +264,7 @@ def check_boolean_cycle(name: str) -> None:
     )
 
 
-def _lower_cycle_without_tolerance(name: str, semiring: str) -> QiecModule:
+def lower_cycle_without_tolerance(name: str, semiring: str) -> QiecModule:
     """Build checked QIEC for the machine's own stop conditions.
 
     The surface compiler requires these cyclic semirings to declare a
@@ -301,7 +301,7 @@ def check_budget(name: str) -> None:
     Mismatch
         If the run returns a number or the diagnostic differs.
     """
-    module = _lower_cycle_without_tolerance(name, "Counting")
+    module = lower_cycle_without_tolerance(name, "Counting")
     wanted = "did not finish within 2000 steps"
     try:
         if name == "cycle":
@@ -353,7 +353,7 @@ def residual_run(
     module = (
         module_of(name, SEMIRING="LogProb", TOLERANCE=f", tolerance={tolerance}")
         if tolerance
-        else _lower_cycle_without_tolerance(name, "LogProb")
+        else lower_cycle_without_tolerance(name, "LogProb")
     )
     if name == "cycle":
         return run_deduction(

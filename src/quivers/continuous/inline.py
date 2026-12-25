@@ -43,6 +43,15 @@ from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints
 from torch.distributions.utils import lazy_property
 from quivers._aten_graph import recording_aten
+from quivers._domain_errors import ParameterDomainError
+from quivers._parameter_domains import (
+    CONDITION_PARAMETERS,
+    IMPLIED_CONSTRAINTS,
+    ParameterDomain,
+    demand_condition,
+    demand_parameter,
+    is_numeric,
+)
 from quivers._positions import (
     check_mapped_real,
     demand,
@@ -50,6 +59,7 @@ from quivers._positions import (
     reject_unless,
     rsample_distribution,
 )
+from quivers._values import ValueModel
 from quivers.core.objects import ProductSet, Unit
 from quivers.continuous._closed_densities import normal_log_density
 from quivers.continuous._closed_probability import _check_trial_count_source
@@ -79,6 +89,7 @@ from quivers.continuous.measure import (
     Pushforward as _MeasurePushforward,
     Restrict as _MeasureRestrict,
 )
+from quivers.continuous.supports import stated_support
 from quivers.continuous.spaces import ContinuousSpace, Euclidean, ProductSpace
 from quivers.continuous.morphisms import ContinuousMorphism, AnySpace
 from quivers.continuous.family_spec import (
@@ -97,8 +108,18 @@ from quivers.continuous.parameter_parts import (
 from quivers.continuous.program_steps import Indexed, StepArgument
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.bijectors import BijectorEntry, find_bijector
-from quivers.qiec.families import FAMILIES, DistributionFamily
-from quivers.qiec.family_shapes import ENTRYWISE_CONSTRAINTS, literal_extent_sources
+from quivers.qiec.families import (
+    FAMILIES,
+    STRUCTURAL_CONSTRAINTS,
+    DistributionFamily,
+    ParameterConstraint,
+    constraint_element,
+)
+from quivers.qiec.family_shapes import (
+    SCALAR_FILLABLE_CONSTRAINTS,
+    literal_extent_sources,
+)
+from quivers.qiec.types import REAL
 from quivers.dsl.ast_nodes import (
     DrawArg,
     DrawArgDist,
@@ -108,6 +129,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgNamed,
     DrawArgScalar,
 )
+from quivers.dsl.ast_nodes.program_steps import plain_indices
 from quivers.dsl.family_schemas import (
     FAMILY_ALIASES,
     PARAMETER_ALIASES,
@@ -632,6 +654,24 @@ class FixedDistribution(ContinuousMorphism):
         return lp
 
 
+class ParameterCondition(ValueModel):
+    """A relation a family's record states between some of a draw's parameters.
+
+    Parameters
+    ----------
+    family : str
+        The family.
+    name : str
+        The relation, a name of `CONDITION_PARAMETERS`.
+    positions : tuple[int, ...]
+        The positions of the parameters it relates, in that table's order.
+    """
+
+    family: str
+    name: str
+    positions: tuple[int, ...]
+
+
 class MixedInlineDistribution(ContinuousMorphism):
     """General inline distribution with arbitrary literal/variable mix.
 
@@ -683,6 +723,18 @@ class MixedInlineDistribution(ContinuousMorphism):
     param_integers : tuple[bool, ...], optional
         Parameters constrained to integers. Literal and constant counts
         retain float64 precision independently of the input's dtype.
+    param_domains : tuple[ParameterDomain | None, ...], optional
+        The set the family's record states each parameter lies in, or
+        ``None`` where no record states one, as by default. A law is built
+        at parameters inside their sets alone. An input that packs a real
+        parameter beside a complex one is complex, and the real parameter is
+        its real part.
+    param_conditions : tuple[ParameterCondition, ...], optional
+        The relations the family's record states between parameters, each
+        with the positions of those it relates. None by default.
+    discharged : frozenset[int], optional
+        The positions of parameters whose membership a finite density
+        proves (`FamilySpec.finite_proves`). None by default.
     param_constraints : tuple[str | None, ...] or None
         Checked custom parameter constraints, distinguishing signed integers
         and Boolean values from finite trial counts before numeric packing.
@@ -720,6 +772,9 @@ class MixedInlineDistribution(ContinuousMorphism):
         param_event_ranks: tuple[int, ...] | None = None,
         param_shapes: tuple[tuple[int, ...] | None, ...] | None = None,
         param_integers: tuple[bool, ...] | None = None,
+        param_domains: tuple[ParameterDomain | None, ...] | None = None,
+        param_conditions: tuple[ParameterCondition, ...] = (),
+        discharged: frozenset[int] = frozenset(),
         param_constraints: tuple[str | None, ...] | None = None,
         param_batch_ndims: tuple[int | None, ...] | None = None,
         structural_batch_ndims: int = 0,
@@ -742,6 +797,24 @@ class MixedInlineDistribution(ContinuousMorphism):
         self._param_integers = (
             param_integers if param_integers is not None else (False,) * len(param_spec)
         )
+        self._param_domains = param_domains or (None,) * len(param_spec)
+        if len(self._param_domains) != len(param_spec):
+            raise ValueError("parameter domains must match the parameter packing")
+        self._param_reals = tuple(
+            domain is not None
+            and domain.constraint not in STRUCTURAL_CONSTRAINTS
+            and constraint_element(domain.constraint) == REAL
+            for domain in self._param_domains
+        )
+        self._param_conditions = param_conditions
+        self._read_positions = frozenset(
+            position
+            for position, (kind, _) in enumerate(self._param_spec)
+            if kind not in ("lit", "const")
+        )
+        self._discharged = self._read_positions & discharged
+        self._demand_literals()
+        self.site: str | None = None
         self._param_constraints = param_constraints or (None,) * len(param_spec)
         if len(self._param_constraints) != len(param_spec):
             raise ValueError("parameter constraints must match the packing slots")
@@ -839,6 +912,9 @@ class MixedInlineDistribution(ContinuousMorphism):
             param_event_ranks=self._param_event_ranks,
             param_shapes=self._param_shapes,
             param_integers=self._param_integers,
+            param_domains=self._param_domains,
+            param_conditions=self._param_conditions,
+            discharged=self._discharged,
             param_constraints=self._param_constraints,
             param_batch_ndims=self._param_batch_ndims,
             structural_batch_ndims=self._structural_batch_ndims,
@@ -1001,8 +1077,8 @@ class MixedInlineDistribution(ContinuousMorphism):
         )
         params: list[torch.Tensor] = []
         supplied = iter(variables)
-        for (kind, value), integer in zip(
-            self._param_spec, self._param_integers, strict=True
+        for (kind, value), integer, real in zip(
+            self._param_spec, self._param_integers, self._param_reals, strict=True
         ):
             dtype_ = torch.float64 if integer else literal_dtype
             if kind == "lit":
@@ -1015,7 +1091,12 @@ class MixedInlineDistribution(ContinuousMorphism):
                 constant = value.to(device=device, dtype=dtype_)
                 params.append(constant.expand(rows, *constant.shape))
             else:
-                params.append(next(supplied))
+                supplied_value = next(supplied)
+                params.append(
+                    supplied_value.real
+                    if real and supplied_value.is_complex()
+                    else supplied_value
+                )
         # A literal filling a tensor parameter is that number at every
         # entry, at the extents the parameters its axes are tied to carry.
         for position, axes in enumerate(self._literal_axes):
@@ -1254,6 +1335,173 @@ class MixedInlineDistribution(ContinuousMorphism):
             for width, rank in variables
         ]
 
+    def build(self, params: list[torch.Tensor]) -> D.Distribution:
+        """The family's law at resolved parameters, each inside its set.
+
+        Parameters
+        ----------
+        params : list[torch.Tensor]
+            One tensor per parameter, any batch axes leading.
+
+        Returns
+        -------
+        torch.distributions.Distribution
+            The law.
+
+        Raises
+        ------
+        ValueError
+            If a parameter lies outside the set its family's record names,
+            with the site, the parameter and the value.
+        """
+        self._demand(params, self._read_positions)
+        return self._dist_builder(params)
+
+    def _build_scored(self, params: list[torch.Tensor]) -> D.Distribution:
+        """The law to score at, checking what a finite density leaves open.
+
+        Parameters
+        ----------
+        params : list[torch.Tensor]
+            One tensor per parameter, any batch axes leading.
+
+        Returns
+        -------
+        torch.distributions.Distribution
+            The law. Its density must be finite, or `_demand` run on the
+            discharged parameters, before the score is used.
+
+        Raises
+        ------
+        ValueError
+            As `build` raises it.
+        """
+        self._demand(params, self._read_positions - self._discharged)
+        for position in self._discharged:
+            # The builder need not check what the density answers.
+            domain = self._param_domains[position]
+            if domain is not None:
+                for implied in IMPLIED_CONSTRAINTS.get(domain.constraint, ()):
+                    parameter_domains.record_check(params[position], implied)
+        try:
+            return self._dist_builder(params)
+        except ValueError:
+            # The family's own validator names neither the site nor the set.
+            self._demand(params, self._discharged)
+            raise
+
+    def _demand(self, params: list[torch.Tensor], positions: frozenset[int]) -> None:
+        """Refuse parameters outside the sets their family's record names.
+
+        Parameters
+        ----------
+        params : list[torch.Tensor]
+            One tensor per parameter, any batch axes leading.
+        positions : frozenset[int]
+            Those to check. A relation is checked with any it relates.
+
+        Raises
+        ------
+        ValueError
+            If one is refused, with the site, the parameter and the value.
+        """
+        if not positions:
+            return
+        try:
+            for position, (value, domain) in enumerate(
+                zip(params, self._param_domains, strict=True)
+            ):
+                if domain is None or position not in positions:
+                    continue
+                demand_parameter(
+                    parameter_domains.distinct_entries(value),
+                    domain.family,
+                    domain.parameter,
+                    domain.constraint,
+                    rejects=True,
+                )
+                for implied in IMPLIED_CONSTRAINTS.get(domain.constraint, ()):
+                    parameter_domains.record_check(value, implied)
+            for condition in self._param_conditions:
+                if positions.isdisjoint(condition.positions):
+                    continue
+                demand_condition(
+                    condition.family,
+                    condition.name,
+                    self._aligned(params, condition.positions),
+                    rejects=True,
+                )
+        except ParameterDomainError as error:
+            error.site = self.site
+            raise
+
+    def _demand_literals(self) -> None:
+        """Refuse a law whose fixed parameters are outside their sets.
+
+        A parameter fixed when the law is made is checked here and at no
+        call.
+
+        Raises
+        ------
+        ValueError
+            If one is refused.
+        """
+        fixed: list[torch.Tensor | None] = [
+            None
+            if kind not in ("lit", "const")
+            else torch.as_tensor(value)
+            if isinstance(value, torch.Tensor)
+            else torch.tensor(float(value), dtype=torch.float64)
+            if isinstance(value, int | float)
+            else None
+            for kind, value in self._param_spec
+        ]
+        for value, domain in zip(fixed, self._param_domains, strict=True):
+            if value is not None and domain is not None:
+                demand_parameter(
+                    value, domain.family, domain.parameter, domain.constraint
+                )
+        for condition in self._param_conditions:
+            related = [fixed[position] for position in condition.positions]
+            given = tuple(value for value in related if value is not None)
+            if len(given) == len(related):
+                demand_condition(condition.family, condition.name, given)
+
+    def _aligned(
+        self, params: list[torch.Tensor], positions: tuple[int, ...]
+    ) -> tuple[torch.Tensor, ...]:
+        """Some parameters with their batch axes aligned from the first.
+
+        Parameters
+        ----------
+        params : list[torch.Tensor]
+            One tensor per parameter.
+        positions : tuple[int, ...]
+            Those to align.
+
+        Returns
+        -------
+        tuple[torch.Tensor, ...]
+            Each with unit axes between its batch axes and its own, so that
+            its batch rank is the greatest among them.
+        """
+        ranks = [self._param_event_ranks[position] for position in positions]
+        batch = max(
+            params[position].dim() - rank
+            for position, rank in zip(positions, ranks, strict=True)
+        )
+        return tuple(
+            value.reshape(
+                *value.shape[: value.dim() - rank],
+                *(1,) * (batch - value.dim() + rank),
+                *value.shape[value.dim() - rank :],
+            )
+            for value, rank in (
+                (params[position], rank)
+                for position, rank in zip(positions, ranks, strict=True)
+            )
+        )
+
     def _get_dist(self, x: torch.Tensor) -> D.Distribution:
         """Build the distribution at an input.
 
@@ -1268,7 +1516,7 @@ class MixedInlineDistribution(ContinuousMorphism):
             The distribution the builder makes of the resolved
             parameters.
         """
-        return _validated_build(self._dist_builder, self._resolve_params(x))
+        return _validated_build(self.build, self._resolve_params(x))
 
     def rsample(
         self, x: torch.Tensor, sample_shape: torch.Size = torch.Size()
@@ -1325,7 +1573,7 @@ class MixedInlineDistribution(ContinuousMorphism):
         torch.Tensor
             Samples from the distribution.
         """
-        dist = _validated_build(self._dist_builder, params)
+        dist = _validated_build(self.build, params)
         if self._discrete:
             # Discrete samples are kept at the distribution's native
             # batch shape; downstream code unpacks as needed.
@@ -1393,7 +1641,7 @@ class MixedInlineDistribution(ContinuousMorphism):
         torch.Tensor
             As `log_prob` returns it.
         """
-        dist = _validated_build(self._dist_builder, params, defer=True)
+        dist = _validated_build(self._build_scored, params, defer=True)
         # A discrete value is scored at its support's dtype: floating
         # for a Boolean or one-hot support, integer otherwise, whether
         # it is observed data or a draw of the site.
@@ -1471,10 +1719,14 @@ class MixedInlineDistribution(ContinuousMorphism):
                     closed = normal_log_density(dist, y_in, *params)
                 else:
                     closed = closed_log_prob(dist, y_in)
+                lp = dist.log_prob(y_in) if closed is None else closed
+            except ValueError:
+                # A parameter outside its set is refused before a point is.
+                self._demand(params, self._discharged)
+                raise
             finally:
                 if defer_observation:
                     dist._validate_args = True
-            lp = dist.log_prob(y_in) if closed is None else closed
             deferred = deferred_checks(dist) if dist._validate_args else ()
             # A NaN parameter entry makes the density NaN wherever it is
             # read, so a density with no NaN discharges the deferred
@@ -1482,12 +1734,15 @@ class MixedInlineDistribution(ContinuousMorphism):
             # when it reads no entry, or when it cannot be read on the host.
             # isnan has no gradient. Keeping the sum attached lets a
             # traced joint share it with its final site reduction.
-            if (defer_observation or deferred) and (
+            # A discharged parameter outside its set makes it infinite or
+            # NaN, so a finite total discharges those checks with the rest.
+            if (defer_observation or deferred or self._discharged) and (
                 lp.numel() == 0
                 or depends_on_position(lp)
                 or is_functorch_wrapped_tensor(lp)
-                or bool(torch.isnan(lp.sum()))
+                or not bool(torch.isfinite(lp.sum()))
             ):
+                self._demand(params, self._discharged)
                 if defer_observation:
                     dist._validate_sample(y_in)
                 _check_deferred(dist, deferred)
@@ -1555,7 +1810,7 @@ def make_fixed_logitnormal(
         return _logitnormal_builder([mu_t, sigma_t])
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.unit_interval, mappable=True
+        codomain, builder, support=family_support("LogitNormal", {}), mappable=True
     )
 
 
@@ -1588,7 +1843,10 @@ def make_fixed_uniform(
         return D.Uniform(low_t, high_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.interval(low, high), mappable=True
+        codomain,
+        builder,
+        support=family_support("Uniform", {"low": low, "high": high}),
+        mappable=True,
     )
 
 
@@ -1644,7 +1902,11 @@ def make_fixed_bernoulli(prob: float, codomain: AnySpace) -> FixedDistribution:
         return ClosedBernoulli(probs=probs_t)
 
     return FixedDistribution(
-        codomain, builder, discrete=True, support=_constraints.boolean, mappable=True
+        codomain,
+        builder,
+        discrete=True,
+        support=family_support("Bernoulli", {}),
+        mappable=True,
     )
 
 
@@ -1679,7 +1941,7 @@ def make_fixed_beta(
         return D.Beta(a, b)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.unit_interval, mappable=True
+        codomain, builder, support=family_support("Beta", {}), mappable=True
     )
 
 
@@ -1727,7 +1989,7 @@ def make_fixed_logit_beta(
         return LogitBeta(a, b)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.real, mappable=True
+        codomain, builder, support=family_support("LogitBeta", {}), mappable=True
     )
 
 
@@ -1775,7 +2037,7 @@ def make_fixed_log_gamma(
         return LogGamma(conc_t, rate_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.real, mappable=True
+        codomain, builder, support=family_support("LogGamma", {}), mappable=True
     )
 
 
@@ -1823,7 +2085,7 @@ def make_fixed_exponential(rate: float, codomain: AnySpace) -> FixedDistribution
         return D.Exponential(rate_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.positive, mappable=True
+        codomain, builder, support=family_support("Exponential", {}), mappable=True
     )
 
 
@@ -1851,7 +2113,7 @@ def make_fixed_halfcauchy(scale: float, codomain: AnySpace) -> FixedDistribution
         return D.HalfCauchy(scale_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.positive, mappable=True
+        codomain, builder, support=family_support("HalfCauchy", {}), mappable=True
     )
 
 
@@ -1879,7 +2141,7 @@ def make_fixed_halfnormal(scale: float, codomain: AnySpace) -> FixedDistribution
         return D.HalfNormal(scale_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.positive, mappable=True
+        codomain, builder, support=family_support("HalfNormal", {}), mappable=True
     )
 
 
@@ -1912,7 +2174,7 @@ def make_fixed_lognormal(
         return D.LogNormal(loc_t, scale_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.positive, mappable=True
+        codomain, builder, support=family_support("LogNormal", {}), mappable=True
     )
 
 
@@ -1947,7 +2209,7 @@ def make_fixed_gamma(
         return D.Gamma(conc_t, rate_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.positive, mappable=True
+        codomain, builder, support=family_support("Gamma", {}), mappable=True
     )
 
 
@@ -2003,7 +2265,7 @@ def make_fixed_dirichlet(
         return D.Dirichlet(conc_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.simplex, mappable=True
+        codomain, builder, support=family_support("Dirichlet", {}), mappable=True
     )
 
 
@@ -2025,7 +2287,10 @@ def make_fixed_truncated_normal(
         return _truncated_normal_builder(params)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.interval(low, high), mappable=True
+        codomain,
+        builder,
+        support=family_support("TruncatedNormal", {"low": low, "high": high}),
+        mappable=True,
     )
 
 
@@ -2125,7 +2390,7 @@ def make_fixed_lkj_cholesky(
         return OnionLKJCholesky(dim, shape)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.corr_cholesky, mappable=True
+        codomain, builder, support=family_support("LKJCholesky", {}), mappable=True
     )
 
 
@@ -2158,37 +2423,38 @@ _FIXED_FACTORIES: dict[str, tuple[tuple[str, ...], Callable]] = {
     ),
 }
 
-# Per-family support constraints for inline distributions. Used when
-# constructing a `MixedInlineDistribution` (which has at least one
-# variable-bound parameter) so the resulting morphism advertises the
-# correct constrained support to variational guides.
-_FAMILY_SUPPORTS: dict[str, _constraints.Constraint] = {
-    "Normal": _constraints.real,
-    "Bernoulli": _constraints.boolean,
-    "TruncatedNormal": _constraints.real,  # interval is set per-call
-    "LogitNormal": _constraints.unit_interval,
-    "Uniform": _constraints.real,  # interval is set per-call
-    "Beta": _constraints.unit_interval,
-    "Exponential": _constraints.positive,
-    "HalfCauchy": _constraints.positive,
-    "HalfNormal": _constraints.positive,
-    "LogNormal": _constraints.positive,
-    "Gamma": _constraints.positive,
-    "LogGamma": _constraints.real,
-    "LogitBeta": _constraints.real,
-    "Dirichlet": _constraints.simplex,
-    "Logistic": _constraints.real,
-    "HalfStudentT": _constraints.positive,
-    "BetaBinomial": _constraints.nonnegative_integer,
-    "OrderedLogistic": _constraints.nonnegative_integer,
-    "OrderedProbit": _constraints.nonnegative_integer,
-    "InverseWishart": _constraints.positive_definite,
-    "MatrixNormal": _constraints.independent(_constraints.real, 2),
-    "ZeroInflatedPoisson": _constraints.nonnegative_integer,
-    "HurdlePoisson": _constraints.nonnegative_integer,
-    "ZeroOneInflatedBeta": _constraints.unit_interval,
-    "MixtureNormal": _constraints.real,
-}
+
+def family_support(
+    family: str, literals: Mapping[str, float]
+) -> _constraints.Constraint:
+    """The support of a builtin family at the parameters a source writes out.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    literals : Mapping[str, float]
+        The parameters given as numbers, by name.
+
+    Returns
+    -------
+    torch.distributions.constraints.Constraint
+        The interval between the bounds of a ``Uniform`` or a
+        ``TruncatedNormal`` whose bounds are both numbers, and otherwise
+        the support the family declares.
+
+    Raises
+    ------
+    ValueError
+        If no family has the name.
+    """
+    if family in ("Uniform", "TruncatedNormal") and {"low", "high"} <= set(literals):
+        return _constraints.interval(literals["low"], literals["high"])
+    if family in FAMILIES:
+        return stated_support(family)
+    if family in FAMILY_REGISTRY:
+        return FAMILY_REGISTRY[family].support
+    raise ValueError(f"no family is named {family!r}")
 
 
 _OPERATOR_PARAM_NAMES: dict[str, tuple[str, ...]] = {
@@ -2570,7 +2836,7 @@ class _HalfStudentT(D.Distribution):
         "df": _constraints.positive,
         "scale": _constraints.positive,
     }
-    support = _constraints.positive
+    support = _constraints.nonnegative
     has_rsample = False
 
     def __init__(
@@ -3003,7 +3269,7 @@ def _unwrap_draw_arg(arg):
     if isinstance(arg, DrawArgScalar):
         return arg.value
     if isinstance(arg, DrawArgIndex):
-        return Indexed(name=arg.name, indices=arg.indices)
+        return Indexed(name=arg.name, indices=plain_indices(arg))
     return arg
 
 
@@ -3081,7 +3347,7 @@ def _inline_argument(
     if isinstance(arg, DrawArgName):
         return "var", arg.text
     if isinstance(arg, DrawArgIndex):
-        return "var", Indexed(name=arg.name, indices=arg.indices)
+        return "var", Indexed(name=arg.name, indices=plain_indices(arg))
     if isinstance(arg, str | Indexed):
         return "var", arg
     if isinstance(arg, DrawArgDist):
@@ -3643,6 +3909,69 @@ class _SupportOnlyDistribution(D.Distribution):
         return _SupportOnlyDistribution(self.support, batch_shape, self.event_shape)
 
 
+RESTRICTING_FAMILIES = frozenset({"Normalize", "Restrict", "Truncate"})
+"""The operators whose law keeps its base's values, or those between bounds."""
+
+
+def _restricted_prototype(
+    family: str,
+    base: D.Distribution,
+    static: Mapping[str, torch.Tensor | bool | None],
+) -> D.Distribution:
+    """The support metadata of a law that keeps a part of its base's values.
+
+    Parameters
+    ----------
+    family : str
+        One of `RESTRICTING_FAMILIES`.
+    base : torch.distributions.Distribution
+        The base law, or its support metadata.
+    static : Mapping[str, torch.Tensor | bool | None]
+        The bounds, and whether each is included, that the source writes
+        out.
+
+    Returns
+    -------
+    torch.distributions.Distribution
+        A law with the support: the base's between the written bounds.
+    """
+    if static.get("low") is None and static.get("high") is None:
+        return _SupportOnlyDistribution(
+            base.support, base.batch_shape, base.event_shape
+        )
+    return _raw_distribution_value(family, {"base": base, **static})
+
+
+def restricted_support(
+    family: str, base: _constraints.Constraint, literals: Mapping[str, float]
+) -> _constraints.Constraint:
+    """The support of a law that keeps a part of its base's values.
+
+    Parameters
+    ----------
+    family : str
+        One of `RESTRICTING_FAMILIES`.
+    base : torch.distributions.constraints.Constraint
+        The base law's support.
+    literals : Mapping[str, float]
+        The numbers written for the operator's parameters, by name.
+
+    Returns
+    -------
+    torch.distributions.constraints.Constraint
+        The base's support between the written bounds.
+    """
+    static = {
+        name: bool(value) if name.endswith("_closed") else torch.tensor(value)
+        for name, value in literals.items()
+    }
+    support = _restricted_prototype(
+        family, _SupportOnlyDistribution(base), static
+    ).support
+    assert isinstance(support, _constraints.Constraint)
+    return support
+
+
 def _dynamic_distribution_arguments(arguments, *, families: FamilyCatalog | None):
     """Find free values recursively through the distribution argument AST.
 
@@ -3789,6 +4118,8 @@ def _make_dynamic_operator_distribution(
         One mixed morphism and its ordinary source-value arguments.
     """
     specs, ranks, shapes, integers, names, consumed_ranks = [], [], [], [], [], []
+    domains: list[ParameterDomain | None] = []
+    conditions: list[ParameterCondition] = []
     parameter_constraints = []
     references = {} if sampleable_references is None else sampleable_references
     context_positions = {}
@@ -3820,6 +4151,7 @@ def _make_dynamic_operator_distribution(
             ranks.append(0)
             shapes.append(None)
             integers.append(False)
+            domains.append(None)
             parameter_constraints.append(None)
             consumed_ranks.append(None)
             names.append(input_name)
@@ -3996,6 +4328,7 @@ def _make_dynamic_operator_distribution(
         ranks.append(packing_rank)
         shapes.extend(own_shapes)
         integers.append(integer)
+        domains.append(_registry_domain(owner, name, families))
         parameter_constraints.append(
             families[owner].parameter(name).constraint
             if families is not None and families.is_custom(owner)
@@ -4042,20 +4375,47 @@ def _make_dynamic_operator_distribution(
         pushes_forward = any(
             parameter.constraint == "bijection" for parameter in record.parameters
         )
-        children = [
-            value(
-                arg,
+        children = []
+        positions: dict[str, int] = {}
+        for arg, name, rank, integer in zip(
+            bound, parameters, own_ranks, own_integers, strict=True
+        ):
+            start = len(specs)
+            children.append(
+                value(
+                    arg,
+                    current,
+                    name,
+                    rank,
+                    integer,
+                    reserve,
+                    own_event or pushes_forward,
+                )
+            )
+            if len(specs) == start + 1 and domains[start] is not None:
+                positions[name] = start
+        conditions.extend(_registry_conditions(current, positions, families))
+        # A number filling a tensor parameter of a nested family is that
+        # number at every entry, at the extents the other arguments fix:
+        # the rule a step's family follows (`_literal_axes`).
+        nested_axes: tuple[tuple[tuple[int, int], ...] | None, ...] = (None,) * len(
+            parameters
+        )
+        if any(
+            isinstance(
+                arg.value if isinstance(arg, DrawArgNamed) else arg, DrawArgScalar
+            )
+            and rank >= 1
+            for arg, rank in zip(bound, own_ranks, strict=True)
+        ):
+            nested_axes = _literal_axes(
                 current,
-                name,
-                rank,
-                integer,
-                reserve,
-                own_event or pushes_forward,
+                tuple(parameters),
+                # Only each argument's kind decides where a literal spreads.
+                [(_inline_argument(arg)[0], None) for arg in bound],
+                tuple(own_ranks),
+                families,
             )
-            for arg, name, rank, integer in zip(
-                bound, parameters, own_ranks, own_integers, strict=True
-            )
-        ]
         event_rank = record.event_rank
         if not event_rank:
             event_shape = ()
@@ -4071,6 +4431,17 @@ def _make_dynamic_operator_distribution(
                 name: fn(params)
                 for name, (fn, _) in zip(parameters, children, strict=True)
             }
+            for position, axes in enumerate(nested_axes):
+                if axes is not None:
+                    name = parameters[position]
+                    item = values[name]
+                    values[name] = item.reshape(*item.shape, *(1 for _ in axes)).expand(
+                        *item.shape,
+                        *(
+                            values[parameters[source]].shape[axis]
+                            for source, axis in axes
+                        ),
+                    )
             if reserve is not None:
                 for name, rank in zip(parameters, own_ranks, strict=True):
                     item = values[name]
@@ -4091,12 +4462,7 @@ def _make_dynamic_operator_distribution(
             name: probe for name, (_, probe) in zip(parameters, children, strict=True)
         }
         if current in OPERATOR_FAMILIES:
-            if current == "Normalize":
-                base = probes["base"]
-                prototype = _SupportOnlyDistribution(
-                    base.support, base.batch_shape, base.event_shape
-                )
-            elif current in {"Restrict", "Truncate"}:
+            if current in RESTRICTING_FAMILIES:
                 static = {
                     name: probe
                     for name, probe, arg in zip(
@@ -4105,22 +4471,14 @@ def _make_dynamic_operator_distribution(
                     if name != "base"
                     and not _dynamic_distribution_arguments((arg,), families=families)
                 }
-                base = probes["base"]
-                if static.get("low") is not None or static.get("high") is not None:
-                    prototype = _raw_distribution_value(
-                        current, {"base": base, **static}, families=families
-                    )
-                else:
-                    prototype = _SupportOnlyDistribution(
-                        base.support, base.batch_shape, base.event_shape
-                    )
+                prototype = _restricted_prototype(current, probes["base"], static)
             else:
                 prototype = _raw_distribution_value(current, probes, families=families)
         else:
             support = (
                 families.support(current)
                 if families is not None and families.is_custom(current)
-                else _FAMILY_SUPPORTS.get(current, _constraints.real)
+                else family_support(current, {})
             )
             batch_shapes = [
                 tuple(
@@ -4159,6 +4517,8 @@ def _make_dynamic_operator_distribution(
         param_event_ranks=tuple(ranks),
         param_shapes=tuple(shapes),
         param_integers=tuple(integers),
+        param_domains=tuple(domains),
+        param_conditions=tuple(conditions),
         param_constraints=tuple(parameter_constraints),
         param_batch_ndims=tuple(consumed_ranks),
         structural_batch_ndims=len(prototype.batch_shape),
@@ -4352,6 +4712,19 @@ def _raw_distribution_value(
         return _logitnormal_builder(
             [torch.as_tensor(canonical["loc"]), torch.as_tensor(canonical["scale"])]
         )
+    if family in _DIM_DEPENDENT_FAMILIES:
+        # The parameters of these laws do not fix the size of a draw, so the
+        # event does; a vector concentration states its own.
+        size = event_shape[-1] if event_shape else None
+        if size is None and family == "Dirichlet":
+            concentration = torch.as_tensor(values["concentration"])
+            size = concentration.shape[-1] if concentration.dim() else None
+        if size is None:
+            raise ValueError(f"{family} requires its checked intrinsic event shape")
+        builder = _dim_dependent_builder(
+            family, Euclidean(name="_measure_event", dim=size)
+        )
+        return builder([torch.as_tensor(value) for value in values.values()])
     spec = FAMILY_REGISTRY.get(family)
     if spec is not None:
         return spec.dist_class(
@@ -4362,13 +4735,6 @@ def _raw_distribution_value(
                 for name, value in values.items()
             }
         )
-    if family in _DIM_DEPENDENT_FAMILIES:
-        if not event_shape:
-            raise ValueError(f"{family} requires its checked intrinsic event shape")
-        builder = _dim_dependent_builder(
-            family, Euclidean(name="_measure_event", dim=event_shape[-1])
-        )
-        return builder([torch.as_tensor(value) for value in values.values()])
     selected = next(
         (
             key
@@ -4707,6 +5073,24 @@ def make_inline_distribution(
         variable_types,
         value_extents,
     )
+    # A vector of class counts determines the width of a constant row of
+    # logits directly, even when no other argument carries the class axis.
+    # A scalar Categorical draw has no such axis.
+    for i, ((kind, value), rank) in enumerate(
+        zip(param_spec, fam_event_ranks, strict=True)
+    ):
+        if kind != "lit" or rank != 1:
+            continue
+        if _registry_constraint(family, param_names[i], families) != "category_logits":
+            continue
+        record = (families if families is not None else FAMILIES)[family]
+        width = getattr(codomain, "dim", None)
+        if record.event_rank == 1 and isinstance(width, int) and width > 0:
+            assert isinstance(value, int | float)
+            param_spec[i] = (
+                "const",
+                torch.tensor(value, dtype=torch.float64).expand(width),
+            )
     total_var_dim = sum(
         1 if value is None else int(value)
         for kind, value in param_spec
@@ -4753,21 +5137,15 @@ def make_inline_distribution(
     fam_support: _constraints.Constraint = (
         families.support(family)
         if custom and families is not None
-        else _FAMILY_SUPPORTS.get(family, _constraints.real)
+        else family_support(
+            family,
+            {
+                name: float(value)
+                for name, (kind, value) in zip(param_names, param_spec, strict=True)
+                if kind == "lit" and value is not None
+            },
+        )
     )
-    # TruncatedNormal / Uniform encode bounded supports via two literal
-    # arguments; if both bounds are literal we can specialize the
-    # constraint to the matching `interval`. Otherwise we fall
-    # back to ``real`` (the closest correct guide-side approximation).
-    if family in ("TruncatedNormal", "Uniform"):
-        lit_args: list[float] = []
-        for kind, value in param_spec:
-            if kind == "lit" and value is not None:
-                lit_args.append(float(value))
-        if family == "Uniform" and len(lit_args) == 2:
-            fam_support = _constraints.interval(lit_args[0], lit_args[1])
-        elif family == "TruncatedNormal" and len(lit_args) >= 2:
-            fam_support = _constraints.interval(lit_args[-2], lit_args[-1])
     # Dimension-dependent families need the codomain's matrix / vector
     # size baked into the builder closure. The registered
     # `builders` entry carries a dim-agnostic builder; here we
@@ -4786,6 +5164,19 @@ def make_inline_distribution(
         param_event_ranks=fam_event_ranks,
         param_shapes=tuple(param_shapes),
         param_integers=_registry_integer_parameters(family, param_names, families),
+        param_domains=tuple(
+            _registry_domain(family, name, families) for name in param_names
+        ),
+        param_conditions=_registry_conditions(
+            family, dict(zip(param_names, range(len(param_names)))), families
+        ),
+        discharged=frozenset(
+            position
+            for position, name in enumerate(param_names)
+            if not custom
+            and family in FAMILY_REGISTRY
+            and name in FAMILY_REGISTRY[family].finite_proves
+        ),
         param_constraints=tuple(
             families[family].parameter(name).constraint for name in param_names
         )
@@ -4896,7 +5287,7 @@ def _literal_axes(
     axes: list[tuple[tuple[int, int], ...] | None] = [None] * len(param_spec)
     for position in spread:
         parameter = record.parameter(semantic[position])
-        if parameter.constraint not in ENTRYWISE_CONSTRAINTS:
+        if parameter.constraint not in SCALAR_FILLABLE_CONSTRAINTS:
             raise ValueError(
                 f"{family} takes its {parameters[position]!r} as a tensor under "
                 f"the constraint {parameter.constraint!r}, which holds of the "
@@ -4914,18 +5305,116 @@ def _literal_axes(
     return tuple(axes)
 
 
-def _registry_integer_parameters(
-    family: str, parameters: tuple[str, ...], families: FamilyCatalog | None = None
-) -> tuple[bool, ...]:
-    """Identify integer parameters from their checked family constraints."""
+def _registry_constraint(
+    family: str, parameter: str, families: FamilyCatalog | None = None
+) -> ParameterConstraint | None:
+    """The constraint a family's record states on one of its parameters.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    parameter : str
+        The parameter's source name.
+    families : FamilyCatalog or None
+        Catalog that records the family, or None for the built-in one.
+
+    Returns
+    -------
+    ParameterConstraint | None
+        The constraint, or ``None`` when no record names the parameter.
+    """
+    record = (families if families is not None else FAMILIES).get(
+        FAMILY_ALIASES.get(family, family)
+    )
+    semantic = PARAMETER_ALIASES.get(family, {}).get(parameter, parameter)
+    if record is None or semantic not in record.parameter_names:
+        return None
+    return record.parameter(semantic).constraint
+
+
+def _registry_domain(
+    family: str, parameter: str, families: FamilyCatalog | None = None
+) -> ParameterDomain | None:
+    """The set a family's record states one of its numeric parameters lies in.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    parameter : str
+        The parameter's source name.
+    families : FamilyCatalog or None
+        Catalog that records the family, or None for the built-in one.
+
+    Returns
+    -------
+    ParameterDomain | None
+        The set, or ``None`` when no record names the parameter or the
+        parameter takes a law or a bijection.
+    """
+    constraint = _registry_constraint(family, parameter, families)
+    if constraint is None or not is_numeric(constraint):
+        return None
+    return ParameterDomain(family=family, parameter=parameter, constraint=constraint)
+
+
+def _registry_conditions(
+    family: str, positions: Mapping[str, int], families: FamilyCatalog | None = None
+) -> tuple[ParameterCondition, ...]:
+    """The relations a family's record states between parameters a draw gives.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    positions : Mapping[str, int]
+        The position of each numeric parameter given, by source name.
+    families : FamilyCatalog or None
+        Catalog that records the family, or None for the built-in one.
+
+    Returns
+    -------
+    tuple[ParameterCondition, ...]
+        Each relation whose parameters are all given.
+    """
     record = (families if families is not None else FAMILIES).get(
         FAMILY_ALIASES.get(family, family)
     )
     aliases = PARAMETER_ALIASES.get(family, {})
+    given = {aliases.get(name, name): position for name, position in positions.items()}
     return tuple(
-        record is not None
-        and aliases.get(name, name) in record.parameter_names
-        and "integer" in record.parameter(aliases.get(name, name)).constraint
+        ParameterCondition(
+            family=family,
+            name=condition,
+            positions=tuple(given[name] for name in CONDITION_PARAMETERS[condition]),
+        )
+        for condition in (record.conditions if record is not None else ())
+        if all(name in given for name in CONDITION_PARAMETERS[condition])
+    )
+
+
+def _registry_integer_parameters(
+    family: str, parameters: tuple[str, ...], families: FamilyCatalog | None = None
+) -> tuple[bool, ...]:
+    """Identify integer parameters from their checked family constraints.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    parameters : tuple[str, ...]
+        The parameters' source names.
+    families : FamilyCatalog or None
+        Catalog that records the family, or None for the built-in one.
+
+    Returns
+    -------
+    tuple[bool, ...]
+        Whether each parameter's constraint is an integer one.
+    """
+    return tuple(
+        "integer" in (_registry_constraint(family, name, families) or "")
         for name in parameters
     )
 
@@ -5379,7 +5868,6 @@ def _auto_register_inline(spec: FamilySpec) -> None:
     if spec.name not in _FAMILY_BUILDERS:
         builder = _build_generic_mixed_builder(spec)
         _FAMILY_BUILDERS[spec.name] = (spec.param_names, builder, spec.discrete)
-        _FAMILY_SUPPORTS.setdefault(spec.name, spec.support)
 
 
 # Ensure [`quivers.continuous.families`][quivers.continuous.families] has registered every
@@ -5405,6 +5893,8 @@ __all__ = [
     "OPERATOR_FAMILIES",
     "FixedDistribution",
     "MixedInlineDistribution",
+    "ParameterCondition",
+    "ParameterDomain",
     "get_inline_param_names",
     "get_inline_parameterizations",
     "make_fixed_bernoulli",

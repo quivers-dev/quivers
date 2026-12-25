@@ -21,19 +21,19 @@ from quivers.cli.check import check_file
 from quivers.dsl import loads, parse
 from quivers.dsl.ast_nodes import (
     CallStep,
-    DrawArgName,
     DrawArgScalar,
+    DrawStep,
     LetExprCall,
     LetExprFactor,
     LetExprLambda,
     LetExprNode,
-    LetExprUnit,
     LetExprVar,
     LetStep,
     ProgramDecl,
     ProgramStep,
+    QiecTypeName,
 )
-from quivers.dsl.compiler import Compiler, CompileError
+from quivers.dsl.compiler import Compiler
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.let_expr_traversal import map_let_expr, substitute_let_expr
 
@@ -60,7 +60,7 @@ SCORED_LETS = """
     let doubled = factor g : G in effect[g] * tau
     let permuted = factor g : G in effect[int(perm[g])]
     let both = factor g : G, k : K in w[g, k] * tau
-    let cases = factor g : Group in { 0 -> effect[0], 1 -> -effect[1] }
+    let cases = factor g : Group in { 0 => effect[0], 1 => -effect[1] }
     let called = exp(effect)
     let arith = row_effect - doubled[0] / 2.0 + both[1, 2] + cases[1] + called[0] + permuted[0]
 """
@@ -71,7 +71,7 @@ DRAWN_LETS = """
     let w : G <- sample Normal(loc=0.0, scale=1.0) [over=K]
     let doubled = factor g : G in effect[g] * tau
     let both = factor g : G, k : K in w[g, k] * tau
-    let cases = factor g : Group in { 0 -> effect[0], 1 -> -effect[1] }
+    let cases = factor g : Group in { 0 => effect[0], 1 => -effect[1] }
     let called = exp(effect)
     let arith = 0.5 - doubled[0] / 2.0 + both[1, 2] + cases[1] + called[0]
 """
@@ -85,7 +85,7 @@ EVERY_FORM_LETS = """
     let doubled = factor g : G in effect[g] * tau
     let permuted = factor g : G in effect[int(perm[g])]
     let both = factor g : G, k : K in w[g, k] * tau
-    let cases = factor g : Group in { 0 -> effect[0], 1 -> -effect[1] }
+    let cases = factor g : Group in { 0 => effect[0], 1 => -effect[1] }
     let called = exp(effect)
     let method = effect.sum()
     let listed = [effect[0], tau, method]
@@ -229,12 +229,19 @@ def test_instantiation_substitutes_through_every_let_expression_form() -> None:
     compiler = Compiler(parse(_template(EVERY_FORM_LETS)), module_name="t")
     compiler.compile()
     template = compiler._program_templates["full"]
-    call_site = LetStep(name="a", value=LetExprUnit())
+    # the draw `let a <- program full[Group](TAU)` as the compiler gives it
+    call_site = DrawStep(
+        vars=("a",),
+        morphism="full",
+        static_args=(QiecTypeName(name="Group"),),
+        args=(DrawArgScalar(value=TAU),),
+    )
     steps = compiler._instantiate_template(
         template,
         "a",
-        (DrawArgName(text="Group"), DrawArgScalar(value=TAU)),
+        call_site.args or (),
         call_site,
+        static_args=call_site.static_args,
     )
     actual = _bound_values(steps)
 
@@ -350,19 +357,11 @@ export many
 """
 
 
-def test_a_plate_on_a_program_draw_is_refused_at_the_step(tmp_path) -> None:
-    # the plate would repeat the program, which a draw runs once; it was
-    # accepted and `us` was one draw
-    line = (
-        PLATED_PROGRAM_DRAW.splitlines().index("    let us : Draws <- program one()")
-        + 1
-    )
-    with pytest.raises(CompileError, match="runs 'one' once") as error:
-        loads(PLATED_PROGRAM_DRAW)
-    assert (error.value.line, error.value.col) == (line, 4)
-    assert "traverse(for i : Fin n. i, i -> one(...))" in str(error.value)
+def test_a_plate_on_a_program_draw_runs_the_program_at_each_position(tmp_path) -> None:
     path = tmp_path / "plated.qvr"
     path.write_text(PLATED_PROGRAM_DRAW, encoding="utf-8")
-    (diagnostic,) = check_file(path)
-    assert (diagnostic.severity, diagnostic.line, diagnostic.col) == ("error", line, 4)
-    assert "runs 'one' once" in diagnostic.message
+    assert not check_file(path)
+    program = loads(PLATED_PROGRAM_DRAW)
+    values = (0.2, 0.5, 0.9)
+    result = program.run("many", sites={"us": values}, seed=0)
+    assert tuple(result.value) == pytest.approx(values)

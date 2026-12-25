@@ -7,8 +7,22 @@ from typing import Literal, cast
 from quivers.dsl.ast_nodes import (
     AxisSpec,
     CallStep,
+    DrawArg,
+    DrawArgDist,
+    DrawArgIndex,
+    DrawArgList,
+    DrawArgName,
+    DrawArgNamed,
+    DrawArgScalar,
+    DrawArgValue,
+    LetExprBool,
+    LetExprCall,
+    LetExprIndex,
     LetExprLiteral,
     LetExprNode,
+    LetExprTuple,
+    LetExprUnaryOp,
+    LetExprUnit,
     LetExprVar,
     LetStep,
     MarginalizeStep,
@@ -19,6 +33,7 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     ProgramParam,
     ProgramStep,
+    QiecAnnotatedValue,
     ReturnStep,
     SampleStep,
     ScalarParam,
@@ -26,19 +41,163 @@ from quivers.dsl.ast_nodes import (
     ScoreStep,
 )
 from quivers.dsl.ast_nodes.program_steps import MODEL_BIND_OPERATIONS, ApplyBinding
-from quivers.dsl.parser._helpers import _walk_draw_arg
+from quivers.dsl.parser._helpers import _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_let_arith, _walk_type
 from quivers.dsl.parser.options import _walk_option_block
 from quivers.dsl.parser.qiec import (
     _walk_binding_head,
     _walk_call_computation,
+    _walk_static_arguments,
     _walk_value,
 )
+from quivers.dsl.parser.qiec import _walk_type as _walk_qiec_type
 
 # ---------------------------------------------------------------------------
 # program step dispatch
 # ---------------------------------------------------------------------------
+
+
+def _walk_draw_arg(t: _Tree, vid: str) -> DrawArg:
+    """Walk an argument of a draw step into a `DrawArg`.
+
+    An argument is a value expression, positional or named. A name, a
+    number, a list, an entry of a named table and a call each have a form of
+    their own, whose parts are walked in turn: the call may be of a
+    distribution, which the parse does not tell from any other call. Any
+    other expression walks to a `DrawArgValue`, and parentheses group.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse.
+    vid : str
+        The argument's vertex.
+
+    Returns
+    -------
+    DrawArg
+        The argument.
+
+    Raises
+    ------
+    ParseError
+        If the vertex is no value expression, or lacks a field the grammar
+        requires.
+    """
+    k = t.kind(vid)
+    line, col = t.line_col(vid)
+    if k == "let_named_argument":
+        return DrawArgNamed(
+            parameter=t.text(_required_field(t, vid, "name")),
+            value=_walk_draw_arg(t, _required_field(t, vid, "value")),
+            line=line,
+            col=col,
+        )
+    if k == "let_paren":
+        return _walk_draw_arg(t, t.positional(vid)[0])
+    if k == "let_list":
+        return DrawArgList(
+            items=tuple(_walk_draw_arg(t, item) for item in t.positional(vid)),
+            line=line,
+            col=col,
+        )
+    expression = _walk_let_arith(t, vid)
+    match expression:
+        case LetExprVar():
+            return DrawArgName(text=expression.name)
+        case LetExprBool():
+            return DrawArgName(text="true" if expression.value else "false")
+        case LetExprUnit():
+            return DrawArgName(text="unit")
+        case LetExprLiteral():
+            return DrawArgScalar(value=expression.value)
+        case LetExprUnaryOp(op="-", operand=LetExprLiteral() as literal):
+            return DrawArgScalar(value=-literal.value)
+        case LetExprIndex(array=LetExprVar() as table):
+            return DrawArgIndex(
+                name=table.name, indices=expression.indices, line=line, col=col
+            )
+        case LetExprCall():
+            return DrawArgDist(
+                family=expression.func,
+                args=tuple(_walk_draw_arg(t, item) for item in t.fields(vid, "args")),
+            )
+    return DrawArgValue(value=expression, line=line, col=col)
+
+
+def _walk_initializer_arg(t: _Tree, vid: str) -> DrawArg:
+    """Walk an argument of a morphism's initializer into a `DrawArg`.
+
+    An identifier walks to a `DrawArgName`, a numeric literal to a
+    `DrawArgScalar`, a list literal to a `DrawArgList` and a nested
+    ``Family(...)`` to a `DrawArgDist`, each over its walked parts. An
+    indexed name walks to a `DrawArgIndex` over the let expressions of its
+    indices, and a named argument to a `DrawArgNamed` around its value.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse.
+    vid : str
+        The argument's vertex.
+
+    Returns
+    -------
+    DrawArg
+        The argument.
+
+    Raises
+    ------
+    ParseError
+        If the vertex is no argument, or lacks a field the grammar requires.
+    """
+    k = t.kind(vid)
+    if k == "named_draw_arg":
+        pv = t.field(vid, "parameter")
+        vv = t.field(vid, "value")
+        if pv is None or vv is None:
+            raise ParseError(f"named_draw_arg malformed at {vid}")
+        line, col = t.line_col(vid)
+        return DrawArgNamed(
+            parameter=t.text(pv),
+            value=_walk_initializer_arg(t, vv),
+            line=line,
+            col=col,
+        )
+    if k == "identifier":
+        return DrawArgName(text=t.text(vid))
+    if k in ("signed_number", "integer", "float"):
+        text = t.text(vid)
+        value = float(text) if any(char in text for char in ".eE") else int(text)
+        return DrawArgScalar(value=value)
+    if k == "bracket_index_arg":
+        nv = t.field(vid, "name")
+        if nv is None:
+            raise ParseError(f"bracket_index_arg malformed at {vid}")
+        line, col = t.line_col(vid)
+        return DrawArgIndex(
+            name=t.text(nv),
+            indices=tuple(_walk_let_arith(t, iv) for iv in t.fields(vid, "indices")),
+            line=line,
+            col=col,
+        )
+    if k == "family_call_arg":
+        fv = t.field(vid, "family")
+        if fv is None:
+            raise ParseError(f"family_call_arg malformed at {vid}")
+        family = t.text(fv)
+        args = tuple(_walk_initializer_arg(t, av) for av in t.fields(vid, "args"))
+        return DrawArgDist(family=family, args=args)
+    if k == "list_arg":
+        items = tuple(
+            _walk_initializer_arg(t, cv)
+            for cv in t.positional(vid)
+            if t.kind(cv) not in ("[", "]", ",")
+        )
+        line, col = t.line_col(vid)
+        return DrawArgList(items=items, line=line, col=col)
+    raise ParseError(f"unexpected initializer argument kind: {k}")
 
 
 def _walk_program_step(t: _Tree, vid: str) -> ProgramStep:
@@ -97,9 +256,7 @@ def _walk_sample_step(t: _Tree, vid: str) -> SampleStep:
         morphism=t.text(morph_vid),
         operation=cast(Literal["sample", "program", "apply"], operation),
         args=args,
-        static_args=tuple(
-            _walk_draw_arg(t, child) for child in t.fields(vid, "static_args")
-        ),
+        static_args=_walk_static_arguments(t, vid, "static_args"),
         index=index,
         axes=axes,
         options=options,
@@ -226,9 +383,7 @@ def _walk_observe_step(t: _Tree, vid: str) -> ObserveStep:
         vars=vars_t,
         morphism=t.text(morph_vid),
         args=args,
-        static_args=tuple(
-            _walk_draw_arg(t, child) for child in t.fields(vid, "static_args")
-        ),
+        static_args=_walk_static_arguments(t, vid, "static_args"),
         index=index,
         via=via,
         via_axes=via_axes,
@@ -278,9 +433,7 @@ def _walk_marginalize_step(t: _Tree, vid: str) -> MarginalizeStep:
         var=t.text(var_vid),
         morphism=t.text(morph_vid),
         args=args,
-        static_args=tuple(
-            _walk_draw_arg(t, child) for child in t.fields(vid, "static_args")
-        ),
+        static_args=_walk_static_arguments(t, vid, "static_args"),
         index=index,
         over=over,
         over_objs=over_objs,
@@ -322,16 +475,46 @@ def _extract_marginalize_options(
 
 
 def _walk_let_step(t: _Tree, vid: str) -> LetStep:
+    """Walk ``let s = v``, or ``let s : T = v``, which binds ``(v : T)``.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``let_step`` vertex.
+
+    Returns
+    -------
+    LetStep
+        The step; a stated type wraps the value in a ``QiecAnnotatedValue``
+        and marks the step annotated.
+
+    Raises
+    ------
+    ParseError
+        If the bound value is not a model value.
+    """
     line, col = t.line_col(vid)
     binder, value_vid = _walk_binding_head(t, vid, "value")
     value = _walk_value(t, value_vid)
     if not isinstance(value, LetExprNode):
         raise ParseError(f"let_step binds a non-model value at {vid}")
+    type_vid = t.field(vid, "type")
+    if type_vid is not None:
+        value_line, value_col = t.line_col(value_vid)
+        value = QiecAnnotatedValue(
+            value=value,
+            type_expr=_walk_qiec_type(t, type_vid),
+            line=value_line,
+            col=value_col,
+        )
     return LetStep(
         name=binder.name,
         value=value,
         line=line,
         col=col,
+        annotated=type_vid is not None,
     )
 
 
@@ -376,12 +559,51 @@ def _walk_score_step(t: _Tree, vid: str) -> ScoreStep:
 
 
 def _walk_return_step(t: _Tree, vid: str) -> ReturnStep:
+    """Walk ``return e``.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``return_step`` vertex.
+
+    Returns
+    -------
+    ReturnStep
+        The step: the variables of a returned name or tuple of names, the
+        labelled outputs of ``(a: x, b: y)``, or any other returned value.
+
+    Raises
+    ------
+    ParseError
+        If the step has no returned value.
+    """
     line, col = t.line_col(vid)
     return_vid = t.field(vid, "return")
     if return_vid is None:
         raise ParseError(f"return_step missing return at {vid}")
-    vars_t, labels = _walk_return_pattern(t, return_vid)
-    return ReturnStep(vars=vars_t, labels=labels, line=line, col=col)
+    if t.kind(return_vid) == "return_labeled_tuple":
+        labels: list[str] = []
+        names: list[str] = []
+        for entry in t.positional(return_vid):
+            if t.kind(entry) != "return_label_entry":
+                continue
+            labels.append(t.text(_required_field(t, entry, "label")))
+            names.append(t.text(_required_field(t, entry, "var")))
+        return ReturnStep(vars=tuple(names), labels=tuple(labels), line=line, col=col)
+    value = _walk_value(t, return_vid)
+    if isinstance(value, LetExprVar):
+        return ReturnStep(vars=(value.name,), line=line, col=col)
+    if isinstance(value, LetExprTuple) and all(
+        isinstance(item, LetExprVar) for item in value.items
+    ):
+        return ReturnStep(
+            vars=tuple(cast(LetExprVar, item).name for item in value.items),
+            line=line,
+            col=col,
+        )
+    return ReturnStep(value=value, line=line, col=col)
 
 
 # ---------------------------------------------------------------------------
@@ -396,30 +618,6 @@ def _walk_var_pattern(t: _Tree, vid: str) -> tuple[str, ...]:
     if k == "var_tuple":
         return tuple(t.text(c) for c in t.positional(vid) if t.kind(c) == "identifier")
     raise ParseError(f"unexpected var pattern kind: {k}")
-
-
-def _walk_return_pattern(
-    t: _Tree, vid: str
-) -> tuple[tuple[str, ...], tuple[str, ...] | None]:
-    k = t.kind(vid)
-    if k == "identifier":
-        return ((t.text(vid),), None)
-    if k == "return_tuple":
-        names = tuple(t.text(c) for c in t.positional(vid) if t.kind(c) == "identifier")
-        return (names, None)
-    if k == "return_labeled_tuple":
-        entries = [e for e in t.positional(vid) if t.kind(e) == "return_label_entry"]
-        entry_names: list[str] = []
-        labels: list[str] = []
-        for entry in entries:
-            label_vid = t.field(entry, "label")
-            var_vid = t.field(entry, "var")
-            if label_vid is None or var_vid is None:
-                raise ParseError(f"return_label_entry missing field at {entry}")
-            labels.append(t.text(label_vid))
-            entry_names.append(t.text(var_vid))
-        return (tuple(entry_names), tuple(labels))
-    raise ParseError(f"unexpected return pattern kind: {k}")
 
 
 # ---------------------------------------------------------------------------

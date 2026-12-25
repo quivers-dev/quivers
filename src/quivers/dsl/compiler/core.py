@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 import torch.nn as nn
+from quivers.dsl.plated_programs import PlatedDrawError, expand_plated_draws
 from quivers.dsl.composite_lets import ModelBindError, validate_model_binds
 from quivers.dsl.markov_chains import chain_cells
 from quivers.continuous.deterministic import LearnedFunction
@@ -53,6 +54,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.theories import TheoryError, TheoryLayer
+from quivers.dsl.compiler._call_lowering import holds_positions
 from quivers.dsl.compiler._deduction_positions import position_slots
 from quivers.dsl.semirings import (
     SEMIRING_THEORY,
@@ -72,6 +74,7 @@ from quivers.dsl.structure_terms import (
     structured_module,
 )
 from quivers.dsl.program_elaboration import LEARNED_KERNEL_FAMILIES
+from quivers.dsl.static_parameters import check_initializers
 from quivers.dsl.compiler._prelude import (
     CompileError,
     ProgramGapError,
@@ -80,7 +83,7 @@ from quivers.dsl.compiler._prelude import (
     _build_default_trans_singletons,
 )
 from quivers.dsl.compiler._checked_lowerings import checked_lowerings, lowering_key
-from quivers.dsl.compiler.declarations import _DeclarationsMixin
+from quivers.dsl.compiler.declarations import _DeclarationsMixin, _type_names
 from quivers.dsl.compiler.programs import _ProgramsMixin
 from quivers.dsl.compiler.structural import _StructuralMixin
 from quivers.dsl.compiler.deductions import _DeductionsMixin
@@ -88,6 +91,8 @@ from quivers.dsl.compiler.resolution import _ResolutionMixin
 from quivers.dsl.compiler.expressions import _ExpressionsMixin
 from quivers.dsl.program_elaboration import GAP_CODE
 from quivers.dsl._effect_law_declarations import (
+    AssumedEffectInterchange,
+    AssumedEffectLaw,
     _authored_bernoulli_completions,
     _authored_checkpoint_derivatives,
     _authored_derivative_rules,
@@ -97,6 +102,7 @@ from quivers.dsl._effect_law_declarations import (
 )
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.ast_nodes.linking import ShareDecl
+from quivers.dsl.modules.elaborate import name_writer
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
@@ -134,18 +140,24 @@ from quivers.qiec.effect_law_schema import (
     EffectLawObligation,
 )
 from quivers.qiec.effect_plan import EffectPlan, checked_effect_plan
+from quivers.qiec.abstract_families import hides_constructors
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
 from quivers.continuous.declared_bijections import declared_bijector_catalog_entry
 from quivers.continuous.declared_laws import DeclaredLawFactory
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
+from quivers.qiec.elimination import first_order_module, nodes
+from quivers.qiec.numbers import number_kind
 from quivers.qiec.terms import PlateAxis
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.types import IndexLiteral
+from quivers.qiec.axes import product_components
+from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.types import STRING, IndexLiteral, IndexVariable, TypeExpr
 from quivers.qiec.entries import EntryPoint, entry_point, entry_points
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
-from quivers.qiec.program_runtime import passed_data_notes
+from quivers.qiec.module import declaration_registry
+from quivers.qiec.program_runtime import passed_data_notes, program_computation
 from quivers.qiec.relation_cascades import RelationCascadeSpec
 from quivers.qiec.relation_composition import ComposedRelationSpec
 from quivers.qiec.relation_transforms import (
@@ -186,6 +198,119 @@ def _plate_axes(
         )
         for axis in batch
     )
+
+
+def _output_types(
+    module: QiecModule, entry: ProgramEntry
+) -> tuple[tuple[str, TypeExpr], ...]:
+    """The checked type of each name a program returns, in return order.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    entry : ProgramEntry
+        The program's entry in it.
+
+    Returns
+    -------
+    tuple[tuple[str, TypeExpr], ...]
+        Each returned name with its type: the computation's result for a
+        single name, and the result product's factors for several.
+    """
+    computation = next(
+        item for item in module.computations if item.id == entry.computation
+    )
+    result = computation.type.result
+    names = entry.return_names
+    if len(names) == 1:
+        return ((names[0], result),)
+    # several names return the product of their types, in order
+    factors = product_components(result)
+    assert factors is not None, result
+    return tuple(zip(names, factors, strict=True))
+
+
+def _held_types(module: QiecModule, entry: ProgramEntry) -> dict[str, TypeExpr]:
+    """The types a program's compiled steps hold its structured data at.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    entry : ProgramEntry
+        The program's entry in it.
+
+    Returns
+    -------
+    dict[str, TypeExpr]
+        For each parameter whose elements are not numbers or text, its type
+        in the program's erased computation, where an element of a finite
+        type is the ``Int`` of its position. Empty for a program whose
+        parameters are all numbers and text.
+    """
+    structured = {
+        parameter.name
+        for parameter in entry.parameters
+        if (element := _element_type(parameter.type)) != STRING
+        and number_kind(element) is None
+    }
+    if not structured:
+        return {}
+    held = program_computation(
+        first_order_module(module, elements=holds_positions(module, entry.name)),
+        entry.name,
+    )
+    return {
+        parameter.name: parameter.type
+        for parameter in held.parameters
+        if parameter.name in structured
+    }
+
+
+def _element_type(type_: TypeExpr) -> TypeExpr:
+    """A tensor's element type, or a type itself when it is no tensor.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+
+    Returns
+    -------
+    TypeExpr
+        The element type.
+    """
+    split = tensor_shape(type_)
+    return type_ if split is None else split[0]
+
+
+def _object_names(statement: Statement) -> frozenset[str]:
+    """The names a statement's object positions hold.
+
+    Parameters
+    ----------
+    statement : Statement
+        A statement.
+
+    Returns
+    -------
+    frozenset[str]
+        Every name an object expression of the statement mentions: those
+        of its domain and codomain, and of the index of each of its steps.
+    """
+    names: set[str] = set()
+    pending: list[dx.Model] = [statement]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ObjectExpr):
+            names.update(name.name for name in _type_names(node))
+            continue
+        for field in type(node).__field_specs__:
+            value = getattr(node, field)
+            items = value if isinstance(value, tuple) else (value,)
+            pending.extend(item for item in items if isinstance(item, dx.Model))
+    return frozenset(names)
 
 
 class Compiler(
@@ -237,6 +362,7 @@ class Compiler(
         self._members = tuple(members)
         self._distribution_families = families if families is not None else FAMILIES
         _check_named_law_calls(module, self._distribution_families, file_path)
+        check_initializers(module, self._distribution_families, file_path)
         try:
             validate_model_binds(module)
         except ModelBindError as error:
@@ -253,6 +379,10 @@ class Compiler(
         ] = ()
         self._qiec_generated_declarations: tuple[GeneratedDeclaration, ...] = ()
         self._qiec_local_arrow_programs: tuple[str, ...] | None = None
+        self._assumed_effect_claims: (
+            tuple[tuple[AssumedEffectLaw, ...], tuple[AssumedEffectInterchange, ...]]
+            | None
+        ) = None
         self._deferred_statements: tuple[Statement, ...] = ()
         # The QIEC projection is lowered on first use, after the
         # statements' own checks when `compile` drives it, so a source
@@ -292,6 +422,10 @@ class Compiler(
             module = expand_latent_weights(module, LEARNED_KERNEL_FAMILIES)
         except LatentWeightsError as error:
             raise CompileError(str(error), error.line, error.col) from error
+        try:
+            module = expand_plated_draws(module)
+        except PlatedDrawError as error:
+            raise CompileError(error.detail, error.line, error.col) from error
         self._shares = module
         structured = self._read_structures(module)
         if lower_qiec and has_qiec_surface(module):
@@ -354,6 +488,9 @@ class Compiler(
         # The checked extents of the values the program being compiled
         # binds, innermost last, by name.
         self._value_extents_stack: list[dict[str, tuple[int, ...]]] = []
+        # The object each axis of each input's declared type names,
+        # innermost program last, by input.
+        self._input_axes_stack: list[dict[str, tuple[str | None, ...]]] = []
         # The checked plate of each site of the program being compiled,
         # innermost last, by name.
         self._site_plate_stack: list[dict[str, PlateShape]] = []
@@ -485,9 +622,93 @@ class Compiler(
             self._packed_interpretations = checked.packed_interpretations
             self._qiec_generated_declarations = checked.generated_declarations
             self._qiec_local_arrow_programs = checked.local_arrow_programs
+            self._assumed_effect_claims = (
+                checked.assumed_effect_laws,
+                checked.assumed_effect_interchanges,
+            )
         return self._qiec_module
 
+    @property
+    def assumed_effect_laws(self) -> tuple[AssumedEffectLaw, ...]:
+        """The effect laws the source takes as assumed.
+
+        Returns
+        -------
+        tuple[AssumedEffectLaw, ...]
+            One record per law marked ``assumed`` and handler its method
+            cannot decide it for, located at the law; empty for a source
+            with no QIEC surface.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the source's QIEC surface fails to lower.
+        """
+        return self._assumed_effect_records()[0]
+
+    @property
+    def assumed_effect_interchanges(self) -> tuple[AssumedEffectInterchange, ...]:
+        """The handler interchanges the source takes as assumed.
+
+        Returns
+        -------
+        tuple[AssumedEffectInterchange, ...]
+            One record per interchange marked ``assumed`` that the finite
+            method cannot decide, located at its declaration; empty for a
+            source with no QIEC surface.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the source's QIEC surface fails to lower.
+        """
+        return self._assumed_effect_records()[1]
+
+    def _assumed_effect_records(
+        self,
+    ) -> tuple[tuple[AssumedEffectLaw, ...], tuple[AssumedEffectInterchange, ...]]:
+        """The records of the source's assumed laws and interchanges.
+
+        Returns
+        -------
+        tuple
+            The assumed laws and the assumed interchanges.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the source's QIEC surface fails to lower.
+        """
+        if self._assumed_effect_claims is None and self._qiec_source is not None:
+            if self._qiec_module is None:
+                self.qiec_module
+            else:
+                # A caller reused the checked core without its source
+                # companions; the records are its open source's.
+                checked = self._lower_qiec_with_companions(
+                    getattr(self, "_qiec_open_source", None) or self._qiec_source
+                )
+                self._assumed_effect_claims = (
+                    checked.assumed_effect_laws,
+                    checked.assumed_effect_interchanges,
+                )
+        return self._assumed_effect_claims or ((), ())
+
+    @property
+    def theory_layer(self) -> TheoryLayer:
+        """The module's theories, views, and models.
+
+        Returns
+        -------
+        TheoryLayer
+            The layer, checked once `compile`, `check`, or `compile_env`
+            has run.
+        """
+        return self._theory_layer
+
     def _has_checked_arrow_operations(self, program: str) -> bool:
+        if self._available_qiec_module() is None:
+            return False
         if self._qiec_local_arrow_programs is None and self._qiec_source is not None:
             if self._qiec_module is None:
                 self.qiec_module
@@ -923,7 +1144,8 @@ class Compiler(
             The program or computation entry point's name.
         obligations : tuple[EffectLawObligation, ...]
             The additional nominal equations to check alongside this source's
-            authored finite laws.
+            authored laws. The source's laws are reported as compilation
+            decided them; the limits below apply to these additional ones.
         interchanges : tuple[FiniteHandlerInterchange, ...]
             The additional finite handler interchanges to check after
             those declared in the source.
@@ -961,16 +1183,15 @@ class Compiler(
         else:
             root = next(item.id for item in module.computations if item.name == name)
         authored: tuple[tuple[str, FiniteHandlerInterchange], ...] = ()
+        declared: tuple[EffectLawObligation, ...] = ()
         if self._qiec_source is not None:
             authored = _authored_effect_interchanges(
                 self._qiec_source, module, self._qiec_file_path
             )
-            obligations = (
-                *_authored_effect_law_obligations(
-                    self._qiec_source, module, self._qiec_file_path
-                ),
-                *obligations,
+            declared = _authored_effect_law_obligations(
+                self._qiec_source, module, self._qiec_file_path
             )
+            obligations = (*declared, *obligations)
         plan = checked_effect_plan(
             EffectLawBundle(module=module, obligations=obligations),
             root,
@@ -979,9 +1200,9 @@ class Compiler(
             max_assignments=max_assignments,
             max_work=max_work,
             fuel=fuel,
+            authored=frozenset(declared),
+            interchange_names=tuple(name for name, _ in authored),
         )
-        if authored:
-            plan = plan._with_interchange_names(tuple(name for name, _ in authored))
         if entry.kind == "program" and self._qiec_source is not None:
             return plan._with_program_source(self._qiec_source)
         return plan
@@ -1140,7 +1361,11 @@ class Compiler(
         checked = self.qiec_module
         if checked is not None:
             try:
-                refuse_holes(checked, action="compilation to PyTorch")
+                refuse_holes(
+                    checked,
+                    action="compilation to PyTorch",
+                    write=name_writer(self._module.spellings),
+                )
             except HoleError as error:
                 first = next(
                     (hole.origin for hole in error.holes if hole.origin is not None),
@@ -1157,7 +1382,9 @@ class Compiler(
         Every check `compile` makes is made, but no compiled program
         leaves the call, so a module with typed holes is checked around
         them: a hole is well typed at its goal, and only a compiled form
-        has nowhere to put it.
+        has nowhere to put it. Likewise an object whose size data gives,
+        with no data bound, is checked at its open size in the checked
+        core, and only a compiled form needs the size.
 
         Raises
         ------
@@ -1170,25 +1397,39 @@ class Compiler(
             if isinstance(statement, ObjectDecl)
             and isinstance(statement.init, TypeAbstractAlphabet)
             for name in statement.names
-        }
-        # The signature checking program has no runtime data when checked
-        # generically. Its open sizes stay in the checked entry telescopes.
-        if not alphabets or getattr(self, "_data_bindings", {}):
+        } | self._abstract_families()
+        # Without data, an abstract alphabet or family of a signature's
+        # checking program and an object whose size data gives have no
+        # shape: their open sizes stay in the checked entry telescopes, and
+        # the checked core checks the declarations over them, as
+        # `compile_env` does.
+        bound = bool(getattr(self, "_data_bindings", {}))
+        if bound:
             self._specialize_data_objects()
-
         deferred = (
             self._inferred_dependency_projection(alphabets)
-            if alphabets
+            if alphabets or not bound
             else frozenset()
         )
+        if not bound and not deferred:
+            self._specialize_data_objects()
         if deferred:
+            from quivers.dsl.latent_weights import _references
             from quivers.dsl.program_elaboration import _object_table
 
             objects = _object_table(self._module.statements)
+            cells = chain_cells(self._module)
             module = self.qiec_module
             entries = (
                 set() if module is None else {entry.name for entry in module.entries}
             )
+            references = _references(self._module)
+            applied: set[str] = set()
+            frontier = sorted(entries.intersection(references))
+            while frontier:
+                found = references.get(frontier.pop(), frozenset()) - applied
+                applied |= found
+                frontier.extend(sorted(found))
             for index in sorted(deferred):
                 statement = self._module.statements[index]
                 if isinstance(statement, ObjectDecl) and all(
@@ -1196,6 +1437,14 @@ class Compiler(
                 ):
                     continue
                 if isinstance(statement, ProgramDecl) and statement.name in entries:
+                    continue
+                # A composite has no entry of its own, and neither has the
+                # cell of a marginalized chain: the core checks each at its
+                # applications, in the body of a program it has checked.
+                if (
+                    isinstance(statement, DefineDecl)
+                    or (isinstance(statement, ProgramDecl) and statement.name in cells)
+                ) and statement.name in applied:
                     continue
                 if (
                     isinstance(statement, ExportDecl)
@@ -1206,13 +1455,32 @@ class Compiler(
                 if module is not None and module.gap:
                     raise self._qiec_gaps[module.gap]
                 raise CompileError(
-                    "declarations over an abstract alphabet require checked "
-                    "elaboration",
+                    "declarations over an abstract alphabet or an object whose "
+                    "size data gives require checked elaboration",
                     statement.line,
                     statement.col,
                 )
 
         self._build_program(defer=deferred)
+
+    def _abstract_families(self) -> frozenset[str]:
+        """The types a checking program states without their values.
+
+        Returns
+        -------
+        frozenset[str]
+            The name of each abstract family of a functor parameter or
+            sealed module. An object named by one has a shape only at an
+            application, so the checked core alone checks a program over
+            it. Empty for a program that runs.
+        """
+        if not self._module.checking or self.qiec_module is None:
+            return frozenset()
+        return frozenset(
+            family.name
+            for family in self.qiec_module.families
+            if hides_constructors(family)
+        )
 
     def _build_program(self, *, defer: frozenset[int] = frozenset()) -> Program:
         """Compile every concrete statement and assemble the Program.
@@ -1239,23 +1507,7 @@ class Compiler(
         deferred = defer
         if getattr(self, "_data_entry", None) is not None:
             deferred |= self._inferred_dependency_projection()
-
-        self._deferred_statements = tuple(
-            statement
-            for index, statement in enumerate(self._module.statements)
-            if index in deferred
-        )
-        compiled = []
-        for index, stmt in enumerate(self._module.statements):
-            if index in deferred:
-                if isinstance(stmt, ProgramDecl):
-                    self._program_decls[stmt.name] = stmt
-                continue
-            self._compile_statement(stmt)
-            compiled.append(stmt)
-        self._finish_object_languages(tuple(compiled))
-        self._finish_theories()
-        self._finish_semirings()
+        self._check_statements(deferred)
         qiec_module = self.qiec_module
         if (
             qiec_module is not None
@@ -1424,6 +1676,7 @@ class Compiler(
         self._packed_interpretations = ()
         self._qiec_generated_declarations = ()
         self._qiec_local_arrow_programs = None
+        self._assumed_effect_claims = None
         if self._qiec_source is not None:
             self._qiec_source = resolved
             self._module = non_qiec_projection(self._read_structures(resolved))
@@ -1506,6 +1759,7 @@ class Compiler(
         self._packed_interpretations = packed_interpretations
         self._qiec_generated_declarations = ()
         self._qiec_local_arrow_programs = None
+        self._assumed_effect_claims = None
         return True
 
     def _attach_host_data_types(self, module: QiecModule) -> None:
@@ -1543,6 +1797,9 @@ class Compiler(
         from quivers.dsl._data_inference import external_index_bounds
 
         target.input_contract = entry
+        if isinstance(target, MonadicProgram):
+            target.host_output_types = _output_types(module, entry)
+            target.host_held_types = _held_types(module, entry)
         target.host_index_bounds = external_index_bounds(module, entry)
         target.host_data_types = {
             parameter.name: parameter.type
@@ -1556,6 +1813,8 @@ class Compiler(
             site.name: _plate_axes(site.batch) for site in entry.sites
         }
         target.host_data_notes = passed_data_notes(module, entry.name)
+        target.host_entry = program_computation(module, entry.name)
+        target.host_registry = declaration_registry(module)
 
     def _attach_secondary_exports(self, program: "Program") -> None:
         """Expose every export after the first as a named attribute.
@@ -1613,7 +1872,8 @@ class Compiler(
         Parameters
         ----------
         symbolic_objects : set[str] or None
-            Abstract alphabets in a signature's checking program.
+            Abstract alphabets and families in a signature's checking
+            program.
 
         Returns
         -------
@@ -1621,7 +1881,6 @@ class Compiler(
             Source statement positions awaiting runtime specialization.
         """
         from quivers.dsl._data_inference import _inferred_objects
-        from quivers.dsl.compiler.declarations import _type_names
         from quivers.dsl.latent_weights import _references
         from quivers.dsl.step_resolution import _expr_ident_names
         from quivers.dsl.program_templates import static_program_parameters
@@ -1632,9 +1891,23 @@ class Compiler(
 
         if not inferred:
             return frozenset()
+        symbolic = frozenset(symbolic_objects or ())
         graph = _references(self._module)
         checked = self.qiec_module
         entries = {} if checked is None else {e.name: e for e in checked.entries}
+        # Call lowering erases the whole module, including the abstract
+        # siblings of a concrete application. Check the entries in the
+        # typed core until the run-time module has fixed those sizes.
+        if (
+            symbolic
+            and self._module.checking
+            and checked is not None
+            and any(
+                isinstance(term, IndexVariable) and term.size_of is not None
+                for term in nodes(checked)
+            )
+        ):
+            inferred.update(entries)
         object_names = {
             name
             for statement in self._module.statements
@@ -1666,6 +1939,9 @@ class Compiler(
                     binder.name
                     for binder in entries[statement.name].telescope
                     if binder.name not in authored
+                )
+                references.update(
+                    symbolic.intersection(_object_names(statement)) - authored
                 )
             else:
                 pending: list[object] = [statement]
@@ -1734,25 +2010,19 @@ class Compiler(
             algebra, objects, spaces, morphisms, rules, programs
             (parametric templates), deductions, signatures, encoders,
             decoders, losses, bundles, contractions, transformations.
+
+        Raises
+        ------
+        CompileError
+            On semantic errors, as `check` raises them: the statements are
+            checked by the same pass.
         """
         deferred = (
             self._inferred_dependency_projection() if defer_unresolved else frozenset()
         )
-        self._deferred_statements = tuple(
-            statement
-            for index, statement in enumerate(self._module.statements)
-            if index in deferred
-        )
         if not deferred:
             self._specialize_data_objects()
-        for index, stmt in enumerate(self._module.statements):
-            if index in deferred:
-                if isinstance(stmt, ProgramDecl):
-                    self._program_decls[stmt.name] = stmt
-                continue
-            self._compile_statement(stmt)
-        self._finish_theories()
-        self._finish_semirings()
+        self._check_statements(deferred)
         env: dict = {}
         env["__algebra__"] = self._algebra
         qiec_module = self.qiec_module
@@ -1792,6 +2062,44 @@ class Compiler(
             for name in names:
                 env.setdefault(name, statement)
         return env
+
+    def _check_statements(self, deferred: frozenset[int]) -> None:
+        """Compile every statement not deferred and check what spans them.
+
+        This is the statement half of the module's well-formedness, made
+        once for every route that compiles or checks it: each statement's
+        own checks, then the judgments and lexicons over the compiled
+        statements, the theories, views, and models against the checked
+        core, and the semiring instances against their theories.
+
+        Parameters
+        ----------
+        deferred : frozenset[int]
+            The indices of the statements meaningful only in the checked
+            module, which are recorded and not compiled.
+
+        Raises
+        ------
+        CompileError
+            At the first statement, judgment, lexicon, theory, view, model,
+            or semiring refused.
+        """
+        self._deferred_statements = tuple(
+            statement
+            for index, statement in enumerate(self._module.statements)
+            if index in deferred
+        )
+        compiled: list[Statement] = []
+        for index, stmt in enumerate(self._module.statements):
+            if index in deferred:
+                if isinstance(stmt, ProgramDecl):
+                    self._program_decls[stmt.name] = stmt
+                continue
+            self._compile_statement(stmt)
+            compiled.append(stmt)
+        self._finish_object_languages(tuple(compiled))
+        self._finish_theories()
+        self._finish_semirings()
 
     def _finish_semirings(self) -> None:
         """Check the semiring instances and what each deduction's semiring owes.

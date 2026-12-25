@@ -32,12 +32,11 @@ from quivers.dsl.ast_nodes import (
     TypeEnumSet,
 )
 from quivers.qiec._relation_operations import _RelationInterface
-from quivers.qiec.axes import axis_extent, canonical_dimensions
+from quivers.qiec.axes import axis_extent
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import (
     REAL,
-    AbstractAxisExtent,
     IndexLiteral,
     IndexTerm,
     RecordType,
@@ -192,9 +191,7 @@ class _SchemaChecker:
         family = symbol_family(self.elaborator, domain)
         assert family is not None
         type_ = TypeApplication(constructor=family.type_constructor)
-        if family.closed:
-            return axis_extent(type_, self.elaborator.registry).with_(label=domain)
-        return AbstractAxisExtent(axis=type_, label=domain)
+        return axis_extent(type_, self.elaborator.registry).with_(label=domain)
 
     def weight(
         self, weight: QiecRelationWeight, env: Mapping[str, _Domain], where: object
@@ -217,7 +214,7 @@ class _SchemaChecker:
         axes = tuple(domains)
         if self.weight_domains.setdefault(weight.name, axes) != axes:
             self.fail(where, f"weight {weight.name!r} has incompatible index domains")
-        dimensions = canonical_dimensions(tuple(self.dimension(axis) for axis in axes))
+        dimensions = tuple(self.dimension(axis) for axis in axes)
         self.fields[weight.name] = tensor_type(carrier, dimensions) if axes else carrier
 
     def entry(self, item: QiecRelationItem, env: Mapping[str, _Domain]) -> None:

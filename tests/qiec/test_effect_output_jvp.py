@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from fractions import Fraction
-from hashlib import sha256
 
 import pytest
 
@@ -20,6 +19,7 @@ from quivers.qiec import (
     specialize_shared_fork,
 )
 from quivers.qiec import effect_plan
+from tests.qiec.content_digests import content_digest
 from tests.qiec.test_shared_continuation import _source
 
 _POINT = (Fraction(1, 8), Fraction(3, 16))
@@ -78,7 +78,7 @@ def test_output_fallback_keeps_actual_receipt_bytes_and_native_addresses(growth_
     residual = check.shared_fork
     assert check.stage == "shared-fork" and residual is not None
     assert check.ordinary_growth == stage[0].obstacle
-    assert residual.source_digest == sha256(dumps(source).encode("utf-8")).hexdigest()
+    assert residual.source_digest == content_digest(source)
     assert residual.module is not source and residual.computation == plan.computation
     comparison = check.comparison
     assert (

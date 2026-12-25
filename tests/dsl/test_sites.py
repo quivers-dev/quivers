@@ -34,7 +34,9 @@ from quivers.qiec.names import source_name
 
 LIBRARY = """object Obs : FinSet 4
 
-export program model(scale : Real) : Obs -> Obs
+object Values : Real 1
+
+export program model(scale : Real) : Obs -> Values
     let prior <- sample Normal(loc=0.0, scale=1.0)
     let theta <- sample Normal(loc=prior, scale=scale)
     return theta

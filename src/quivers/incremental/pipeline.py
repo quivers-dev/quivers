@@ -65,7 +65,7 @@ from quivers.dsl.parser._registry import _Tree
 from quivers.dsl.parser.core import file_names, parse_tree
 from quivers.dsl.parser.scopes import FileNames
 from quivers.dsl.qiec_tooling import analyze_module
-from quivers.incremental.identity import IdentityError
+from quivers.incremental.identity import IdentityError, check_generic_code
 from quivers.incremental.queries import Input, Query, QueryCodec, QueryEngine
 from quivers.dsl.meta import persisting_meta_library
 from quivers.incremental.engine import engine_identity
@@ -603,8 +603,9 @@ class ModuleBuild:
         Raises
         ------
         IdentityError
-            If the program's QIEC lowering reports a diagnostic or it has no
-            QIEC module.
+            If the program's generic code does not check at its signatures
+            (`check_generic_code`), its QIEC lowering reports a diagnostic,
+            or it has no QIEC module.
         """
         flat = self.program.get(key)
         store = self.engine.store
@@ -613,6 +614,9 @@ class ModuleBuild:
             if store is None
             else persisting_meta_library(store, engine=engine_identity())
         ):
+            check_generic_code(
+                flat, module_name=key, file_path=self.sources.get(key).label
+            )
             analysis = analyze_module(
                 flat.module,
                 module_name=key,

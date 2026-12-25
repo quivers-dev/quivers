@@ -88,6 +88,32 @@ def _qvr_observation_status(value):
     )
 
 
+def _qvr_finite_position(value, lower, upper):
+    """Hold an input to the positions of its finite type.
+
+    Parameters
+    ----------
+    value
+        One position, or an array of them.
+    lower, upper
+        The first and last position.
+
+    Returns
+    -------
+    integer tensor
+        The positions, unchanged.
+
+    Raises
+    ------
+    ValueError
+        If the carrier is not integer or an entry is outside the range.
+    """
+    value = jnp.asarray(value)
+    return _qvr_probability_check(
+        value, (value >= lower) & (value <= upper), "finite_position", integer=True
+    )
+
+
 def _qvr_interval_upper(lower, upper):
     """Check an active interval and retain its upper-endpoint derivatives.
 

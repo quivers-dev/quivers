@@ -1,7 +1,9 @@
 # Auto-generated fixture exercising the ZeroInflatedBinomial family.
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
-program zeroinflatedbinomial_fixture : Obs -> Obs
+object Counts : Int
+
+program zeroinflatedbinomial_fixture : Obs -> Counts
     observe y : Obs <- ZeroInflatedBinomial(zero_prob=0.25, total_count=4.0, probs=0.5)
     return y
 export zeroinflatedbinomial_fixture

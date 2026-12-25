@@ -2,7 +2,9 @@
 # is one vector over `Feat`, so the observation is one Normal per entry
 # of `z`, each scored at its own entry.
 object Feat : FinSet 3
-program p : Feat -> Feat
+object Values : Real 1
+
+program p : Feat -> Values
     let a <- sample Normal(loc=0.0, scale=1.0) [over=Feat]
     let z = tanh(a)
     observe y <- Normal(loc=z, scale=0.5)

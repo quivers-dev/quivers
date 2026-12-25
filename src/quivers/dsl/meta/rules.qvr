@@ -1,0 +1,64 @@
+# The rules of a composed deduction as data of the meta phase: what a
+# ``static assert`` in the body of a deduction or a deduction signature
+# reads as ``rules``, and the verdict it answers.
+
+#! A pattern of a rule or a law. An item, a judgment or an atom is an
+#! application of its symbol. A data constructor carries the type it
+#! builds. A variable that holds the body of a scope is applied to the values it is
+#! instantiated at; under a scope, one applied to none does not mention the
+#! scope's variable. A position is a variable, a numeral, or a variable and
+#! an offset. A bound variable is its distance to the scope that binds it.
+family RuleTerm : Type
+    constructor RuleVariable : String, Seq[RuleTerm] -> RuleTerm
+    constructor RuleApply : String, Seq[RuleTerm] -> RuleTerm
+    constructor RuleData : String, String, Seq[RuleTerm] -> RuleTerm
+    constructor RuleBound : Int -> RuleTerm
+    constructor RuleOffset : String, Int -> RuleTerm
+    constructor RuleNumber : Int -> RuleTerm
+    constructor RuleText : String -> RuleTerm
+
+#! What a rule requires or spends beside its premises: a guard and the
+#! variables it reads; a pattern read through a view, with the view's
+#! operation and the variable it is applied to; a variable the conclusion
+#! holds a computed value in, with the computation and the variables it
+#! reads; a variable whose free variables of a sort lie below a bound, with
+#! that sort last; a unit of a budget.
+family RuleCondition : Type
+    constructor RuleGuard : String, Seq[String] -> RuleCondition
+    constructor RuleViewed : String, String, RuleTerm -> RuleCondition
+    constructor RuleComputed : String, String, Seq[String] -> RuleCondition
+    constructor RuleScoped : String, String, String -> RuleCondition
+    constructor RuleSpends : String -> RuleCondition
+
+#! The weight of a rule's applications: one, the value of a computation, or
+#! a learned parameter by its name.
+family RuleWeight : Type
+    constructor RuleUnitWeight : RuleWeight
+    constructor RuleComputedWeight : String -> RuleWeight
+    constructor RuleLearnedWeight : String -> RuleWeight
+
+#! One rule: its name, the deduction or signature that declares it, its
+#! telescope, premises, conclusion, conditions and weight.
+family RuleDesc : Type
+    constructor RuleDesc : String, String, Seq[SynBinder], Seq[RuleTerm], RuleTerm, Seq[RuleCondition], RuleWeight -> RuleDesc
+
+#! An operation of a theory and the term a view sends it to: its name, the
+#! theory, its inputs, and its image over them.
+family OperationDesc : Type
+    constructor OperationDesc : String, String, Seq[String], RuleTerm -> OperationDesc
+
+#! A structural law: its name, the theory that states it, its variables,
+#! and its two sides.
+family LawDesc : Type
+    constructor LawDesc : String, String, Seq[String], RuleTerm, RuleTerm -> LawDesc
+
+#! The rules of a composed deduction, and the structural laws and
+#! operations its views take from theories.
+family RuleSet : Type
+    constructor RuleSet : Seq[RuleDesc], Seq[LawDesc], Seq[OperationDesc] -> RuleSet
+
+#! What a predicate over a rule set answers: every rule satisfies it, or
+#! the rule or law of the given name does not, for the given reason.
+family RuleVerdict : Type
+    constructor RulesHold : RuleVerdict
+    constructor RuleFails : String, String -> RuleVerdict

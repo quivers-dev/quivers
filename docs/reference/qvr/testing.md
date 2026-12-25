@@ -11,10 +11,10 @@ declarations, the compiler never sees them, and the content hash of the code
 has a content hash of its own ([`declaration_digest`][quivers.testing.cache.declaration_digest]),
 and `qvr test` reruns a test only when its hash, the code's hash, or its options change.
 
-A test, a property, or an example is declared at the top level of a file, which is where
-`qvr test` runs it. One declared in the body of a module, a functor, or a signature is refused
-with its location, since it would never run; a functor's instances are tested by tests of the
-modules that apply it, at the top level of the file that applies it.
+A test, a property, or an example is declared at the top level of a file, where `qvr test` runs it,
+or in the body of a [module with parameters](signatures-and-functors.md), where it runs once for
+each application ([below](#tests-of-a-functor)). One declared in the body of a signature or of a
+module without parameters is refused with its location, since it would never run.
 
 ## Tests
 
@@ -50,13 +50,21 @@ test runner:
 | `name` | a `let` binding or a property's variable, else a constructor without fields |
 | `f(args)` | a run of the computation or program `f`, or the constructor `f` applied to its fields |
 | `f[S, ...](args)` | the same, with `f`'s static binders instantiated in order: a computation's or program's, or for a constructor its family's parameters and then its own binders |
+| `r.field`, `sum(xs)`, any other pure form | the value a definition body gives it: the module's checker types it and the reference machine runs it in the test's number domain |
+
+A form the table does not list, such as a record projection `r.left` or `r.inner.left`, or a builtin call `sum(q)`, is read as a definition body reads it. The module's checker types it, reading each name in scope at the type its binding states, and the reference machine runs it in the test's number domain, so `sum` over exact rationals is exact. A property's variable has its declared type. A `let` bound to a call of a computation has that computation's result type, a data value has its family's type, and a literal, a list or a tuple of typed parts has the type it writes. A wrong field or a wrong arity is refused with the checker's own message. An entry `xs[i]` has the type of the entries of `xs`. A form that reads a name whose binding states no type, such as the list `[1, true]` of two types, is refused as not supported in a property, and the message names the form.
 
 A call runs the named computation of the module on the reference machine. Arguments are positional
 or named by the parameter (`prior=1/4`); a named argument whose name is a static binder of the
-computation instantiates it (`length(A=Int, xs=...)`). Static arguments may instead be given in brackets, in the order of the binders, as in the module's code (`length[Int](xs)`). A constructor's static binders, its family's parameters and then its own, are solved as the checker solves them: from the type the value is passed at, and from any given in brackets, so `Just[Int](5)` needs no type from its context and `Read(t)` of a constructor `Read[a : Ty] : Term -> Reading(a)` is built at the index its parameter fixes. Each argument is checked against the type of
+computation instantiates it (`length(A=Int, xs=...)`). Static arguments may instead be given in brackets, in the order of the binders, as in the module's code (`length[Int](xs)`). A constructor's static binders, its family's parameters and then its own, are solved by the checker: from the type the value is passed at, from its arguments, and from any given in brackets, so neither `Just(5)` nor `Just[Int](5)` needs a type from its context and `Read(t)` of a constructor `Read[a : Ty] : Term -> Reading(a)` is built at the index its parameter fixes. Each argument is checked against the type of
 the parameter it is passed to, which is how an integer literal becomes a `Real` and how a
 constructor of a family with parameters gets its type. A constructor applied to fields builds a
-value of its family, so `Push(true, Empty)` is a value a test can pass to a computation. A run's result is read as a
+value of its family, so `Push(true, Empty)` is a value a test can pass to a computation. The
+module's checker reads the application as it reads one in a definition, so `Push(3, Empty)` is
+refused at `3` with the code and message a definition gets, and so are a literal outside a data
+sort's vocabulary and a text an alphabet reads in two ways. A variable or a run's result keeps its
+type there: an `Int` is no `Real`. Only arithmetic written in the test is read at the type of its
+field, since the test computes it exactly: `1/2` is a `Real`, and `4/2` is a `Real` or an `Int`. A run's result is read as a
 number, a tensor, a string, a tuple, a data value, or a record, and a record compares field by
 field. A tensor compares with a tensor, so a program whose result is a `Real 1` value, a tensor of one entry as a `Real 1` input is, is compared as `[0.5]` or read as `x[0]`; comparing a tensor with a number makes the test an error that names both. A run that returns a function makes the test an error, because a test has no way to compare
 two functions. A
@@ -65,11 +73,52 @@ deduction first, as it does in a declaration: `is_sentence(Grammar, Grammar.span
 runs the instance of `is_sentence` at the deduction `Grammar`, and a deduction that does not extend
 the parameter's signature is refused before any test runs.
 
+## Tests of a functor
+
+A law that every instance of a signature should satisfy is written once, in a module over the
+signature, and tested at each module it is applied to:
+
+<!-- compile: standalone -->
+```qvr
+signature Entails
+    family Formula : Type
+    define entails(g : Formula, a : Formula) : Bool !{}
+
+module Laws(E : Entails)
+    property "reflexivity" [cases=20, seed=1, size=3] forall (a : E.Formula) =
+        expect E.entails(a, a)
+
+family Letter : Type
+    constructor P : Letter
+    constructor Q : Letter
+
+module Equal : Entails
+    export family Formula : Type = Letter
+    export define entails(g : Formula, a : Formula) : Bool !{} =
+        return g == a
+
+module EqualLaws = Laws(Equal)
+```
+
+`qvr test` reports `EqualLaws: reflexivity`, at the line of the property, in the file that declares
+it. The property's variable ranges over the values of `Letter`, here both of them. The names in a
+test and the types of a property's variables are checked against the parameters' signatures whether
+or not the module is applied; its expectations are evaluated at each application only.
+
+Each application that the tested file declares gives its own results, including one inside a module
+the file declares or applies, which is named by its path, as in `Suite.Laws: reflexivity`. An
+application is the module and its arguments, so a second name for the same application repeats
+nothing. The applications an imported file declares are tested by `qvr test` on that file. When an
+application gives a property's variable a type with no generated values, such as a function type,
+`qvr test` refuses the application and names the type. A module that no file applies runs none of its
+tests.
+
 ## Exact and floating tests
 
-A test runs in one *number domain*. By default the domain is exact: every `Real` the machine
-computes is a rational number, held exactly. The machine is the same machine, only its numbers
-differ. An operation the rationals are closed under (the field operations, comparisons, rounding,
+A test runs in one *number domain*. By default, the machine computes with exact rationals
+and the two infinities. Thus a deduction over `std.semiring.Tropical` can use `exactly`.
+The minimum of positive infinity and a finite cost is that cost. An indeterminate
+operation, such as subtracting an infinity from itself, stops the test with an error. An operation the rationals are closed under (the field operations, comparisons, rounding,
 sums and products along axes, indexing) is computed exactly. Any other operation, such as `exp`,
 `log`, `sqrt`, or `sigmoid`, stops the run with an error that names it, because its result is in
 general irrational.
@@ -78,7 +127,7 @@ An equality between reals states which comparison it means:
 
 | Form | Meaning |
 | --- | --- |
-| `expect a == b exactly` | `a` and `b` are the same rational; the test is exact |
+| `expect a == b exactly` | `a` and `b` are the same extended rational |
 | `expect a == b within t` | `a` and `b` differ by at most `t`; the test is floating (`float64`) |
 
 An equality of reals that says neither is an error, and so is `exactly` in a floating test or
@@ -159,7 +208,7 @@ the same type and then field by field. The report gives the minimal counterexamp
 ```qvr
 family Bits : Type
     constructor Empty : Bits
-    constructor Push : Bool * Bits -> Bits
+    constructor Push : Bool, Bits -> Bits
 
 define size(xs : Bits) : Int !{} =
     case xs motive => Int
@@ -252,9 +301,21 @@ below it. A module within a package is tested in its package's build, including 
 pins. For a module outside a package, imports are relative to the module file's directory.
 Repeat `--root` to declare the directories to search explicitly, including with `--mutate`.
 
-The plain output prints one line per law the module satisfies
-([signatures and functors §laws](signatures-and-functors.md#laws)), saying whether it was checked at
-every assignment or tested and at how many cases, then one line per test, then the counterexample
+Each module is checked before its tests run, by the check
+[`check_flat_program`][quivers.dsl.check_flat_program] that `quivers.dsl.load`,
+`qvr check`, `qvr lock`, and `qvr build` make: its module layer through the checking program, every
+declaration of the run-time program, the [theories, views, and models](theories.md), and the laws
+of every signature a module matches. A module that this check refuses fails to load and runs no
+test, whether or not it declares tests, so `qvr test` passes only modules that every other command
+accepts. A module that needs a hole no link fills is checked through its checking program, and its
+tests cannot run, since it has no run-time program. The verdict of a module that passes is kept in
+the project cache under the key of its checked program, so a module checked once is not checked
+again until its source or the compiler changes; `--no-cache` keeps verdicts for the one run.
+
+The plain output prints one line per law the module satisfies, saying whether it was checked at
+every assignment or tested and at how many cases: each equation of the theory of each
+[model](theories.md#models) it declares, and each law of each signature a module matches
+([signatures and functors §laws](signatures-and-functors.md#laws)). Then it prints one line per test, then the counterexample
 and the failing expectation of each failure, and a summary. `--json` prints the report of
 [`TestReport.to_data`][quivers.testing.runner.TestReport.to_data]: `ok`, the counts by status
 (`passed`, `failed`, `error`, `cached`, `modules_failed`), the same counts per package, and per

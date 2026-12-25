@@ -1,5 +1,5 @@
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 define bump(s : Int) : Int !{} =

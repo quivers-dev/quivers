@@ -9,8 +9,8 @@ Signatures for graphs also declare vertex and edge kinds. These are the runtime 
 `syntax` declarations.
 
 Variables are [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index): a
-`BoundVar(i)` term carries an integer index into one index space shared by every sort, and a
-constructor argument that binds variables pushes a
+`BoundVar(sort, i)` term is the `i`-th enclosing binder of that sort, so a binder of another sort does
+not count, and a constructor argument that binds variables pushes a
 `ContextEntry(var_sort=sort, embedding=tensor, type_term=term)` per variable onto an implicit
 context Γ tracked by the encoder and decoder runtime. A bound variable may carry an annotation, an
 earlier labeled argument of the same constructor, stored alongside its embedding in Γ.

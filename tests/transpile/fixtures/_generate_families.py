@@ -35,6 +35,8 @@ import pathlib
 import sys
 
 from quivers.dsl.compiler._prelude import _get_family_registry
+from quivers.qiec.families import FAMILIES
+from quivers.qiec.types import TypeApplication
 
 
 # Families generated with the inline-sample form. Args are scalar
@@ -94,7 +96,8 @@ _INLINE_OBSERVE: dict[str, str] = {
 _SPECIAL_SOURCES: dict[str, str] = {
     "ComplexNormal": """object Dim : FinSet 2
 object Obs : Real 2
-program complexnormal_fixture : Obs -> Obs
+object Values : Complex 2
+program complexnormal_fixture : Obs -> Values
     let mu = [complex(0.0, 1.0), complex(1.0, -0.5)]
     let z <- sample ComplexNormal(loc=mu, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=Dim]
     return z
@@ -103,56 +106,71 @@ export complexnormal_fixture
     "ComplexWishart": """object Row : FinSet 2
 object Col : FinSet 2
 object Obs : Real 4
-program complexwishart_fixture : Obs -> Obs
+object Values : Complex 2
+program complexwishart_fixture : Obs -> Values
     let w <- sample ComplexWishart(df=3.0, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=[Row, Col]]
     return w
 export complexwishart_fixture
 """,
     "MultivariateStudentT": """object Row : FinSet 3
 object Dim : FinSet 2
-program model : Row -> Row
+object Values : Real 1
+
+program model : Row -> Values
     observe v : Row <- MultivariateStudentT(df=5.0, loc=[0.0, 1.0], scale_tril=[[1.0, 0.0], [0.5, 1.0]]) [over=Dim]
     return v
 export model
 """,
     "GroupLaplace": """object Row : FinSet 3
 object Dim : FinSet 2
-program model : Row -> Row
+object Values : Real 1
+
+program model : Row -> Values
     observe v : Row <- GroupLaplace(loc=[0.0, 1.0], scale=0.5) [over=Dim]
     return v
 export model
 """,
     "GaussianMarkov": """object Row : FinSet 2
 object Site : FinSet 3
-program gaussianmarkov_fixture : Row -> Row
+object Values : Real 1
+
+program gaussianmarkov_fixture : Row -> Values
     observe v : Row <- GaussianMarkov(loc=[0.0, 0.5, -0.5], rows=[0, 0, 1, 1, 1, 2, 2], cols=[0, 1, 0, 1, 2, 1, 2], values=[2.0, -0.5, -0.5, 2.0, -0.5, -0.5, 2.0]) [over=Site]
     return v
 export gaussianmarkov_fixture
 """,
     "ArmaSeries": """object Row : FinSet 2
 object Time : FinSet 4
-program armaseries_fixture : Row -> Row
+object Values : Real 1
+
+program armaseries_fixture : Row -> Values
     observe v : Row <- ArmaSeries(loc=[0.0, 0.2, 0.4, 0.6], scale=0.8, ar=[0.5], ma=[0.3]) [over=Time]
     return v
 export armaseries_fixture
 """,
     "CovarianceSeries": """object Row : FinSet 2
 object Time : FinSet 3
-program covarianceseries_fixture : Row -> Row
+object Values : Real 1
+
+program covarianceseries_fixture : Row -> Values
     observe v : Row <- CovarianceSeries(loc=[0.0, 0.5, 1.0], covariance=[[1.0, 0.3, 0.3], [0.3, 1.0, 0.3], [0.3, 0.3, 1.0]]) [over=Time]
     return v
 export covarianceseries_fixture
 """,
     "SarSeries": """object Row : FinSet 2
 object Site : FinSet 3
-program sarseries_fixture : Row -> Row
+object Values : Real 1
+
+program sarseries_fixture : Row -> Values
     observe v : Row <- SarSeries(loc=[0.0, 0.1, 0.2], rho=0.4, scale=0.9, rows=[0, 1, 1, 2], cols=[1, 0, 2, 1], values=[1.0, 0.5, 0.5, 1.0]) [over=Site]
     return v
 export sarseries_fixture
 """,
     "AdditiveLogRatioNormal": """object Row : FinSet 3
 object Component : FinSet 3
-program model : Row -> Row
+object Values : Real 1
+
+program model : Row -> Values
     observe y : Row <- AdditiveLogRatioNormal(loc=[0.2, -0.1], scale_tril=[[0.7, 0.0], [0.2, 0.9]]) [over=Component]
     return y
 export model
@@ -190,13 +208,17 @@ program model : X -> X
 export model
 """,
     "HurdleGamma": """object Row : FinSet 3
-program model : Row -> Row
+object Values : Real 1
+
+program model : Row -> Values
     observe y : Row <- HurdleGamma(zero_prob=0.3, concentration=0.4, rate=1.7)
     return y
 export model
 """,
     "HurdleLogNormal": """object Row : FinSet 3
-program model : Row -> Row
+object Values : Real 1
+
+program model : Row -> Values
     observe y : Row <- HurdleLogNormal(zero_prob=0.25, loc=-0.2, scale=0.7)
     return y
 export model
@@ -204,7 +226,9 @@ export model
     "LKJCholesky": """# Matrix event axes are distinct from the response plate.
 object Obs : FinSet 3
 object Dim : FinSet 2
-program lkjcholesky_fixture : Obs -> Obs
+object Values : Real 1
+
+program lkjcholesky_fixture : Obs -> Values
     observe y : Obs <- LKJCholesky(concentration=2.0) [over=[Dim, Dim]]
     return y
 export lkjcholesky_fixture
@@ -212,7 +236,9 @@ export lkjcholesky_fixture
     "LogisticNormal": """# A scalar logit produces a two-component simplex event.
 object Obs : FinSet 3
 object Dim : FinSet 2
-program logisticnormal_fixture : Obs -> Obs
+object Values : Real 1
+
+program logisticnormal_fixture : Obs -> Values
     observe y : Obs <- LogisticNormal(loc=0.0, scale=1.0) [over=Dim]
     return y
 export logisticnormal_fixture
@@ -228,7 +254,9 @@ export onehotcategorical_fixture
     "MixtureNormal": """# Retain a named component axis and normalized simplex weights.
 object Obs : FinSet 3
 object Comp : FinSet 2
-program mixturenormal_fixture(concentration: Real[Fin Comp]) : Obs -> Obs
+object Values : Real 1
+
+program mixturenormal_fixture(concentration: Real[Fin Comp]) : Obs -> Values
     let weights <- sample Dirichlet(concentration=concentration) [over=Comp]
     let loc <- sample Normal(loc=0.0, scale=1.0) [over=Comp]
     let scale <- sample HalfNormal(scale=1.0) [over=Comp]
@@ -238,14 +266,18 @@ export mixturenormal_fixture
 """,
     "Mixture": """# A canonical mixture retains its distribution-valued components.
 object Obs : FinSet 3
-program mixture_fixture : Obs -> Obs
+object Values : Real 1
+
+program mixture_fixture : Obs -> Values
     observe y : Obs <- Mixture(weights=[0.3, 0.7], components=[Normal(loc=-1.0, scale=0.5), Normal(loc=1.0, scale=0.5)])
     return y
 export mixture_fixture
 """,
     "Transformed": """# Pushforward is the checked program surface of canonical Transformed.
 object Obs : FinSet 3
-program transformed_fixture : Obs -> Obs
+object Values : Real 1
+
+program transformed_fixture : Obs -> Values
     observe y : Obs <- Pushforward(base=Normal(loc=0.0, scale=1.0), bijector=Exp)
     return y
 export transformed_fixture
@@ -284,12 +316,54 @@ _OBSERVE_WITH_VAR: frozenset[str] = frozenset({"TruncatedNormal"})
 _GENERATED_HEADER = "# Auto-generated fixture exercising the "
 
 
+_VALUE_OBJECTS: dict[str, tuple[str, str]] = {
+    "Real": ("object Values : Real 1", "Values"),
+    "Bool": ("object Flags : Bool", "Flags"),
+    "Int": ("object Counts : Int", "Counts"),
+}
+"""The object holding each scalar type's values, and its name."""
+
+
+def _value_object(family: str) -> tuple[str, str]:
+    """The object a scalar family's draws are values of.
+
+    Parameters
+    ----------
+    family : str
+        Registered scalar family name.
+
+    Returns
+    -------
+    tuple[str, str]
+        The object's declaration and its name.
+    """
+    element = FAMILIES[family].element
+    assert isinstance(element, TypeApplication)
+    return _VALUE_OBJECTS[element.constructor.name]
+
+
 def _inline_sample_source(family: str, args: str) -> str:
+    """Generate a drawn scalar family fixture.
+
+    Parameters
+    ----------
+    family : str
+        Registered scalar family name.
+    args : str
+        Benign literal arguments in canonical keyword order.
+
+    Returns
+    -------
+    str
+        A complete program that draws the family once.
+    """
+    declaration, values = _value_object(family)
     return (
         f"{_GENERATED_HEADER}{family} family.\n"
         f"# Regenerate via tests/transpile/fixtures/_generate_families.py.\n"
         f"object Obs : FinSet 8\n"
-        f"program {family.lower()}_fixture : Obs -> Obs\n"
+        f"{declaration}\n\n"
+        f"program {family.lower()}_fixture : Obs -> {values}\n"
         f"    let theta <- sample {family}({args})\n"
         f"    return theta\n"
         f"export {family.lower()}_fixture\n"
@@ -311,11 +385,13 @@ def _inline_observe_source(family: str, args: str) -> str:
     str
         A complete program that observes the family on response rows.
     """
+    declaration, values = _value_object(family)
     return (
         f"{_GENERATED_HEADER}{family} family.\n"
         f"# Regenerate via tests/transpile/fixtures/_generate_families.py.\n"
         f"object Obs : FinSet 8\n"
-        f"program {family.lower()}_fixture : Obs -> Obs\n"
+        f"{declaration}\n\n"
+        f"program {family.lower()}_fixture : Obs -> {values}\n"
         f"    observe y : Obs <- {family}({args})\n"
         "    return y\n"
         f"export {family.lower()}_fixture\n"
@@ -326,12 +402,14 @@ def _observe_with_var_source(family: str) -> str:
     """For TruncatedNormal: ``observe y <- F(mu, ...)`` with a
     variable ``mu`` so the family's inline-with-variable builder
     fires."""
+    declaration, values = _value_object(family)
     return (
         f"{_GENERATED_HEADER}{family} family.\n"
         f"# Uses the inline-with-variable builder (literals-only path is\n"
         f"# unavailable for {family}).\n"
         f"object Obs : FinSet 8\n"
-        f"program {family.lower()}_fixture : Obs -> Obs\n"
+        f"{declaration}\n\n"
+        f"program {family.lower()}_fixture : Obs -> {values}\n"
         f"    let mu <- sample Uniform(low=0.0, high=1.0)\n"
         f"    observe y : Obs <- {family}(mu=mu, sigma=0.2, low=0.0, high=1.0)\n"
         f"    return mu\n"
@@ -401,7 +479,8 @@ _VECTOR_SOURCES: dict[str, str] = {
         "# reaching for it.\n"
         "object Item : FinSet 8\n"
         "object Comp : FinSet 4\n"
-        "program categorical_fixture : Item -> Item\n"
+        "object Values : Real 1\n\n"
+        "program categorical_fixture : Item -> Values\n"
         "    let probs <- sample Dirichlet(concentration=concentration) [over=Comp]\n"
         "    observe cls : Item <- Categorical(probs=probs)\n"
         "    marginalize z : Comp <- Categorical(probs=probs) [over=Item, reduction=logsumexp]\n"
@@ -413,7 +492,8 @@ _VECTOR_SOURCES: dict[str, str] = {
         "# Hand-written Dirichlet fixture (vector family).\n"
         "object Obs : FinSet 4\n"
         "object Comp : FinSet 3\n"
-        "program dirichlet_fixture : Obs -> Obs\n"
+        "object Values : Real 1\n\n"
+        "program dirichlet_fixture : Obs -> Values\n"
         "    let probs <- sample Dirichlet(concentration=concentration) [over=Comp]\n"
         "    return probs\n"
         "export dirichlet_fixture\n"
@@ -422,7 +502,8 @@ _VECTOR_SOURCES: dict[str, str] = {
         "# Hand-written GP fixture (function-space family).\n"
         "# A draw at eight one-feature input locations.\n"
         "object Idx : FinSet 8\n"
-        "program gp_fixture(x : Real[Fin Idx]) : Idx -> Idx\n"
+        "object Values : Real 1\n\n"
+        "program gp_fixture(x : Real[Fin Idx]) : Idx -> Values\n"
         "    let f <- sample GP(length_scale=1.0, amplitude=1.0, inputs=x) [over=Idx]\n"
         "    return f\n"
         "export gp_fixture\n"
@@ -431,7 +512,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "# Hand-written InverseWishart fixture (matrix family).\n"
         "object Row : FinSet 3\n"
         "object Col : FinSet 3\n"
-        "object Obs : Real 9\n"
+        "object Obs : Real 3\n"
         "program inversewishart_fixture : Obs -> Obs\n"
         "    let sigma <- sample InverseWishart(df=4.0, scale_tril=[[1.0, 0.0, 0.0], [0.5, 1.0, 0.0], [0.0, 0.5, 1.0]]) [over=[Row, Col]]\n"
         "    return sigma\n"
@@ -477,14 +558,14 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Cls : FinSet 4\n"
         "object Obs : Real 4\n"
         "program relaxedonehotcategorical_fixture : Obs -> Obs\n"
-        "    let z <- sample RelaxedOneHotCategorical(temperature=0.5, probs=[0.0, 0.0, 0.0, 0.0]) [over=Cls]\n"
+        "    let z <- sample RelaxedOneHotCategorical(temperature=0.5, probs=[0.25, 0.25, 0.25, 0.25]) [over=Cls]\n"
         "    return z\n"
         "export relaxedonehotcategorical_fixture\n"
     ),
     "Wishart": (
         "# Hand-written Wishart fixture (matrix family).\n"
         "object Dim : FinSet 3\n"
-        "object Obs : Real 9\n"
+        "object Obs : Real 3\n"
         "program wishart_fixture : Obs -> Obs\n"
         "    let sigma <- sample Wishart(df=4.0, scale_tril=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]) [over=[Dim, Dim]]\n"
         "    return sigma\n"

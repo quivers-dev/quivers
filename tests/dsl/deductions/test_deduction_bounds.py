@@ -54,8 +54,8 @@ export family Direction : Type deriving (Eq, Show)
 
 export family Formula : Type deriving (Eq, Show)
     constructor Atom : String -> Formula
-    constructor Slash : Direction * Mode * Formula * Formula -> Formula
-    constructor Times : Mode * Formula * Formula -> Formula
+    constructor Slash : Direction, Mode, Formula, Formula -> Formula
+    constructor Times : Mode, Formula, Formula -> Formula
 
 theory NL
     sorts Structure
@@ -75,9 +75,9 @@ theory NLP
 export deduction signature Core
     atoms need, sub, done
     constructor hyp : Formula -> Item
-    constructor node : Mode * Item * Item -> Item
+    constructor node : Mode, Item, Item -> Item
     constructor binary : Mode -> Item
-    constructor alt : Item * Item -> Item
+    constructor alt : Item, Item -> Item
     rule plain_mode : |- binary(Plain)
     rule demand : need(G, C) |- sub(G)
     rule left_part : sub(node(M, X, Y)) |- sub(X)
@@ -348,7 +348,8 @@ def test_a_bound_passes_its_deduction_on():
             "    let r <- K.Certificate.search(K.weighted_nil, x, 10, 10)\n"
             "    return true\n",
             "exports no 'Certificate': the finite witnesses (Certificate, "
-            "CertificatePath, WitnessResult and the queries Certificate.search and "
+            "CertificatePath, StructuralPosition, StructuralSubstitution, "
+            "WitnessResult and the queries Certificate.search and "
             "Certificate.check) are members of a deduction whose semiring's algebra "
             "is Boolean, and Deduction extends Steps leaves the weights abstract; "
             "bound the parameter by Deduction[W = std.semiring.Boolean] extends Steps",
@@ -378,7 +379,7 @@ def test_a_bound_passes_its_deduction_on():
             "    boolean_two(K)\n"
             '\ntest "x" =\n    expect passed_on(B)\n',
             "Deduction[W = std.semiring.Boolean] extends Steps takes a deduction "
-            "that runs in std.semiring.Boolean, and main.passed_on#K is known only by "
+            "that runs in std.semiring.Boolean, and K is known only by "
             "Deduction extends Steps",
         ),
         (
@@ -407,7 +408,7 @@ def test_a_bound_passes_its_deduction_on():
             "define bad(module K : Deduction extends Steps) : K.W !{} =\n"
             "    return true\n"
             '\ntest "x" =\n    expect bad(B)\n',
-            "computation body returns Bool, expected main.bad#K:W",
+            "computation body returns Bool, expected K.W",
         ),
     ],
     ids=[
@@ -459,11 +460,13 @@ define listed(module K : Deduction extends Core) : Bool !{} =
 
 
 def test_a_lexical_and_a_learned_deduction_match_the_items():
+    """The slots of `accepted` hold chart positions in the deduction with a
+    lexicon, and items in the one whose facts are its input."""
     source = (
         READERS
         + '\ntest "items" =\n'
         + "    expect accepting(G, G.accepted(0, 1))\n"
-        + "    expect accepting(L, L.accepted(0, 1))\n"
+        + "    expect accepting(L, L.accepted(L.S, L.S))\n"
     )
     assert _outcomes(source, {}) == {"items": "passed"}
 

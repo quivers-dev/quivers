@@ -15,7 +15,9 @@ from quivers.qiec.execution import ExecutionTraceRecorder
 from quivers.qiec.program_runtime import run_program
 
 _SOURCE = """object One : FinSet 1
-program bit(p : Real, shift : Real) : One -> One
+object Values : Real 1
+
+program bit(p : Real, shift : Real) : One -> Values
     marginalize branch <- Bernoulli(probs=p)
         let base = select(branch, 2.0, -1.0)
         let loc = base + shift

@@ -1,6 +1,8 @@
 object Row : FinSet 2
 object Time : FinSet 3
-program covarianceseries_fixture : Row -> Row
+object Values : Real 1
+
+program covarianceseries_fixture : Row -> Values
     observe v : Row <- CovarianceSeries(loc=[0.0, 0.5, 1.0], covariance=[[1.0, 0.3, 0.3], [0.3, 1.0, 0.3], [0.3, 0.3, 1.0]]) [over=Time]
     return v
 export covarianceseries_fixture

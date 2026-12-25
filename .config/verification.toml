@@ -169,6 +169,15 @@ tests = ["tests/stdlib/test_lambek_parity.py"]
 reads = ["tests/fixtures/qvr/lambek_rules.qvr"]
 jobs = 1
 
+# One interpretation over a deduction parameter has, at each calculus it is
+# applied to, the values of the same interpretation written over that calculus.
+# The test checks five calculi in both forms as one program.
+[[gate]]
+name = "shared interpretation conformance"
+marker = "slow"
+tests = ["tests/dsl/deductions/test_shared_interpretation_conformance.py"]
+jobs = 1
+
 [[gate]]
 name = "documentation blocks"
 tests = ["tests/test_doc_blocks.py", "tests/test_getting_started.py", "tests/test_grammar_tutorial.py", "tests/test_object_language_tutorial.py"]
@@ -209,12 +218,14 @@ files = [
     "tests/transpile/test_equivalence_sensitivity.py",
     "tests/transpile/test_expected_offsets.py",
     "tests/transpile/test_export_equivalence.py",
+    "tests/transpile/test_finite_inputs_numeric.py",
     "tests/transpile/test_gallery_numeric_equivalence.py",
     "tests/transpile/test_grouped_per_group_prior_numeric.py",
     "tests/transpile/test_log_space_family_numeric.py",
     "tests/transpile/test_marginal_logit_weights_numeric.py",
     "tests/transpile/test_marginalize_numeric.py",
     "tests/transpile/test_marginalize_shared_prior_numeric.py",
+    "tests/transpile/test_lkj_cholesky_numeric.py",
     "tests/transpile/test_matrix_family_numeric.py",
     "tests/transpile/test_native_loops.py",
     "tests/transpile/test_numeric_equivalence.py",
@@ -232,6 +243,7 @@ files = [
     "tests/transpile/test_vector_location_numeric.py",
     "tests/transpile/test_vector_parameter_numeric.py",
     "tests/transpile/test_via_index_map_numeric.py",
+    "tests/transpile/test_written_density_supports_numeric.py",
 ]
 
 # The probe gates run emitted programs in the containers of the target

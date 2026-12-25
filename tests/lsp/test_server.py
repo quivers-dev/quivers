@@ -130,7 +130,7 @@ def test_to_lsp_diag_warning_severity() -> None:
 
 
 def test_formatting_refuses_qiec_lowering_errors() -> None:
-    doc = _doc(source=("effect E\n    op : Unit -> Unit\n    op : Unit -> Unit\n"))
+    doc = _doc(source=("effect E\n    op : Unit\n    op : Unit\n"))
     assert [diagnostic.code for diagnostic in doc.diagnostics] == ["qiec-handler"]
     assert _format_document(doc) is None
 
@@ -277,7 +277,9 @@ define count(n : Int) : Int !{} =
         let v <- identity[Int](rest)
         return v + 1
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- noisy(a)
     observe y : Obs <- Normal(loc=c, scale=0.5)
@@ -339,7 +341,7 @@ def test_hover_at_a_request_renders_the_instance_and_interface_operation() -> No
     hover = _render_hover(doc, "sample", line=line, col=col + 8)
     assert hover is not None
     assert hover.startswith("**Operation**")
-    assert "random.sample[a : Type] : Site[a] * Sampleable[a] -> a" in hover
+    assert "random.sample[a : Type] : Site[a], Sampleable[a] -> a" in hover
     line, col = _find(CALLS, "score.add")
     hover = _render_hover(doc, "add", line=line, col=col + 7)
     assert hover is not None and "score.add : LogWeight -> Unit" in hover
@@ -803,7 +805,9 @@ object Vowel : FinSet 3
 object Cell : FinSet 12
 object Value : Real 1
 
-program fitted : Cell -> Value
+object Flags : Bool
+
+program fitted : Cell -> Flags
     let left : Inventory <- sample Normal(loc=0.0, scale=1.0) [over=Latent, iid_over=Inventory]
     let right : Latent <- sample Normal(loc=0.0, scale=1.0) [over=Vowel, iid_over=Latent]
     let logits = left>>right

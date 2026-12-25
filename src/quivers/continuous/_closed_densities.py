@@ -43,10 +43,24 @@ def _normal(
     -------
     torch.Tensor
         ``-(value - loc)^2 / (2 scale^2) - log(scale) - log(sqrt(2 pi))``.
+
+    Notes
+    -----
+    The density is finite only where ``scale`` is positive and finite and
+    ``loc`` is finite. The term ``log(scale)`` is NaN at a negative scale,
+    ``-inf`` at zero, ``inf`` at ``inf`` and NaN at NaN. At a scale in its
+    set, an infinite ``loc`` makes ``(value - loc)^2`` infinite, or NaN at an
+    infinite point of its sign, and the quotient by ``2 scale^2`` stays
+    infinite or is NaN; a NaN ``loc`` makes it NaN.
     """
     var = scale**2
     log_scale = scale.log()
     residual = value if loc is None else value - loc
+    # Put the sign on the scale-only term. For a real floating scale
+    # division rounds symmetrically under negation. A replay can thus
+    # fold a fixed denominator without negating each new squared residual.
+    if scale.is_floating_point() and residual.is_floating_point():
+        return residual**2 / (-2 * var) - log_scale - _LOG_SQRT_TWO_PI
     return -(residual**2) / (2 * var) - log_scale - _LOG_SQRT_TWO_PI
 
 
@@ -66,6 +80,15 @@ def _laplace(
     -------
     torch.Tensor
         ``-log(2 scale) - |value - loc| / scale``.
+
+    Notes
+    -----
+    The density is finite only where ``scale`` is positive and finite and
+    ``loc`` is finite. The term ``log(2 scale)`` is NaN at a negative scale,
+    ``-inf`` at zero, ``inf`` at ``inf`` and NaN at NaN. At a scale in its
+    set, an infinite ``loc`` makes ``|value - loc|`` infinite, or NaN at an
+    infinite point of its sign, and so its quotient by ``scale``; a NaN
+    ``loc`` makes it NaN.
     """
     return -torch.log(2 * scale) - torch.abs(value - loc) / scale
 
@@ -86,6 +109,15 @@ def _cauchy(
     -------
     torch.Tensor
         ``-log(pi) - log(scale) - log1p(((value - loc) / scale)^2)``.
+
+    Notes
+    -----
+    The density is finite only where ``scale`` is positive and finite and
+    ``loc`` is finite. The term ``log(scale)`` is NaN at a negative scale,
+    ``-inf`` at zero, ``inf`` at ``inf`` and NaN at NaN. At a scale in its
+    set, an infinite ``loc`` makes the standardized residual infinite, or NaN
+    at an infinite point of its sign, and so its square's ``log1p``; a NaN
+    ``loc`` makes it NaN.
     """
     residual = value if loc is None else value - loc
     return -_LOG_PI - scale.log() - ((residual / scale) ** 2).log1p()
@@ -105,6 +137,12 @@ def _exponential(value: torch.Tensor, rate: torch.Tensor) -> torch.Tensor:
     -------
     torch.Tensor
         ``log(rate) - rate value``.
+
+    Notes
+    -----
+    The density is finite only where ``rate`` is positive and finite. The
+    term ``log(rate)`` is NaN at a negative rate, ``-inf`` at zero, ``inf`` at
+    ``inf`` and NaN at NaN.
     """
     return rate.log() - rate * value
 
@@ -171,6 +209,11 @@ def _half_normal(
     torch.Tensor
         The Normal log density at location zero plus ``log 2`` where
         ``value >= 0``, and ``-inf`` elsewhere.
+
+    Notes
+    -----
+    The density is finite only where ``scale`` is positive and finite: it is
+    `_normal`'s, with the same term ``log(scale)``, or ``-inf``.
     """
     same_layout = value.dtype == scale.dtype and value.device == scale.device
     loc = None if same_layout else torch.zeros_like(scale)
@@ -195,6 +238,11 @@ def _half_cauchy(
     torch.Tensor
         The Cauchy log density at location zero plus ``log 2`` where
         ``value >= 0``, and ``-inf`` elsewhere.
+
+    Notes
+    -----
+    The density is finite only where ``scale`` is positive and finite: it is
+    `_cauchy`'s, with the same term ``log(scale)``, or ``-inf``.
     """
     value = torch.as_tensor(value, dtype=scale.dtype, device=scale.device)
     density = _cauchy(value, None, scale) + math.log(2)
@@ -406,6 +454,16 @@ def distribution_log_density(
 
 normal_log_density = formula_log_density(_normal)
 """The normal log density, validating as torch does."""
+
+log_normal_log_density = distribution_log_density(
+    torch.distributions.LogNormal, ("loc", "scale")
+)
+"""The log normal log density, the class's own.
+
+It is ``0 - log(value)`` plus the normal log density of ``log(value)``, which
+``torch.distributions.Normal`` computes as `_normal` does. The density is
+finite only where ``scale`` is positive and finite and ``loc`` is finite,
+since that term is infinite or NaN elsewhere at every point."""
 
 laplace_log_density = formula_log_density(_laplace)
 """The laplace log density, validating as torch does."""

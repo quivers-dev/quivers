@@ -400,7 +400,7 @@ experiment trial
 
 def test_deduction_constructor_uses_the_existing_constructor_keyword() -> None:
     source = """deduction signature Facts
-    constructor silent : Int * Int -> Item
+    constructor silent : Int, Int -> Item
 """
     assert [
         (span.text, span.token)

@@ -165,3 +165,80 @@ static assert true
 """
     with pytest.raises(QiecDiagnosticError, match="starts on the line after"):
         compile_source(source)
+
+
+STRUCTURAL_FORMS = """
+meta define gen() : Seq[SynDecl] !{} =
+    let pair = ([| {a : Int, b : Int} |] : SynType)
+    let choice = ([| <one : Int, none> |] : SynType)
+    let int = ([| Int |] : SynType)
+    let swap = CompReturn(([| {a = r.b, b = r.a} |] : SynValue))
+    let widen = CompReturn(([| {(r \\ a) with a = 7} |] : SynValue))
+    let picked = CompReturn(([| (<one = n> : <one : Int, none>) |] : SynValue))
+    let skipped = CompReturn(([| <none> |] : SynValue))
+    let pure_row = RowClosed(SeqNil)
+    let record = SeqCons(Param("r", pair), SeqNil)
+    return SeqCons(DeclComputation("swap", SeqNil, record, pair, pure_row, swap), SeqCons(DeclComputation("widen", SeqNil, record, pair, pure_row, widen), SeqCons(DeclComputation("pick", SeqNil, SeqCons(Param("n", int), SeqNil), choice, pure_row, picked), SeqCons(DeclComputation("skip", SeqNil, SeqNil, choice, pure_row, skipped), SeqNil))))
+
+$gen()
+
+define swapped() : Int !{} =
+    let r <- swap({a = 1, b = 2})
+    return 10 * r.a + r.b
+
+define widened() : Int !{} =
+    let r <- widen({a = 1, b = 2})
+    return 10 * r.a + r.b
+
+define read(c : <one : Int, none>) : Int !{} =
+    case c
+        one(n) =>
+            return n
+        none =>
+            return 0 - 1
+
+define chosen() : Int !{} =
+    let c <- pick(4)
+    let n <- read(c)
+    return n
+
+define passed() : Int !{} =
+    let c <- skip()
+    let n <- read(c)
+    return n
+"""
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [("swapped", 21), ("widened", 72), ("chosen", 4), ("passed", -1)],
+)
+def test_records_extensions_injections_and_ascriptions_are_quoted(
+    entry: str, expected: int
+) -> None:
+    assert int(run(compile_source(STRUCTURAL_FORMS), entry)) == expected
+
+
+SUM_CASE = """
+meta define gen() : Seq[SynDecl] !{} =
+    let int = ([| Int |] : SynType)
+    let sum = ([| Int + Int |] : SynType)
+    let body = ([|
+        case e
+            inj[0](n) =>
+                return n
+            inj[1](m) =>
+                return 0 - m
+    |] : SynComp)
+    return SeqCons(DeclComputation("signed", SeqNil, SeqCons(Param("e", sum), SeqNil), int, RowClosed(SeqNil), body), SeqNil)
+
+$gen()
+
+define second() : Int !{} =
+    let n <- signed(inj[1](5))
+    return n
+"""
+
+
+def test_a_quoted_injection_pattern_keeps_its_position() -> None:
+    assert int(run(compile_source(SUM_CASE), "second")) == -5

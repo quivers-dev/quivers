@@ -82,7 +82,8 @@ def test_released_sources_migrate_to_sources_that_compile(path: str) -> None:
     migrated = release.migrate(_released(path))
     assert b"pair_weight" not in migrated
     assert b"conditional_log_prob" not in migrated
-    loads(migrated.decode("utf-8"))
+    current = compose_migration(release.TARGET_REVISION, "HEAD")(migrated)
+    loads(current.decode("utf-8"))
 
 
 @pytest.mark.parametrize(

@@ -175,13 +175,10 @@ _NUMPYRO_HELPER_IMPORTS: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
 
 
 #: Families that lower with a leading matrix-dimension positional in
-#: NumPyro (``LKJCholesky(dimension, concentration)`` /
-#: ``LKJ(dimension, concentration)``). The dimension comes from the
+#: NumPyro (``LKJCholesky(dimension, concentration)``). The dimension comes from the
 #: sample's event/codomain axis, which QVR carries on
 #: [`Plate.event_dims`][quivers.transpile.ir.Plate].
-_NUMPYRO_MATRIX_DIMENSION_FAMILIES: frozenset[str] = frozenset(
-    {"LKJCholesky", "LKJCorrelationFactor"}
-)
+_NUMPYRO_MATRIX_DIMENSION_FAMILIES: frozenset[str] = frozenset({"LKJCholesky"})
 
 
 class NumPyroRenderer(RendererBase):
@@ -1197,7 +1194,7 @@ class NumPyroRenderer(RendererBase):
           converting ``(total_count, probs)``;
         - `MatrixNormal` -> Cholesky ``scale_tril_row`` /
           ``scale_tril_column`` factors of the row/column covariances;
-        - `LKJCholesky` / `LKJCorrelationFactor` -> a leading
+        - `LKJCholesky` -> a leading
           matrix-dimension positional drawn from the event axis;
         - families NumPyro does not ship (`LogitNormal`, `HalfStudentT`,
           `ContinuousBernoulli`, ...) -> a bare call to the grafted
@@ -1462,8 +1459,7 @@ class NumPyroRenderer(RendererBase):
         arg_names: tuple[str, ...],
         plate: Plate,
     ) -> str:
-        """``LKJCholesky(<dim>, concentration=...)`` /
-        ``LKJ(<dim>, concentration=...)``.
+        """``LKJCholesky(<dim>, concentration=...)``.
 
         NumPyro's LKJ families require the correlation-matrix dimension
         as a leading positional argument. QVR carries it on the sample's

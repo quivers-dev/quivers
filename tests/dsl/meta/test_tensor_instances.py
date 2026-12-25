@@ -18,14 +18,13 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 import torch
 
-from quivers.dsl.meta import library as meta_library_module
-from quivers.dsl.meta.library import LIBRARY_DIRECTORY, LIBRARY_FILES, meta_library
+from quivers.dsl.meta.library import LIBRARY_DIRECTORY
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.source_files import source_overrides
 from quivers.qiec.module import QiecModule
 
 from tests.dsl.meta._support import as_int, compile_source, run
@@ -106,14 +105,14 @@ define flags_hash(a : Bool[World]) : Int !{} =
     Flags.hash(Flags(a))
 
 define blank_show() : String !{} =
-    Blank.show(Blank(for i : Fin 0, j : Fin 2. i + j))
+    Blank.show(Blank(for i : Fin 0, j : Fin 2. int(i) + int(j)))
 
 define hollow_show() : String !{} =
-    Blank.show(Hollow(for i : Fin 2, j : Fin 0. i + j))
+    Blank.show(Hollow(for i : Fin 2, j : Fin 0. int(i) + int(j)))
 
 define blank_hashes_differ() : Bool !{} =
-    let a <- Blank.hash(Blank(for i : Fin 0, j : Fin 2. i + j))
-    let b <- Blank.hash(Hollow(for i : Fin 2, j : Fin 0. i + j))
+    let a <- Blank.hash(Blank(for i : Fin 0, j : Fin 2. int(i) + int(j)))
+    let b <- Blank.hash(Hollow(for i : Fin 2, j : Fin 0. int(i) + int(j)))
     return a != b
 
 define rows_ord_2_3(a : Int[Fin 2], b : Int[Fin 3]) : Int !{} =
@@ -135,7 +134,7 @@ define row_show(a : Int[Fin 3]) : String !{} =
     Row.show[3](Row[3](a))
 
 define empty_rows_ord() : Int !{} =
-    Row.ord[0, 2](Row[0](for i : Fin 0. i), Row[2](for i : Fin 2. i))
+    Row.ord[0, 2](Row[0](for i : Fin 0. int(i)), Row[2](for i : Fin 2. int(i)))
 """
 """Families with tensor fields over positional, named, and mixed axes."""
 
@@ -338,21 +337,13 @@ REVERSED = (
 
 
 @pytest.fixture
-def reversed_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def reversed_library() -> Iterator[None]:
     """The meta library with each axis's enumeration order reversed."""
-    for name in LIBRARY_FILES:
-        text = (LIBRARY_DIRECTORY / name).read_text()
-        if name == "deriving.qvr":
-            assert text.count(ORDINALS) == 1
-            text = text.replace(ORDINALS, REVERSED)
-        (tmp_path / name).write_text(text)
-    monkeypatch.setattr(meta_library_module, "LIBRARY_DIRECTORY", tmp_path)
-    meta_library.cache_clear()
-    try:
+    path = LIBRARY_DIRECTORY / "deriving.qvr"
+    text = path.read_text(encoding="utf-8")
+    assert text.count(ORDINALS) == 1
+    with source_overrides({path: text.replace(ORDINALS, REVERSED).encode("utf-8")}):
         yield
-    finally:
-        monkeypatch.undo()
-        meta_library.cache_clear()
 
 
 MUTATION_PROBE = """index World = Here | There

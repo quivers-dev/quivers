@@ -26,7 +26,9 @@ object A : FinSet 3
 object B : FinSet 2
 object Row : FinSet 4
 morphism W : A -> B [role=parameter] ~ Normal(loc=0.5, scale=2.0)
-program p : Row -> Row
+object Values : Real 1
+
+program p : Row -> Values
     let v : Row <- sample W
     return v
 export p
@@ -90,7 +92,7 @@ def test_a_draw_that_passes_arguments_to_the_prior_is_refused() -> None:
     ) as raised:
         loads(source)
     assert raised.value.code == "qiec-program"
-    assert (raised.value.line, raised.value.column) == (6, 4)
+    assert (raised.value.line, raised.value.column) == (8, 4)
 
 
 @pytest.mark.parametrize("init", ["~ Normal(loc=0.0, scale=1.0)", "~ Normal"])

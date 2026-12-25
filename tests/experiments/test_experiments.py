@@ -493,6 +493,6 @@ experiment bad_return
 
     assert main(["experiment", "run", f"{source}:bad_return"]) == 1
     diagnostic = capsys.readouterr().err
-    assert f"{source}:1:0: [qiec-kind]" in diagnostic
+    assert f"{source}:1:0: [qiec-type]" in diagnostic
     assert "Bool" in diagnostic and "Int" in diagnostic
     assert "Traceback" not in diagnostic

@@ -75,7 +75,7 @@ define spin(x : Real) : Real !{} =
     spin(x)
 
 effect Choice
-    choose : Unit -> Bool
+    choose : Bool
 
 instance choice : Choice
 

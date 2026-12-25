@@ -1,0 +1,47 @@
+{
+ "package": "quivers 0.97.0",
+ "files": {
+  "trees.qvr": "export family Tree : Type deriving (Fold)\n    constructor Leaf : Int -> Tree\n    constructor Two : (Tree * Int) -> Tree\n",
+  "main.qvr": "import trees as T\n\nfamily Held : Type\n    constructor Holds : T.Tree * Int -> Held\n\ndefine bump(x : T.Tree) : T.Tree !{} =\n    T.Tree.fold[T.Tree](leaf, two, x)\nwhere\n    define leaf(n : Int) : T.Tree !{} =\n        return T.Leaf(n + 1)\n    define two(q : T.Tree * Int) : T.Tree !{} =\n        return T.Two(q)\n\nexport define answer() : Held !{} =\n    let leaf <- bump(T.Leaf(5))\n    let kept <- bump(T.Two((leaf, 10)))\n    return Holds(kept, 7)\n"
+ },
+ "value": {
+  "constructor": "f24cd06adb00da450eaea23ea1607b743e2c62962c2647403f2b10a38a782144",
+  "fields": [
+   {
+    "constructor": "ab82f1417213a1060299f1560abc99c3bd8a7c8c0e0f4cd8b64f127c6778199d",
+    "fields": [
+     [
+      {
+       "constructor": "b7013161389c3c92c8efd05db293e806d7e1ad7feabbf0118f838e33ebbd7e13",
+       "fields": [
+        6
+       ]
+      },
+      10
+     ]
+    ]
+   },
+   7
+  ]
+ },
+ "constructors": [
+  {
+   "identity": "b7013161389c3c92c8efd05db293e806d7e1ad7feabbf0118f838e33ebbd7e13",
+   "family": "trees:Tree",
+   "name": "trees:Leaf",
+   "arity": 1
+  },
+  {
+   "identity": "ab82f1417213a1060299f1560abc99c3bd8a7c8c0e0f4cd8b64f127c6778199d",
+   "family": "trees:Tree",
+   "name": "trees:Two",
+   "arity": 1
+  },
+  {
+   "identity": "f24cd06adb00da450eaea23ea1607b743e2c62962c2647403f2b10a38a782144",
+   "family": "Held",
+   "name": "Holds",
+   "arity": 2
+  }
+ ]
+}

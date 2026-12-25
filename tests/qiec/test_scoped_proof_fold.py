@@ -477,7 +477,7 @@ syntax Binders
     applications = plan.applications()
 
     def variable(index: int) -> Term:
-        return Term(op="BoundVar", args=(index,))
+        return Term(op="BoundVar", args=("Expr", index))
 
     core = Term(op="Pair", args=(variable(1), variable(0)))
     term = Term(op="Outer", args=(Term(op="Inner", args=(core,)),))

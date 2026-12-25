@@ -288,7 +288,6 @@ _FAMILY_META_LOOKUP = [
     ("Independent", ConditionalIndependent),
     ("Transformed", ConditionalTransformed),
     ("Truncated", Truncated),
-    ("LKJCorrelationFactor", LKJCorrelationFactor),
 ]
 
 
@@ -308,7 +307,7 @@ def test_family_meta_resolves_to_real_class(qvr_name: str, expected_cls: type) -
     assert meta.quivers_class.__module__ == "quivers.continuous.families"
 
 
-def test_family_meta_carries_all_thirteen_phase_a_entries() -> None:
+def test_family_meta_carries_the_phase_a_laws() -> None:
     for qvr_name, _ in _FAMILY_META_LOOKUP:
         assert qvr_name in FAMILY_META
 

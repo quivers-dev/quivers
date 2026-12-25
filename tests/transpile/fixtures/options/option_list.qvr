@@ -1,7 +1,9 @@
 # Exercises OptionList (`key=[...]`).
 object Obs : FinSet 4
 object Comp : FinSet 3
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let probs <- sample Dirichlet(concentration=concentration) [over=Comp]
     return probs
 export prog

@@ -22,6 +22,7 @@ from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints, biject_to, transform_to
 from torch.distributions.distribution import Distribution
 from torch.distributions.transforms import Transform, SigmoidTransform
+from quivers.continuous.supports import stated_support
 from quivers._positions import (
     anywhere,
     demand,
@@ -332,7 +333,7 @@ class PointMass(Measure):
         -------
         _constraints.Constraint
             Constraint describing valid response values."""
-        return _constraints.real
+        return stated_support("PointMass")
 
     @property
     def mean(self) -> Tensor:
@@ -1416,7 +1417,7 @@ class Pushforward(Measure):
         -------
         _constraints.Constraint
             Constraint describing valid response values."""
-        return _constraints.real
+        return stated_support("Transformed")
 
     def log_normalizer(self) -> Tensor:
         """Preserve the base measure's raw mass under the bijection.
@@ -1490,7 +1491,10 @@ class Pushforward(Measure):
         """
         from quivers.continuous._atoms import atom_reference
 
-        return atom_reference(self.base, self.bijector.inverse(value))
+        if self.event_shape:
+            return atom_reference(self.base, self.bijector.inverse(value))
+        x, _, valid = self.bijector._score_point(value, inverse=True)
+        return valid & atom_reference(self.base, x)
 
     def log_atom_mass(self, value: Tensor) -> Tensor:
         """Transport singleton masses without a density Jacobian.
@@ -1507,7 +1511,10 @@ class Pushforward(Measure):
         """
         from quivers.continuous._atoms import log_atom_mass
 
-        return log_atom_mass(self.base, self.bijector.inverse(value))
+        if self.event_shape:
+            return log_atom_mass(self.base, self.bijector.inverse(value))
+        x, _, valid = self.bijector._score_point(value, inverse=True)
+        return torch.where(valid, log_atom_mass(self.base, x), -torch.inf)
 
     def log_prob(self, value: Tensor) -> Tensor:
         """Raw log density or mass at the evaluation points.
@@ -1533,23 +1540,22 @@ class Pushforward(Measure):
             safe_log_prob,
         )
 
-        x = self.bijector.inverse(value)
         if self.event_shape:
             if self._atomicity == "discrete":
-                return self.base.log_prob(x)
+                return self.base.log_prob(self.bijector.inverse(value))
             if self._atomicity == "mixed":
                 raise NotImplementedError(
                     "mixed vector transport requires a stratified reference measure"
                 )
-            determinant = self.bijector.inverse_log_det_jacobian(value)
-            dims = len(self.base.event_shape) - self.bijector.jacobian_event_dim
-            if dims:
-                determinant = determinant.sum(tuple(range(-dims, 0)))
-            return self.base.log_prob(x) + determinant
+            x, determinant, valid = self.bijector._score_point(
+                value, inverse=True, event_rank=len(self.base.event_shape)
+            )
+            return torch.where(valid, self.base.log_prob(x) + determinant, -torch.inf)
+        x, log_det, valid = self.bijector._score_point(value, inverse=True)
         atomic = atom_reference(self.base, x)
-        base_lp = safe_log_prob(self.base, x, active=~atomic)
-        log_det = self.bijector.inverse_log_det_jacobian(value)
-        return torch.where(atomic, log_atom_mass(self.base, x), base_lp + log_det)
+        base_lp = safe_log_prob(self.base, x, active=valid & ~atomic)
+        score = torch.where(atomic, log_atom_mass(self.base, x), base_lp + log_det)
+        return torch.where(valid, score, -torch.inf)
 
     def sample(self, sample_shape: torch.Size = torch.Size()) -> Tensor:
         """Draws from the normalized law with leading sample dimensions.
@@ -1570,9 +1576,10 @@ class Pushforward(Measure):
 class Mixture(Measure):
     """Finite mixture of arbitrary-family components.
 
-    `weights` is a vector summing to one (or, in the sub-measure
-    regime, any non-negative vector; the total mass is the sum).
-    `components` is a list of `Distribution` instances, possibly of
+    `weights` is a vector of finite nonnegative numbers, which need not
+    sum to one: the mixture is the measure `sum_k w_k mu_k` of its
+    components `mu_k`, and its total mass is `sum_k w_k |mu_k|`, which a
+    sample or observe boundary divides out. `components` is a list of `Distribution` instances, possibly of
     different families and possibly including
     [`PointMass`][quivers.continuous.measure.PointMass] for
     inflation / hurdle structure.
@@ -1662,7 +1669,7 @@ class Mixture(Measure):
         -------
         _constraints.Constraint
             Constraint describing valid response values."""
-        return _constraints.real
+        return stated_support("Mixture")
 
     def _log_weights(self) -> Tensor:
         """The log of each mixing weight, ``-inf`` for a zero weight.

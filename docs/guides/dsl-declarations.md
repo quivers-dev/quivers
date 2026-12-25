@@ -367,7 +367,9 @@ morphism cell : Feature * Hidden -> Hidden [role=function, param_source=mlp(16, 
   at its output: every input goes to a point mass. A program calls it as a value,
   `let z = proj(x)`, with one argument per factor of its domain, and never draws from
   it, so `let z <- sample proj(x)` is refused. In a chain it composes like any morphism,
-  and as the cell of a scan it gives a deterministic recurrence.
+  and as the cell of a scan it gives a deterministic recurrence. An exported function, or
+  a chain that ends in one, has a value and no density, since a point mass has none on a
+  real space, so `log_prob` is refused.
 - **Weights as point estimates.** Its weights are parameters of the compiled program,
   fit by whatever objective trains the model, as a network kernel's are. The checked
   core reads them as typed program inputs (`proj_param_weight`, `proj_param_bias`, and
@@ -530,8 +532,8 @@ deduction CCG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6, tolera
 ```
 
 - **`atoms NAME, NAME, ...`** lists the constructor symbols. In a rule pattern an
-  identifier that is neither a declared atom nor a numeral is a pattern variable,
-  whatever its spelling, and a variable that occurs twice in a rule must match the same
+  identifier that is neither a declared atom, a constructor in scope nor a numeral is a
+  pattern variable, whatever its spelling, and a variable that occurs twice in a rule must match the same
   term at both occurrences. A declared atom in a slot for a chart position, such as the first
   two slots of `span`, is a compile error naming the rule and the identifier. A premise
   or conclusion that is a bare variable, and does not also occur inside a term of the
@@ -1031,7 +1033,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 effect Abort[E : Type]
     abort : E -> Unit

@@ -6,7 +6,7 @@ family Code(t : Rep) : Type
     constructor ReadFlag : Code(Bit)
     constructor ReadBool : Code(Bit)
     constructor Callee : Code(Function(Bit, WordRep))
-    constructor Invoke[a : Rep, b : Rep] : Code(Function(a, b)) * Code(a) -> Code(b)
+    constructor Invoke[a : Rep, b : Rep] : Code(Function(a, b)), Code(a) -> Code(b)
 
 object Token : FinSet 3
 object Mass : Real 1

@@ -12,7 +12,9 @@ from tests.transpile import _docker
 
 SOURCE = """
 object Row : FinSet 3
-program half_t(scale: Real) : Row -> Row
+object Values : Real 1
+
+program half_t(scale: Real) : Row -> Values
     observe y : Row <- HalfStudentT(df=3.0, scale=scale)
     return y
 export half_t

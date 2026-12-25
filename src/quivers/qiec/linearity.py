@@ -490,9 +490,7 @@ def _reaches(
             term.otherwise, env, pending, stack, fuel
         )
     if isinstance(term, Case):
-        return any(
-            _reaches(branch.body, env, pending, stack, fuel) for branch in term.branches
-        )
+        return any(_reaches(body, env, pending, stack, fuel) for body in term.bodies)
     if isinstance(term, Handle):
         return _reaches(term.computation, env, pending, stack, fuel)
     if isinstance(term, NewInstance | Mask | WithTraceAddresses):
@@ -545,11 +543,7 @@ def _shot_paths(term: Computation, env: _Env, fuel: list[int]) -> list[list[_Abs
             term.otherwise, env, fuel
         )
     if isinstance(term, Case):
-        return [
-            path
-            for branch in term.branches
-            for path in _shot_paths(branch.body, env, fuel)
-        ]
+        return [path for body in term.bodies for path in _shot_paths(body, env, fuel)]
     return [[_UNKNOWN, _UNKNOWN]] if _resumes(term) else [[]]
 
 
@@ -617,8 +611,8 @@ def _requests_and_continuations(
         yield from _requests_and_continuations(term.then, pending)
         yield from _requests_and_continuations(term.otherwise, pending)
     elif isinstance(term, Case):
-        for branch in term.branches:
-            yield from _requests_and_continuations(branch.body, pending)
+        for body in term.bodies:
+            yield from _requests_and_continuations(body, pending)
 
 
 def _copies(

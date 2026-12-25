@@ -112,6 +112,33 @@ type TestKind = Literal["test", "property", "example"]
 """What declared a test body."""
 
 
+class TestInstance(dx.Model):
+    """The application of a functor that a test of the functor's body runs at.
+
+    Parameters
+    ----------
+    application
+        The applied module, as the tested file names it from its top level.
+    file
+        The file that declares the test.
+    line
+        The 1-based line of the application, in the tested file.
+    col
+        The 0-based column of the application.
+    flat_line
+        The line the test has in the flat program, whose scope writes the
+        names its reports mention.
+    """
+
+    __test__ = False
+
+    application: str
+    file: str
+    line: int = 0
+    col: int = 0
+    flat_line: int = 0
+
+
 class TestDecl(dx.Model):
     """A ``test``, ``property``, or ``example`` declaration.
 
@@ -133,6 +160,9 @@ class TestDecl(dx.Model):
         of that declaration; ``""`` otherwise.
     docs
         The declaration's own doc comment lines.
+    instance
+        For a test of a functor's body, the application it runs at; its
+        ``name`` then starts with the application's.
     line
         The 1-based source line.
     col
@@ -148,6 +178,7 @@ class TestDecl(dx.Model):
     options: tuple[OptionEntry, ...] = ()
     subject: str = ""
     docs: tuple[str, ...] = ()
+    instance: TestInstance | None = None
     line: int = 0
     col: int = 0
 
@@ -156,6 +187,7 @@ __all__ = [
     "TestBinder",
     "TestDecl",
     "TestExpect",
+    "TestInstance",
     "TestKind",
     "TestLet",
     "TestStep",

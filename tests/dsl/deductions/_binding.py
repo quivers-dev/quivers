@@ -7,9 +7,9 @@ object Word : FinSet 8
 
 family Term : Type deriving (Eq)
     constructor Const : String -> Term
-    constructor Unary : String * Term -> Term
-    constructor Node : String * Term * Term -> Term
-    constructor Spanned : Int * Int * Term * Term -> Term
+    constructor Unary : String, Term -> Term
+    constructor Node : String, Term, Term -> Term
+    constructor Spanned : Int, Int, Term, Term -> Term
     constructor Index : Int -> Term
 
 meta define konst(constructor : String, label : String) : MorphClause !{} =

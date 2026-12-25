@@ -210,7 +210,9 @@ define robustify(x : Real) : Real !{} =
 
 object Row : FinSet 8
 
-program observations : Row -> Row
+object Values : Real 1
+
+program observations : Row -> Values
     let location <- sample Normal(loc=0.0, scale=2.0)
     let scale <- sample HalfNormal(scale=1.0)
     let centre <- robustify(location)
@@ -243,7 +245,7 @@ flowchart TB
     subgraph CORE["Checked interchange boundary"]
         direction LR
         A -->|elaborate + check| Q["QIEC module<br/><small>qiec-core/v1alpha2</small>"]
-        Q -->|serialize| J["qiec-json/v3"]
+        Q -->|serialize| J["qiec-json/v4"]
     end
     subgraph CONSUMERS["Consumers"]
         direction LR

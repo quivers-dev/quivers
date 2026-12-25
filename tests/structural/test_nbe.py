@@ -137,9 +137,9 @@ def _shift(term: Term, amount: int, cutoff: int = 0) -> Term:
         The shifted term.
     """
     if term.op == "BoundVar":
-        index = term.args[0]
+        index = term.args[1]
         assert isinstance(index, int)
-        return bound_var(index + amount if index >= cutoff else index)
+        return bound_var("Term", index + amount if index >= cutoff else index)
     if term.op == "Const":
         return term
     binds = {"Lam": (1,), "Bind": (0, 1)}.get(term.op, (0,) * len(term.args))
@@ -170,11 +170,11 @@ def _subst(term: Term, index: int, value: Term) -> Term:
         The result.
     """
     if term.op == "BoundVar":
-        found = term.args[0]
+        found = term.args[1]
         assert isinstance(found, int)
         if found == index:
             return _shift(value, index)
-        return bound_var(found - 1 if found > index else found)
+        return bound_var("Term", found - 1 if found > index else found)
     if term.op == "Const":
         return term
     binds = {"Lam": (1,), "Bind": (0, 1)}.get(term.op, (0,) * len(term.args))
@@ -256,7 +256,7 @@ def _expand(term: Term, type_: Term, context: tuple[Term, ...]) -> Term:
             body = term.args[0]
             assert isinstance(body, Term)
             return Term(op="Lam", args=(_expand(body, codomain, (*context, domain)),))
-        applied = Term(op="App", args=(_shift(term, 1), bound_var(0)))
+        applied = Term(op="App", args=(_shift(term, 1), bound_var("Term", 0)))
         return Term(op="Lam", args=(_expand(applied, codomain, (*context, domain)),))
     if type_.op == "Prod":
         left, right = type_.args
@@ -296,7 +296,7 @@ def _expand(term: Term, type_: Term, context: tuple[Term, ...]) -> Term:
                     _expand(rest, type_, (*context, bound)),
                 ),
             )
-        returned = Term(op="Ret", args=(bound_var(0),))
+        returned = Term(op="Ret", args=(bound_var("Term", 0),))
         return Term(
             op="Bind",
             args=(
@@ -455,12 +455,17 @@ def _law_instance(rng: random.Random, term: Term, type_: Term) -> Term:
         constant = Term(op="Const", args=("c",))
         return Term(
             op="App",
-            args=(Term(op="Lam", args=(weaken(term, 1, SIGNATURE),)), constant),
+            args=(Term(op="Lam", args=(weaken(term, ("Term",), SIGNATURE),)), constant),
         )
     if choice == "eta" and type_.op == "Arr":
         return Term(
             op="Lam",
-            args=(Term(op="App", args=(weaken(term, 1, SIGNATURE), bound_var(0))),),
+            args=(
+                Term(
+                    op="App",
+                    args=(weaken(term, ("Term",), SIGNATURE), bound_var("Term", 0)),
+                ),
+            ),
         )
     if choice == "pairing" and type_.op == "Prod":
         return Term(
@@ -468,12 +473,19 @@ def _law_instance(rng: random.Random, term: Term, type_: Term) -> Term:
             args=(Term(op="Fst", args=(term,)), Term(op="Snd", args=(term,))),
         )
     if type_.op == "T":
-        return Term(op="Bind", args=(term, Term(op="Ret", args=(bound_var(0),))))
+        return Term(
+            op="Bind", args=(term, Term(op="Ret", args=(bound_var("Term", 0),)))
+        )
     constant = Term(op="Const", args=("d",))
     return instantiate(
         Term(
             op="Fst",
-            args=(Term(op="Pair", args=(weaken(term, 1, SIGNATURE), bound_var(0))),),
+            args=(
+                Term(
+                    op="Pair",
+                    args=(weaken(term, ("Term",), SIGNATURE), bound_var("Term", 0)),
+                ),
+            ),
         ),
         (constant,),
         SIGNATURE,
@@ -505,13 +517,13 @@ def test_unequal_terms_are_told_apart(normalizer: Normalizer) -> None:
             Term(
                 op="Pair",
                 args=(
-                    Term(op="Snd", args=(bound_var(0),)),
-                    Term(op="Fst", args=(bound_var(0),)),
+                    Term(op="Snd", args=(bound_var("Term", 0),)),
+                    Term(op="Fst", args=(bound_var("Term", 0),)),
                 ),
             ),
         ),
     )
-    same = Term(op="Lam", args=(bound_var(0),))
+    same = Term(op="Lam", args=(bound_var("Term", 0),))
     assert not normalizer.equal_modulo(
         Term(op="App", args=(swap, Term(op="Pair", args=(c, d)))),
         Term(op="App", args=(same, Term(op="Pair", args=(c, d)))),
@@ -522,13 +534,13 @@ def test_eta_expansion_follows_the_type(normalizer: Normalizer) -> None:
     """Pin the long forms of a function, a pair, and a computation constant."""
     succ = Term(op="Const", args=("succ",))
     assert normalizer.normalize(succ) == Term(
-        op="Lam", args=(Term(op="App", args=(succ, bound_var(0))),)
+        op="Lam", args=(Term(op="App", args=(succ, bound_var("Term", 0))),)
     )
     f = Term(op="Const", args=("f",))
     c = Term(op="Const", args=("c",))
     applied = Term(op="App", args=(f, c))
     assert normalizer.normalize(applied) == Term(
-        op="Bind", args=(applied, Term(op="Ret", args=(bound_var(0),)))
+        op="Bind", args=(applied, Term(op="Ret", args=(bound_var("Term", 0),)))
     )
     assert canonical_type(
         normalizer._type(*normalizer.derive(Term(op="Const", args=("id",))))

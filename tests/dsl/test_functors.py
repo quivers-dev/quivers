@@ -95,8 +95,7 @@ module Discourse(W : WorldModel)
     assert caught.value.code == "module-abstraction"
     message = str(caught.value)
     assert (
-        "constructor 'main.Boolean:Here' builds main.Boolean:World, "
-        "but main.Discourse#W:World is expected"
+        "constructor 'Boolean.Here' builds Boolean.World, but W.World is expected"
     ) in message
 
 
@@ -130,7 +129,7 @@ define leak(n : Int) : Bool !{} =
 """
         )
     assert caught.value.code == "module-abstraction"
-    assert "(main.Boolean:>main.WorldModel)#main.Sealed:World" in str(caught.value)
+    assert "but Sealed.World is expected" in str(caught.value)
 
 
 def test_a_sealed_module_runs_through_its_signature() -> None:
@@ -229,7 +228,10 @@ def test_two_applications_of_a_generative_functor_are_distinct_modules() -> None
         "main.Prior(main.Ints)#main.G1:weight",
         "main.Prior(main.Ints)#main.G2:weight",
     } <= names
-    with pytest.raises(QiecDiagnosticError, match="expected main.Prior"):
+    with pytest.raises(
+        QiecDiagnosticError,
+        match="call to 'G2.same' argument 0: expected G2.Item, got G1.Item",
+    ):
         loads(
             PRIOR
             + """
@@ -324,7 +326,7 @@ def test_modules_defined_in_terms_of_themselves_are_refused() -> None:
     with pytest.raises(ModuleError) as caught:
         loads(WORLD_MODEL + "\nmodule A = B\nmodule B = A\n")
     assert caught.value.code == "module-recursion"
-    assert "main.A -> main.B -> main.A" in str(caught.value)
+    assert "A -> B -> A" in str(caught.value)
 
 
 def test_effects_in_a_signature_link_by_installation() -> None:

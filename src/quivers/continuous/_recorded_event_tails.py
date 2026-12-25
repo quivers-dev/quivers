@@ -32,7 +32,7 @@ import torch
 from torch import Tensor
 from torch.distributions import Distribution, StudentT, VonMises
 
-from quivers._positions import anywhere, demand, entry_count, largest
+from quivers._positions import anywhere, demand, entry_count, largest, reject_unless
 from quivers._quadrature_constants import _NODES_8, _WEIGHTS_8
 from quivers.continuous._beta_tails import log_beta_tails, tensor_beta_fraction
 from quivers.continuous._closed_probability import _log_gamma_increment
@@ -216,15 +216,16 @@ def log_student_t_tails(
         df.double(), loc.double(), scale.double(), value.double()
     )
     demand(
+        ~point.isnan(), lambda: ValueError("Student-t tails require a non-NaN point")
+    )
+    reject_unless(
         torch.isfinite(nu)
         & (nu > 0)
         & torch.isfinite(mu)
         & torch.isfinite(sigma)
-        & (sigma > 0)
-        & ~point.isnan(),
+        & (sigma > 0),
         lambda: ValueError(
-            "Student-t tails require positive finite df and scale, a finite "
-            "location, and a non-NaN point"
+            "Student-t tails require positive finite df and scale and a finite location"
         ),
     )
     finite = torch.isfinite(point)
@@ -476,10 +477,12 @@ def log_von_mises_tails(
         loc.double(), concentration.double(), value.double()
     )
     demand(
-        torch.isfinite(mu) & torch.isfinite(kappa) & (kappa > 0) & ~point.isnan(),
+        ~point.isnan(), lambda: ValueError("von Mises tails require a non-NaN point")
+    )
+    reject_unless(
+        torch.isfinite(mu) & torch.isfinite(kappa) & (kappa > 0),
         lambda: ValueError(
-            "von Mises tails require a finite location, a positive finite "
-            "concentration, and a non-NaN point"
+            "von Mises tails require a finite location and a positive finite concentration"
         ),
     )
     inside = (point > -math.pi) & (point < math.pi)

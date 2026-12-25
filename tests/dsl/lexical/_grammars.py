@@ -16,24 +16,24 @@ syntax Sem
         Term : object
         Type : object
     constructors
-        E : -> Type
-        T : -> Type
+        E : Type
+        T : Type
         Arr : Type, Type -> Type
         Lam : (x : Term).Term -> Term
         App : Term, Term -> Term
         And : Term, Term -> Term
-        john : -> Term
-        mary : -> Term
-        sleeps : -> Term
-        snores : -> Term
-        sees : -> Term
-        likes : -> Term
-        dog : -> Term
-        cat : -> Term
-        big : -> Term
-        old : -> Term
-        quickly : -> Term
-        loudly : -> Term
+        john : Term
+        mary : Term
+        sleeps : Term
+        snores : Term
+        sees : Term
+        likes : Term
+        dog : Term
+        cat : Term
+        big : Term
+        old : Term
+        quickly : Term
+        loudly : Term
 
 judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
     rule var : lookup(ctx, i, A) |- Ty(ctx, Term.var(i), A)

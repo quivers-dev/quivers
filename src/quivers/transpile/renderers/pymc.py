@@ -8,6 +8,7 @@ variables.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import pathlib
 
 import torch.distributions.constraints as c
@@ -18,7 +19,11 @@ from quivers.dsl.ast_nodes import (
     MorphismDecl,
 )
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
-from quivers.transpile._builtin_spellings import _probability_builtins_used
+from quivers.dsl.ast_nodes import LetExprCall, LetExprVar
+from quivers.transpile._builtin_spellings import (
+    FINITE_POSITION,
+    _probability_builtins_used,
+)
 
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._pipeline import (
@@ -30,6 +35,7 @@ from quivers.qiec.tensor_kernels import KernelNative
 from quivers.transpile.renderers._ranks import name_rank_map, tensor_kernels_called
 from quivers.transpile.renderers._python_helpers import (
     MarginalizeBody,
+    _symbolic_index,
     folds_natively,
     PyCtx,
     arg_expr,
@@ -95,7 +101,6 @@ from quivers.transpile.renderers._base import (
     SchemaFragment,
     RenderContext,
     assert_no_dropped_param_map,
-    assert_no_dangling_refs,
     logit_weighted,
 )
 from quivers.transpile.renderers._qiec import (
@@ -196,7 +201,6 @@ class PyMCRenderer(RendererBase):
         panproto.Schema
             The target program, in the target grammar's theory.
         """
-        assert_no_dangling_refs(ir)
         assert_no_dropped_param_map(ir, self.target)
         proto = self.target_protocol()
         sb = proto.schema()
@@ -210,6 +214,9 @@ class PyMCRenderer(RendererBase):
             factor_towers=factor_tower_names(ir),
             name_plates=name_plate_map(ir),
         )
+        # A data argument can be shared (pymc.Data). Its value is known
+        # only when the model runs, just like the index of a native loop.
+        py.loop_indices.update(item.name for item in ir.inputs)
         bag = _PyMCCtx(ctx=ctx, py=py, ir=ir)
 
         # `module` root.
@@ -1602,7 +1609,17 @@ class PyMCRenderer(RendererBase):
         """Emit `<name> = <expr>` for a let-bound deterministic
         computation."""
         rhs = render_deterministic_python(ctx.py, node)
-        stmt = assignment(ctx.py, lhs_name=node.name, rhs=rhs)
+        name = node.name
+        if _symbolic_index(node.expr, ctx.py.loop_indices):
+            ctx.py.loop_indices.add(name)
+        if (
+            isinstance(node.expr, LetExprCall)
+            and node.expr.func == FINITE_POSITION
+            and isinstance(node.expr.args[0], LetExprVar)
+        ):
+            # The check returns an in-bounds index even off support.
+            name = node.expr.args[0].name
+        stmt = assignment(ctx.py, lhs_name=name, rhs=rhs)
         ctx.py.e(ctx.with_body, stmt, "child_of")
 
     def _emit_score_step(self, ctx: _PyMCCtx, node: IRScore) -> None:
@@ -1798,6 +1815,53 @@ def _unary_op(py: PyCtx, op: str, operand: str) -> str:
 _RUNTIME_PYMC_PATH = pathlib.Path(__file__).resolve().parent.parent / "runtime_pymc.py"
 
 
+def _in_source_order(
+    schema: panproto.Schema, vertices: Iterable[str]
+) -> tuple[str, ...]:
+    """Parsed vertices in the order their text has in the file.
+
+    A schema keeps its vertices in no order of their own, so a sequence read
+    off it differs from one process to the next.
+
+    Parameters
+    ----------
+    schema : panproto.Schema
+        The parsed schema.
+    vertices : Iterable[str]
+        The vertices.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The vertices by the byte each starts at, and by id where two start
+        together.
+    """
+
+    def position(vertex: str) -> tuple[int, str]:
+        """Where a vertex starts, and its id.
+
+        Parameters
+        ----------
+        vertex : str
+            The vertex.
+
+        Returns
+        -------
+        tuple[int, str]
+            The sort key.
+        """
+        return (
+            next(
+                int(item.value)
+                for item in schema.constraints_for(vertex)
+                if item.sort == "start-byte"
+            ),
+            vertex,
+        )
+
+    return tuple(sorted(vertices, key=position))
+
+
 def _load_runtime_pymc_helpers() -> tuple[panproto.Schema, tuple[str, ...]]:
     """Parse [`runtime_pymc.py`][quivers.transpile.runtime_pymc]
     through panproto's Python tree-sitter grammar at module-load time
@@ -1828,10 +1892,13 @@ def _load_runtime_pymc_helpers() -> tuple[panproto.Schema, tuple[str, ...]]:
         for edge in schema.edges
         if edge.src == module_id and edge.kind == "child_of"
     }
-    roots = tuple(
-        v.id
-        for v in schema.vertices
-        if v.kind == "function_definition" and v.id in children
+    roots = _in_source_order(
+        schema,
+        (
+            v.id
+            for v in schema.vertices
+            if v.kind == "function_definition" and v.id in children
+        ),
     )
     if not roots:
         raise RuntimeError(
@@ -1845,11 +1912,10 @@ def _load_runtime_pymc_helpers() -> tuple[panproto.Schema, tuple[str, ...]]:
 _RUNTIME_PYMC_SCHEMA, _RUNTIME_PYMC_ROOTS = _load_runtime_pymc_helpers()
 _RUNTIME_PYMC_REACHABLE = subtree_vertices(_RUNTIME_PYMC_SCHEMA, _RUNTIME_PYMC_ROOTS)
 
-#: The grafted vertices in the parsed schema's own vertex order, so a
-#: render assigns fresh ids, and the pretty printer emits the helper
-#: definitions, in a fixed sequence.
-_RUNTIME_PYMC_SUBTREE: tuple[str, ...] = tuple(
-    v.id for v in _RUNTIME_PYMC_SCHEMA.vertices if v.id in _RUNTIME_PYMC_REACHABLE
+#: The grafted vertices in source order, so a render assigns fresh ids, and
+#: the pretty printer emits the helper definitions, in a fixed sequence.
+_RUNTIME_PYMC_SUBTREE: tuple[str, ...] = _in_source_order(
+    _RUNTIME_PYMC_SCHEMA, _RUNTIME_PYMC_REACHABLE
 )
 
 
@@ -1943,6 +2009,7 @@ def _graft_runtime_pymc_helpers(py: PyCtx, *, probability_only: bool = False) ->
                         "_qvr_positive_parameter",
                         "_qvr_observation_status",
                         "_qvr_interval_upper",
+                        "_qvr_finite_position",
                         "_qvr_select",
                         "_qvr_bool_not",
                         "_qvr_index_fold",

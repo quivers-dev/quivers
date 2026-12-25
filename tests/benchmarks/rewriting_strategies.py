@@ -130,7 +130,9 @@ def every() -> Term:
     Term
         ``\\P. \\Q. Every(P, Q)``.
     """
-    return _lam(_lam(Term(op="Every", args=(bound_var(1), bound_var(0)))))
+    return _lam(
+        _lam(Term(op="Every", args=(bound_var("Term", 1), bound_var("Term", 0))))
+    )
 
 
 def adjective(name: str) -> Term:
@@ -148,7 +150,10 @@ def adjective(name: str) -> Term:
     """
     body = Term(
         op="And",
-        args=(_app(_const(name), bound_var(0)), _app(bound_var(1), bound_var(0))),
+        args=(
+            _app(_const(name), bound_var("Term", 0)),
+            _app(bound_var("Term", 1), bound_var("Term", 0)),
+        ),
     )
     return _lam(_lam(body))
 
@@ -166,9 +171,9 @@ def transitive(name: str) -> Term:
     Term
         ``\\O. \\S. S(\\x. O(\\y. name x y))``: object, then subject.
     """
-    inner = _app(_app(_const(name), bound_var(1)), bound_var(0))
-    object_scope = _lam(_app(bound_var(2), _lam(inner)))
-    return _lam(_lam(_app(bound_var(0), object_scope)))
+    inner = _app(_app(_const(name), bound_var("Term", 1)), bound_var("Term", 0))
+    object_scope = _lam(_app(bound_var("Term", 2), _lam(inner)))
+    return _lam(_lam(_app(bound_var("Term", 0), object_scope)))
 
 
 def meanings(subject: int, object_: int) -> tuple[list[Term], list[tuple[int, int]]]:
@@ -333,11 +338,13 @@ def measure(sizes: list[int], repeats: int) -> list[dict[str, object]]:
         }
         meanings_found = set()
         for name, run in runs.items():
-            times = []
+            times: list[float] = []
+            results: list[tuple[Term, int]] = []
             for _ in range(repeats):
                 start = perf_counter()
-                meaning, contractions = run()
+                results.append(run())
                 times.append(perf_counter() - start)
+            meaning, contractions = results[-1]
             meanings_found.add(meaning)
             records.append(
                 {

@@ -18,11 +18,11 @@ from tests.dsl.test_term_rule_guards import SOURCE
 
 
 PROGRAM = """
-program raw : Token -> Result
+program raw : Token -> Forms.Outcomes
     let rows = parse_outcomes(Forms, sentence, "{selector}")
     return rows
 
-program normalized : Token -> Result
+program normalized : Token -> Forms.Outcomes
     let rows = parse_normalized_outcomes(Forms, sentence, "{selector}")
     return rows
 

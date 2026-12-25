@@ -1,23 +1,37 @@
 """Compile nonlexical deductions to typed weighted-chart fixed points.
 
-A round computes ``axioms + rules(previous)`` in the declared semiring:
-every sum and product is the deduction's search and collector, which
-carry the semiring as data, so nothing here depends on which semiring it
-is. Keeping the previous chart's keys, with zero weights before
-accumulation, gives a stable order for comparing the entire chart.
+After round ``k`` the chart holds, for each item, the sum of the weights
+of its derivations of height at most ``k``. Every sum and product is the
+deduction's search and collector, which carry the semiring as data, so
+nothing here depends on which semiring it is.
 
-Beside its weight each entry counts the derivations of nonzero weight of
-height at most the round, a structural number in the counting semiring.
-The iteration stops when two rounds agree in every weight, exactly or
-within the declared tolerance, or in every count. Equal counts mean no
-derivation of the next height, hence none higher (a derivation's
-subderivations have nonzero weight when it has, since the zero
-annihilates), so the chart sums every derivation: a certified stop.
-Agreeing weights certify only in exact arithmetic, where a fixed point
-reached from below is the least one; in rounded arithmetic they are a
-stop by a control, which the settlement refuses or reports. No
-proof-height cutoff is involved; nonconvergent systems exhaust the
-caller's execution budget.
+A round adds only the derivations of its own height. Write ``W_k`` for
+the chart after round ``k`` and ``D_k`` for what round ``k`` added.
+``D_1`` holds the axioms, the facts and the premise-free rules. A
+derivation of height ``k + 1`` has a premise of height exactly ``k``;
+let ``p`` be the first. The premises before ``p`` have height at most
+``k - 1``, and those after it at most ``k``, so for each rule and each
+``p``, reading ``W_{k-1}`` before ``p``, ``D_k`` at ``p`` and ``W_k``
+after it finds every such derivation once. By distributivity their sum
+is ``D_{k+1}``, and ``W_{k+1} = W_k + D_{k+1}`` is ``axioms +
+rules(W_k)``, the iteration that recomputes every round. No
+subtraction is used, so this holds in any semiring.
+
+The iteration stops when a round adds nothing, or when the chart's
+weights agree across a round, exactly or within the declared tolerance.
+A round whose premises all combine to nothing leaves the next one no new
+premise, so no later round adds anything: a certified stop. A deduction
+requires a zero-sum-free semiring, so no sum of derivations is lost to
+cancellation. Agreeing weights certify only in exact arithmetic, where a fixed point reached from below is the least one; in
+rounded arithmetic they are a stop by a control, which the settlement
+refuses or reports. No proof-height cutoff is involved; nonconvergent
+systems exhaust the caller's execution budget.
+
+The chart lists its items by the round that first added them, and those
+of one round by their structural order, so a listing does not depend on
+the order in which rules and premises are tried. An item enters in the
+first round in which an instance whose premises all have nonzero weights
+concludes it with a nonzero weight.
 """
 
 from __future__ import annotations
@@ -29,6 +43,7 @@ import didactic.api as dx
 
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl._deduction_outcomes import _register_query_handler
+from quivers.dsl._deduction_normal_forms import NORMAL_FORM
 from quivers.dsl.compiler._deduction_positions import SPAN_SYMBOL
 from quivers.dsl.deduction_interface import FACT_QUERIES, fact_list_names
 from quivers.qiec.canonical import tensor_type
@@ -79,6 +94,7 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
 )
+from quivers.qiec.names import declaration_of
 
 if TYPE_CHECKING:
     from quivers.dsl.deduction_elaboration import _Context, _System
@@ -134,7 +150,7 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
         return
     module = elaborator.source.module_name
     name = system.name("Members")
-    identity = FamilyId.derive(module, "family", name)
+    identity = FamilyId.owned(module, name, "family", name)
     ids = tuple(ConstructorId.derive(identity, tag) for tag in ("nil", "cons"))
     family = FamilyDecl(
         id=identity, name=name, parameters=(), indices=(), constructors=ids
@@ -184,7 +200,7 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
     )
     for mode, arguments, result in modes:
         effect_name = system.interface(f"Structural_{mode}")
-        effect_id = EffectId.derive(module, "effect", effect_name)
+        effect_id = EffectId.owned(module, effect_name, "effect", effect_name)
         operation = OperationDef(
             id=OperationId.derive(effect_id, "operation", "query"),
             name="query",
@@ -317,7 +333,9 @@ def declare_chart(
             )
         else:
             name = system.name(name)
-            identity = FamilyId.derive(elaborator.source.module_name, "family", name)
+            identity = FamilyId.owned(
+                elaborator.source.module_name, name, "family", name
+            )
             family = FamilyDecl(
                 id=identity,
                 name=name,
@@ -397,34 +415,79 @@ class _Chart:
         """
 
         def body(*arguments: Value) -> Computation:
-            *inputs, facts = arguments
-            name = self.s.name(f"derive_{listing}")
             if self.lexical:
-                return self.call(
-                    f"derive_{listing}",
-                    self.empty(),
-                    self.integer(1),
-                    *inputs,
-                    facts,
+                return self.seeded(
+                    "chart_first_with_facts", f"derive_{listing}", *arguments
                 )
             none = IndexLiteral(value=0, sort=NAT)
-            return self.c.call(
-                name,
-                (
-                    self.empty(),
-                    self.integer(1),
-                    TensorValue(
-                        items=(), result_type=tensor_type(self.s.item, (none,))
-                    ),
-                    TensorValue(
-                        items=(), result_type=tensor_type(self.s.carrier, (none,))
-                    ),
-                    facts,
-                ),
+            return self.seeded(
+                "chart_first_with_facts",
+                f"derive_{listing}",
+                TensorValue(items=(), result_type=tensor_type(self.s.item, (none,))),
+                TensorValue(items=(), result_type=tensor_type(self.s.carrier, (none,))),
+                *arguments,
                 statics=(none,),
             )
 
         return body
+
+    def seeded(
+        self,
+        base: str,
+        derive: str,
+        *inputs: Value,
+        statics: tuple[IndexLiteral, ...] | None = None,
+    ) -> Computation:
+        """Compute the first round and iterate from it.
+
+        Parameters
+        ----------
+        base : str
+            The helper that builds the first round's chart.
+        derive : str
+            The helper that iterates.
+        *inputs : Value
+            The first round's inputs.
+        statics : tuple[IndexLiteral, ...] or None
+            The extent the helpers are called at, or the enclosing one.
+
+        Returns
+        -------
+        Computation
+            The settled iteration.
+        """
+
+        def call(suffix: str, *arguments: Value) -> Computation:
+            """Call a helper at the extent.
+
+            Parameters
+            ----------
+            suffix : str
+                The helper's name after the deduction's.
+            *arguments : Value
+                Its arguments.
+
+            Returns
+            -------
+            Computation
+                The call.
+            """
+            if statics is None:
+                return self.call(suffix, *arguments)
+            return self.c.call(self.s.name(suffix), arguments, statics=statics)
+
+        return self.c.bind(
+            "first",
+            self.type,
+            call(base, *inputs),
+            lambda first: call(
+                derive,
+                self.empty(),
+                Var(local=first),
+                Var(local=first),
+                self.integer(2),
+            ),
+        )
 
     def query(
         self,
@@ -468,8 +531,10 @@ class _Chart:
     ) -> Computation:
         """Merge a contribution into the entry for its item's class.
 
-        Without structural laws the item is its own class; under them the
-        entry is kept under the class's canonical member.
+        An item whose slots read terms by normal form is stored with their
+        normal forms. Without structural laws the item is then its own
+        class; under them the entry is kept under the class's canonical
+        member.
 
         Parameters
         ----------
@@ -487,16 +552,39 @@ class _Chart:
         Computation
             The chart with the contribution merged.
         """
-        quotient = self.s.quotient_cell[0]
-        if quotient is None:
-            return self.call("chart_add", chart, item, weight, count)
+
+        def merge(stored: Value) -> Computation:
+            """Merge the contribution under the item's class.
+
+            Parameters
+            ----------
+            stored : Value
+                The item with its slots normalized.
+
+            Returns
+            -------
+            Computation
+                The chart with the contribution merged.
+            """
+            quotient = self.s.quotient_cell[0]
+            if quotient is None:
+                return self.call("chart_add", chart, stored, weight, count)
+            return self.c.bind(
+                "canonical",
+                self.s.item,
+                self.query(quotient.canonical, (stored,), "canonical"),
+                lambda canonical: self.call(
+                    "chart_add", chart, Var(local=canonical), weight, count
+                ),
+            )
+
+        if not self.s.normal_forms:
+            return merge(item)
         return self.c.bind(
-            "canonical",
+            "stored",
             self.s.item,
-            self.query(quotient.canonical, (item,), "canonical"),
-            lambda canonical: self.call(
-                "chart_add", chart, Var(local=canonical), weight, count
-            ),
+            self.call(NORMAL_FORM, item),
+            lambda stored: merge(Var(local=stored)),
         )
 
     def read(self, position: Value, chart: Value, *inputs: Value) -> Computation:
@@ -831,8 +919,9 @@ class _Chart:
                     static_arguments=(),
                     fields=fs,
                     body=body,
-                    scope=StaticScopeId.derive(
+                    scope=StaticScopeId.owned(
                         self.c.module,
+                        declaration_of(self.c.path),
                         self.c.path,
                         "chart",
                         *(f.name for f in fields),
@@ -908,12 +997,12 @@ class _Chart:
     def add(
         self, chart: Value, item: Value, weight: Value, count: Value
     ) -> Computation:
-        """Merge one contribution into the entry for its item.
+        """Merge one contribution into a round's additions, kept in item order.
 
         Parameters
         ----------
         chart : Value
-            A chart.
+            The round's additions so far, in structural order.
         item : Value
             An item.
         weight : Value
@@ -924,14 +1013,150 @@ class _Chart:
         Returns
         -------
         Computation
-            The chart with the contribution merged; unchanged by a zero weight.
+            The additions with the contribution merged; unchanged by a zero
+            weight.
         """
         c = self.c
 
         def node(
             head: Value, current: Value, counted: Value, tail: Value
         ) -> Computation:
-            """Merge into or rebuild one entry.
+            """Insert before an entry, merge into it, or go past it.
+
+            Parameters
+            ----------
+            head : Value
+                The entry's item.
+            current : Value
+                The entry's weight.
+            counted : Value
+                The entry's count.
+            tail : Value
+                The rest of the additions.
+
+            Returns
+            -------
+            Computation
+                The additions with the contribution merged.
+            """
+
+            def placed(order: Local) -> Computation:
+                """Continue by how the item compares with the entry's.
+
+                Parameters
+                ----------
+                order : Local
+                    The comparison's result.
+
+                Returns
+                -------
+                Computation
+                    The additions with the contribution merged.
+                """
+                return If(
+                    condition=c.primitive("eq_int", Var(local=order), self.integer(0)),
+                    then=self.merged(head, current, weight, counted, count, tail),
+                    otherwise=If(
+                        condition=c.primitive(
+                            "lt_int", Var(local=order), self.integer(0)
+                        ),
+                        then=Return(value=self.node(item, weight, count, chart)),
+                        otherwise=c.bind(
+                            "rest",
+                            self.type,
+                            self.call("chart_add", tail, item, weight, count),
+                            lambda rest: Return(
+                                value=self.node(head, current, counted, Var(local=rest))
+                            ),
+                        ),
+                    ),
+                )
+
+            return c.bind("order", INT, self.call("order", item, head), placed)
+
+        return If(
+            condition=self.is_zero(weight),
+            then=Return(value=chart),
+            otherwise=self.case(
+                chart,
+                self.type,
+                Return(value=self.node(item, weight, count, self.empty())),
+                node,
+            ),
+        )
+
+    def merged(
+        self,
+        item: Value,
+        weight: Value,
+        added: Value,
+        count: Value,
+        counted: Value,
+        tail: Value,
+    ) -> Computation:
+        """Rebuild an entry with a contribution added to it.
+
+        Parameters
+        ----------
+        item : Value
+            The entry's item.
+        weight : Value
+            The entry's weight.
+        added : Value
+            The contribution's weight.
+        count : Value
+            The entry's count.
+        counted : Value
+            The contribution's count.
+        tail : Value
+            The rest of the chart.
+
+        Returns
+        -------
+        Computation
+            The chart from this entry on.
+        """
+        return self.c.bind(
+            "sum",
+            self.s.carrier,
+            self.call("chart_plus", weight, added),
+            lambda total: Return(
+                value=self.node(
+                    item,
+                    Var(local=total),
+                    self.c.primitive("add_int", count, counted),
+                    tail,
+                )
+            ),
+        )
+
+    def join(
+        self, chart: Value, item: Value, weight: Value, count: Value
+    ) -> Computation:
+        """Merge one entry of a round's additions into the chart.
+
+        Parameters
+        ----------
+        chart : Value
+            The chart, in the order its items entered.
+        item : Value
+            An item.
+        weight : Value
+            Its weight in the additions.
+        count : Value
+            Its count in the additions.
+
+        Returns
+        -------
+        Computation
+            The chart with the entry merged, at its end when the item is new.
+        """
+        c = self.c
+
+        def node(
+            head: Value, current: Value, counted: Value, tail: Value
+        ) -> Computation:
+            """Merge into an entry or go past it.
 
             Parameters
             ----------
@@ -946,8 +1171,8 @@ class _Chart:
 
             Returns
             -------
-            ConstructorValue
-                The chart.
+            Computation
+                The chart from this entry on.
             """
             return c.bind(
                 "same",
@@ -955,23 +1180,11 @@ class _Chart:
                 self.call("eq", head, item),
                 lambda same: If(
                     condition=Var(local=same),
-                    then=c.bind(
-                        "sum",
-                        self.s.carrier,
-                        self.call("chart_plus", current, weight),
-                        lambda total: Return(
-                            value=self.node(
-                                head,
-                                Var(local=total),
-                                c.primitive("add_int", counted, count),
-                                tail,
-                            )
-                        ),
-                    ),
+                    then=self.merged(head, current, weight, counted, count, tail),
                     otherwise=c.bind(
                         "rest",
                         self.type,
-                        self.call("chart_add", tail, item, weight, count),
+                        self.call("chart_join", tail, item, weight, count),
                         lambda rest: Return(
                             value=self.node(head, current, counted, Var(local=rest))
                         ),
@@ -979,98 +1192,81 @@ class _Chart:
                 ),
             )
 
-        return If(
-            condition=self.is_zero(weight),
-            then=Return(value=chart),
-            otherwise=self.case(
-                chart,
-                self.type,
-                Return(value=self.node(item, weight, count, self.empty())),
-                node,
-            ),
+        return self.case(
+            chart,
+            self.type,
+            Return(value=self.node(item, weight, count, self.empty())),
+            node,
         )
 
-    def clear(self, chart: Value) -> Computation:
-        """Keep keys in order while clearing the round's contributions.
+    def extend(self, chart: Value, added: Value) -> Computation:
+        """Merge a round's additions into the chart, in their order.
 
         Parameters
         ----------
         chart : Value
-            A chart.
+            The chart of the previous rounds.
+        added : Value
+            The round's additions.
 
         Returns
         -------
         Computation
-            The chart with zero weights and counts.
+            The chart after the round.
         """
         return self.case(
-            chart,
+            added,
             self.type,
-            Return(value=self.empty()),
+            Return(value=chart),
             lambda item, weight, count, tail: self.c.bind(
-                "rest",
+                "joined",
                 self.type,
-                self.call("chart_zero", tail),
-                lambda rest: Return(
-                    value=self.node(item, self.zero(), self.integer(0), Var(local=rest))
-                ),
+                self.call("chart_join", chart, item, weight, count),
+                lambda joined: self.call("chart_extend", Var(local=joined), tail),
             ),
         )
 
-    def compare(
-        self,
-        suffix: str,
-        left: Value,
-        right: Value,
-        same: Callable[[Value, Value, Value, Value], Value],
-    ) -> Computation:
-        """Whether two charts have one support and every entry agrees.
-
-        ``suffix`` names the helper being built, which recurses on the
-        tails; ``same`` receives the two weights and the two counts of an
-        item.
+    def equal(self, left: Value, right: Value) -> Computation:
+        """Whether two charts have one support and every weight agrees.
 
         Parameters
         ----------
-        suffix : str
-            The helper's name after the deduction's.
         left : Value
             The left operand.
         right : Value
             The right operand.
-        same : Callable[[Value, Value, Value, Value], Value]
-            Whether two entries agree, given their weights and counts.
 
         Returns
         -------
         Computation
-            A ``Bool``.
+            A ``Bool``; weights agree exactly or within the declared
+            tolerance.
         """
 
-        def node(item: Value, weight: Value, count: Value, tail: Value) -> Computation:
-            """Merge into or rebuild one entry.
+        def node(item: Value, weight: Value, _count: Value, tail: Value) -> Computation:
+            """Compare one entry with the right chart's.
 
             Parameters
             ----------
             item : Value
-                An item.
+                The left entry's item.
             weight : Value
-                A weight of the carrier.
-            count : Value
-                A count of derivations.
+                Its weight.
+            _count : Value
+                Its count, unused.
             tail : Value
-                The rest of the chart.
+                The rest of the left chart.
 
             Returns
             -------
-            ConstructorValue
-                The chart.
+            Computation
+                A ``Bool``.
             """
             return self.case(
                 right,
                 BOOL,
                 Return(value=self.boolean(False)),
-                lambda other, value, counted, rest: self.c.bind(
+                lambda other, value, _counted, rest: self.c.bind(
                     "same",
                     BOOL,
                     self.call("eq", item, other),
@@ -1078,9 +1274,9 @@ class _Chart:
                         condition=self.c.primitive(
                             "and",
                             Var(local=same_item),
-                            same(weight, value, count, counted),
+                            self.c.within_tolerance(weight, value),
                         ),
-                        then=self.call(suffix, tail, rest),
+                        then=self.call("chart_equal", tail, rest),
                         otherwise=Return(value=self.boolean(False)),
                     ),
                 ),
@@ -1097,86 +1293,6 @@ class _Chart:
             ),
             node,
         )
-
-    def weights_agree(
-        self, weight: Value, value: Value, _count: Value, _counted: Value
-    ) -> Value:
-        """Whether two weights agree, exactly or within the declared tolerance.
-
-        Parameters
-        ----------
-        weight : Value
-            The first weight.
-        value : Value
-            The second weight.
-        _count : Value
-            The first count, unused.
-        _counted : Value
-            The second count, unused.
-
-        Returns
-        -------
-        Value
-            A ``Bool``.
-        """
-        return self.c.within_tolerance(weight, value)
-
-    def counts_agree(
-        self, _weight: Value, _value: Value, count: Value, counted: Value
-    ) -> Value:
-        """Whether two counts of derivations are equal.
-
-        Parameters
-        ----------
-        _weight : Value
-            The first weight, unused.
-        _value : Value
-            The second weight, unused.
-        count : Value
-            A count of derivations.
-        counted : Value
-            The entry's count.
-
-        Returns
-        -------
-        Value
-            A ``Bool``.
-        """
-        return self.c.primitive("eq_int", count, counted)
-
-    def equal(self, left: Value, right: Value) -> Computation:
-        """Compare support and all weights, not just the goal weight.
-
-        Parameters
-        ----------
-        left : Value
-            The left operand.
-        right : Value
-            The right operand.
-
-        Returns
-        -------
-        Computation
-            A ``Bool``.
-        """
-        return self.compare("chart_equal", left, right, self.weights_agree)
-
-    def settled(self, left: Value, right: Value) -> Computation:
-        """Compare support and every count of derivations.
-
-        Parameters
-        ----------
-        left : Value
-            The left operand.
-        right : Value
-            The right operand.
-
-        Returns
-        -------
-        Computation
-            A ``Bool``.
-        """
-        return self.compare("chart_settled", left, right, self.counts_agree)
 
     def residual(self, left: Value, right: Value) -> Computation:
         """The largest distance of two weights of one item in two charts.
@@ -1446,19 +1562,110 @@ class _Chart:
             result_type=INT,
         )
 
+    def premise(
+        self,
+        index: int,
+        position: int,
+        charts: tuple[Value, Value, Value, Value],
+        accumulated: Value,
+        product: Value,
+        count: Value,
+        premises: tuple[Value, ...],
+        then: Callable[[Value], Computation],
+    ) -> Computation:
+        """Go on to a rule's next premise, or to its conclusion.
+
+        Parameters
+        ----------
+        index : int
+            The rule's index.
+        position : int
+            The next premise, or the number of premises at the conclusion.
+        charts : tuple[Value, Value, Value, Value]
+            The charts before and after the last round, what it added, and
+            the pivot.
+        accumulated : Value
+            The round's additions so far.
+        product : Value
+            The product of the chosen premises' weights.
+        count : Value
+            The product of their counts.
+        premises : tuple[Value, ...]
+            The chosen premise items.
+        then : Callable[[Value], Computation]
+            What to run with the additions.
+
+        Returns
+        -------
+        Computation
+            The additions with every instance extending the prefix, then the
+            continuation.
+        """
+        c, (older, current, added, pivot) = self.c, charts
+
+        def tried(cursor: Value) -> Computation:
+            """Try the entries of one chart at the premise.
+
+            Parameters
+            ----------
+            cursor : Value
+                The chart.
+
+            Returns
+            -------
+            Computation
+                The updated additions, then the continuation.
+            """
+            return c.bind(
+                "next",
+                self.type,
+                self.call(
+                    f"chart_rule{index}_{position}",
+                    *charts,
+                    cursor,
+                    accumulated,
+                    product,
+                    count,
+                    *premises,
+                ),
+                lambda next_: then(Var(local=next_)),
+            )
+
+        if position == len(self.s.rules[index].premises):
+            return tried(self.empty())
+        return c.bind(
+            "entries",
+            self.type,
+            If(
+                condition=c.primitive("eq_int", pivot, self.integer(position)),
+                then=Return(value=added),
+                otherwise=If(
+                    condition=c.primitive("gt_int", pivot, self.integer(position)),
+                    then=Return(value=older),
+                    otherwise=Return(value=current),
+                ),
+            ),
+            lambda cursor: tried(Var(local=cursor)),
+        )
+
     def rule(
         self,
         index: int,
         position: int,
-        old: Value,
+        older: Value,
+        current: Value,
+        added: Value,
+        pivot: Value,
         cursor: Value,
         accumulated: Value,
         product: Value,
         count: Value,
         *premises: Value,
     ) -> Computation:
-        """Fold the old chart over each ordered premise tuple of a rule.
+        """Add the instances of a rule whose first premise of the last height is ``pivot``.
 
+        A premise before the pivot is read from ``older``, the pivot from
+        ``added``, and a premise after it from ``current``.
         ``product`` is the product of the chosen premises' weights and
         ``count`` the product of their counts, the number of derivations
         of the premise tuple. Match each candidate against the prefix
@@ -1471,12 +1678,18 @@ class _Chart:
             The rule's index.
         position : int
             The premise being chosen.
-        old : Value
-            The chart of the previous round.
+        older : Value
+            The chart before the last round.
+        current : Value
+            The chart after it.
+        added : Value
+            What the last round added.
+        pivot : Value
+            The first premise read from the last round's additions.
         cursor : Value
             The entries still to try at this premise.
         accumulated : Value
-            The chart of this round so far.
+            The round's additions so far.
         product : Value
             The product of the chosen premises' weights.
         count : Value
@@ -1498,7 +1711,10 @@ class _Chart:
                 def advance(updated: Value) -> Computation:
                     return self.call(
                         f"chart_rule{index}_{position}",
-                        old,
+                        older,
+                        current,
+                        added,
+                        pivot,
                         tail,
                         updated,
                         product,
@@ -1510,20 +1726,15 @@ class _Chart:
                     return self.times(
                         product,
                         weight,
-                        lambda extended: c.bind(
-                            "next",
-                            self.type,
-                            self.call(
-                                f"chart_rule{index}_{position + 1}",
-                                old,
-                                old,
-                                accumulated,
-                                extended,
-                                c.primitive("mul_int", count, counted),
-                                *premises,
-                                item,
-                            ),
-                            lambda next_: advance(Var(local=next_)),
+                        lambda extended: self.premise(
+                            index,
+                            position + 1,
+                            (older, current, added, pivot),
+                            accumulated,
+                            extended,
+                            c.primitive("mul_int", count, counted),
+                            (*premises, item),
+                            advance,
                         ),
                     )
 
@@ -1546,7 +1757,10 @@ class _Chart:
                             self.type,
                             self.call(
                                 f"chart_members{index}_{position}",
-                                old,
+                                older,
+                                current,
+                                added,
+                                pivot,
                                 Var(local=members),
                                 accumulated,
                                 product,
@@ -1600,11 +1814,18 @@ class _Chart:
             Computation
                 The chart with the conclusion added.
             """
-            return c.computed(
-                rule.conclusion,
+            return c.viewed(
+                rule,
                 bindings,
+                self.type,
                 lambda: Return(value=accumulated),
-                concluded,
+                lambda extended: c.computed(
+                    rule.conclusion,
+                    extended,
+                    concluded,
+                ),
+                "chart",
+                index,
             )
 
         def concluded(bindings: dict[str, Local]) -> Computation:
@@ -1707,7 +1928,10 @@ class _Chart:
         self,
         index: int,
         position: int,
-        old: Value,
+        older: Value,
+        current: Value,
+        added: Value,
+        pivot: Value,
         members: Value,
         accumulated: Value,
         product: Value,
@@ -1728,12 +1952,18 @@ class _Chart:
             The rule's index.
         position : int
             The premise being chosen.
-        old : Value
-            The chart of the previous round.
+        older : Value
+            The chart before the last round.
+        current : Value
+            The chart after it.
+        added : Value
+            What the last round added.
+        pivot : Value
+            The first premise read from the last round's additions.
         members : Value
             The members still to try.
         accumulated : Value
-            The chart of this round so far.
+            The round's additions so far.
         product : Value
             The product of the chosen premises' weights.
         count : Value
@@ -1760,7 +1990,10 @@ class _Chart:
         def rest(updated: Value, tail: Value) -> Computation:
             return self.call(
                 f"chart_members{index}_{position}",
-                old,
+                older,
+                current,
+                added,
+                pivot,
                 tail,
                 updated,
                 product,
@@ -1775,20 +2008,15 @@ class _Chart:
                 return self.times(
                     product,
                     weight,
-                    lambda extended: c.bind(
-                        "next",
-                        self.type,
-                        self.call(
-                            f"chart_rule{index}_{position + 1}",
-                            old,
-                            old,
-                            accumulated,
-                            extended,
-                            c.primitive("mul_int", count, counted),
-                            *premises,
-                            member,
-                        ),
-                        lambda next_: rest(Var(local=next_), tail),
+                    lambda extended: self.premise(
+                        index,
+                        position + 1,
+                        (older, current, added, pivot),
+                        accumulated,
+                        extended,
+                        c.primitive("mul_int", count, counted),
+                        (*premises, member),
+                        lambda updated: rest(updated, tail),
                     ),
                 )
 
@@ -1846,8 +2074,12 @@ class _Chart:
                     static_arguments=(),
                     fields=(),
                     body=Return(value=accumulated),
-                    scope=StaticScopeId.derive(
-                        c.module, c.path, "members", quotient.empty.id
+                    scope=StaticScopeId.owned(
+                        c.module,
+                        declaration_of(c.path),
+                        c.path,
+                        "members",
+                        quotient.empty.id,
                     ),
                 ),
                 CaseBranch(
@@ -1855,8 +2087,9 @@ class _Chart:
                     static_arguments=(),
                     fields=fields,
                     body=prefix(0, {}, Var(local=member_field), Var(local=tail_field)),
-                    scope=StaticScopeId.derive(
+                    scope=StaticScopeId.owned(
                         c.module,
+                        declaration_of(c.path),
                         c.path,
                         "members",
                         *(f.name for f in fields),
@@ -1866,92 +2099,183 @@ class _Chart:
             ),
         )
 
-    def step(
-        self, old: Value, *inputs: Value, facts: Value | None = None
-    ) -> Computation:
-        """Compute axioms plus the rule contributions from the old chart.
+    def base(self, *inputs: Value, facts: Value | None = None) -> Computation:
+        """Compute the first round: the axioms, the facts and the premise-free rules.
 
         Parameters
         ----------
-        old : Value
-            The chart of the previous round.
         *inputs : Value
             The axioms and their weights, or the sentence.
+        facts : Value or None
+            The weighted facts, each one occurrence.
 
         Returns
         -------
         Computation
-            The next round's chart.
+            The first round's chart.
         """
+        ground = [index for index, rule in enumerate(self.s.rules) if not rule.premises]
 
-        def add_rule(index: int, accumulated: Value) -> Computation:
+        def add_rule(position: int, accumulated: Value) -> Computation:
+            """Add one premise-free rule's conclusion.
+
+            Parameters
+            ----------
+            position : int
+                The rule's position among the premise-free ones.
+            accumulated : Value
+                The chart so far.
+
+            Returns
+            -------
+            Computation
+                The chart with the conclusion added.
+            """
+            none = self.empty()
             return self.call(
-                f"chart_rule{index}_0",
-                old,
-                old,
+                f"chart_rule{ground[position]}_0",
+                none,
+                none,
+                none,
+                self.integer(0),
+                none,
                 accumulated,
                 self.unit(),
                 self.integer(1),
             )
 
+        def concluded(chart: Local) -> Computation:
+            """Add every premise-free rule's conclusion.
+
+            Parameters
+            ----------
+            chart : Local
+                The chart so far.
+
+            Returns
+            -------
+            Computation
+                The first round's chart.
+            """
+            return self.accumulate(0, len(ground), Var(local=chart), add_rule)
+
         def seeded(chart: Local) -> Computation:
+            """Add the facts, then the premise-free rules.
+
+            Parameters
+            ----------
+            chart : Local
+                The chart of the axioms.
+
+            Returns
+            -------
+            Computation
+                The first round's chart.
+            """
             if facts is None:
-                return self.accumulate(0, len(self.s.rules), Var(local=chart), add_rule)
+                return concluded(chart)
             return self.c.bind(
                 "seeded",
                 self.type,
                 self.call("chart_with_facts", Var(local=chart), facts),
-                lambda all_axioms: self.accumulate(
-                    0, len(self.s.rules), Var(local=all_axioms), add_rule
-                ),
+                concluded,
             )
 
         return self.c.bind(
-            "cleared",
+            "axioms",
             self.type,
-            self.call("chart_zero", old),
-            lambda cleared: self.c.bind(
-                "base",
-                self.type,
-                self.call(self.reader, self.integer(0), Var(local=cleared), *inputs),
-                seeded,
-            ),
+            self.call(self.reader, self.integer(0), self.empty(), *inputs),
+            seeded,
         )
 
-    def derive(
-        self,
-        old: Value,
-        round_: Value,
-        *inputs: Value,
-        facts: Value | None = None,
-        listing: str = "goals",
-    ) -> Computation:
-        """Iterate until two rounds agree, and stop at the goal's weight.
-
-        Equal counts stop the iteration with a certificate. Agreeing
-        weights stop it in exact arithmetic, where they certify; in
-        rounded arithmetic they stop it only once a cycle is shown: a
-        count that changes in round ``k`` belongs to a derivation of height
-        ``k``, whose items are ``k`` distinct items of the chart when no
-        item derives itself, so a change after more rounds than the chart
-        has items shows a cycle, under which counts never settle. Before
-        that the iteration goes on, so an acyclic system always settles.
+    def step(self, older: Value, current: Value, added: Value) -> Computation:
+        """Compute what a round adds: the derivations one higher than the last round's.
 
         Parameters
         ----------
-        old : Value
-            The chart of the previous round.
+        older : Value
+            The chart before the last round.
+        current : Value
+            The chart after it.
+        added : Value
+            What the last round added.
+
+        Returns
+        -------
+        Computation
+            The round's additions, in structural order.
+        """
+        pivots = [
+            (index, pivot)
+            for index, rule in enumerate(self.s.rules)
+            for pivot in range(len(rule.premises))
+        ]
+
+        def add_rule(position: int, accumulated: Value) -> Computation:
+            """Add one rule's instances at one pivot.
+
+            Parameters
+            ----------
+            position : int
+                The position of the rule and its pivot.
+            accumulated : Value
+                The additions so far.
+
+            Returns
+            -------
+            Computation
+                The additions with the instances' conclusions.
+            """
+            index, pivot = pivots[position]
+            return self.call(
+                f"chart_rule{index}_0",
+                older,
+                current,
+                added,
+                self.integer(pivot),
+                older if pivot else added,
+                accumulated,
+                self.unit(),
+                self.integer(1),
+            )
+
+        return self.accumulate(0, len(pivots), self.empty(), add_rule)
+
+    def derive(
+        self,
+        older: Value,
+        current: Value,
+        added: Value,
+        round_: Value,
+        *,
+        listing: str | None = None,
+    ) -> Computation:
+        """Iterate until a round adds nothing or two charts agree, and stop.
+
+        A round that adds nothing stops the iteration with a certificate.
+        Agreeing weights stop it in exact arithmetic, where they certify;
+        in rounded arithmetic they stop it only once a cycle is shown: what
+        round ``k`` adds has height ``k``, and the items on its longest
+        path are ``k`` distinct items of the chart when no item derives
+        itself, so an addition after more rounds than the chart has items
+        shows a cycle, under which rounds never stop adding. Before that
+        the iteration goes on, so an acyclic system always settles.
+
+        Parameters
+        ----------
+        older : Value
+            The chart before the last round.
+        current : Value
+            The chart after it.
+        added : Value
+            What the last round added.
         round_ : Value
-            The number of the round about to be computed, from one.
-        *inputs : Value
-            The axioms and their weights, or the sentence.
-        facts : Value or None
-            The weighted facts added in every round; with them the
-            iteration settles a list of items rather than the goal's weight.
-        listing : str
-            With facts, which items the settled chart lists: ``"goals"``,
-            the goal items covering the input, or ``"items"``, every item
-            with a nonzero weight.
+            The number of the round about to be computed, from two.
+        listing : str or None
+            For a query over facts, which items the settled chart lists:
+            ``"goals"``, the goal items covering the input, or ``"items"``,
+            every item with a nonzero weight. Otherwise the iteration
+            settles the goal's weight.
 
         Returns
         -------
@@ -1959,73 +2283,66 @@ class _Chart:
             The stop at the goal's weight, or the settled list.
         """
         c = self.c
+        suffix = "derive" if listing is None else f"derive_{listing}"
 
-        def judged(current: Value, agree: Value, settled: Value) -> Computation:
-            """Stop at the current chart's goal weight.
+        def judged(chart: Value, agree: Value, settled: Value) -> Computation:
+            """Stop at a chart.
 
             Parameters
             ----------
-            current : Value
-                The entry's weight.
+            chart : Value
+                The chart after the round.
             agree : Value
-                Whether the rounds agree in every weight.
+                Whether the round changed no weight.
             settled : Value
-                Whether the rounds agree in every count.
+                Whether the round added nothing.
 
             Returns
             -------
             Computation
-                The stop.
+                The stop, or the settled list.
             """
-            if facts is not None:
+            certified = c.certified(agree, settled)
+            if listing is not None:
                 handlers = self.s.handlers_cell[0]
                 assert handlers is not None
                 return c.bind(
                     "residual",
                     REAL,
-                    self.call("chart_residual", old, current),
+                    self.call("chart_residual", current, chart),
                     lambda residual: c.bind(
                         "certified",
                         self.s.carrier,
                         c.settled(
-                            c.stop(
-                                self.zero(),
-                                c.certified(agree, settled),
-                                Var(local=residual),
-                            ),
+                            c.stop(self.zero(), certified, Var(local=residual)),
                             handlers,
                         ),
-                        lambda _: self.call(f"chart_weighted_{listing}", current),
+                        lambda _: self.call(f"chart_weighted_{listing}", chart),
                     ),
                 )
-
             return c.bind(
                 "goal",
                 self.s.carrier,
-                self.call("chart_goal", current),
+                self.call("chart_goal", chart),
                 lambda goal: c.bind(
                     "residual",
                     REAL,
-                    self.call("chart_residual", old, current),
+                    self.call("chart_residual", current, chart),
                     lambda residual: c.stop(
-                        Var(local=goal),
-                        c.certified(agree, settled),
-                        Var(local=residual),
+                        Var(local=goal), certified, Var(local=residual)
                     ),
                 ),
             )
 
-        def stops(current: Value, agree: Value, settled: Value) -> Computation:
-            """Whether the iteration stops after this round.
+        def stops(chart: Value, agree: Value) -> Computation:
+            """Whether agreeing weights stop the iteration.
 
             Parameters
             ----------
-            current : Value
-                This round's chart.
+            chart : Value
+                The chart after the round.
             agree : Value
-                Whether the rounds agree in every weight.
-            settled : Value
-                Whether the rounds agree in every count.
+                Whether the round changed no weight.
 
             Returns
             -------
@@ -2033,59 +2350,71 @@ class _Chart:
                 A ``Bool``.
             """
             if self.s.semiring.exact:
-                return Return(value=c.primitive("or", agree, settled))
+                return Return(value=agree)
             return c.bind(
                 "size",
                 INT,
-                self.call("chart_size", current),
+                self.call("chart_size", chart),
                 lambda size: Return(
                     value=c.primitive(
-                        "or",
-                        settled,
-                        c.primitive(
-                            "and",
-                            agree,
-                            c.primitive("gt_int", round_, Var(local=size)),
-                        ),
+                        "and",
+                        agree,
+                        c.primitive("gt_int", round_, Var(local=size)),
                     )
                 ),
             )
 
-        return c.bind(
-            "current",
-            self.type,
-            self.call("chart_step", old, *inputs)
-            if facts is None
-            else self.call("chart_step_with_facts", old, *inputs, facts),
-            lambda current: c.bind(
-                "agree",
-                BOOL,
-                self.call("chart_equal", old, Var(local=current)),
-                lambda agree: c.bind(
-                    "settled",
+        def went_on(more: Value) -> Computation:
+            """Merge a round's additions, and stop or go on.
+
+            Parameters
+            ----------
+            more : Value
+                The additions, not empty.
+
+            Returns
+            -------
+            Computation
+                The stop, or the next round.
+            """
+            return c.bind(
+                "chart",
+                self.type,
+                self.call("chart_extend", current, more),
+                lambda chart: c.bind(
+                    "agree",
                     BOOL,
-                    self.call("chart_settled", old, Var(local=current)),
-                    lambda settled: c.bind(
+                    self.call("chart_equal", current, Var(local=chart)),
+                    lambda agree: c.bind(
                         "stop",
                         BOOL,
-                        stops(Var(local=current), Var(local=agree), Var(local=settled)),
+                        stops(Var(local=chart), Var(local=agree)),
                         lambda stop: If(
                             condition=Var(local=stop),
                             then=judged(
-                                Var(local=current),
-                                Var(local=agree),
-                                Var(local=settled),
+                                Var(local=chart), Var(local=agree), self.boolean(False)
                             ),
                             otherwise=self.call(
-                                "derive" if facts is None else f"derive_{listing}",
-                                Var(local=current),
+                                suffix,
+                                current,
+                                Var(local=chart),
+                                more,
                                 c.primitive("add_int", round_, self.integer(1)),
-                                *inputs,
-                                *((facts,) if facts is not None else ()),
                             ),
                         ),
                     ),
                 ),
+            )
+
+        return c.bind(
+            "more",
+            self.type,
+            self.call("chart_step", older, current, added),
+            lambda more: self.case(
+                Var(local=more),
+                self.s.carrier if listing is None else self.weighted_layout()[0],
+                judged(current, self.boolean(True), self.boolean(True)),
+                lambda _item, _weight, _count, _tail: went_on(Var(local=more)),
             ),
         )
 
@@ -2131,9 +2460,7 @@ class _Chart:
         """
         handlers = self.s.handlers_cell[0]
         assert handlers is not None
-        return self.c.settled(
-            self.call("derive", self.empty(), self.integer(1), *inputs), handlers
-        )
+        return self.c.settled(self.seeded("chart_first", "derive", *inputs), handlers)
 
 
 def _indexed_goals(context: _Context) -> Callable[[Value, Value], Computation] | None:
@@ -2170,7 +2497,9 @@ def _indexed_goals(context: _Context) -> Callable[[Value, Value], Computation] |
     )
     term_type = tensor_type(system.item, (IndexLiteral(value=len(terms), sort=NAT),))
     effect_name = system.interface("BooleanChart")
-    effect_id = EffectId.derive(elaborator.source.module_name, "effect", effect_name)
+    effect_id = EffectId.owned(
+        elaborator.source.module_name, effect_name, "effect", effect_name
+    )
     operation = OperationDef(
         id=OperationId.derive(effect_id, "operation", "query"),
         name="query",
@@ -2245,22 +2574,23 @@ def elaborate_chart(context: _Context) -> list[NamedComputation]:
         chart.build("chart_plus", ("left", "right"), chart.plus),
         chart.build("chart_times", ("left", "right"), chart.product),
         chart.build("chart_add", ("chart", "item", "weight", "count"), chart.add),
-        chart.build("chart_zero", ("chart",), chart.clear),
+        chart.build("chart_join", ("chart", "item", "weight", "count"), chart.join),
+        chart.build("chart_extend", ("chart", "added"), chart.extend),
         chart.build("chart_equal", ("left", "right"), chart.equal),
-        chart.build("chart_settled", ("left", "right"), chart.settled),
         chart.build("chart_residual", ("left", "right"), chart.residual),
         chart.build("chart_size", ("chart",), chart.size),
         chart.build("chart_goal", ("chart",), chart.goal),
         chart.build(chart.reader, ("position", "chart", *chart.inputs), chart.read),
-        chart.build("chart_step", ("old", *chart.inputs), chart.step),
-        chart.build("derive", ("old", "round", *chart.inputs), chart.derive),
+        chart.build("chart_first", chart.inputs, chart.base),
+        chart.build("chart_step", ("older", "current", "added"), chart.step),
+        chart.build("derive", ("older", "current", "added", "round"), chart.derive),
         chart.build("run", chart.inputs, chart.entry),
     ]
     if context.table is not None:
         # The weighted variant elaborates again what reads production
-        # weights: the round, the iteration and the entry, and the
+        # weights: the rounds, the iteration and the entry, and the
         # lexicon's axioms.
-        result = result[-4:] if chart.lexical else result[-3:]
+        result = result[-5:] if chart.lexical else result[-4:]
     elif listings := fact_listings(context.elaborator, context.system):
         listers = {"goals": chart.weighted_goals, "items": chart.weighted_items}
         result.extend(
@@ -2273,16 +2603,16 @@ def elaborate_chart(context: _Context) -> list[NamedComputation]:
                     for listing in listings
                 ),
                 chart.build(
-                    "chart_step_with_facts",
-                    ("old", *chart.inputs, "facts"),
-                    lambda old, *rest: chart.step(old, *rest[:-1], facts=rest[-1]),
+                    "chart_first_with_facts",
+                    (*chart.inputs, "facts"),
+                    lambda *given: chart.base(*given[:-1], facts=given[-1]),
                 ),
                 *(
                     chart.build(
                         f"derive_{listing}",
-                        ("old", "round", *chart.inputs, "facts"),
-                        lambda old, round_, *rest, listing=listing: chart.derive(
-                            old, round_, *rest[:-1], facts=rest[-1], listing=listing
+                        ("older", "current", "added", "round"),
+                        lambda *given, listing=listing: chart.derive(
+                            *given, listing=listing
                         ),
                     )
                     for listing in listings
@@ -2305,7 +2635,10 @@ def elaborate_chart(context: _Context) -> list[NamedComputation]:
                 chart.build(
                     f"chart_rule{index}_{position}",
                     (
-                        "old",
+                        "older",
+                        "current",
+                        "added",
+                        "pivot",
                         "cursor",
                         "accumulated",
                         "product",
@@ -2322,7 +2655,10 @@ def elaborate_chart(context: _Context) -> list[NamedComputation]:
                     chart.build(
                         f"chart_members{index}_{position}",
                         (
-                            "old",
+                            "older",
+                            "current",
+                            "added",
+                            "pivot",
                             "members",
                             "accumulated",
                             "product",

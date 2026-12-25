@@ -68,5 +68,22 @@ class ExperimentError(ValueError):
             location += f":{line}:{column}"
         super().__init__(f"{location}: {message}" if location else message)
 
+    def with_message(self, message: str) -> ExperimentError:
+        """This refusal with another message, at the same place.
+
+        Parameters
+        ----------
+        message : str
+            The message.
+
+        Returns
+        -------
+        ExperimentError
+            The refusal.
+        """
+        return ExperimentError(
+            self.code, message, file=self.file, line=self.line, column=self.column
+        )
+
 
 __all__ = ["ExperimentError", "ExperimentErrorCode"]

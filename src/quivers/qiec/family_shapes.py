@@ -13,11 +13,13 @@ from quivers.qiec.index_arithmetic import infer_index_extents, solve_extent
 from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.substitution import StaticSubstitution, substitute_index
 from quivers.qiec.types import (
+    AxisExtent,
     IndexLiteral,
     IndexTerm,
     IndexVariable,
     add_indices,
     index_variables,
+    render_static,
     shift_index,
 )
 
@@ -26,6 +28,7 @@ ENTRYWISE_CONSTRAINTS: frozenset[str] = frozenset(
     {
         "boolean",
         "complex",
+        "extended_real",
         "nonnegative",
         "nonnegative_integer",
         "numeric",
@@ -43,6 +46,15 @@ One number meeting such a constraint, written for a parameter of positive
 rank, denotes the tensor with that number at every entry. A simplex or a
 matrix constraint is a property of the tensor as a whole, which a constant
 tensor does not meet in general, so a single number never fills it."""
+
+
+SCALAR_FILLABLE_CONSTRAINTS = ENTRYWISE_CONSTRAINTS | {"category_logits"}
+"""Constraints under which a number can fill a tensor of known extents.
+
+Every finite log weight fills a row of identical category logits. Its
+membership test still checks the whole row since only some of the entries
+may be negative infinity.
+"""
 
 
 def _variables(term: IndexTerm) -> tuple[IndexVariable, ...]:
@@ -121,6 +133,58 @@ class FamilyShapeSignature(ValueModel):
                         raise ValueError(
                             "family shape signature refers to an unbound or rigid index"
                         )
+
+    @property
+    def binders_without_an_axis(self) -> tuple[str, ...]:
+        """The binders no parameter or event dimension names on its own.
+
+        A shape gives such a binder no size directly: the dimensions it
+        occurs in may fix it jointly (`undetermined_binders`), and the
+        static arguments written at a use give it one otherwise.
+
+        Returns
+        -------
+        tuple[str, ...]
+            Their names, in telescope order.
+        """
+        bare = {
+            term.name
+            for shape in (*(s for _, s in self.parameter_shapes), self.event_shape)
+            for term in shape
+            if isinstance(term, IndexVariable)
+        }
+        return tuple(b.name for b in self.telescope if b.name not in bare)
+
+    def written_indices(
+        self, static_arguments: Sequence[IndexTerm]
+    ) -> dict[str, IndexTerm]:
+        """Match the static arguments written at a use to the telescope.
+
+        Parameters
+        ----------
+        static_arguments : Sequence[IndexTerm]
+            One size per binder, or none when the shapes are to fix them.
+
+        Returns
+        -------
+        dict[str, IndexTerm]
+            Each binder's written size; empty when none is written.
+
+        Raises
+        ------
+        ValueError
+            If the number of sizes is neither zero nor the number of
+            binders.
+        """
+        names = [binder.name for binder in self.telescope]
+        if not static_arguments:
+            return {}
+        if len(static_arguments) != len(names):
+            raise ValueError(
+                f"{len(static_arguments)} static argument(s) written for the "
+                f"{len(names)} static binder(s) [{', '.join(names)}]"
+            )
+        return dict(zip(names, static_arguments, strict=True))
 
     def parameter_shape(self, name: str) -> tuple[IndexTerm, ...]:
         """Return one parameter's intrinsic dimension pattern.
@@ -333,10 +397,203 @@ def family_shape_equations(
     return tuple(pairs)
 
 
+def static_argument_conflict(
+    signature: FamilyShapeSignature,
+    static_arguments: Sequence[IndexTerm],
+    actual_shapes: Mapping[str, tuple[IndexTerm, ...]],
+    event: tuple[IndexTerm, ...] | None = None,
+) -> str | None:
+    """Describe the first written size that a supplied shape contradicts.
+
+    Parameters
+    ----------
+    signature : FamilyShapeSignature
+        Dependent family contract.
+    static_arguments : Sequence[IndexTerm]
+        The sizes written for its telescope, one per binder or none.
+    actual_shapes : Mapping[str, tuple[IndexTerm, ...]]
+        Intrinsic supplied parameter shapes.
+    event : tuple[IndexTerm, ...] or None
+        Native event dimensions, when known.
+
+    Returns
+    -------
+    str | None
+        The binder, its written size, and the size the parameter or value
+        gives it; ``None`` when no dimension that is a binder disagrees.
+    """
+    written = signature.written_indices(static_arguments)
+    shapes = [
+        (f"parameter {name!r}", signature.parameter_shape(name), actual)
+        for name, actual in actual_shapes.items()
+    ]
+    if event is not None:
+        shapes.append(("the value", signature.event_shape, event))
+    for owner, expected, actual in shapes:
+        for term, found in zip(expected, actual, strict=False):
+            if (
+                isinstance(term, IndexVariable)
+                and term.name in written
+                and written[term.name] != found
+            ):
+                return (
+                    f"the static argument {term.name!r} is written as "
+                    f"{render_static(written[term.name])}, but {owner} gives it "
+                    f"the size {render_static(found)}"
+                )
+    return None
+
+
+class _Solution(ValueModel):
+    """The dimension equations of one use, solved as far as they go.
+
+    Parameters
+    ----------
+    equations : tuple[tuple[IndexTerm, IndexTerm], ...]
+        Each pattern and the dimension it must equal.
+    replacement : StaticSubstitution
+        The size found for each fresh variable that has one.
+    fresh : dict[str, IndexVariable]
+        The variable standing for each binder with no written size.
+    unknowns : tuple[IndexVariable, ...]
+        The fresh variables the equations leave open.
+    event : tuple[IndexTerm, ...]
+        The sample event's pattern, over the fresh variables.
+    """
+
+    equations: tuple[tuple[IndexTerm, IndexTerm], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    replacement: StaticSubstitution = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    fresh: dict[str, IndexVariable] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    unknowns: tuple[IndexVariable, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    event: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+def undetermined_binders(
+    signature: FamilyShapeSignature,
+    actual_shapes: Mapping[str, tuple[IndexTerm, ...]],
+    event: tuple[IndexTerm, ...] | None = None,
+) -> tuple[str, ...]:
+    """The binders a use must write, since its shapes leave them open.
+
+    The dimensions of all the arguments and of the event are solved
+    together, so ``Real[Fin (n + m)]`` beside ``Real[Fin (n + m + m)]``
+    fixes both binders though neither is a dimension of its own.
+
+    Parameters
+    ----------
+    signature : FamilyShapeSignature
+        Dependent family contract.
+    actual_shapes : Mapping[str, tuple[IndexTerm, ...]]
+        Intrinsic supplied parameter shapes.
+    event : tuple[IndexTerm, ...] or None
+        Native event dimensions, when known. A binder of an event that is
+        not known yet is not reported.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Their names, in telescope order.
+
+    Raises
+    ------
+    ValueError
+        If the shapes disagree.
+    """
+    candidates = signature.binders_without_an_axis
+    if not candidates:
+        return ()
+    solution = _solve_family_shapes(signature, actual_shapes, event)
+    later = (
+        {v.name for term in signature.event_shape for v in _variables(term)}
+        if event is None
+        else set[str]()
+    )
+    return tuple(
+        name
+        for name in candidates
+        if name not in later and solution.fresh[name] in solution.unknowns
+    )
+
+
+def unsolved_extent(
+    signature: FamilyShapeSignature,
+    actual_shapes: Mapping[str, tuple[IndexTerm, ...]],
+    event: tuple[IndexTerm, ...] | None = None,
+) -> str | None:
+    """Why the dimensions of a use do not give a family's binders one size each.
+
+    Parameters
+    ----------
+    signature : FamilyShapeSignature
+        Dependent family contract.
+    actual_shapes : Mapping[str, tuple[IndexTerm, ...]]
+        Intrinsic supplied parameter shapes.
+    event : tuple[IndexTerm, ...] or None
+        Native event dimensions, when known.
+
+    Returns
+    -------
+    str | None
+        The solver's finding, by the binders' own names: a size that would
+        be negative or fractional, or the binders left open. ``None`` when
+        the literal dimensions have one solution.
+
+    Raises
+    ------
+    ValueError
+        If a shape has another rank than its pattern.
+    """
+    equations = family_shape_equations(
+        dict(signature.parameter_shapes), signature.event_shape, actual_shapes, event
+    )
+    try:
+        infer_index_extents(
+            [
+                (pattern, int(size.value))
+                for pattern, size in equations
+                if isinstance(size, IndexLiteral) and size.sort == NAT
+            ]
+        )
+    except ValueError as error:
+        return str(error)
+    return open_binders_text(
+        signature, undetermined_binders(signature, actual_shapes, event)
+    )
+
+
+def open_binders_text(
+    signature: FamilyShapeSignature, open_binders: Sequence[str]
+) -> str | None:
+    """Say which binders a use must write.
+
+    Parameters
+    ----------
+    signature : FamilyShapeSignature
+        Dependent family contract.
+    open_binders : Sequence[str]
+        The binders the shapes leave open.
+
+    Returns
+    -------
+    str | None
+        The binders and the static arguments to write; ``None`` when there
+        is no open binder.
+    """
+    if not open_binders:
+        return None
+    return (
+        f"no shape fixes {', '.join(map(repr, open_binders))}; write the static "
+        f"arguments [{', '.join(binder.name for binder in signature.telescope)}]"
+    )
+
+
 def match_family_shapes(
     signature: FamilyShapeSignature,
     actual_shapes: Mapping[str, tuple[IndexTerm, ...]],
     event: tuple[IndexTerm, ...] | None = None,
+    static_arguments: Sequence[IndexTerm] = (),
 ) -> tuple[IndexTerm, ...]:
     """Check symbolic shapes by solving only freshly scoped scheme variables.
 
@@ -348,6 +605,9 @@ def match_family_shapes(
         Intrinsic supplied parameter shapes.
     event : tuple[IndexTerm, ...] or None
         Native event dimensions supplied by a plate or result type.
+    static_arguments : Sequence[IndexTerm]
+        The sizes written for the telescope, which the shapes must agree
+        with; empty when the shapes fix them.
 
     Returns
     -------
@@ -357,7 +617,56 @@ def match_family_shapes(
     Raises
     ------
     ValueError
-        If exact shape equations disagree or cannot determine the event.
+        If exact shape equations disagree or cannot determine the event, or
+        the written sizes are not one per binder.
+    """
+    solution = _solve_family_shapes(signature, actual_shapes, event, static_arguments)
+    replacement = solution.replacement
+    if any(
+        substitute_index(a, replacement) != substitute_index(b, replacement)
+        for a, b in solution.equations
+    ):
+        conflict = static_argument_conflict(
+            signature, static_arguments, actual_shapes, event
+        )
+        raise ValueError(
+            conflict or "incompatible dependent family parameter/event extents"
+        )
+    result = tuple(substitute_index(t, replacement) for t in solution.event)
+    if any(v in solution.unknowns for t in result for v in _variables(t)):
+        raise ValueError("family event shape requires further extent evidence")
+    return result
+
+
+def _solve_family_shapes(
+    signature: FamilyShapeSignature,
+    actual_shapes: Mapping[str, tuple[IndexTerm, ...]],
+    event: tuple[IndexTerm, ...] | None = None,
+    static_arguments: Sequence[IndexTerm] = (),
+) -> _Solution:
+    """Solve the dimension equations of one use for its fresh variables.
+
+    Parameters
+    ----------
+    signature : FamilyShapeSignature
+        Dependent family contract.
+    actual_shapes : Mapping[str, tuple[IndexTerm, ...]]
+        Intrinsic supplied parameter shapes.
+    event : tuple[IndexTerm, ...] or None
+        Native event dimensions, when known.
+    static_arguments : Sequence[IndexTerm]
+        The sizes written for the telescope, or none.
+
+    Returns
+    -------
+    _Solution
+        The equations and what they fix.
+
+    Raises
+    ------
+    ValueError
+        If the literal dimensions disagree, a shape has another rank than
+        its pattern, or the written sizes are not one per binder.
     """
     used = {
         v.name
@@ -365,28 +674,44 @@ def match_family_shapes(
         for t in shape
         for v in _variables(t)
     }
-    indices = {}
+    written = signature.written_indices(static_arguments)
+    fresh = {}
     for position, binder in enumerate(signature.telescope):
+        if binder.name in written:
+            continue
         name = f"__qvr_family_shape_{position}"
         while name in used:
             name += "_"
         used.add(name)
-        indices[binder.name] = IndexVariable(name=name, sort=NAT)
-    parameters, expected_event = instantiate_family_shapes(signature, indices)
+        fresh[binder.name] = IndexVariable(name=name, sort=NAT)
+    parameters, expected_event = instantiate_family_shapes(
+        signature, {**written, **fresh}
+    )
     equations = list(
         family_shape_equations(parameters, expected_event, actual_shapes, event)
     )
-    unknowns = set(indices.values())
+    unknowns = set(fresh.values())
+    # A binder that meets an axis over a type is that axis: the joint solve
+    # fixes its size with the rest, and the type stays.
+    axes = {
+        left.name: right
+        for left, right in equations
+        if isinstance(left, IndexVariable) and isinstance(right, AxisExtent)
+    }
     ground = [
         (left, int(right.value))
         for left, right in equations
         if isinstance(right, IndexLiteral) and right.sort == NAT
     ]
-    inferred = infer_index_extents(ground)
+    try:
+        inferred = infer_index_extents(ground)
+    except ValueError as error:
+        named = None if written else unsolved_extent(signature, actual_shapes, event)
+        raise ValueError(named or str(error)) from error
     replacement = StaticSubstitution(
         types=(),
         indices=tuple(
-            (name, IndexLiteral(value=value, sort=NAT))
+            (name, axes.get(name, IndexLiteral(value=value, sort=NAT)))
             for name, value in inferred.items()
         ),
         effects=(),
@@ -420,15 +745,13 @@ def match_family_shapes(
                 break
         if not changed:
             break
-    if any(
-        substitute_index(a, replacement) != substitute_index(b, replacement)
-        for a, b in equations
-    ):
-        raise ValueError("incompatible dependent family parameter/event extents")
-    result = tuple(substitute_index(t, replacement) for t in expected_event)
-    if any(v in unknowns for t in result for v in _variables(t)):
-        raise ValueError("family event shape requires further extent evidence")
-    return result
+    return _Solution(
+        equations=tuple(equations),
+        replacement=replacement,
+        fresh=fresh,
+        unknowns=tuple(unknowns),
+        event=expected_event,
+    )
 
 
 def validate_family_shape_dimensions(

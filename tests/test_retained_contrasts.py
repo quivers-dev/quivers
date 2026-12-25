@@ -224,7 +224,9 @@ def test_integer_contrasts_keep_qvr_truncating_division_and_original_capacity(va
     actual = _analysis({"count": counts}, kind="prior").hypothesis("count/2")
     torch.testing.assert_close(actual.estimate, expected.mean())
     program = loads("""object Out:Real 1
-program integer_contrast(count:Int):Out->Out
+object Integers : Int
+
+program integer_contrast(count:Int):Out->Integers
     let result=count/2
     return result
 export integer_contrast

@@ -354,6 +354,7 @@ def entry_record(
         "git": entry.url,
         "commit": entry.commit,
         **({"quivers": entry.quivers} if entry.quivers else {}),
+        **({"language": entry.language} if entry.language else {}),
         **({"subdir": entry.subdir} if entry.subdir else {}),
         **({"documentation": entry.documentation} if entry.documentation else {}),
         "dependencies": [
@@ -603,6 +604,7 @@ def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
             else ""
         ),
         quivers=quivers,
+        language=_text(value, "language", where) if "language" in value else "",
         subdir=subdir,
         dependencies=tuple(sorted(dependencies, key=lambda item: item.name)),
         workspaces=tuple(sorted(workspaces, key=lambda item: item.workspace)),

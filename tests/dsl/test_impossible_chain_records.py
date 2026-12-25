@@ -35,19 +35,19 @@ program law(start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Rea
     let total = 0.0
     return total
 
-define staying_weight(symbols : Int[Fin 3]) : Real * Real !{} =
+define staying_weight(symbols : (Fin 2)[Fin 3]) : Real * Real !{} =
     handle score with weigh[Real](0.0) in
         law(symbols, [1.0, 0.0], [[1.0, 0.0], [1.0, 0.0]], [[1.0, 0.0], [0.0, 1.0]])
 
-define staying(symbols : Int[Fin 3]) : Real !{} =
+define staying(symbols : (Fin 2)[Fin 3]) : Real !{} =
     let run <- staying_weight(symbols)
     return exp(run[1])
 
-define mixing_weight(symbols : Int[Fin 3]) : Real * Real !{} =
+define mixing_weight(symbols : (Fin 2)[Fin 3]) : Real * Real !{} =
     handle score with weigh[Real](0.0) in
         law(symbols, [0.5, 0.5], [[0.5, 0.5], [0.5, 0.5]], [[1.0, 0.0], [0.0, 1.0]])
 
-define mixing(symbols : Int[Fin 3]) : Real !{} =
+define mixing(symbols : (Fin 2)[Fin 3]) : Real !{} =
     let run <- mixing_weight(symbols)
     return exp(run[1])
 

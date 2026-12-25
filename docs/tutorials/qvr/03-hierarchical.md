@@ -98,7 +98,9 @@ The non-centered form draws a standardized effect $\eta_j \sim \mathrm{Normal}(0
 
 ```qvr
 object School : FinSet 8
-program eight_schools_noncentered : School -> School [effects=[Sample, Score]]
+object Values : Real 1
+
+program eight_schools_noncentered : School -> Values [effects=[Sample, Score]]
     let mu  <- sample Normal(loc=0.0, scale=5.0)
     let tau <- sample HalfNormal(scale=5.0)
     let eta : School <- sample Normal(loc=0.0, scale=1.0)

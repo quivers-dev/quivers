@@ -136,7 +136,7 @@ object V : Real 1
 program mixture : Obs -> V
     let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize a : K <- Categorical(probs=prior) [over=G]
-        let rate = 0.125 + 0.5 * real(a)
+        let rate = 0.125 + 0.5 * real(int(a))
         observe y : Obs <- Bernoulli(probs=rate) [via=idx]
     return prior
 export mixture
@@ -150,12 +150,28 @@ object V : Real 1
 program mixture : Obs -> V
     let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize a : K <- Categorical(probs=prior) [reduction=logsumexp]
-        let rate = 0.125 + 0.5 * real(a)
+        let rate = 0.125 + 0.5 * real(int(a))
         observe y : Obs <- Bernoulli(probs=rate)
     return prior
 export mixture
 """
 """One draw shared by every row."""
+
+NESTED = """
+object K : FinSet 2
+object Obs : FinSet 4
+object V : Real 1
+program mixture : Obs -> V
+    let prior <- sample Dirichlet(concentration=1.0) [over=K]
+    marginalize a : K <- Categorical(probs=prior) [reduction=logsumexp]
+        let row = [0.25 + 0.5 * real(int(a)), 0.75 - 0.5 * real(int(a))]
+        marginalize b : K <- Categorical(probs=row) [reduction=logsumexp]
+            let rate = 0.125 + 0.25 * real(int(a)) + 0.5 * real(int(b))
+            observe y : Obs <- Bernoulli(probs=rate)
+    return prior
+export mixture
+"""
+"""Two draws shared by every row, the second from a law the first picks."""
 
 HMM = """
 object State : FinSet 2
@@ -256,7 +272,7 @@ syntax Trees
     sorts
         T : object [dim=2]
     constructors
-        Leaf : -> T
+        Leaf : T
         Node : T, T -> T
 decoder Dec : Trees [depth=2]
     body |-> recursive
@@ -285,7 +301,9 @@ define flips(n : Int) : Int !{random, score} =
             return rest + 1
         else
             return 0
-program counted : Unit -> B
+object Flags : Bool
+
+program counted : Unit -> Flags
     let first <- sample Bernoulli(probs=0.6)
     let heads <- flips(2)
     return first
@@ -320,6 +338,7 @@ SOURCES: dict[str, str] = {
     "judgments": JUDGMENTS,
     "grouped": GROUPED,
     "ungrouped": UNGROUPED,
+    "nested": NESTED,
     "hmm": HMM,
     "conjugate": CONJUGATE,
     "beta": BETA,

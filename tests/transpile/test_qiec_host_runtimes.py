@@ -31,7 +31,7 @@ SCHEME_EXECUTABLE = require_scheme()
 LIST = """\
 family List[A : Type] : Type
     constructor Nil : List[A]
-    constructor Cons : A * List[A] -> List[A]
+    constructor Cons : A, List[A] -> List[A]
 """
 
 RECURSION = (
@@ -70,7 +70,7 @@ define odd_length[A : Type](xs : List[A]) : Bool !{} =
 
 STATE = """\
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 handler run_state for State[Int] : Int -> Int [coverage=total, forwards=none, implementation=authored]
@@ -93,7 +93,7 @@ TICKING = (
     LIST
     + """
 effect Tick
-    tick : Unit -> Unit
+    tick : Unit
 
 instance clock : Tick
 

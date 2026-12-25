@@ -12,6 +12,8 @@ the declaration's body.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
 import weakref
 
 import didactic.api as dx
@@ -198,28 +200,33 @@ def goal_at(module: QiecModule, source: str, line: int, column: int) -> HoleGoal
     return None
 
 
-def render_goal(goal: HoleGoal) -> str:
+def render_goal(goal: HoleGoal, write: Callable[[str, int], str]) -> str:
     """Render a goal for a hover pane.
 
     Parameters
     ----------
     goal : HoleGoal
         The goal.
+    write : Callable[[str, int], str]
+        Writes a stored name the goal mentions, as the source at a line
+        does.
 
     Returns
     -------
     str
         Markdown: the hole and its type, then each binding in scope.
     """
+    spell = partial(write, line=goal.origin.line or 0)
     lines = [
-        f"**Goal** `{HOLE_SIGIL}{goal.name} : {render_static(goal.type)}`",
+        f"**Goal** `{HOLE_SIGIL}{spell(goal.name)} : {render_static(goal.type, spell)}`",
         "",
-        f"in `{goal.declaration}`",
+        f"in `{spell(goal.declaration)}`",
     ]
     if goal.bindings:
         lines += ["", "**In scope**", ""]
         lines += [
-            f"- `{local.name} : {render_static(local.type)}`" for local in goal.bindings
+            f"- `{local.name} : {render_static(local.type, spell)}`"
+            for local in goal.bindings
         ]
     else:
         lines += ["", "Nothing is in scope."]
@@ -322,13 +329,17 @@ def fill_edit(source: str, span: HoleSpan, fill: HoleFill) -> tuple[HoleSpan, st
     return span, f"{definition} =\n    return {fill.text}"
 
 
-def hole_diagnostics(module: QiecModule) -> list[Diagnostic]:
+def hole_diagnostics(
+    module: QiecModule, write: Callable[[str, int], str]
+) -> list[Diagnostic]:
     """Publish each hole's goal as an information diagnostic.
 
     Parameters
     ----------
     module : QiecModule
         The checked module.
+    write : Callable[[str, int], str]
+        Writes a stored name a goal mentions, as the source at a line does.
 
     Returns
     -------
@@ -337,7 +348,7 @@ def hole_diagnostics(module: QiecModule) -> list[Diagnostic]:
     """
     return [
         Diagnostic(
-            message=f"goal {goal.render()}",
+            message="goal " + goal.render(partial(write, line=goal.origin.line or 0)),
             severity="info",
             line=goal.origin.line or 0,
             col=goal.origin.column or 0,

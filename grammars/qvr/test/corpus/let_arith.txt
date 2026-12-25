@@ -98,7 +98,7 @@ factor with case block
 ==================
 
 loss faccase
-    factor c : FinSet 3 in {0 -> 1.0, 1 -> 0.5, 2 -> 0.1}
+    factor c : FinSet 3 in {0 => 1.0, 1 => 0.5, 2 => 0.1}
 
 ---
 
@@ -235,3 +235,55 @@ define law() : Sampleable[Real] !{} =
           (let_unary
             (let_literal
               (float))))))))
+
+================================================================================
+A call names a computation unit
+================================================================================
+
+define unit() : Int !{} =
+    return 3
+
+define first() : Unit !{} =
+    let x <- unit()
+    return unit
+
+define second() : Int !{} =
+    return unit() + 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_literal
+        (integer))))
+  (computation_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_bind_computation
+      (qiec_local_binding
+        (identifier))
+      (qiec_call_computation
+        (identifier))
+      (qiec_return_computation
+        (let_unit))))
+  (computation_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_binop
+        (let_call
+          (identifier))
+        (let_literal
+          (integer))))))

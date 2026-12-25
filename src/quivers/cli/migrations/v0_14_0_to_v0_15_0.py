@@ -47,7 +47,7 @@ from quivers.cli.migrations._common import (
     SchemaView,
     validate_decl,
 )
-from quivers.cli.migrations._grammar import registry_for
+from quivers.cli.migrations._grammar import parse
 
 
 _SOURCE_REV = "v0.14.0"
@@ -477,8 +477,7 @@ def migrate(source: bytes) -> bytes:
     byte spans, so everything between declarations (blank lines,
     free-standing comments) survives untouched. The assembled file
     is parsed whole through the target lens as the final gate."""
-    src_lens = registry_for(_SOURCE_REV).lens("qvr")
-    schema = src_lens.parse(source)
+    schema = parse(_SOURCE_REV, source)
     view = SchemaView(schema, source)
     _gate_parse(view, _SOURCE_REV, "source does not parse under")
 
@@ -501,8 +500,7 @@ def migrate(source: bytes) -> bytes:
 
     result = _apply_edits(source, 0, len(source), replacements).encode("utf-8")
 
-    tgt_lens = registry_for(_TARGET_REV).lens("qvr")
-    final_view = SchemaView(tgt_lens.parse(result), result)
+    final_view = SchemaView(parse(_TARGET_REV, result), result)
     _gate_parse(
         final_view,
         _TARGET_REV,

@@ -1271,7 +1271,7 @@ class TestFamilyLinkDefaults:
         assert "object FormulaCategoryLogit : FinSet 2" in src
         assert "let intercept : FormulaCategoryLogit" in src
         assert "let sigma_g_Intercept : FormulaCategoryLogit" in src
-        assert "0 -> categorical_zero_logit" in src
+        assert "0 => categorical_zero_logit" in src
         assert "let mu = softmax(eta)" in src
         assert "Categorical(probs=mu)" in src
         loads(src)
@@ -1330,8 +1330,8 @@ class TestFamilyLinkDefaults:
         )
         assert (
             "mixture_loc_by_component = factor component : FormulaMixtureComponent "
-            "in {0 -> mixture_row_zero + mu1, 1 -> mixture_row_zero + mu2, "
-            "2 -> mixture_row_zero + mu3}" in src
+            "in {0 => mixture_row_zero + mu1, 1 => mixture_row_zero + mu2, "
+            "2 => mixture_row_zero + mu3}" in src
         )
         assert (
             "MixtureNormal(weights=mixture_weights, loc=mixture_loc, "

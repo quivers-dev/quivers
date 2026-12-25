@@ -22,11 +22,17 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Literal
 
+import math
+
 import torch
 from torch import nn
 from torch.func import functional_call
 
-from quivers.continuous.morphisms import ContinuousMorphism, AnySpace
+from quivers.continuous.morphisms import (
+    AnySpace,
+    ContinuousMorphism,
+    has_counting_measure,
+)
 from quivers.continuous.param_source import (
     ParamSource,
     PositionSource,
@@ -60,11 +66,13 @@ class DeterministicMorphism(ContinuousMorphism):
     """Helper base for deterministic morphisms ``f : X → Y``.
 
     A deterministic morphism in :math:`\\mathbf{Kern}` is a Dirac
-    kernel concentrated on :math:`f(x)`. Its log-density is
-    :math:`-\\infty` everywhere except at :math:`y = f(x)` and
-    :math:`0` (= :math:`\\log 1`) there; for gradient-based inference
-    we treat the sampling path as an identity reparameterization
-    of the deterministic image.
+    kernel concentrated on :math:`f(x)`. On a finite or integer codomain its
+    log-density against counting measure is :math:`0` at
+    :math:`y = f(x)` and :math:`-\\infty` elsewhere. On a codomain with a
+    continuous part a point mass has no density, so
+    [`log_prob`][quivers.continuous.deterministic.DeterministicMorphism.log_prob]
+    raises there. A composition carries the value of such a map forward,
+    and gradients pass through it.
 
     Parameters
     ----------
@@ -111,14 +119,50 @@ class DeterministicMorphism(ContinuousMorphism):
         """
         return self._apply_fn(x)
 
+    def has_conditional_density(self) -> bool:
+        """Whether the point mass has a density on the codomain.
+
+        Returns
+        -------
+        bool
+            True on a finite or integer codomain, whose measure is counting
+            measure.
+        """
+        return has_counting_measure(self.codomain)
+
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        # Deterministic kernels: log-prob is 0 at y == f(x), -inf otherwise.
-        # In the variational backend we drop the indicator and treat
-        # the morphism's effective log-density as zero (it's a Dirac
-        # kernel; the inference target's gradient is uninformed by
-        # this density and the surrounding KL terms absorb it).
-        expected = self._apply_fn(x)
-        return torch.zeros(expected.shape[:1], device=x.device, dtype=x.dtype)
+        """Score a value of a finite or integer codomain at the map's image.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Inputs. Shape ``(batch,)`` or ``(batch, *domain)``.
+        y : torch.Tensor
+            Elements of the codomain, one per input.
+
+        Returns
+        -------
+        torch.Tensor
+            Zero where ``y`` is the image of ``x``, else minus infinity.
+            Shape ``(batch,)``.
+
+        Raises
+        ------
+        ValueError
+            If the codomain has a continuous part, where a point mass has no
+            density.
+        """
+        if not self.has_conditional_density():
+            raise ValueError(
+                f"{type(self).__name__}.log_prob: the deterministic map "
+                f"{self!r} has no density on {self.codomain!s}, where its law "
+                f"is a point mass. Read its value with `point_mass_value`."
+            )
+        image = self.point_mass_value(x)
+        rows = image.shape[0]
+        same = (image.reshape(rows, -1) == y.reshape(rows, -1)).all(dim=1)
+        dtype = x.dtype if x.is_floating_point() else torch.get_default_dtype()
+        return torch.where(same, 0.0, -math.inf).to(dtype)
 
     def __repr__(self) -> str:
         return f"{self._name}({self.domain!s} → {self.codomain!s})"

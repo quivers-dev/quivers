@@ -11,7 +11,9 @@
 # reaching for it.
 object Item : FinSet 8
 object Comp : FinSet 4
-program categorical_fixture : Item -> Item
+object Values : Real 1
+
+program categorical_fixture : Item -> Values
     let probs <- sample Dirichlet(concentration=concentration) [over=Comp]
     observe cls : Item <- Categorical(probs=probs)
     marginalize z : Comp <- Categorical(probs=probs) [over=Item, reduction=logsumexp]

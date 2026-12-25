@@ -75,6 +75,16 @@ distribution Iso[n : Nat](loc : Real[Fin n], scale : Real) [scale=positive] : Re
         return e
 """
 
+POINT = """instance random : Random
+
+distribution Point(value : Int) [support=nonnegative_integer] : Int
+    define log_density(y : Int) : Real !{} =
+        return log(select(y == value, 1.0, 0.0))
+    define sample() : Int !{random} =
+        return value
+"""
+POINT_SAMPLER = "    define sample() : Int !{random} =\n        return value\n"
+
 SHIFTED_AT = {"loc": 1.0, "scale": 2.0}
 FAILURES_AT = {"p": 0.3}
 ISO_AT = {"loc": torch.tensor([1.0, -2.0, 0.5], dtype=torch.float64), "scale": 1.5}
@@ -310,6 +320,74 @@ def test_a_family_without_a_sampler_is_checked_without_draws(
         arguments,
     )
     assert "normalization" in _failed(broken)
+
+
+@pytest.mark.parametrize("row", ["!{random}", "!{}"])
+def test_a_point_mass_with_a_sampler_passes_every_check(row: str) -> None:
+    """A sampler that draws nothing gives the point the mass is at."""
+    module = _module(POINT.replace("!{random}", row))
+    report = check_declared_family(module, "Point", {"value": 2}, draws=50)
+    assert {check.name for check in report.checks} == {"normalization", "sampler"}
+    report.raise_for_failures()
+
+
+def test_a_point_mass_whose_sampler_returns_another_point_fails() -> None:
+    """The draws of a deterministic sampler are compared with the mass."""
+    module = _module(POINT.replace("return value", "return value + 1"))
+    report = check_declared_family(module, "Point", {"value": 2}, draws=50)
+    assert _failed(report) == {"sampler"}
+
+
+@pytest.mark.parametrize("value", [2, 200, 3000])
+def test_a_mass_away_from_zero_is_found_without_draws(value: int) -> None:
+    """The summation looks for the mass outward from zero."""
+    module = _module(_unsampled(POINT, POINT_SAMPLER))
+    check_declared_family(module, "Point", {"value": value}).raise_for_failures()
+
+
+def test_a_mass_beyond_the_search_is_refused_without_draws() -> None:
+    """With no draws, a mass too far from zero to find asks for a mean."""
+    module = _module(_unsampled(POINT, POINT_SAMPLER))
+    with pytest.raises(ValueError, match="declare a sampler or a mean"):
+        check_declared_family(module, "Point", {"value": 10**6})
+
+
+def test_a_support_with_a_gap_is_summed_across_it() -> None:
+    """The summation does not stop at the first integer without mass."""
+    source = _unsampled(POINT, POINT_SAMPLER).replace(
+        "select(y == value, 1.0, 0.0)",
+        "select(y == value, 0.75, select(y == value + 40, 0.25, 0.0))",
+    )
+    check_declared_family(_module(source), "Point", {"value": 2}).raise_for_failures()
+    short = check_declared_family(
+        _module(source.replace("0.25", "0.125")), "Point", {"value": 2}
+    )
+    assert _failed(short) == {"normalization"}
+
+
+FLAGGED = """distribution Flagged[n : Nat](flag : Bool, counts : Int[Fin n], rate : Real) [rate=unit_interval, support=nonnegative_integer] : Int
+    define log_density(y : Int) : Real !{} =
+        let shift = select(flag, sum(counts), 0)
+        return log(select(y == shift, rate, select(y == shift + 1, 1.0 - rate, 0.0)))
+"""
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_each_argument_has_its_declared_element(flag: bool) -> None:
+    """Booleans, integer vectors and reals reach the members at their types."""
+    module = _module(FLAGGED)
+    arguments = {"flag": flag, "counts": torch.tensor([1, 2, 4]), "rate": 0.25}
+    check_declared_family(module, "Flagged", arguments).raise_for_failures()
+    with pytest.raises(ValueError, match="'counts' of 'Flagged'.*does not inhabit"):
+        check_declared_family(
+            module, "Flagged", {**arguments, "counts": torch.tensor([1.5, 2.0])}
+        )
+
+
+def test_the_arguments_are_exactly_the_parameters() -> None:
+    """A missing or unknown argument names the parameters."""
+    with pytest.raises(ValueError, match="takes the parameters value, not"):
+        check_declared_family(_module(POINT), "Point", {"at": 2})
 
 
 def test_a_vector_family_without_a_sampler_is_refused() -> None:

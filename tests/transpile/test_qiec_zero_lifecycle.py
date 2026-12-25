@@ -21,7 +21,7 @@ _SOURCE = """\
 effect Cut
     stop : Real -> Real
 effect Audit
-    mark : Unit -> Real
+    mark : Real
 effect Resource
     touch : Real -> Real
 

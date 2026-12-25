@@ -115,7 +115,9 @@ define logistic(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
 define doubled(x : Real) : Real !{} =
     return 2.0 * x
 
-program main : Row -> Row
+object Values : Real 1
+
+program main : Row -> Values
     let logistic <- sample Normal(loc=0.0, scale=1.0)
     let s <- doubled(logistic)
     return s
@@ -143,7 +145,9 @@ object Row : FinSet 1
 define apply_twice(f : Real -> Real, x : Real) : Real !{} =
     return f(f(x))
 
-program main : Row -> Row
+object Values : Real 1
+
+program main : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let g = x -> a * x
     let y <- g(1.5)

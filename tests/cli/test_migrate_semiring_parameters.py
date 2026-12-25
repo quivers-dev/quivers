@@ -18,6 +18,12 @@ from tests.cli._migration_support import (
     migrate_release,
 )
 
+
+def _no_package(files: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+    """A page here has no ``compile: file`` blocks to migrate together."""
+    raise AssertionError(f"unexpected package files {files!r}")
+
+
 FEATURE = "semiring_parameters"
 
 GRAMMAR = """\
@@ -141,6 +147,7 @@ def test_a_cumulative_markdown_page_migrates_prefix_stably(tmp_path: Path) -> No
         lambda source: migrate_feature(FEATURE, source),
         path=tmp_path / "page.md",
         literate=False,
+        migrate_package=_no_package,
     )
     assert result.text.count("import std.semiring") == 1
     assert (

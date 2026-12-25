@@ -15,7 +15,7 @@ from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
 
 
 _TEMPLATE = """effect State[S : Type]
-    get : Unit -> S
+    get : S
 
 handler h for State[Int] : Int -> Int [coverage=total, implementation=authored]
     return x =>

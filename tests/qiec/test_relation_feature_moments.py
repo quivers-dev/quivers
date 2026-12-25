@@ -77,7 +77,9 @@ define evaluate() : {result} !{{}} =
             let value <- perform relation.apply(unit)
             return value
 
-program prototype(data:Real[Fin Rows]):Rows->Rows
+object Values : Real 1
+
+program prototype(data:Real[Fin Rows]):Rows->Values
     return data
 """)
     module = lower_qvr_to_qiec(syntax, module_name="fixed_feature_native")

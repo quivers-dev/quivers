@@ -149,7 +149,7 @@ def _neutra_model() -> MonadicProgram:
     program = loads(
         "object Subj : FinSet 3\n"
         "object Resp : FinSet 6\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let theta <- sample Beta(concentration1=2.0, concentration0=3.0)\n"
         "    let w <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])\n"
         "    let tau : Subj <- sample HalfNormal(scale=1.0)\n"
@@ -253,7 +253,7 @@ class TestNeuTraReparam:
         autograd equals the draw's."""
         program = loads(
             "object Resp : FinSet 2\n"
-            "program p : Resp -> Resp\n"
+            "object Values : Real 1\n\nprogram p : Resp -> Values\n"
             "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
             "    let b <- sample HalfNormal(scale=1.0)\n"
             "    let c <- sample Beta(concentration1=2.0, concentration0=2.0)\n"

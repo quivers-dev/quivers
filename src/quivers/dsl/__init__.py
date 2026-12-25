@@ -37,6 +37,47 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.dsl.plated_programs import (
+        PlatedDrawError,
+        expand_plated_draws,
+    )
+    from quivers.dsl.deduction_symbols import (
+        ABSTRACT_OWNER,
+        DeductionSymbol,
+        DeductionSymbols,
+        abstract_sort,
+        deduction_signature_symbols,
+        owned_types,
+        shown_sort,
+    )
+    from quivers.dsl.schema_restrictions import (
+        Alternative,
+        FixedVariable,
+        SequenceLength,
+        Substitution,
+        TermEquation,
+        TermScope,
+        compares_terms,
+        conjuncts,
+        restricted,
+        restriction_name,
+        solve,
+        substituted,
+    )
+    from quivers.dsl.syntax_extension import (
+        SyntaxExtensionError,
+        compose_syntaxes,
+    )
+    from quivers.dsl.let_expr_traversal import (
+        SelfTraversingExpression,
+    )
+    from quivers.dsl.spaces import (
+        CoordinateType,
+        SPACES,
+        SPACE_NAMES,
+        SpaceName,
+        SpaceSpec,
+    )
     from quivers.dsl.ast_nodes import Module
     from quivers.dsl.compiler import Compiler, CompileError
     from quivers.dsl.constraints import Violation, check_constraints
@@ -49,9 +90,11 @@ if TYPE_CHECKING:
         family_parameterizations,
     )
     from quivers.dsl.let_expr_traversal import (
-        LetExprExtension,
         free_let_callees,
         free_let_names,
+        call_binding_name,
+        pattern_bound_names,
+        positional_application,
         let_expr_children,
         map_let_expr,
         substitute_let_expr,
@@ -86,6 +129,7 @@ if TYPE_CHECKING:
         slot_sorts,
         open_atoms,
         slot_classes,
+        sort_tables,
     )
     from quivers.dsl.deduction_schemata import (
         SHARED_OPTION,
@@ -95,6 +139,8 @@ if TYPE_CHECKING:
         canonical_rule,
         constraint_location,
         constraint_names,
+        condition_names,
+        spines,
         evaluate_condition,
         family_parameter_key,
         index_values,
@@ -106,6 +152,7 @@ if TYPE_CHECKING:
     from quivers.dsl.program_theory import (
         QVR_DEDUCTION_PROTOCOL,
         QVR_PROGRAM_PROTOCOL,
+        diff_program_schemas,
         extract_deduction_schema,
         extract_program_schema,
     )
@@ -134,7 +181,9 @@ if TYPE_CHECKING:
         written_names,
     )
     from quivers.dsl.loading import (
+        CheckedFlatProgram,
         LawReport,
+        check_flat_program,
         check_module_language,
         check_signature_laws,
         load,
@@ -144,7 +193,35 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
-    "LetExprExtension",
+    "PlatedDrawError",
+    "expand_plated_draws",
+    "ABSTRACT_OWNER",
+    "DeductionSymbol",
+    "DeductionSymbols",
+    "abstract_sort",
+    "deduction_signature_symbols",
+    "owned_types",
+    "shown_sort",
+    "Alternative",
+    "FixedVariable",
+    "SequenceLength",
+    "Substitution",
+    "TermEquation",
+    "TermScope",
+    "compares_terms",
+    "conjuncts",
+    "restricted",
+    "restriction_name",
+    "solve",
+    "substituted",
+    "SyntaxExtensionError",
+    "compose_syntaxes",
+    "SelfTraversingExpression",
+    "CoordinateType",
+    "SPACES",
+    "SPACE_NAMES",
+    "SpaceName",
+    "SpaceSpec",
     "DISTRIBUTION_FAMILIES",
     "FAMILY_ALIASES",
     "PARAMETER_ALIASES",
@@ -156,7 +233,9 @@ __all__ = [
     "LoweringGap",
     "PlaceholderLowering",
     "CompileError",
+    "CheckedFlatProgram",
     "LawReport",
+    "check_flat_program",
     "check_module_language",
     "check_signature_laws",
     "lower_flat_to_qiec",
@@ -171,12 +250,16 @@ __all__ = [
     "QvrQiecSource",
     "Violation",
     "check_constraints",
+    "diff_program_schemas",
     "extract_deduction_schema",
     "extract_program_schema",
     "family_parameter_names",
     "family_parameterizations",
     "free_let_callees",
     "free_let_names",
+    "call_binding_name",
+    "pattern_bound_names",
+    "positional_application",
     "has_qiec_surface",
     "let_expr_children",
     "load",
@@ -196,6 +279,7 @@ __all__ = [
     "written_names",
     "open_atoms",
     "slot_classes",
+    "sort_tables",
     "FACT_FOLD",
     "MemberFunctionType",
     "MemberNamespace",
@@ -250,6 +334,8 @@ __all__ += [
     "compose_deductions",
     "constraint_location",
     "constraint_names",
+    "condition_names",
+    "spines",
     "evaluate_condition",
     "extension_notes",
     "family_parameter_key",

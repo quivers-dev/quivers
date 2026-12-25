@@ -187,10 +187,10 @@ def test_matching_binds_a_data_metavariable_to_the_value() -> None:
     left = pattern("Pair(Lit(n), Lit(n))", NAMES)
     assert isinstance(left, PatternApplication)
     found = match(left, _pair(_lit("a"), _lit("a")), NAMES)
-    assert found is not None and found["n"].same(Solution(arity=0, body="a"))
+    assert found is not None and found["n"].same(Solution(body="a"))
     assert match(left, _pair(_lit("a"), _lit("b")), NAMES) is None
     assert match(left, _pair(_lit(1), _lit(True)), NAMES) is None
-    assert not Solution(arity=0, body=1).same(Solution(arity=0, body=True))
+    assert not Solution(body=1).same(Solution(body=True))
 
 
 def test_a_rule_passes_a_data_value_through() -> None:

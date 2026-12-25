@@ -87,7 +87,7 @@ Authored static scope keyword remains contextual
 ==================
 
 effect Reader
-    scoped_operation : Unit -> Real
+    scoped_operation : Real
 
 instance scoped_operation : Reader
 
@@ -104,8 +104,6 @@ effect_law existing [instance=scoped_operation, operations=[scoped_operation], l
     (identifier)
     (qiec_operation_decl
       (identifier)
-      (qiec_type_name
-        (identifier))
       (qiec_type_name
         (identifier))))
   (effect_instance_decl

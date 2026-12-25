@@ -129,7 +129,7 @@ def test_resample_refuses_bad_weights() -> None:
 def _normal_model(n: int = 10) -> MonadicProgram:
     model = loads(
         f"object Obs : FinSet {n}\n"
-        "program p : Obs -> Obs\n"
+        "object Values : Real 1\nprogram p : Obs -> Values\n"
         "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=mu, scale=1.0)\n"
         "    return mu\n"

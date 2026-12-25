@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 from concurrent.futures import ThreadPoolExecutor
 import shutil
 import stat
@@ -9,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 
+import panproto
 import pytest
 
 from quivers.cli import migrate as migrate_cli
@@ -20,10 +22,12 @@ from quivers.cli.migrations import (
     MigrationError,
     commit_id,
     compose_migration,
+    lift_file_migrator,
     vcs_coverage_report,
 )
 from quivers import _grammar_manifest as _manifest
 from quivers.cli.migrations import _assets, _grammar, _identity
+from quivers.cli.migrations._common import parse_validated_source
 from quivers.cli.migrations import v0_14_0_to_v0_15_0 as hop_14_15
 from quivers.cli.migrations import v0_18_0_to_v0_19_0 as hop_18_19
 from quivers.cli.migrations import v0_19_0_to_v0_62_0 as hop_19_62
@@ -31,6 +35,14 @@ from quivers.cli.migrations import v0_96_0_to_v0_97_0 as hop_96_97
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_WEIGHTED_TOTAL = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "released-v0.97.0"
+    / "bounded-weighted-total.qvr"
+)
+"""The weighted-total example as v0.97.0 shipped it, the template of the
+legacy sources below."""
 
 
 def test_effect_law_keyword_preserves_old_identifier_in_v070_migration() -> None:
@@ -48,7 +60,7 @@ def test_published_weighted_total_migration_keeps_comments_and_crlf() -> None:
     from quivers.dsl import Compiler, parse
     from quivers.qiec import dumps
 
-    source = (REPO_ROOT / "docs/examples/qiec/bounded-weighted-total.qvr").read_bytes()
+    source = _WEIGHTED_TOTAL.read_bytes()
     compact = b"resume [false, true, true] using (plus, act)"
     long = (
         b"total i : 3 of #{coefficient [brackets]}# [w0, w1, w2][i] * "
@@ -70,7 +82,8 @@ def test_published_weighted_total_migration_keeps_comments_and_crlf() -> None:
     assert all(rewritten.count(comment) == 1 for comment in comments)
     positions = tuple(rewritten.index(comment) for comment in comments)
     assert positions == tuple(sorted(positions))
-    expected = Compiler(parse(source), module_name="weighted").qiec_module
+    current = compose_migration("v0.97.0", "HEAD")(source)
+    expected = Compiler(parse(current), module_name="weighted").qiec_module
     actual = Compiler(parse(rewritten), module_name="weighted").qiec_module
     assert expected is not None and actual is not None
     assert dumps(actual) == dumps(expected)
@@ -87,7 +100,7 @@ def test_published_weighted_total_migration_keeps_comments_and_crlf() -> None:
 
 
 def test_weighted_total_migration_accepts_later_interval_and_scope_forms() -> None:
-    source = (REPO_ROOT / "docs/examples/qiec/bounded-weighted-total.qvr").read_bytes()
+    source = _WEIGHTED_TOTAL.read_bytes()
     later = b"""\
 
 effect OtherChoice
@@ -113,7 +126,7 @@ scoped_operation fixed_scope [instance=reader, elaborator=fixed, body_effects=[r
     long = b"total i : 3 of [w0, w1, w2][i] * resume([false, true, true][i]) using (plus, act)"
     legacy = source.replace(compact, long) + later
     migrate = compose_migration("weighted-total-long", "HEAD")
-    assert migrate(legacy) == source + later
+    assert migrate(legacy) == compose_migration("v0.97.0", "HEAD")(source + later)
 
 
 def test_weighted_total_preserves_legacy_computation_name_in_handler_body() -> None:
@@ -192,6 +205,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.95.0",
         "v0.96.0",
         "v0.97.0",
+        "v0.98.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -294,8 +308,9 @@ define run(x : Real) : Real !{} =
 """.encode()
     with pytest.raises(MigrationError, match="v0.67.0"):
         compose_migration("v0.67.0", "HEAD")(source)
-    assert compose_migration("v0.70.0", "HEAD")(source) == source
-    assert compose_migration("v0.68.0", "HEAD")(source) == source
+    migrated = source.replace(b"ask : Unit -> Real", b"ask : Real")
+    assert compose_migration("v0.70.0", "HEAD")(source) == migrated
+    assert compose_migration("v0.68.0", "HEAD")(source) == migrated
 
 
 def test_v070_additive_hop_rejects_a_declaration_added_at_head() -> None:
@@ -567,13 +582,21 @@ def test_v02_historical_fixture_composes_through_head() -> None:
         b"return y\n"
         b"output y\n"
     )
-    migrated = compose_migration("v0.2.0", "HEAD")(source)
+    migrated = compose_migration("v0.2.0", "v0.97.0")(source)
     assert b"composition ProductFuzzy [level=algebra]\n" in migrated
     assert b"rule app[X, Y] : (X/Y) * Y |- X\n" in migrated
     assert b"morphism c : A -> B [role=kernel] ~ Normal\n" in migrated
     assert b"morphism s : A -> B [role=kernel]\n" in migrated
     assert b"    let x <- sample c\n" in migrated
     assert migrated.endswith(b"export y\n")
+    # The fixture names a program's local as an export, which no release
+    # resolves; the 0.98 hop reads what the source's names denote, so it
+    # refuses the program rather than rewrite it blind.
+    with pytest.raises(
+        MigrationError,
+        match=r"does not resolve: <source>:12:7: error\[export-unknown\]: `export y`",
+    ):
+        compose_migration("v0.2.0", "HEAD")(source)
 
 
 def test_package_assets_take_precedence_over_repository_assets(
@@ -601,12 +624,97 @@ def test_packaged_source_snapshot_compiles_without_prebuilt_library(
     monkeypatch.setattr(
         _grammar.tempfile, "gettempdir", lambda: str(tmp_path / "cache")
     )
-    _grammar._REGISTRIES.clear()
-    _grammar._LIB_KEEPALIVE.clear()
+    monkeypatch.setattr(_grammar, "_LIBRARIES", {})
 
-    registry = _grammar.registry_for("v0.18.0")
-    schema = registry.lens("qvr").parse(b"bundle demo : [first]\n")
+    schema = _grammar.parse("v0.18.0", b"bundle demo : [first]\n")
     assert not [vertex for vertex in schema.vertices if vertex.kind == "ERROR"]
+
+
+def test_every_revision_shares_one_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built: list[panproto.AstParserRegistry] = []
+    registry = panproto.AstParserRegistry
+
+    def counted() -> panproto.AstParserRegistry:
+        built.append(registry())
+        return built[-1]
+
+    monkeypatch.setattr(_grammar.panproto, "AstParserRegistry", counted)
+    monkeypatch.setattr(_grammar, "_LIBRARIES", {})
+    monkeypatch.setattr(
+        _grammar, "_registry", functools.cache(_grammar._registry.__wrapped__)
+    )
+    source = b"object A : FinSet 3\n"
+    for revision in ("v0.15.0", "v0.18.0", "v0.71.0", "HEAD"):
+        first = _grammar.parse(revision, source)
+        assert _grammar.parse(revision, source).vertex_count == first.vertex_count
+    assert len(built) == 1
+    # v0.18.0 has the parser snapshot of v0.15.0
+    assert set(_grammar._LIBRARIES) == {"v0.15.0", "v0.71.0", "HEAD"}
+
+
+#: Programs one of two adjacent parser snapshots refuses: the older, the
+#: newer, whether the older is the one that accepts it, and the program.
+_TOLD_APART = (
+    ("v0.3.0", "v0.4.0", True, "program p : A -> B\n    draw x ~ f\n    return x"),
+    (
+        "v0.5.0",
+        "v0.6.0",
+        False,
+        "program p : A -> B\n    let t = factor i : I in i\n    return t",
+    ),
+    ("v0.6.0", "v0.7.0", False, "algebra product_fuzzy\ncategory S, NP, N, VP"),
+    ("v0.7.0", "v0.9.0", False, "contraction c (f : A -> B) : A -> B rule r"),
+    ("v0.9.0", "v0.11.0", False, "loss neg\n    -x + 1.0"),
+    (
+        "v0.11.0",
+        "v0.14.0",
+        False,
+        "program p : A -> B\n    sample x <- F([0.5])\n    return x",
+    ),
+    ("v0.14.0", "v0.15.0", True, "let h = f >> g @ k"),
+    ("v0.14.0", "v0.15.0", True, "bundle demo = [first]"),
+    ("v0.15.0", "v0.19.0", False, "define one() : Int !{} =\n    return -1"),
+    ("v0.62.0", "v0.65.0", True, "rule lift (A, B) : A \u22a2 B / (A \\ B)"),
+    (
+        "legacy-score-heads",
+        "v0.71.0",
+        True,
+        "relation_score s : Real [operation=pair_weight, relation=r]",
+    ),
+    (
+        "named-law-values",
+        "explicit-model-bindings",
+        True,
+        "program p : A -> B\n    sample x <- f\n    return x",
+    ),
+    ("v0.72.0", "v0.73.0", False, "syntax Sig\n    sorts\n        E : object"),
+    (
+        "v0.84.0",
+        "v0.86.0",
+        False,
+        "signature Study\n    alphabet Sigma\n\nobject alphabet : FinSet 1",
+    ),
+    ("v0.97.0", "v0.98.0", False, "schema pairup [x y : A, z : B] : A -> A * B"),
+)
+
+
+def _accepts(revision: str, source: str) -> bool:
+    try:
+        parse_validated_source(revision, source.encode() + b"\n")
+    except MigrationError:
+        return False
+    return True
+
+
+def test_each_release_is_parsed_by_its_own_grammar() -> None:
+    # every grammar is held at once, so any of them could answer
+    for revision in _grammar.available_revisions():
+        _grammar.load(revision)
+    for older, newer, older_accepts, source in _TOLD_APART:
+        assert _accepts(older, source) is older_accepts, (older, source)
+        assert _accepts(newer, source) is not older_accepts, (newer, source)
 
 
 def test_source_fallback_reports_missing_compiler(
@@ -636,8 +744,8 @@ def test_cli_reports_unavailable_historical_parser(
 
     monkeypatch.setattr(
         migrate_cli,
-        "compose_migration",
-        lambda _from_ref, _to_ref: unavailable,
+        "compose_unit_migration",
+        lambda _from_ref, _to_ref: lift_file_migrator(unavailable),
     )
     args = _args(source, tmp_path / "out")
     args.from_ref = "v0.14.0"
@@ -649,6 +757,7 @@ def test_cli_reports_unavailable_historical_parser(
 def _args(source: Path, output: Path) -> argparse.Namespace:
     return argparse.Namespace(
         check=False,
+        roots=None,
         from_ref="v0.18.0",
         to_ref=["HEAD"],
         paths=[str(source)],
@@ -924,6 +1033,8 @@ def test_concurrent_parser_compilation_uses_one_locked_unique_build(
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(_grammar.subprocess, "run", compile_once)
+    checked: list[Path] = []
+    monkeypatch.setattr(_grammar, "_require_target_architectures", checked.append)
     with ThreadPoolExecutor(max_workers=2) as executor:
         results = tuple(
             executor.map(
@@ -936,6 +1047,8 @@ def test_concurrent_parser_compilation_uses_one_locked_unique_build(
     assert results[0].read_bytes() == b"shared-library"
     assert len(calls) == 1
     assert calls[0].parent.name.startswith("build-")
+    assert checked[0] == calls[0]
+    assert checked[1:] == [results[0]]
 
 
 def test_windows_compile_commands_emit_dlls_without_posix_flags() -> None:
@@ -1019,6 +1132,8 @@ def test_compiled_parsers_are_cached_per_architecture(
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(_grammar.subprocess, "run", fake_run)
+    checked: list[Path] = []
+    monkeypatch.setattr(_grammar, "_require_target_architectures", checked.append)
     paths = []
     for machine in ("arm64", "x86_64"):
         monkeypatch.setattr(_grammar.platform, "machine", lambda m=machine: m)
@@ -1027,6 +1142,7 @@ def test_compiled_parsers_are_cached_per_architecture(
     assert paths[0].parent.name.endswith("-arm64")
     assert paths[1].parent.name.endswith("-x86_64")
     assert len(built) == 2
+    assert [Path(command[-1]) for command in built] == checked
 
 
 def test_experiment_let_migration_preserves_released_source() -> None:
@@ -1084,9 +1200,12 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert ("v0.95.0", "v0.96.0") in IDENTITY_PAIRS
     # the release hop carries the release's feature rewrites and refusals
     assert ("v0.96.0", "v0.97.0") not in IDENTITY_PAIRS
-    assert ("v0.97.0", "HEAD") in IDENTITY_PAIRS
+    assert ("v0.97.0", "v0.98.0") not in IDENTITY_PAIRS
+    assert ("v0.98.0", "HEAD") in IDENTITY_PAIRS
+    assert _manifest.snapshot_for("v0.98.0") == "v0.98.0"
+    assert commit_id("v0.97.0") != commit_id("v0.98.0") == commit_id("HEAD")
     assert _manifest.snapshot_for("v0.97.0") == "v0.97.0"
-    assert commit_id("v0.97.0") == commit_id("HEAD")
+    assert commit_id("v0.97.0") != commit_id("HEAD")
     assert compose_migration("v0.97.0", "HEAD")(source) == source
     assert _manifest.snapshot_for("v0.95.0") == _manifest.snapshot_for("v0.94.0")
     assert commit_id("v0.95.0") == commit_id("v0.94.0")
@@ -1137,3 +1256,36 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert compose_migration("v0.84.0", "HEAD")(source) == source
     assert compose_migration("v0.85.0", "HEAD")(source) == source
     assert compose_migration("v0.86.0", "HEAD")(source) == source
+
+
+def test_macos_compile_command_takes_archflags_when_no_machine_is_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ARCHFLAGS", "-arch x86_64 -arch arm64")
+    src = Path("/qvr/src")
+    command = _grammar._compile_command(
+        "cc",
+        src,
+        (src / "parser.c",),
+        Path("/cache/build/qvr.dylib"),
+        platform_name="darwin",
+    )
+    flags = command[: command.index("-I")]
+    assert flags[-4:] == ["-arch", "x86_64", "-arch", "arm64"]
+
+
+def test_a_cached_parser_for_another_architecture_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    library = tmp_path / "qvr.dylib"
+    library.write_bytes(b"")
+
+    def refuse(path: Path) -> None:
+        raise OSError(f"{path} was built for x86_64, but this process needs arm64")
+
+    monkeypatch.setattr(_grammar, "_require_target_architectures", refuse)
+    with pytest.raises(
+        _grammar.HistoricalGrammarUnavailable,
+        match=r"cached QVR parser v0\.97\.0 cannot load here: .* built for x86_64",
+    ):
+        _grammar._loadable(library, "v0.97.0")

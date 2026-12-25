@@ -145,7 +145,7 @@ def _softmax_module() -> Module:
             ProgramDecl(
                 name="model",
                 domain=_RESP,
-                codomain=_RESP,
+                codomain=component,
                 draws=(
                     SampleStep(
                         vars=("u",),

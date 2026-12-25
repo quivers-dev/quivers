@@ -287,7 +287,7 @@ def _extra_reference_key(data: dict[str, JsonValue]) -> None:
 
 def _other_format(data: dict[str, JsonValue]) -> None:
     """Declare another format."""
-    data["$schema"] = "qiec-json/v3"
+    data["$schema"] = "qiec-json-shared/v1"
 
 
 def _other_abi(data: dict[str, JsonValue]) -> None:

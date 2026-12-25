@@ -11,6 +11,7 @@ from quivers.dsl import Compiler, loads, parse
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.emit import module_to_source
 from quivers.effects.checked_program import CheckedProgram
+from tests.dsl._checked_runtime import checked_program
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import AxisExtent, render_static, run_named
 from quivers.qiec.canonical import tensor_shape
@@ -32,15 +33,41 @@ def _result(module, name: str):
     return next(item for item in module.computations if item.name == name).type.result
 
 
-def test_axis_order_is_irrelevant_to_the_type() -> None:
+def test_the_written_order_of_axes_is_the_type() -> None:
     module = _module(
         WORLD
-        + "define a(t : Real[Bool, World]) : Real[World, Bool] !{} =\n    return t\n"
+        + "define a(t : Real[World, Bool]) : Real[World, Bool] !{} =\n    return t\n"
     )
     result = _result(module, "a")
-    assert render_static(result) == "Real[Bool, {knows : Bool, linguist : Bool}]"
+    assert render_static(result) == "Real[{knows : Bool, linguist : Bool}, Bool]"
     parameter = next(item for item in module.computations if item.name == "a")
     assert parameter.parameters[0].type == result
+
+
+def test_a_permuted_tensor_type_is_another_type_and_names_the_transpose() -> None:
+    with pytest.raises(
+        QiecDiagnosticError,
+        match=r"returns Real\[Bool, \{knows : Bool, linguist : Bool\}\], expected "
+        r"Real\[\{knows : Bool, linguist : Bool\}, Bool\]; .*write the transpose, "
+        r"as `for x0 : World, x1 : Bool\. t\[x1, x0\]`",
+    ):
+        _module(
+            WORLD + "define a(t : Real[Bool, World]) : Real[World, Bool] !{} =\n"
+            "    return t\n"
+        )
+
+
+def test_the_written_transpose_checks_and_moves_the_entries() -> None:
+    module = _module(
+        WORLD + "define a(t : Real[Bool, World]) : Real[World, Bool] !{} =\n"
+        "    return for w : World, b : Bool. t[b, w]\n\n"
+        "define same(t : Real[World, World]) : Real[World, World] !{} =\n"
+        "    return t\n"
+    )
+    table = torch.arange(8.0, dtype=torch.float64).reshape(2, 4)
+    assert _run(module, "a", table).tolist() == table.T.tolist()
+    square = torch.arange(16.0, dtype=torch.float64).reshape(4, 4)
+    assert _run(module, "same", square).tolist() == square.tolist()
 
 
 def test_a_named_axis_is_not_a_positional_axis_of_its_size() -> None:
@@ -48,7 +75,7 @@ def test_a_named_axis_is_not_a_positional_axis_of_its_size() -> None:
         _module(WORLD + "define a(t : Real[World]) : Real[Fin 4] !{} =\n    return t\n")
 
 
-def test_tabulation_lays_entries_out_in_the_canonical_order() -> None:
+def test_tabulation_lays_entries_out_in_the_element_order() -> None:
     module = _module(
         WORLD + "define table() : Real[World] !{} =\n"
         "    return for w : World. select(w.knows, 1.0, 0.0) + select(w.linguist, 10.0, 0.0)\n"
@@ -68,21 +95,30 @@ def test_selection_by_value_and_by_binder() -> None:
     t = torch.tensor([0.0, 1.0, 2.0, 3.0], dtype=torch.float64)
     assert _run(module, "pick", t).item() == 2.0
     assert _run(module, "shifted", t).tolist() == [1.0, 2.0, 3.0, 4.0]
-    table = torch.arange(8.0, dtype=torch.float64).reshape(2, 4)
+    # the table is laid out world-major, as its type is written; `b` passes
+    # the World axis, which no realization can make a Bool
+    table = torch.arange(8.0, dtype=torch.float64).reshape(4, 2)
     true = torch.tensor(True)
-    assert _run(module, "column", table, true).tolist() == [4.0, 5.0, 6.0, 7.0]
+    assert _run(module, "column", table, true).tolist() == [1.0, 3.0, 5.0, 7.0]
 
 
-def test_a_tabulation_with_a_tensor_body_is_permuted_into_canonical_order() -> None:
+def test_a_tabulation_with_a_tensor_body_puts_its_binders_first() -> None:
     module = _module(
-        WORLD + "define outer(t : Real[World]) : Real[Bool, World] !{} =\n"
+        WORLD + "define outer(t : Real[World]) : Real[World, Bool] !{} =\n"
         "    return for w : World. for b : Bool. select(b, t[w], 0.0 - t[w])\n"
     )
     t = torch.tensor([0.0, 1.0, 2.0, 3.0], dtype=torch.float64)
     assert _run(module, "outer", t).tolist() == [
-        [-0.0, -1.0, -2.0, -3.0],
-        [0.0, 1.0, 2.0, 3.0],
+        [-0.0, 0.0],
+        [-1.0, 1.0],
+        [-2.0, 2.0],
+        [-3.0, 3.0],
     ]
+    with pytest.raises(QiecDiagnosticError, match="write the transpose"):
+        _module(
+            WORLD + "define outer(t : Real[World]) : Real[Bool, World] !{} =\n"
+            "    return for w : World. for b : Bool. select(b, t[w], 0.0 - t[w])\n"
+        )
 
 
 def test_typed_reductions_reduce_their_binders_and_keep_other_axes() -> None:
@@ -98,9 +134,9 @@ def test_typed_reductions_reduce_their_binders_and_keep_other_axes() -> None:
     assert _run(module, "total", t).item() == pytest.approx(
         torch.logsumexp(t, 0).item(), rel=1e-15
     )
-    table = torch.arange(8.0, dtype=torch.float64).reshape(2, 4)
-    assert _run(module, "by_bool", table).tolist() == [6.0, 22.0]
-    assert _run(module, "keep", table).tolist() == [3.0, 7.0]
+    table = torch.arange(8.0, dtype=torch.float64).reshape(4, 2)
+    assert _run(module, "by_bool", table).tolist() == [12.0, 16.0]
+    assert _run(module, "keep", table).tolist() == [6.0, 7.0]
 
 
 def test_index_sorts_families_and_products_index_axes() -> None:
@@ -116,13 +152,13 @@ def test_index_sorts_families_and_products_index_axes() -> None:
         "    return t[Predict, (Blue, true)]\n"
     )
     grid = _run(module, "grid")
-    # The product axis renders as (Color * Bool), which sorts before Evidence.
-    assert grid.shape == (6, 2)
-    assert grid.tolist() == [[0.0, 1.0]] * 6
-    table = torch.arange(12.0, dtype=torch.float64).reshape(6, 2)
+    # the axes are laid out as written: Evidence, then the product
+    assert grid.shape == (2, 6)
+    assert grid.tolist() == [[0.0] * 6, [1.0] * 6]
+    table = torch.arange(12.0, dtype=torch.float64).reshape(2, 6)
     assert _run(module, "read", table).item() == 11.0
     dimensions = tensor_shape(_result(module, "grid"))[1]
-    assert [item.value for item in dimensions] == [6, 2]
+    assert [item.value for item in dimensions] == [2, 6]
     assert all(isinstance(item, AxisExtent) for item in dimensions)
 
 
@@ -158,10 +194,6 @@ def test_family_values_decode_from_their_positions() -> None:
             "written `Fin n`",
         ),
         (
-            "define f(x : Fin 3) : Real !{} =\n    return 0.0\n",
-            "positional index set",
-        ),
-        (
             "define f(t : Tensor[Real]([3])) : Real !{} =\n    return 0.0\n",
             "A\\[Fin n, Fin m\\]",
         ),
@@ -178,13 +210,6 @@ def test_family_values_decode_from_their_positions() -> None:
             WORLD + "define f(t : Real[World]) : Real !{} =\n"
             "    return median over w : World. t[w]\n",
             "'median' is not a reduction",
-        ),
-        (
-            "family Color : Type\n"
-            "    constructor Red : Color\n"
-            "    constructor Green : Color\n\n"
-            "define f(t : Real[Color], c : Color) : Real !{} =\n    return t[c]\n",
-            "read by a case analysis",
         ),
     ],
 )
@@ -298,9 +323,19 @@ export irt
 """
 
 
-def test_a_program_over_finite_axes_loads_as_its_checked_computation() -> None:
-    program = loads(PROGRAM)
-    assert isinstance(program.morphism, CheckedProgram)
+def test_a_program_over_finite_axes_agrees_with_its_checked_computation() -> None:
+    program = loads(PROGRAM).morphism
+    assert not isinstance(program, CheckedProgram)
+    checked = checked_program(PROGRAM)
+    values = {
+        "ability": torch.tensor([0.1, -0.3, 0.5]),
+        "difficulty": torch.tensor([0.7, 0.2]),
+        "y": torch.arange(6.0).reshape(3, 2),
+    }
+    run = torch.zeros(1, 1)
+    torch.testing.assert_close(
+        program.log_joint(run, values), checked.log_joint(run, values)
+    )
 
 
 _PLACE = (

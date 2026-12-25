@@ -1,4 +1,4 @@
-"""Round-trip lowering test: every gallery `.qvr` with a
+"""Round-trip lowering test: every gallery example with a
 [`ProgramDecl`][quivers.dsl.ast_nodes.ProgramDecl] lowers without
 error, and the lowered IR's input list covers every free name in the
 source while the body step count matches the source's expanded step
@@ -8,12 +8,11 @@ Parameter maps and inlined computation calls can introduce intermediate
 deterministic bindings. These have names the source program never binds.
 The step count excludes them, and each is required to be read in the IR.
 
-Parameterised over `docs/examples/source/*.qvr`. Gallery files that
-do not declare a program (deduction-only files such as
-`ccg.qvr`) are skipped at collection time. Gallery files that
-exercise composition constructs the lowering does not yet handle
-(`scan`, `fan`, kernel composite-let chains) are reported as
-`xfail` with the reported `UnsupportedConstruct` kind.
+The cases are the gallery's examples, read from the tree, and each is
+loaded in its own test, so an example that does not load is a failure.
+An example the lowering has no form for (a deduction such as `ccg`, a
+module with no program, a `scan` or a `fan`) is pinned to the
+`UnsupportedConstruct` kind it reports.
 """
 
 from __future__ import annotations
@@ -22,14 +21,10 @@ import pytest
 
 from quivers.dsl.ast_nodes import (
     CallStep,
-    DecoderDecl,
-    DefineDecl,
     DrawArgName,
-    EncoderDecl,
-    ExprParser,
+    LetExprCall,
     LetExprVar,
     LetStep,
-    LossDecl,
     MarginalizeStep,
     Module,
     ObserveStep,
@@ -38,11 +33,11 @@ from quivers.dsl.ast_nodes import (
     ReturnStep,
     SampleStep,
     ScoreStep,
-    SyntaxDecl,
 )
 from quivers.dsl.ast_nodes.declarations import ExportDecl
 from quivers.dsl.program_templates import instantiate_program, template_bindings
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.transpile._builtin_spellings import FINITE_POSITION
 from quivers.transpile._expand_composites import expand_composite_lets
 from quivers.transpile.ir import (
     IRArg,
@@ -64,35 +59,8 @@ from quivers.transpile.lower import (
     _names_in_raw_arg,
     free_vars_in_let,
 )
-from quivers.transpile.plan import Lower
+from quivers.transpile.plan import Lower, target_name
 from tests._gallery import gallery_module, gallery_stems
-
-
-def _gallery_paths() -> list[str]:
-    """Return the stem of every executable gallery example."""
-    paths: list[str] = []
-    for stem in gallery_stems():
-        try:
-            module = gallery_module(stem)
-        except Exception:  # noqa: BLE001
-            continue
-        if any(
-            isinstance(statement, ProgramDecl)
-            or (
-                isinstance(statement, DefineDecl)
-                and isinstance(statement.expr, ExprParser)
-            )
-            or isinstance(
-                statement,
-                (SyntaxDecl, EncoderDecl, DecoderDecl, LossDecl),
-            )
-            for statement in module.statements
-        ):
-            paths.append(stem)
-    return paths
-
-
-GALLERY = _gallery_paths()
 
 
 #: Gallery examples the lowering refuses, and the kind each reports.
@@ -134,7 +102,7 @@ _EXPECTED_LOWER_REFUSAL: dict[str, str] = {
 }
 
 
-@pytest.mark.parametrize("stem", GALLERY)
+@pytest.mark.parametrize("stem", gallery_stems())
 def test_lower_roundtrip(stem: str) -> None:
     """Lower the gallery example and verify the structural invariants."""
     module = gallery_module(stem)
@@ -171,7 +139,7 @@ def test_lower_roundtrip(stem: str) -> None:
             if isinstance(s, ProgramDecl) and s.name == program.name
         ),
     )
-    source_free = _source_free_names(expanded_program)
+    source_free = {target_name(n) for n in _source_free_names(expanded_program)}
     ir_bound = _ir_bound_names(ir)
     ir_input_names = {inp.name for inp in ir.inputs}
     missing = source_free - ir_bound - ir_input_names
@@ -185,9 +153,24 @@ def test_lower_roundtrip(stem: str) -> None:
     #
     # Parameter maps and inlined computation calls can add intermediate
     # deterministic bindings. Require each introduced binding to be read.
-    source_bound = _source_bound_names(expanded_program)
+    # Even a source binding synthesized for a return expression has a
+    # target spelling. For instance, return$value becomes return____value.
+    source_bound = {target_name(n) for n in _source_bound_names(expanded_program)}
     introduced = _introduced_deterministic_bindings(ir.body, source_bound)
+    # The plan also binds an input check for its effect. Its result must be
+    # unused, and the checked position must come from the program's inputs.
+    checks = set()
+    for node in ir.body:
+        if (
+            isinstance(node, IRDeterministic)
+            and isinstance(node.expr, LetExprCall)
+            and node.expr.func == FINITE_POSITION
+        ):
+            assert set(free_vars_in_let(node.expr)) <= ir_input_names
+            checks.add(node.name)
     dangling = _unread_bindings(ir.body, introduced)
+    assert checks <= dangling
+    dangling -= checks
     assert not dangling, (
         f"{stem}: introduced deterministic bindings were never read: {sorted(dangling)}"
     )

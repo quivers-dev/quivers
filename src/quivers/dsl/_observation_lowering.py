@@ -17,6 +17,7 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.families import FAMILIES, DistributionFamily
+from quivers.qiec.phrases import mention_type, phrase
 from quivers.qiec.terms import (
     Comprehension,
     ConditionalValue,
@@ -26,11 +27,12 @@ from quivers.qiec.terms import (
     Local,
     LogDensity,
     LogMass,
+    Ordinal,
     PlateShape,
     Value,
     Var,
 )
-from quivers.qiec.types import BOOL, INT, REAL
+from quivers.qiec.types import BOOL, INT, REAL, fin_extent
 from quivers.transpile._pure_calls import replace_locals
 
 if TYPE_CHECKING:
@@ -157,8 +159,17 @@ def recorded_density(
             if local.type not in (carrier, expected):
                 e._fail(
                     step,
-                    f"{key} requires {e._render(carrier)} or {e._render(expected)}, got {e._render(local.type)}",
+                    phrase(
+                        f"{key} requires ",
+                        mention_type(carrier),
+                        " or ",
+                        mention_type(expected),
+                        ", got ",
+                        mention_type(local.type),
+                    ),
                     code="qiec-program",
+                    expected=expected,
+                    actual=local.type,
                 )
             values[key] = Var(local=local)
         else:
@@ -313,14 +324,19 @@ def recorded_density(
         status = e._primitive(
             "observation_status", (rows["cens"],), step, (*path, "status")
         )
+        # Categorical observations are class elements. Only the bounds of
+        # a censoring event use their numerical positions.
+        coordinate = point
+        if fin_extent(sampled) is not None:
+            coordinate = Ordinal(value=point, axis=sampled, result_type=INT)
         endpoint = (
             e._primitive(
                 "bool_to_real" if sampled == BOOL else "int_to_real",
-                (point,),
+                (coordinate,),
                 step,
                 (*path, "endpoint"),
             )
-            if sampled in (BOOL, INT)
+            if sampled in (BOOL, INT) or fin_extent(sampled) is not None
             else point
         )
         upper = e._primitive(

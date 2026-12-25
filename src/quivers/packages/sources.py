@@ -69,6 +69,12 @@ class Package(dx.Model):
         publishes.
     record : str
         For an atproto version, the CID of its version record.
+    checkout : str
+        For a fetched package, the extracted commit its directory lies in,
+        absolute.
+    language : str
+        The language surface its version record names, or else its manifest;
+        empty when neither names one.
     """
 
     manifest: Manifest
@@ -81,6 +87,8 @@ class Package(dx.Model):
     published: tuple[LockedModule, ...] = ()
     published_data: tuple[LockedData, ...] = ()
     record: str = ""
+    checkout: str = ""
+    language: str = ""
 
     @property
     def name(self) -> str:
@@ -355,14 +363,18 @@ class PackageSources:
         GitError
             If the commit cannot be read.
         """
-        directory = package_directory(self.cache.checkout(url, commit), subdir)
+        checkout = self.cache.checkout(url, commit)
+        directory = package_directory(checkout, subdir)
+        manifest = read_member_manifest(directory).select_features()
         return Package(
-            manifest=read_member_manifest(directory).select_features(),
+            manifest=manifest,
             directory=str(directory),
             source=source,
             location=url,
             commit=commit,
             revision=revision,
+            checkout=str(checkout.resolve()),
+            language=manifest.language,
         )
 
 

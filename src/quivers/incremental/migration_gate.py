@@ -6,16 +6,16 @@ a checked declaration ([`module_hashes`][quivers.qiec.content_hash.module_hashes
 is exactly what it means, with names, comments, and layout factored out. So a
 syntactic hop must leave the multiset of core hashes of every file it rewrites
 unchanged. A hop that may change meaning declares so in
-[`SEMANTIC_HOPS`][quivers.cli.migrations.SEMANTIC_HOPS], and a feature of the
-release hop in its ``semantic`` field.
+[`SEMANTIC_HOPS`][quivers.cli.migrations.SEMANTIC_HOPS], and a feature of a
+hop built from features in its ``semantic`` field.
 
 Only the current grammar's compiler can check source, so the gate checks each
 hop on the corpus files that are also valid source at the hop's revision: it
 migrates such a file from that revision to ``HEAD`` and requires the result to
 have the core hashes of the file itself. A hop that rewrites a construct it
 should have left alone, renames inconsistently, or changes a constant fails,
-even when every parse gate passes. Each feature of the release hop is checked
-alone as well, so a failure names the feature responsible.
+even when every parse gate passes. Each feature of a hop built from features
+is checked alone as well, so a failure names the feature responsible.
 """
 
 from __future__ import annotations
@@ -27,10 +27,9 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
-from quivers.cli.migrations import CHAIN, MIGRATORS, SEMANTIC_HOPS
-from quivers.cli.migrations import v0_72_0_to_v0_73_0 as _release
+from quivers.cli.migrations import CHAIN, FEATURE_HOPS, MIGRATORS, SEMANTIC_HOPS
 from quivers.cli.migrations._common import MigrationError
-from quivers.cli.migrations._features import migrate_with
+from quivers.cli.migrations._features import Feature, migrate_with
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
 from quivers.incremental.identity import IdentityError, check_source
 from quivers.qiec.content_hash import ContentHashError, module_hashes
@@ -69,7 +68,8 @@ class GateHop(ValueModel):
     target : str
         The revision the hop under test ends at.
     feature : str
-        The release-hop feature applied alone, or empty for a whole hop.
+        The feature of a feature-built hop applied alone, or empty for a
+        whole hop.
     migrate : Callable[[bytes], bytes]
         The rewrite from the hop's source revision all the way to ``HEAD``,
         so the result can be checked.
@@ -251,30 +251,34 @@ def _compose(steps: Sequence[Callable[[bytes], bytes]]) -> Callable[[bytes], byt
     return run
 
 
-def _release_features(
-    features: Sequence[str],
+def _features_step(
+    features: Sequence[Feature], pair: tuple[str, str]
 ) -> Callable[[bytes], bytes]:
-    """The release hop restricted to some of its features.
+    """A feature-built hop restricted to some of its features.
 
     Parameters
     ----------
-    features : Sequence[str]
-        The names of the features to apply.
+    features : Sequence[Feature]
+        The features to apply, in composition order.
+    pair : tuple[str, str]
+        The hop's source and target revisions.
 
     Returns
     -------
     Callable[[bytes], bytes]
-        The rewrite of a release-source file by those features alone.
+        The rewrite of a file in the hop's source surface by those features
+        alone.
     """
-    selected = tuple(item for item in _release.FEATURES if item.name in features)
+    selected = tuple(features)
+    source_revision, target_revision = pair
 
     def run(source: bytes) -> bytes:
-        """Migrate one release-source file by the selected features.
+        """Migrate one file by the selected features.
 
         Parameters
         ----------
         source : bytes
-            The file, in the release hop's source surface.
+            The file, in the hop's source surface.
 
         Returns
         -------
@@ -284,14 +288,14 @@ def _release_features(
         Raises
         ------
         MigrationError
-            If the source is not valid at the release's source revision, a
+            If the source is not valid at the hop's source revision, a
             feature refuses a construct, or the output does not parse.
         """
         return migrate_with(
             selected,
             source,
-            source_revision=_release.SOURCE_REVISION,
-            target_revision=_release.TARGET_REVISION,
+            source_revision=source_revision,
+            target_revision=target_revision,
         )
 
     return run
@@ -318,30 +322,57 @@ def default_hops(
     -------
     tuple[GateHop, ...]
         One step per hop, migrating from the hop's source revision to
-        ``HEAD`` (the release hop applying only its syntactic features, so a
-        semantic feature does not hide every older hop), and one step per
-        feature of the release hop.
+        ``HEAD``, and one step per feature of each feature-built hop. A
+        feature-built hop on the way applies only its syntactic features, so
+        a feature that may change meaning does not hide every older hop; a
+        hop declared semantic that is not built from features ends the way,
+        and every older step is declared semantic for its reason.
     """
-    release_pair = (_release.SOURCE_REVISION, _release.TARGET_REVISION)
-    syntactic_features = tuple(
-        item.name for item in _release.FEATURES if not item.semantic
+    return chain_hops(
+        chain=chain, migrators=migrators, semantic=semantic, features=FEATURE_HOPS
     )
+
+
+def chain_hops(
+    *,
+    chain: Sequence[str],
+    migrators: Mapping[tuple[str, str], Callable[[bytes], bytes]],
+    semantic: Mapping[tuple[str, str], str],
+    features: Mapping[tuple[str, str], Sequence[Feature]],
+) -> tuple[GateHop, ...]:
+    """The steps of a migration chain whose feature-built hops are given.
+
+    Parameters
+    ----------
+    chain : Sequence[str]
+        The revisions, oldest first, ``HEAD`` last.
+    migrators : Mapping[tuple[str, str], Callable[[bytes], bytes]]
+        The hop of each adjacent pair.
+    semantic : Mapping[tuple[str, str], str]
+        The hops that declare they may change meaning.
+    features : Mapping[tuple[str, str], Sequence[Feature]]
+        The hops built from features, with their features.
+
+    Returns
+    -------
+    tuple[GateHop, ...]
+        The steps `default_hops` describes.
+    """
     pairs = list(zip(chain, chain[1:]))
     hops: list[GateHop] = []
     for index, (source, target) in enumerate(pairs):
         steps: list[Callable[[bytes], bytes]] = []
         reason = ""
         for pair in pairs[index:]:
-            if pair == release_pair:
-                steps.append(_release_features(syntactic_features))
+            if pair in features:
+                syntactic = [item for item in features[pair] if not item.semantic]
+                steps.append(_features_step(syntactic, pair))
             elif pair in semantic:
                 reason = reason or f"{pair[0]} -> {pair[1]}: {semantic[pair]}"
                 break
             else:
                 steps.append(migrators[pair])
-        own = semantic.get((source, target), "")
-        if (source, target) == release_pair:
-            own = ""
+        own = "" if (source, target) in features else semantic.get((source, target), "")
         hops.append(
             GateHop(
                 source=source,
@@ -350,14 +381,14 @@ def default_hops(
                 semantic=own or reason,
             )
         )
-    if release_pair in pairs:
-        for feature in _release.FEATURES:
+    for pair in pairs:
+        for feature in features.get(pair, ()):
             hops.append(
                 GateHop(
-                    source=release_pair[0],
-                    target=release_pair[1],
+                    source=pair[0],
+                    target=pair[1],
                     feature=feature.name,
-                    migrate=_release_features((feature.name,)),
+                    migrate=_features_step((feature,), pair),
                     semantic=feature.semantic,
                 )
             )

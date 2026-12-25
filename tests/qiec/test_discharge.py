@@ -2105,7 +2105,7 @@ family Mode : Type
     constructor Blue : Real -> Mode
 
 effect Fan
-    split : Mode * Mode -> Mode
+    split : Mode, Mode -> Mode
 effect Adjust
     plus : Real -> Real
     times : Real -> Real
@@ -2678,7 +2678,7 @@ define sampled(source : F.Source[Real]) : Real * Real !{random} =
 object Trial : FinSet 1
 object Observation : Real 1
 
-export program probe(centre : Real) : Trial -> Observation
+export program probe(centre : Real) : Trial -> Observation * Observation
     let result <- sampled((F.From(Normal(loc=centre, scale=1.0)) : F.Source[Real]))
     return result
 """)

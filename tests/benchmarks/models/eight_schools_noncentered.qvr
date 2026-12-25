@@ -14,7 +14,9 @@
 # (Betancourt-Girolami 2015). VI / MCMC both converge faster here
 # than on the centered form.
 object School : FinSet 8
-program eight_schools_noncentered : School -> School
+object Values : Real 1
+
+program eight_schools_noncentered : School -> Values
     let mu <- sample Normal(loc=0.0, scale=10.0)
     let tau <- sample HalfCauchy(scale=5.0)
     let eta : School <- sample Normal(loc=0.0, scale=1.0)

@@ -230,7 +230,9 @@ Open a file containing this program:
 ```qvr
 object Item : FinSet 32
 
-export program regression(x : Real[Fin Item]) : Item -> Item [effects=[Sample, Score]]
+object Values : Real 1
+
+export program regression(x : Real[Fin Item]) : Item -> Values [effects=[Sample, Score]]
     let sigma <- sample HalfNormal(scale=1.0)
     let beta <- sample Normal(loc=0.0, scale=2.0)
     let mu = beta * x

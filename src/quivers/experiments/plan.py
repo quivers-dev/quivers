@@ -27,7 +27,8 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from functools import partial
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -35,6 +36,7 @@ from typing import Literal, Protocol, cast
 
 import didactic.api as dx
 
+from quivers.dsl.modules.elaborate import name_writer
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import Compiler, check_module_language
 from quivers.dsl.qiec_lowering import PlaceholderLowering
@@ -61,7 +63,7 @@ from quivers.dsl.ast_nodes.experiments import (
     ExperimentValue,
 )
 from quivers.dsl.ast_nodes.qiec import QiecBinder, QiecRelationDecl
-from quivers.dsl.literate.tangle import module_stem, read_module_text
+from quivers.dsl.literate.tangle import read_module_text
 from quivers.dsl.modules import (
     FlatProgram,
     HoleModule,
@@ -1499,7 +1501,11 @@ def _summarizable(type_: TypeExpr) -> bool:
 
 
 def _reports(
-    module: QiecModule, entry: ProgramEntry, file: str, line: int
+    module: QiecModule,
+    entry: ProgramEntry,
+    file: str,
+    line: int,
+    spell: Callable[[str], str],
 ) -> tuple[QiecModule, tuple[PlannedReport, ...], str | None]:
     """The values a fit of a program reports, and the entry that reads them.
 
@@ -1519,6 +1525,8 @@ def _reports(
         The experiment's file, for refusals.
     line : int
         The experiment's line, for refusals.
+    spell : Callable[[str], str]
+        How a refusal writes a stored name.
 
     Returns
     -------
@@ -1596,7 +1604,8 @@ def _reports(
         if not _summarizable(type_):
             raise ExperimentError(
                 "experiment-report",
-                f"{report.name} of {entry.name} is a {render_static(type_)}, and a "
+                f"{report.name} of {spell(entry.name)} is a "
+                f"{render_static(type_, spell)}, and a "
                 "fit summarizes numbers; report a number or a tensor of numbers",
                 file=file,
                 line=line,
@@ -2168,7 +2177,7 @@ def _plan(
         wrapper = _wrapper(experiment, target, statements, file)
         entry_name = wrapper.name
         flat = flat.with_(module=flat.module.with_(statements=(*statements, wrapper)))
-    module_name = module_stem(path)
+    module_name = flat.root_name
     check_module_language(flat, module_name=module_name, file_path=file)
     fitted = experiment_method(experiment.infer.method)
     lowering: PlaceholderLowering | None = None
@@ -2193,7 +2202,11 @@ def _plan(
             line=experiment.program_line,
         )
     try:
-        refuse_holes(module, action="an experiment run")
+        refuse_holes(
+            module,
+            action="an experiment run",
+            write=name_writer(flat.module.spellings),
+        )
     except HoleError as error:
         raise ExperimentError(
             "qiec-hole",
@@ -2436,7 +2449,11 @@ def _plan(
     if model is not None:
         program_entry = next(item for item in module.entries if item.name == entry_name)
         module, reports, report_entry = _reports(
-            module, program_entry, file, experiment.line
+            module,
+            program_entry,
+            file,
+            experiment.line,
+            partial(name_writer(flat.module.spellings), line=experiment.line),
         )
     fixed = tuple(
         PointValue(name=item.name, value=item.value) for item in experiment.fixed

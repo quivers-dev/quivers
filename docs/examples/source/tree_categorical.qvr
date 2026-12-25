@@ -55,9 +55,9 @@ program tree_categorical : Resp -> LeafProb
     let eta_left = a_left + sigma_v * e_left
     let eta_right = a_right + sigma_v * e_right
 
-    let root_side = factor cls : Class in { 0 -> -1.0, 1 -> -1.0, 2 -> 1.0, 3 -> 1.0, }
-    let inner_side = factor cls : Class in { 0 -> -1.0, 1 -> 1.0, 2 -> -1.0, 3 -> 1.0, }
-    let under_left = factor cls : Class in { 0 -> 1.0, 1 -> 1.0, 2 -> 0.0, 3 -> 0.0, }
+    let root_side = factor cls : Class in { 0 => -1.0, 1 => -1.0, 2 => 1.0, 3 => 1.0, }
+    let inner_side = factor cls : Class in { 0 => -1.0, 1 => 1.0, 2 => -1.0, 3 => 1.0, }
+    let under_left = factor cls : Class in { 0 => 1.0, 1 => 1.0, 2 => 0.0, 3 => 0.0, }
 
     let leaf_prob = factor v : Verb, cls : Class in sigmoid(root_side[cls] * eta_root[v]) * sigmoid(inner_side[cls] * (under_left[cls] * eta_left[v] + (1.0 - under_left[cls]) * eta_right[v]))
     let row_probs = leaf_prob[verb_idx]

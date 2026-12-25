@@ -59,7 +59,9 @@ define walk_step(x : Real, u : Real) : Real !{random} =
     let e <- perform random.sample[Real](site("shock"), Normal(loc=0.5 * x, scale=1.0))
     return e + u
 
-program walk(us : Real[Fin 5]) : One -> One
+object Values : Real 1
+
+program walk(us : Real[Fin 5]) : One -> Values
     let level <- fold(us, 0.0, x -> u -> walk_step(x, u))
     let w <- sample Normal(loc=level, scale=1.0)
     return w
@@ -80,7 +82,9 @@ define inner_step(x : Real, u : Real) : Real !{random} =
 define row(x : Real, us : Real[Fin 3]) : Real !{random} =
     fold(us, x, y -> u -> inner_step(y, u))
 
-program grid(uss : Real[Fin 2, Fin 3]) : One -> One
+object Values : Real 1
+
+program grid(uss : Real[Fin 2, Fin 3]) : One -> Values
     let level <- fold(uss, 0.0, x -> us -> row(x, us))
     let w <- sample Normal(loc=level, scale=1.0)
     return w

@@ -109,7 +109,8 @@ program composed : A -> B
             (let_var
               (identifier))))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 postfix methods

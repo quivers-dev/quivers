@@ -53,7 +53,8 @@ $\Omega = \Sigma^{-1}$. The renderer applies the substitution through the alias 
 | `Uniform(a, b)` | `dunif(a, b)` | identity |
 
 The half families are the base distribution truncated to positive values, `dnorm(0, τ) T(0,)` and
-`dt(0, τ, 1) T(0,)`, and the truncation is normalized, so they too have $c = 0$. `InverseGamma` has no BUGS
+`dt(0, τ, 1) T(0,)`, for a drawn and for an observed value. JAGS normalizes the truncated density, so they
+too have $c = 0$, and a negative observation has no mass. `InverseGamma` has no BUGS
 mapping and is refused. Every entry of the table has $c_{F, \mathsf{BUGS}} = 0$ after the substitution.
 
 ## Emitted constructs {#per-construct-emit}

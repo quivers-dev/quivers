@@ -200,6 +200,8 @@ def batching_obstacles(
         the programs it calls and scans included. Empty for a program
         that can be scored at many positions.
     """
+    if program.no_steps is not None:
+        return (BatchingObstacle(step="the program", reason=program.no_steps),)
     found: list[BatchingObstacle] = []
     depends = frozenset(latents)
     bound = frozenset({*latents, *given})

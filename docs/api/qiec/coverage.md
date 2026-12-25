@@ -7,4 +7,9 @@ kind to each branch of a case analysis. A constructor whose indices are compatib
 scrutinee needs a branch, as the
 [indexed case rules](../../reference/qvr/types-and-indexed-families.md#indexed-case-analysis) specify.
 
+A case can also give one body for all the constructors its branches do not name. The expansion of such
+a default has a branch for each of them.
+
 ::: quivers.qiec.coverage
+
+::: quivers.qiec.case_default

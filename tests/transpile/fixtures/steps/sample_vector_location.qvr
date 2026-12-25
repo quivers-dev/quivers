@@ -2,7 +2,9 @@
 # draws one Normal per entry of `z`, each at its own entry, and `y` reads
 # `b` at its position in turn.
 object Feat : FinSet 3
-program p : Feat -> Feat
+object Values : Real 1
+
+program p : Feat -> Values
     let a <- sample Normal(loc=0.0, scale=1.0) [over=Feat]
     let z = tanh(a)
     let b <- sample Normal(loc=z, scale=0.5)

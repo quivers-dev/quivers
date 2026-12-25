@@ -4,7 +4,9 @@
 object Grp : FinSet 2
 object K : FinSet 2
 object Row : FinSet 3
-program grouped : Row -> Row
+object Values : Real 1
+
+program grouped : Row -> Values
     let pi : Grp <- sample Dirichlet(concentration=1.0) [over=K, iid_over=Grp]
     let mu : K <- sample Normal(loc=0.0, scale=5.0)
     marginalize c : K <- Categorical(probs=pi) [over=Grp, reduction=logsumexp]

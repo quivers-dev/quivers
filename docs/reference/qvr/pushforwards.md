@@ -48,12 +48,14 @@ them. A parameter may be a literal, a data input, a sampled value, or a value co
 ```qvr
 object Row : FinSet 3
 
-program shifted_wald(y : Real[Fin Row], t0 : Real) : Row -> Row
+object Values : Real 1
+
+program shifted_wald(y : Real[Fin Row], t0 : Real) : Row -> Values
     let mu <- sample HalfNormal(scale=1.0)
     observe y : Row <- Transformed(base=InverseGaussian(mu=mu, shape=2.5), transforms=Affine(loc=t0, scale=1.0))
     return mu
 
-program shifted_lognormal(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Row
+program shifted_lognormal(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=Normal(loc=mu, scale=0.5), transforms=[Exp, Affine(loc=x, scale=2.0)])
     return mu

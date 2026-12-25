@@ -25,10 +25,10 @@ syntax STLC
         Term : object
         Type : object
     constructors
-        One : -> Type
+        One : Type
         Arrow : Type, Type -> Type
         Product : Type, Type -> Type
-        Star : -> Term
+        Star : Term
         Lam : (x : Term).Term -> Term
         App : Term, Term -> Term
         Let : Term, (x : Term).Term -> Term
@@ -142,7 +142,7 @@ typing = calculus.judgments["Ty"]
 empty = ContextValue(entries=())
 
 star = make_term("Star")
-identity = make_term("Lam", bound_var(0))
+identity = make_term("Lam", bound_var("Term", 0))
 
 
 def type_of(term):
@@ -212,7 +212,7 @@ active in the rest of the module.
 A quotation elaborates to the constructor tree it spells, with each name resolved to its binder
 and stored as an index, so `[| λx. λy. x |]` is `Lam(Lam(STLC.Term.var(1)))`. Inside a quotation,
 `$p` splices in the value of the program's own `p`; a splice that a production places under a
-binder of its own is shifted past it (with the generated `STLC.Term.shift`), so the binder never captures the splice's variables. The open notation also
+binder of its own is shifted past it (with the generated `STLC.Term.shift.Term`), so the binder never captures the splice's variables. The open notation also
 prints: `STLC.Term.show` writes a term through `Paper`, naming each bound variable by its
 binding depth, as in `λx0. λx1. x0`. The tests of section 6 use both directions
 ([Notation and quotation](../../reference/qvr/notation.md)).
@@ -228,7 +228,7 @@ family Comb : Type deriving (Eq, Show, Quote[STLC.Term via combinators])
     constructor S : Comb
     constructor K : Comb
     constructor I : Comb
-    constructor Ap : Comb * Comb -> Comb
+    constructor Ap : Comb, Comb -> Comb
 
 #! The translation of each combinator into the calculus.
 meta define combinators : Morph !{} =

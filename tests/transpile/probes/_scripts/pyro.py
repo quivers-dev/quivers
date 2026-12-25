@@ -12,6 +12,7 @@ comes from, so the export is read off Pyro's own return surface
 without a second evaluation.
 """
 
+import ast
 import json
 import pathlib
 
@@ -46,6 +47,23 @@ def _site_tensor(value, dtype):
     return _tensor(value)
 
 
+def _position_inputs(source: str) -> set[str]:
+    """Find the inputs the generated program checks as finite positions.
+
+    The wire labels both positions and Bernoulli observations as integers.
+    Pyro needs the former as indices and the latter as floating targets.
+    """
+    return {
+        name.id
+        for call in ast.walk(ast.parse(source))
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id == "_qvr_finite_position"
+        for name in ast.walk(call.args[0])
+        if isinstance(name, ast.Name)
+    }
+
+
 def main() -> None:
     io = pathlib.Path("/io")
     source = (io / "source.py").read_text()
@@ -56,12 +74,16 @@ def main() -> None:
     ns = {"pyro": pyro, "torch": torch}
     exec(source, ns)  # noqa: S102
     model = ns["model"]
+    positions = _position_inputs(source)
 
     log_densities = []
     exports = []
     for pt in points:
         reshaped = reshape_point(pt, shapes, dtypes)
-        data_kw = {k: _tensor(v) for k, v in reshaped.get("data", {}).items()}
+        data_kw = {
+            k: _site_tensor(v, dtypes.get(k)) if k in positions else _tensor(v)
+            for k, v in reshaped.get("data", {}).items()
+        }
         param_dict = {
             k: _site_tensor(v, dtypes.get(k))
             for k, v in reshaped.get("params", {}).items()

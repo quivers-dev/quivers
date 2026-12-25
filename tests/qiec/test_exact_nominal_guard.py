@@ -26,13 +26,13 @@ from quivers.transpile.qiec_ir import project_for_target
 
 _SOURCE = """
 family Number : Type
-    constructor Coefficients : Real * Real -> Number
+    constructor Coefficients : Real, Real -> Number
 
 effect Forward
-    seed : Real * Real -> Number
-    add : Number * Number -> Number
-    mul : Number * Number -> Number
-    less : Number * Number -> Bool
+    seed : Real, Real -> Number
+    add : Number, Number -> Number
+    mul : Number, Number -> Number
+    less : Number, Number -> Bool
     stop_primal : Number -> Real
     stop_tangent : Number -> Real
 

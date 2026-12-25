@@ -28,6 +28,7 @@ from quivers.qiec.content_hash import (
     tagged_digest,
 )
 from quivers.qiec.identifiers import QIEC_ABI
+from quivers.qiec.serialization import QIEC_WIRE_FORMAT
 
 
 _SOURCE_ROOT = Path(__file__).resolve().parents[1]
@@ -188,8 +189,8 @@ def engine_identity() -> str:
     -------
     str
         The digest of the quivers version, the kernel ABI, the evaluator
-        revision, the content-hash format, the grammar revision, the source
-        fingerprint (`source_fingerprint`), the numerical backends
+        revision, the content-hash and wire formats, the grammar revision, the
+        source fingerprint (`source_fingerprint`), the numerical backends
         (`backend_identities`), the Python implementation and version, and
         the operating system and machine. An artifact computed under any
         other engine is not reused, since checked modules and floating-point
@@ -203,6 +204,7 @@ def engine_identity() -> str:
             "qiec_abi": QIEC_ABI,
             "qiec_evaluator": "finite-torch-row-reduction/v2",
             "content_hash": CONTENT_HASH_FORMAT,
+            "wire": QIEC_WIRE_FORMAT,
             "grammar": GRAMMAR_ASSETS["HEAD"].compiled_inputs_sha256,
             "sources": source_fingerprint(),
             "backends": backends,

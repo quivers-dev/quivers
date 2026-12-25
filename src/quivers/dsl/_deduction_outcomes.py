@@ -62,7 +62,7 @@ from quivers.qiec.module import (
     NamedEffectInstance,
     _first_handled_call,
 )
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, declaration_of
 from quivers.qiec.rules import RulePresentation
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.terms import (
@@ -224,7 +224,7 @@ def declare_outcome_key_types(
         try:
             validate_outcome_key(key_type, elaborator.registry)
         except KernelError as error:
-            elaborator._fail(selector, str(error), code=OUTCOME_CODE)
+            elaborator._fail_kernel(selector, error)
         keys[identity] = _declare_key(
             elaborator, system, selector, key_type, proofs=proofs
         )
@@ -243,7 +243,7 @@ def _declare_key(
     module = elaborator.source.module_name
     stem = system.declared(node.name)
     name = member_name(stem, "Outcomes")
-    family_id = FamilyId.derive(module, "family", name)
+    family_id = FamilyId.owned(module, name, "family", name)
     empty_id = ConstructorId.derive(family_id, "empty")
     entry_id = ConstructorId.derive(family_id, "entry")
     family = FamilyDecl(
@@ -258,7 +258,12 @@ def _declare_key(
         elaborator, family, result, key_type, member_name(stem, "outcome")
     )
     ref = EffectRef(
-        id=EffectId.derive(module, "effect", member_name(stem, "OutcomeGrouping")),
+        id=EffectId.owned(
+            module,
+            member_name(stem, "OutcomeGrouping"),
+            "effect",
+            member_name(stem, "OutcomeGrouping"),
+        ),
         name=member_name(stem, "OutcomeGrouping"),
     )
     operation = OperationDef(
@@ -373,7 +378,7 @@ class _KeyProjection:
         """Register one generated pure computation's visible signature."""
         name = member_name(self.stem, suffix)
         signature = ComputationSignature(
-            id=ComputationId.derive(self.module, "computation", name),
+            id=ComputationId.owned(self.module, name, "computation", name),
             name=name,
             telescope=(),
             parameters=parameters,
@@ -418,7 +423,9 @@ class _KeyProjection:
         rows = Local(name="rows", type=self.raw)
         normalize = Local(name="normalize", type=BOOL)
         mapped = Local(name="mapped", type=key.result)
-        entry_scope = StaticScopeId.derive(self.module, self.path, "entry")
+        entry_scope = StaticScopeId.owned(
+            self.module, declaration_of(self.path), self.path, "entry"
+        )
         skolems = constructor_skolems(self.raw_entry, entry_scope)
         substitution = instantiate_telescope(self.raw_entry.telescope, skolems)
         item, weight, tail = tuple(
@@ -436,7 +443,9 @@ class _KeyProjection:
                     static_arguments=(),
                     fields=(),
                     body=Return(value=self.row(key.empty)),
-                    scope=StaticScopeId.derive(self.module, self.path, "empty"),
+                    scope=StaticScopeId.owned(
+                        self.module, declaration_of(self.path), self.path, "empty"
+                    ),
                 ),
                 CaseBranch(
                     constructor=self.raw_entry.id,
@@ -665,7 +674,7 @@ def declare_outcomes(
         owner, "BooleanOutcomes" if boolean else "Proofs" if proofs else "Outcomes"
     )
     stem = "boolean_outcome" if boolean else "proof" if proofs else "outcome"
-    family_id = FamilyId.derive(module, "family", family_name)
+    family_id = FamilyId.owned(module, family_name, "family", family_name)
     empty_id = ConstructorId.derive(family_id, "empty")
     entry_id = ConstructorId.derive(family_id, "entry")
     family = FamilyDecl(
@@ -752,7 +761,7 @@ def declare_outcomes(
         if proofs
         else "OutcomeQuery",
     )
-    effect_id = EffectId.derive(module, "effect", effect_name)
+    effect_id = EffectId.owned(module, effect_name, "effect", effect_name)
     extent = IndexVariable(name="n", sort=NAT)
     operation = OperationDef(
         id=OperationId.derive(effect_id, "operation", _QUERY),
@@ -805,7 +814,7 @@ def register_linear_goal(
         (IndexLiteral(value=len(semantics.lexicon) + len(rule_indices), sort=NAT),),
     )
     effect_name = system.interface("LinearGoal")
-    effect_id = EffectId.derive(module, "effect", effect_name)
+    effect_id = EffectId.owned(module, effect_name, "effect", effect_name)
     extent = IndexVariable(name="n", sort=NAT)
     operation = OperationDef(
         id=OperationId.derive(effect_id, "operation", _QUERY),
@@ -882,8 +891,8 @@ def elaborate_outcome_law(
                 f"generated outcome law for {family.name!r} conflicts with a declaration",
                 code=OUTCOME_CODE,
             )
-        effect_id = EffectId.derive(
-            elaborator.source.module_name, "effect", effect_name
+        effect_id = EffectId.owned(
+            elaborator.source.module_name, effect_name, "effect", effect_name
         )
         ref = EffectRef(id=effect_id, name=effect_name)
         operation = OperationDef(
@@ -944,7 +953,7 @@ def _register_query_handler(
     )
     elaborator.instances[instance_name] = instance
     handler = HandlerDef(
-        id=HandlerId.derive(module, "handler", handler_name),
+        id=HandlerId.owned(module, handler_name, "handler", handler_name),
         name=handler_name,
         effect=effect.ref,
         clauses=(

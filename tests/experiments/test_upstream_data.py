@@ -38,7 +38,7 @@ from tests.experiments.test_provenance import _validator
 
 MODULE = """family Seq[A : Type] : Type
     constructor Stop : Seq[A]
-    constructor Push : A * Seq[A] -> Seq[A]
+    constructor Push : A, Seq[A] -> Seq[A]
 
 family Maybe[A : Type] : Type
     constructor Nothing : Maybe[A]

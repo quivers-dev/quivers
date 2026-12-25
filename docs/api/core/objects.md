@@ -10,7 +10,9 @@ form tuples and tagged alternatives from these objects [@maclane1998categories].
 The collection of all finite words over an alphabet is a
 [free monoid](https://en.wikipedia.org/wiki/Free_monoid). A `StringSet` ranges over
 that collection, and its `bounded` method checks the cardinality of a length
-restriction before returning a `FreeMonoid`. Continuous supports use space types.
+restriction before returning a `FreeMonoid`. Continuous supports use space types. A `ValueSet`
+is the set of the values of a declared type with unboundedly many values, such as a type of
+proofs: a program may take or return its values, but it has no cardinality and indexes no axis.
 
 ::: quivers.core.objects
     options:

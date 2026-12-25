@@ -37,18 +37,11 @@ import panproto
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl.ast_nodes.let_expressions import (
-    LetExprBinOp,
-    LetExprCall,
-    LetExprFactor,
-    LetExprIndex,
-    LetExprList,
     LetExprNode,
-    LetExprUnaryOp,
     LetExprVar,
 )
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
-from quivers.dsl.let_expr_traversal import substitute_let_expr
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
+from quivers.dsl.let_expr_traversal import substitute_let_expr, walk_let_expr
 from quivers.transpile._builtin_spellings import _probability_builtins_used
 
 from quivers.transpile._api import UnsupportedConstruct
@@ -116,7 +109,6 @@ from quivers.transpile.renderers._base import (
     RendererBase,
     SchemaFragment,
     RenderContext,
-    assert_no_dangling_refs,
     assert_no_dropped_param_map,
     mixture_normal_components,
 )
@@ -928,19 +920,6 @@ _WRAPPER_TARGET_NAMES: dict[str, str] = {
 }
 
 
-#: QVR families with no native Gen.jl distribution whose canonical
-#: Gen.jl encoding is the underlying base distribution centred at zero
-#: (e.g. `HalfNormal(scale)` -> `normal(0, scale)`). Gen.jl's `assess`
-#: enumerates the choicemap as written, so reflecting a half-support
-#: family back into a centred two-tail draw differs from the QVR
-#: HalfNormal density by a constant `log 2` per draw; the
-#: log-density-equivalence harness absorbs that constant.
-_HALF_BASE_TARGETS: dict[str, tuple[str, int]] = {
-    "HalfNormal": ("normal", 0),
-    "HalfCauchy": ("cauchy", 0),
-}
-
-
 #: QVR families whose `rate` arg maps to a `scale = 1/rate` slot in
 #: Gen.jl's constructor. Gen.jl's `gamma(shape, scale)` is
 #: scale-parameterized, so the QVR rate is reciprocated. The mapped
@@ -1304,7 +1283,6 @@ class GenRenderer(RendererBase):
         panproto.Schema
             The target program, in the target grammar's theory.
         """
-        assert_no_dangling_refs(ir)
         assert_no_dropped_param_map(ir, self.target)
         proto = self.target_protocol()
         sb = proto.schema()
@@ -1679,11 +1657,13 @@ class GenRenderer(RendererBase):
                 inputs_by_name=gx.inputs_by_name,
             )
             arg_vids.append(rendered)
+        if family == "LKJCholesky":
+            if not event_dims:
+                raise UnsupportedConstruct(
+                    "qvr-gen", ["family:LKJCholesky:missing-event-dimension"]
+                )
+            arg_vids.insert(0, _dim_size_vid(gx, event_dims[-1]))
         arg_vids = _gen_transform_args(gx, arg_vids, family)
-        prefix = _HALF_BASE_TARGETS.get(family)
-        if prefix is not None:
-            _, location = prefix
-            arg_vids.insert(0, _number(gx, float(location)))
         return _distribution_call(
             gx, _ident(gx, callee_name), tuple(arg_vids), density_at
         )
@@ -2132,6 +2112,8 @@ _GEN_RUNTIME_HELPER_FAMILIES: frozenset[str] = frozenset(
         "TruncatedNormal",
         "Logistic",
         "BetaBinomial",
+        "HalfCauchy",
+        "HalfNormal",
         "HalfStudentT",
         "Kumaraswamy",
         "ContinuousBernoulli",
@@ -2340,28 +2322,9 @@ def _collect_let_expr_names(expr: LetExprNode, names: set[str]) -> None:
     names : set[str]
         The names found so far.
     """
-    if isinstance(expr, LetExprVar):
-        names.add(expr.name)
-    elif isinstance(expr, LetExprBinOp):
-        _collect_let_expr_names(expr.left, names)
-        _collect_let_expr_names(expr.right, names)
-    elif isinstance(expr, LetExprUnaryOp):
-        _collect_let_expr_names(expr.operand, names)
-    elif isinstance(expr, LetExprCall):
-        for argument in expr.args:
-            _collect_let_expr_names(argument, names)
-    elif isinstance(expr, LetExprIndex):
-        _collect_let_expr_names(expr.array, names)
-        for index in expr.indices:
-            _collect_let_expr_names(index, names)
-    elif isinstance(expr, LetExprList):
-        for item in expr.items:
-            _collect_let_expr_names(item, names)
-    elif isinstance(expr, LetExprFactor):
-        if expr.body is not None:
-            _collect_let_expr_names(expr.body, names)
-        for case in expr.cases:
-            _collect_let_expr_names(case.value, names)
+    names.update(
+        node.name for node in walk_let_expr(expr) if isinstance(node, LetExprVar)
+    )
 
 
 def _rename_marginal_refs(
@@ -2457,7 +2420,6 @@ def _rename_let_expr(expr: LetExprNode, renames: dict[str, str]) -> LetExprNode:
     return substitute_let_expr(
         expr,
         {name: LetExprVar(name=replacement) for name, replacement in renames.items()},
-        extension=AFFINE_EXPRESSION,
     )
 
 

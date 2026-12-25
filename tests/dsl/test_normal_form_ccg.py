@@ -18,11 +18,11 @@ SOURCE = (
     Path(__file__).resolve().parents[2] / "docs/examples/qiec/normal-form-ccg.qvr"
 ).read_text()
 PROOF_PROGRAMS = """
-program full_proofs : Token -> Weight
+program full_proofs : Token -> FullCCG.Proofs
     let rows = parse_proofs(FullCCG, sentence, 64)
     return rows
 
-program normal_proofs : Token -> Weight
+program normal_proofs : Token -> NormalCCG.Proofs
     let rows = parse_proofs(NormalCCG, sentence, 64)
     return rows
 

@@ -769,7 +769,13 @@ def _build_driver(rendered: str, parameter_names: tuple[str, ...]) -> str:
     grafted = _grafted_dist_names(rendered)
     # The bridge is rewritten first so its primitives cannot be lifted
     # as sample or factor sites of the model.
-    rewritten = _unwrap_tensor_samples(_rewrite_qiec_bridge(rendered))
+    # A runtime law and a native law share the same clamped site.
+    # Normalize only the model's calls, leaving helper bodies intact.
+    body = _model_span(rendered)
+    calls = re.sub(r"\b_qvr_(sample|observe)(?=\s*\()", r"\1", body)
+    rewritten = _unwrap_tensor_samples(
+        _rewrite_qiec_bridge(rendered.replace(body, calls, 1))
+    )
     rewritten = _rewrite_plated_samples(rewritten, grafted)
     rewritten = _rewrite_sample(rewritten, grafted)
     rewritten = _rewrite_observe(rewritten, grafted)
@@ -785,7 +791,9 @@ def _build_driver(rendered: str, parameter_names: tuple[str, ...]) -> str:
         f"{_PROBE_SCORE_HELPER}\n"
         f"{rewritten}\n"
         f"var __qvr_exported = model({call_args});\n"
-        "console.log(JSON.stringify({log_density: globalStore.lp, "
+        # JSON would turn a score of -Infinity into null. Preserve the
+        # score's sign and distinguish impossible draws from NaN.
+        "console.log(JSON.stringify({log_density: '' + globalStore.lp, "
         "exported: __qvr_exported}));\n"
         "};\n"
         f'var __qvr_probe_points = JSON.parse(fs.readFileSync("{_CALLS_PATH}", "utf8"));\n'

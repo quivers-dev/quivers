@@ -55,7 +55,7 @@ define act(w : (Bool * Bool * Bool * Bool), v : (Bool * Bool)) : (Bool * Bool) !
     return (a, b)
 
 effect WeightedModule
-    select3 : (Bool * Bool * Bool * Bool) * (Bool * Bool * Bool * Bool) * (Bool * Bool * Bool * Bool) -> (Bool * Bool)
+    select3 : (Bool * Bool * Bool * Bool), (Bool * Bool * Bool * Bool), (Bool * Bool * Bool * Bool) -> (Bool * Bool)
 
 instance choice : WeightedModule
 

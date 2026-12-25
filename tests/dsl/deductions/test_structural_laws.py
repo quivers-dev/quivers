@@ -315,24 +315,23 @@ def _refusal(text: str) -> str:
     return str(caught.value)
 
 
-def test_a_unit_law_is_refused_by_name_and_origin() -> None:
-    extra = """theory Unital
+def test_absorption_is_refused_by_name_and_origin() -> None:
+    """A constant that absorbs its sister relates items of every size, and
+    has a constant and a variable on its sides as a unit law does."""
+    extra = """theory Absorbing
     include NL
     operations
-        e : -> Structure
+        zero : Structure
     equations
-        left_unit : fork(e, x) = x
+        absorb : fork(zero, x) = zero
 
-view unital : Unital -> Base
+view absorbing : Absorbing -> Base
     Structure => Item
     fork(x, y) => fork(plain, x, y)
-    e => np
+    zero => np
 """
-    message = _refusal(source(extra=extra, extends="Base, unital"))
-    assert (
-        "equation 'left_unit' of 'Unital' has a variable as a side, so its "
-        "classes need not be finite"
-    ) in message
+    message = _refusal(source(extra=extra, extends="Base, absorbing"))
+    assert "equation 'absorb' of 'Absorbing' is not permutative" in message
     assert "state such a law as rules of the deduction" in message
 
 
@@ -347,7 +346,9 @@ view idempotent : Idempotent -> Base
     fork(x, y) => fork(plain, x, y)
 """
     message = _refusal(source(extra=extra, extends="Base, idempotent"))
-    assert "equation 'idem' of 'Idempotent' has a variable as a side" in message
+    assert (
+        "equation 'idem' of 'Idempotent' has a variable as a side and is no unit law"
+    ) in message
     assert "state such a law as rules of the deduction" in message
 
 
@@ -373,41 +374,6 @@ def test_assuming_an_equation_is_refused() -> None:
 def test_a_view_whose_codomain_is_not_extended_is_refused() -> None:
     message = _refusal(source(extends="plain"))
     assert "extends Base" in message
-
-
-SIGNATURE_OVER_A_VIEW = """theory Pairs
-    sorts Structure
-    operations
-        fork : Structure, Structure -> Structure
-    equations
-        exchange : fork(x, y) = fork(y, x)
-
-deduction signature S
-    atoms a, b
-    constructor fork : Item * Item -> Item
-    rule start : |- fork(a, b)
-
-view swapped : Pairs -> S
-    Structure => Item
-    fork(x, y) => fork(x, y)
-
-deduction signature Swapped
-    extends S, swapped
-"""
-
-
-def test_a_view_on_a_signature_extends_line_is_refused_where_it_is_named() -> None:
-    """A deduction signature extends signatures only; the refusal is located
-    at the view's name and says where a view goes instead."""
-    with pytest.raises(CompositionError) as caught:
-        compose_deductions(parse(SIGNATURE_OVER_A_VIEW))
-    error = caught.value
-    assert (
-        "deduction signature Swapped: `extends swapped` names a view, and a "
-        "deduction signature extends deduction signatures only"
-    ) in str(error)
-    assert "name the view on the `extends` line of the deduction" in str(error)
-    assert (error.line, error.col) == (18, 15)
 
 
 def test_a_guard_reading_an_item_is_refused() -> None:

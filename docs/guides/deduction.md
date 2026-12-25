@@ -101,8 +101,8 @@ semiring without one), and the option block sets the start category, a bound
 `depth` on the constructor depth of categories, an optional `tolerance`, the
 stopping rule a cyclic deduction needs in an instance whose theory guarantees no
 fixpoint, and an optional cap `max_iterations`. The body lists the constructor symbols in `atoms` and then the
-rules. In a rule pattern, an identifier that is neither a declared atom nor a numeral
-is a pattern variable, whatever its spelling, so `I`, `K`, `X`, and `Y` above are
+rules. In a rule pattern, an identifier that is neither a declared atom, a constructor
+in scope nor a numeral is a pattern variable, whatever its spelling, so `I`, `K`, `X`, and `Y` above are
 variables and `span`, `Fwd`, and `NP` are constants.
 
 Slashes are not built-in syntax but constructors the grammar declares. The rules here
@@ -150,6 +150,13 @@ bound `Deduction[W = std.semiring.Boolean] extends S` fixes the weights to truth
 Boolean calculus extending `S`
 ([what every deduction provides](../reference/qvr/composable-deductions.md#what-every-deduction-provides)).
 
+An interpretation can be stated once for a family of calculi in the same way. A functor
+`module Sizes(K : Deduction[W = std.semiring.Boolean] extends S)` holds an `interpret` declaration
+over `K`, with a clause for each rule of `S` and for the rules and laws the extensions add, and
+`Sizes(Calculus)` is that interpretation at one of them. A calculus with a rule that the clauses
+leave out is refused where the functor is applied
+([interpreting the certificates of a parameter](../reference/qvr/composable-deductions.md#interpreting-the-certificates-of-a-parameter)).
+
 A library's rules and entries are unweighted; the deduction that extends a signature or takes a
 lexicon module chooses how to weigh them, per entry of its `extends` and `lexicon` lines:
 
@@ -189,8 +196,9 @@ deduction Proofs[W = std.semiring.LogProb] : Word -> Word [start=goal]
 The search, the weights and the finite certificates then read the same declaration. The chart
 keeps one entry per class of structures, a swap and its inverse add nothing, and two occurrences
 of one category in a structure still count as two. A certificate lists each law a rule
-application uses, and the checker replays it. Laws must be permutative, which admits exchange and
-associativity and refuses unit laws, and an interpretation of the proofs must respect every law
+application uses, and the checker replays it. Laws may be exchange, associativity and
+any other equation that keeps the operations and variables of its sides, and the equations that make
+a constant a unit of a binary operation; an interpretation of the proofs must respect every law
 or is refused with the law it does not respect
 ([Structural laws](../reference/qvr/composable-deductions.md#structural-laws)).
 
@@ -245,7 +253,8 @@ hypothesis too.
 A deduction's atoms, binders and item constructors share the names below it with the members it
 generates. A program reads a name there by its position. A type position, or a path below a
 family such as `D.Certificate.search`, reads the families `Item`, `W`, `WeightedItems`,
-`Certificate`, `CertificatePath`, `WitnessResult`, `SpanProof`, `Term`, `Chart`, `Outcomes`,
+`Certificate`, `CertificatePath`, `WitnessResult`, `StructuralPosition`,
+`StructuralSubstitution`, `SpanProof`, `Term`, `Chart`, `Outcomes`,
 `Proofs` and `BooleanOutcomes`. A handler position reads `search`, `collect` and `settle`. A value
 position reads a local binder first, then a constructor, then a computation, so `D.need` is the
 atom's constructor. The values a program names, `closure`, `goals`, `run`, `show`, the
@@ -368,8 +377,9 @@ contract. Unreachable items have the algebra's zero weight.
 Each is callable: `view = Datalog(axiom_list)` returns a `ChartView`.
 
 These systems are Python values. In QVR, the bundled
-[`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md) declares the categorial
-core as deduction signatures, and [the grammar packages](../reference/qvr/packages.md#grammar-and-language-model-packages)
+[`std.grammar`](../reference/stdlib/grammar.qvr.md) declares the chart items every
+grammar shares, [`std.grammar.ccg`](../reference/stdlib/grammar/ccg.qvr.md) declares the
+categorial core over them as deduction signatures, and [the grammar packages](../reference/qvr/packages.md#grammar-and-language-model-packages)
 declare combinatory categorial, type-logical, and minimalist grammars.
 
 ### Normal-form CCG on a finite inventory
@@ -632,12 +642,13 @@ and scores `chart.goal_weight()`. The single-sentence form also accepts a progra
 [`run_deduction`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.run_deduction)
 runs a deduction alone on the reference machine, and
 [`deduction_item`](../api/qiec/program_runtime.md#quivers.qiec.program_runtime.deduction_item)
-builds the axioms of a system without a lexicon. Such a system computes a weighted chart by
-repeatedly adding the axiom weights to rule contributions from the preceding chart; so does a
-lexical system whose derivations no search bounds, with the axioms its lexicon reads off the
-sentence. The chart counts each item's derivations as well as accumulating their weights. It
-stops when two rounds have equal counts or when all weights agree exactly or within `tolerance`.
-Equal counts certify that enumeration is complete, so the weights are exact up to rounding.
+builds the axioms of a system without a lexicon. Such a system computes a weighted chart in
+rounds. The first round holds the axioms, and round $k$ adds the derivations of height $k$, each
+from premises of which one was first derived at height $k - 1$. A lexical system whose
+derivations no search bounds does the same, with the axioms its lexicon reads off the sentence.
+The chart stops when a round adds nothing or when no weight changes, exactly or within
+`tolerance`. A round that adds nothing certifies that enumeration is complete, so the weights are
+exact up to rounding.
 Equal weights prove the same only when the arithmetic is exact, as it is for `Boolean` and
 `Counting`, since a fixed point reached from below is the least one; in rounded arithmetic they
 stop the chart only once a cycle is shown. A `LogProb` or `Viterbi` cycle whose weights stop
@@ -671,9 +682,12 @@ multiple context-free grammar [@seki1991mcfg]. When neither search bounds the
 derivations, a lexical deduction iterates the chart, reading its axioms off the
 sentence through its lexicon. For instance, a rule without premises can derive an
 empty span. Combining this span with another leaves the other span's width unchanged,
-so the search cannot count on smaller yields. In rounded arithmetic the chart
+so the search cannot count on smaller yields. The search by yields derives an item
+from its head symbol and its positions alone, so unary rules whose heads form a cycle,
+as `span(I, J, np) |- cat(I, J)` and `cat(I, J) |- span(I, J, S)` do, keep the yield
+around the cycle, and the chart computes the deduction. In rounded arithmetic the chart
 stops on agreeing weights only once a cycle is shown, so an acyclic
-deduction always settles with equal counts. A cycle of unary rules raises the number of
+deduction always settles with a round that adds nothing. A cycle of unary rules raises the number of
 times a chain may repeat an item until two weights agree or the number of derivations stops
 growing, and its stop is judged as the chart's is. A deduction `D` declares three handlers,
 `D.search`, `D.collect`, and `D.settle`, whose
@@ -814,7 +828,8 @@ probabilities of a locally normalized grammar still use their original groups.
 For a successful packed outcome query, `deduction.outcomes.plan` records
 the count from construction, including rejected matches. Its `guard_bindings`
 payload contains the checked rule identities, their side conditions and
-ordered binders, and the checked bodies referenced by those conditions.
+ordered binders, and the checked bodies referenced by those conditions,
+followed by the recursive computations those bodies call.
 Two rules referring to one condition share its body in the payload. The
 plan describes the built-in item, category, or form projection and states
 whether the positive rows share a common normalizer.

@@ -1,5 +1,7 @@
 object Row : FinSet 4
-program model : Row -> Row
+object Values : Real 1
+
+program model : Row -> Values
     let eta <- sample Normal(loc=0.0, scale=2.0)
     observe u : Row <- RelaxedBernoulli(temperature=0.7, logits=eta)
     return u

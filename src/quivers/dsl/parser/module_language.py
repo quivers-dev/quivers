@@ -1,7 +1,7 @@
 """Walkers for the module language: signatures, modules, and specifications.
 
 A signature's items and a module's body are ordinary statements, walked by
-the statement walker the dispatcher passes in, so every declaration form a
+the body walker the dispatcher passes in, so every declaration form a
 file may hold is also an item of a module body or, where it specifies an
 item, of a signature.
 """
@@ -11,11 +11,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Literal, cast
 
-from quivers.dsl.ast_nodes import ExportDecl, ExprIdent, Statement
+from quivers.dsl.ast_nodes import Module, Statement
 from quivers.dsl.ast_nodes.module_language import (
     AlphabetSpec,
     DeductionSpec,
+    DistributionSpec,
     ImplicitDecl,
+    LawDecl,
     ModuleApplication,
     ModuleDecl,
     ModuleExpr,
@@ -26,7 +28,9 @@ from quivers.dsl.ast_nodes.module_language import (
     QiecComputationSpec,
     QiecFamilySpec,
     RelationSpec,
+    AlphabetSharing,
     SharingConstraint,
+    SignatureConstraint,
     SignatureDecl,
     SignatureExpr,
     SignatureInclude,
@@ -35,8 +39,9 @@ from quivers.dsl.ast_nodes.qiec import QiecTypeName
 from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
+from quivers.dsl.parser.expressions import _walk_let_arith
 from quivers.dsl.parser.expressions import _walk_type as _walk_object_type
-from quivers.dsl.parser.object_terms import walk_syntax_equations
+from quivers.dsl.parser.options import _walk_option_block
 from quivers.dsl.parser.semirings import walk_deduction_semiring
 from quivers.dsl.parser.qiec import (
     _docs,
@@ -58,6 +63,7 @@ MODULE_LANGUAGE_KINDS = frozenset(
         "relation_spec",
         "family_spec",
         "computation_spec",
+        "distribution_spec",
         "deduction_spec",
         "module_spec",
         "signature_include",
@@ -66,12 +72,51 @@ MODULE_LANGUAGE_KINDS = frozenset(
 """The statement kinds this module walks (``program_spec`` shares the
 program header walker of `quivers.dsl.parser.statements`)."""
 
-type StatementWalker = Callable[[_Tree, str], Statement | list[Statement]]
-"""Walks one statement vertex, as the statement dispatcher does."""
+type BodyWalker = Callable[[str], Module]
+"""Walks the body of a module or signature vertex, as a file's statements
+are walked."""
 
 _MODULE_PARAMETER_KINDS = frozenset(
     {"qiec_module_parameter", "qiec_implicit_module_parameter"}
 )
+
+
+def _walk_sharing_constraint(t: _Tree, vid: str) -> SignatureConstraint:
+    """Walk one sharing constraint of a signature expression.
+
+    Parameters
+    ----------
+    t : _Tree
+        The tree.
+    vid : str
+        A ``sharing_constraint`` vertex.
+
+    Returns
+    -------
+    SignatureConstraint
+        A ``with alphabet`` constraint when the vertex has an ``alphabet``
+        field, else a ``with family`` constraint.
+
+    Raises
+    ------
+    ParseError
+        If a ``with family`` constraint lacks its type.
+    """
+    line, col = t.line_col(vid)
+    alphabet = t.field(vid, "alphabet")
+    if alphabet is not None:
+        return AlphabetSharing(
+            name=_field_text(t, vid, "name"),
+            alphabet=t.text(alphabet),
+            line=line,
+            col=col,
+        )
+    return SharingConstraint(
+        name=_field_text(t, vid, "name"),
+        type_expr=_walk_type(t, _required_field(t, vid, "type")),
+        line=line,
+        col=col,
+    )
 
 
 def walk_signature_expr(t: _Tree, vid: str) -> SignatureExpr:
@@ -101,13 +146,7 @@ def walk_signature_expr(t: _Tree, vid: str) -> SignatureExpr:
     return SignatureExpr(
         base=_field_text(t, vid, "base"),
         constraints=tuple(
-            SharingConstraint(
-                name=_field_text(t, item, "name"),
-                type_expr=_walk_type(t, _required_field(t, item, "type")),
-                line=t.line_col(item)[0],
-                col=t.line_col(item)[1],
-            )
-            for item in t.fields(vid, "constraints")
+            _walk_sharing_constraint(t, item) for item in t.fields(vid, "constraints")
         ),
         line=line,
         col=col,
@@ -159,44 +198,13 @@ def walk_module_expr(t: _Tree, vid: str) -> ModuleExpr:
     raise ParseError(f"line {line}, col {col}: {kind!r} is not a module expression")
 
 
-def _walk_body(
-    t: _Tree, statements: list[str], walk_statement: StatementWalker
-) -> tuple[Statement, ...]:
-    """Walk a body's statements, expanding ``export`` as a file does."""
-    out: list[Statement] = []
-    for vid in statements:
-        if t.kind(vid) in ("line_comment", "block_comment"):
-            continue
-        if t.kind(vid) == "exported_decl":
-            inner = _required_field(t, vid, "declaration")
-            line, col = t.line_col(vid)
-            walked = walk_statement(t, inner)
-            out.extend(walked if isinstance(walked, list) else [walked])
-            name = t.field(inner, "name")
-            if name is None and t.kind(inner) == "implicit_decl":
-                name = t.field(_required_field(t, inner, "declaration"), "name")
-            if name is not None:
-                out.append(
-                    ExportDecl(
-                        expr=ExprIdent(name=t.text(name), line=line, col=col),
-                        line=line,
-                        col=col,
-                    )
-                )
-            continue
-        walked = walk_statement(t, vid)
-        out.extend(walked if isinstance(walked, list) else [walked])
-    return tuple(out)
-
-
-def _walk_module_decl(
-    t: _Tree, vid: str, walk_statement: StatementWalker
-) -> ModuleDecl:
+def _walk_module_decl(t: _Tree, vid: str, walk_body: BodyWalker) -> ModuleDecl:
     line, col = t.line_col(vid)
     signature = t.field(vid, "signature")
     sealed = t.field(vid, "sealed")
     definition = t.field(vid, "definition")
     ascribed = signature if signature is not None else sealed
+    body = walk_body(vid) if definition is None else Module(statements=())
     return ModuleDecl(
         name=_field_text(t, vid, "name"),
         parameters=tuple(
@@ -211,15 +219,45 @@ def _walk_module_decl(
         signature=walk_signature_expr(t, ascribed) if ascribed is not None else None,
         sealed=sealed is not None,
         definition=walk_module_expr(t, definition) if definition is not None else None,
-        body=_walk_body(t, t.fields(vid, "body"), walk_statement),
+        body=body.statements,
+        tests=body.tests,
         docs=_docs(t, vid),
         line=line,
         col=col,
     )
 
 
+def walk_signature_law(t: _Tree, vid: str) -> LawDecl:
+    """Read one law of a signature's ``equations`` block.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``law_decl`` vertex.
+
+    Returns
+    -------
+    LawDecl
+        The law.
+    """
+    line, col = t.line_col(vid)
+    guard = t.field(vid, "guard")
+    tolerance = t.field(vid, "tolerance")
+    return LawDecl(
+        name=_field_text(t, vid, "name"),
+        left=_walk_let_arith(t, _required_field(t, vid, "left")),
+        right=_walk_let_arith(t, _required_field(t, vid, "right")),
+        guard=None if guard is None else _walk_let_arith(t, guard),
+        tolerance=None if tolerance is None else _walk_let_arith(t, tolerance),
+        line=line,
+        col=col,
+    )
+
+
 def walk_module_language_statement(
-    t: _Tree, vid: str, walk_statement: StatementWalker
+    t: _Tree, vid: str, walk_body: BodyWalker
 ) -> Statement:
     """Walk one module-language statement.
 
@@ -229,8 +267,8 @@ def walk_module_language_statement(
         The tree.
     vid : str
         A vertex whose kind is in `MODULE_LANGUAGE_KINDS`.
-    walk_statement : StatementWalker
-        Walks the statements of a body or a signature.
+    walk_body : BodyWalker
+        Walks the body of a module or a signature.
 
     Returns
     -------
@@ -248,25 +286,25 @@ def walk_module_language_statement(
         definition = t.field(vid, "definition")
         return SignatureDecl(
             name=_field_text(t, vid, "name"),
-            items=_walk_body(t, t.fields(vid, "items"), walk_statement),
+            items=walk_body(vid).statements if definition is None else (),
             definition=(
                 walk_signature_expr(t, definition) if definition is not None else None
             ),
             equations=tuple(
-                equation
-                for laws in t.fields(vid, "laws")
-                for equation in walk_syntax_equations(t, laws)[0]
+                walk_signature_law(t, law)
+                for block in t.fields(vid, "laws")
+                for law in t.fields(block, "laws")
             ),
             docs=_docs(t, vid),
             line=line,
             col=col,
         )
     if kind == "module_decl":
-        return _walk_module_decl(t, vid, walk_statement)
+        return _walk_module_decl(t, vid, walk_body)
     if kind == "implicit_decl":
         return ImplicitDecl(
             declaration=_walk_module_decl(
-                t, _required_field(t, vid, "declaration"), walk_statement
+                t, _required_field(t, vid, "declaration"), walk_body
             ),
             line=line,
             col=col,
@@ -327,6 +365,35 @@ def walk_module_language_statement(
             line=line,
             col=col,
         )
+    if kind == "distribution_spec":
+        for item in t.fields(vid, "parameters"):
+            if t.kind(item) in _MODULE_PARAMETER_KINDS:
+                item_line, item_col = t.line_col(item)
+                raise ParseError(
+                    f"line {item_line}, col {item_col}: a distribution specified in "
+                    "a signature takes no module parameter; specify the module "
+                    "as an item of the signature instead"
+                )
+        options = t.field(vid, "options")
+        return DistributionSpec(
+            name=_field_text(t, vid, "name"),
+            binders=_walk_telescope_field(t, vid, "binders"),
+            parameters=tuple(
+                _walk_value_parameter(t, item) for item in t.fields(vid, "parameters")
+            ),
+            result_type=_walk_type(t, _required_field(t, vid, "result")),
+            options=_walk_option_block(t, options) if options is not None else (),
+            members=tuple(
+                cast(
+                    QiecComputationSpec,
+                    walk_module_language_statement(t, member, walk_body),
+                )
+                for member in t.fields(vid, "members")
+            ),
+            docs=_docs(t, vid),
+            line=line,
+            col=col,
+        )
     if kind == "module_spec":
         return ModuleSpec(
             name=_field_text(t, vid, "name"),
@@ -355,7 +422,7 @@ def walk_module_language_statement(
 
 __all__ = [
     "MODULE_LANGUAGE_KINDS",
-    "StatementWalker",
+    "BodyWalker",
     "walk_module_expr",
     "walk_module_language_statement",
     "walk_signature_expr",

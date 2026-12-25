@@ -23,7 +23,7 @@ import torch.distributions as D
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.probes import _protocol
 from tests.transpile.probes.church import ChurchProbe
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
@@ -362,8 +362,8 @@ def test_the_changepoint_oracle_separates_rows_from_a_shared_rate() -> None:
 def test_the_lda_oracle_separates_the_via_map_from_the_row_order() -> None:
     # Pairing each word with its own row's weights, as a target that
     # leaves the `via` map unread does, scores joints whose differences
-    # from the oracle's vary across the points, so the constant-spread
-    # check a target's densities face rejects them.
+    # from the oracle's vary across the points, so no constant owed
+    # makes them agree.
     _, data, points, oracle = _CASES["lda-permuted-rows"]
     expected: list[float] = []
     unmapped: list[float] = []
@@ -378,6 +378,7 @@ def test_the_lda_oracle_separates_the_via_map_from_the_row_order() -> None:
         _equivalence.assert_log_density_match(
             expected,
             unmapped,
+            owed=sum(b - a for a, b in zip(expected, unmapped)) / len(expected),
             atol=_equivalence.adaptive_atol(n_obs=6),
             context="unmapped@lda-permuted-rows",
         )
@@ -427,6 +428,7 @@ def test_target_scores_the_reference_joint(
     _equivalence.assert_log_density_match(
         _reference(case),
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset(backend, parse(_source(fixture)), source),
         atol=_equivalence.adaptive_atol(n_obs=math.prod(shapes[_OBSERVED[fixture]])),
         context=f"{backend}@{case}",
     )
@@ -449,6 +451,7 @@ def test_church_scores_the_reference_joint(case: str, scratch: pathlib.Path) -> 
     _equivalence.assert_log_density_match(
         _reference(case),
         result.log_densities,
+        owed=0.0,
         atol=_equivalence.adaptive_atol(
             n_obs=torch.as_tensor(data[_OBSERVED[fixture]]).numel()
         ),

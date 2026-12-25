@@ -88,7 +88,7 @@ def test_a_simplex_takes_a_softmax_with_a_reference_coordinate() -> None:
     assert "object dpar_weights_Res : FinSet 2" in source
     assert (
         "    let dpar_weights_eta = factor category : Res in "
-        "{0 -> 0.0, 1 -> dpar_weights_eta_free[0], 2 -> dpar_weights_eta_free[1]}\n"
+        "{0 => 0.0, 1 => dpar_weights_eta_free[0], 2 => dpar_weights_eta_free[1]}\n"
     ) in source
     assert "    let weights = softmax(dpar_weights_eta)\n" in source
     assert "Dirichlet" not in source

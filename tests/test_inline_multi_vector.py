@@ -91,7 +91,9 @@ def test_inline_mixture_normal_per_row_gmm_compiles_and_fits() -> None:
         object Component : FinSet 3
         object Resp : FinSet 300
 
-        program gmm : Resp -> Resp
+        object Values : Real 1
+
+        program gmm : Resp -> Values
             let probs <- sample Dirichlet(concentration=1.0) [over=Component]
             let mu : Component <- sample Normal(loc=0.0, scale=5.0)
             let sigma : Component <- sample HalfNormal(scale=1.0)

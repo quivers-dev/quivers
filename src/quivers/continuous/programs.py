@@ -45,11 +45,12 @@ A program can draw a tuple from another program and destructure it::
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 from torch import nn
+from torch.distributions import constraints as _constraints
 
 from quivers._lazy import lazy_module
 from quivers._positions import demand, largest
@@ -84,6 +85,32 @@ from quivers.core.morphisms import Morphism, as_torch_module
 from quivers.core.objects import FinSet, ProductSet
 from quivers.qiec.types import IndexTerm, TypeExpr
 from quivers.qiec.programs import ProgramEntry
+
+
+type HostDatum = (
+    torch.Tensor
+    | int
+    | float
+    | bool
+    | str
+    | None
+    | tuple[HostDatum, ...]
+    | list[HostDatum]
+    | Mapping[str, HostDatum]
+)
+"""A host datum as a run is given it: a tensor, or parsed JSON."""
+
+type GivenValue = (
+    HostDatum
+    | evaluator.RuntimeConstructor
+    | evaluator.RuntimeRecord
+    | evaluator.RuntimeVariant
+    | evaluator.RuntimeInjection
+    | structured_sampleables.FiniteSampleable
+)
+"""A value a run is given by name: a host datum; a value of the core as the
+machine holds it, such as a typed point at a finite structured site; or a
+finite structured law, as an argument of a checked program."""
 
 
 def _first_run(value: torch.Tensor) -> torch.Tensor:
@@ -233,6 +260,25 @@ def _runs_a_scan(morphism: ContinuousMorphism | Morphism) -> bool:
     return False
 
 
+def _is_deterministic(morphism: ContinuousMorphism | Morphism) -> bool:
+    """Whether a morphism's law is a point mass at every input.
+
+    Parameters
+    ----------
+    morphism : ContinuousMorphism | Morphism
+        A draw's morphism.
+
+    Returns
+    -------
+    bool
+        ``True`` for a deterministic map, and for a composition of such maps
+        alone.
+    """
+    if isinstance(morphism, SampledComposition):
+        return all(_is_deterministic(factor) for factor in morphism.factors)
+    return isinstance(morphism, ContinuousMorphism) and morphism.is_point_mass
+
+
 def _check_call(step: Call) -> MonadicProgram:
     """Check a call step's callee against its arguments.
 
@@ -366,7 +412,7 @@ class ProgramEvaluator(Protocol):
         program: MonadicProgram,
         x: torch.Tensor,
         sample_shape: torch.Size,
-        observations: Mapping[str, torch.Tensor] | None,
+        observations: Mapping[str, GivenValue] | None,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
         """Run the program forward.
 
@@ -378,7 +424,7 @@ class ProgramEvaluator(Protocol):
             Program input.
         sample_shape : torch.Size
             Leading sample dimensions.
-        observations : Mapping[str, torch.Tensor] or None
+        observations : Mapping[str, GivenValue] or None
             Values to clamp observed variables to, and host data.
 
         Returns
@@ -418,8 +464,13 @@ _EVALUATOR: ProgramEvaluator | None = None
 
 if TYPE_CHECKING:
     from quivers.effects import joint_plan
+    from quivers.qiec import evaluator, structured_sampleables
+    from quivers.qiec.checking import KernelRegistry
+    from quivers.qiec.module import NamedComputation
 else:
     joint_plan = lazy_module("quivers.effects.joint_plan")
+    evaluator = lazy_module("quivers.qiec.evaluator")
+    structured_sampleables = lazy_module("quivers.qiec.structured_sampleables")
 
 
 def install_evaluator(evaluator: ProgramEvaluator) -> None:
@@ -505,6 +556,16 @@ class MonadicProgram(ContinuousMorphism):
         checked elaboration; a run refuses a supplied datum whose shape
         or element type does not inhabit its entry. Empty for a program
         built directly, whose data carry no checked contract.
+    host_output_types : tuple[tuple[str, TypeExpr], ...]
+        The checked type of each name the program returns, in return
+        order. The DSL compiler fills it from the program's checked
+        elaboration, and a host run refuses an output with no tensor form.
+        Empty for a program built directly.
+    host_held_types : dict[str, TypeExpr]
+        The type the compiled runtime holds each host datum at that names
+        an element of a finite type: the datum's checked type with each
+        such element an ``Int``, its position. Filled by the DSL compiler;
+        a datum absent from it is held at its checked type.
     host_data_shared : frozenset[str]
         The host data whose checked type leads with the plate of the
         draw they fill; each may also be supplied without that axis, as
@@ -513,6 +574,14 @@ class MonadicProgram(ContinuousMorphism):
         For a host datum the program passes straight to a computation's
         parameter, a located note naming that call, which a refusal of
         the datum's shape carries. Filled by the DSL compiler.
+    host_entry : NamedComputation or None
+        The program's checked computation, which names and locates a
+        refusal of a host datum read at its checked type. Filled by the
+        DSL compiler; None for a program built directly.
+    host_registry : KernelRegistry or None
+        The checked module's declarations, at which a host datum of a
+        declared type is read. Filled by the DSL compiler; None for a
+        program built directly.
     site_plates : dict[str, tuple[tuple[str, int | None], ...]]
         The plates each draw or observe site ranges over, keyed by the
         site's name: one ``(plate, extent)`` pair per batch axis of the
@@ -551,11 +620,15 @@ class MonadicProgram(ContinuousMorphism):
         # downstream inference / dispatch code.
         self.effect_set: frozenset[str] | None = effect_set
         self.host_data_types: dict[str, TypeExpr] = {}
+        self.host_held_types: dict[str, TypeExpr] = {}
+        self.host_output_types: tuple[tuple[str, TypeExpr], ...] = ()
         self._observed_host_inputs: frozenset[str] = frozenset()
         self.input_contract: ProgramEntry | None = None
         self.host_index_bounds: dict[str, tuple[IndexTerm, ...]] = {}
         self.host_data_shared: frozenset[str] = frozenset()
         self.host_data_notes: dict[str, str] = {}
+        self.host_entry: NamedComputation | None = None
+        self.host_registry: KernelRegistry | None = None
         self.site_plates: dict[str, tuple[tuple[str, int | None], ...]] = {}
         # The argument widths of each plated step, read from its
         # morphism's domain once: by step key, the morphism read and the
@@ -591,6 +664,13 @@ class MonadicProgram(ContinuousMorphism):
                         f"{step.kind} {step.names[0]!r} draws from a scan; "
                         f"bind it with a Scan step, which runs the step's "
                         f"sites as sites of this program"
+                    )
+                if _is_deterministic(step.morphism):
+                    raise ValueError(
+                        f"{step.kind} {step.names[0]!r} draws from "
+                        f"{type(step.morphism).__name__}, a deterministic map, "
+                        f"whose value is no random variable; bind the value with "
+                        f"a Let step"
                     )
                 # A backend-agnostic `Morphism` registers through its
                 # parameter container, which keeps the morphism under
@@ -653,6 +733,119 @@ class MonadicProgram(ContinuousMorphism):
                 elif isinstance(step, Scan) and isinstance(step.step, MonadicProgram):
                     pending.append(step.step)
         return frozenset(found)
+
+    @property
+    def no_steps(self) -> str | None:
+        """Why the program's body is not a list of steps, when it is not.
+
+        Returns
+        -------
+        str | None
+            ``None``: `steps` is the whole body. A program run another way
+            says why, and a question only steps answer is refused with it.
+        """
+        return None
+
+    def overrides_joint(self) -> bool:
+        """Whether something replaces the joint density the program states.
+
+        Returns
+        -------
+        bool
+            ``True`` when an instance or a subclass gives the program another
+            ``log_joint``, whose factors and normalizing constant nothing
+            declares.
+        """
+        return "log_joint" in vars(self) or (
+            type(self).log_joint is not MonadicProgram.log_joint
+        )
+
+    def has_plates(self) -> bool:
+        """Whether a draw or observation a run reaches ranges over a plate.
+
+        Returns
+        -------
+        bool
+            ``True`` when a draw or observation of the program, or of a
+            program it calls or scans, is plated.
+        """
+        return any(
+            program.has_plates()
+            if step is None
+            else isinstance(program.step_module(step), PlateDraw | VectorisedObserve)
+            for program, step in self._reached()
+        )
+
+    def site_names(self) -> frozenset[str]:
+        """The variables a run draws or observes one at a time.
+
+        Returns
+        -------
+        frozenset[str]
+            The name of every draw or observation that binds one name, those
+            of the programs this one calls and scans included.
+        """
+        return frozenset(self._site_modules())
+
+    def site_support(self, name: str) -> _constraints.Constraint | None:
+        """The support of the law a site is drawn from or scored under.
+
+        Parameters
+        ----------
+        name : str
+            One of `site_names`.
+
+        Returns
+        -------
+        torch.distributions.constraints.Constraint | None
+            The support; ``None`` when the law states none before its
+            parameters are known.
+
+        Raises
+        ------
+        KeyError
+            If no site has that name.
+        """
+        support = getattr(self._site_modules()[name], "support", None)
+        if not isinstance(support, _constraints.Constraint):
+            return None
+        return None if _constraints.is_dependent(support) else support
+
+    def _site_modules(self) -> dict[str, nn.Module]:
+        """The module of each site that binds one name.
+
+        Returns
+        -------
+        dict[str, nn.Module]
+            The modules by name, a site of this program before one of the
+            same name in a program it runs.
+        """
+        found: dict[str, nn.Module] = {}
+        for program, step in self._reached():
+            if step is None:
+                found = {**program._site_modules(), **found}
+            elif len(step.names) == 1:
+                found[step.names[0]] = program.step_module(step)
+        return found
+
+    def _reached(
+        self,
+    ) -> Iterator[tuple[MonadicProgram, Draw | Observe | None]]:
+        """The program's draws and observations, and the programs it runs.
+
+        Yields
+        ------
+        tuple[MonadicProgram, Draw | Observe | None]
+            This program with each of its own draw and observe steps, and
+            each program a call or a scan runs, with ``None``.
+        """
+        for step in self.steps:
+            if isinstance(step, Draw | Observe):
+                yield self, step
+            elif isinstance(step, Call | Scan):
+                inner = step.program if isinstance(step, Call) else step.step
+                if isinstance(inner, MonadicProgram):
+                    yield inner, None
 
     def step_module(self, step: Draw | Observe) -> nn.Module:
         """The registered module a draw or observe step applies.
@@ -1152,7 +1345,7 @@ class MonadicProgram(ContinuousMorphism):
         self,
         x: torch.Tensor,
         sample_shape: torch.Size = torch.Size(),
-        observations: dict[str, torch.Tensor] | None = None,
+        observations: Mapping[str, GivenValue] | None = None,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
         """Run the program forward, returning the designated output(s).
 
@@ -1169,9 +1362,10 @@ class MonadicProgram(ContinuousMorphism):
         sample_shape : torch.Size
             Additional leading sample dimensions; each element is one
             independent run of the program.
-        observations : dict[str, torch.Tensor] or None
+        observations : Mapping[str, GivenValue] or None
             Values to clamp observed variables to, keyed by variable
-            name, together with any host data the steps read by name.
+            name, together with any host data the steps read by name:
+            a tensor, or a structured datum as parsed JSON.
 
         Returns
         -------
@@ -1362,6 +1556,8 @@ class MonadicProgram(ContinuousMorphism):
 
 
 __all__ = [
+    "GivenValue",
+    "HostDatum",
     "MonadicProgram",
     "step_key",
 ]

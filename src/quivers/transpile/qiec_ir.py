@@ -17,6 +17,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, HeldValue
 from quivers.qiec.builtins import RANDOM, SCORE
+from quivers.qiec.case_default import expanded_module
 from quivers.qiec.checking import KernelError
 from quivers.qiec.elimination import first_order_module
 from quivers.qiec import QiecModule
@@ -226,6 +227,18 @@ class IRQiecTextSort(IRQiecIndexSort):
     kind: Literal["text"] = "text"
 
 
+class IRQiecIntSort(IRQiecIndexSort):
+    """The sort of integer indices.
+
+    Parameters
+    ----------
+    kind
+        The discriminator; always ``"int"``.
+    """
+
+    kind: Literal["int"] = "int"
+
+
 class IRQiecShapeSort(IRQiecIndexSort):
     """The sort of shapes, optionally restricted to a fixed rank.
 
@@ -272,16 +285,21 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
         Strictly increasing pairs of zero-based constructor and argument
         indices for natural-number fields.
     text_fields
-        The same pairs for string fields. Other fields recurse at this sort.
+        The same pairs for string fields.
+    int_fields
+        The same pairs for integer fields. Other fields recurse at this sort.
+    variable_sorts
+        The names of the sorts of variables the terms hold. Each numbers
+        its variables on its own, and its position here is its space.
     binding_fields
-        Triples of a constructor, a recursive argument, and how many
-        variables the argument binds.
+        Quadruples of a constructor, a recursive argument, a space, and
+        how many variables of that space the argument binds.
     variable_constructors
-        The constructors whose terms are variables, each with one
-        natural-number field, its de Bruijn index.
+        Pairs of a constructor whose terms are variables and their space;
+        each has one natural-number field, its de Bruijn index.
     reference_fields
-        Pairs of a constructor and a natural-number field whose value
-        names a variable by its de Bruijn index.
+        Triples of a constructor, a natural-number field whose value names
+        a variable by its de Bruijn index, and the variable's space.
     kind
         The discriminator; always ``"user"``.
     """
@@ -291,8 +309,10 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     arities: tuple[int, ...]
     nat_fields: tuple[tuple[int, ...], ...] = ()
     text_fields: tuple[tuple[int, ...], ...] = ()
+    int_fields: tuple[tuple[int, ...], ...] = ()
+    variable_sorts: tuple[str, ...] = ()
     binding_fields: tuple[tuple[int, ...], ...] = ()
-    variable_constructors: tuple[int, ...] = ()
+    variable_constructors: tuple[tuple[int, ...], ...] = ()
     reference_fields: tuple[tuple[int, ...], ...] = ()
     kind: Literal["user"] = "user"
 
@@ -2453,8 +2473,10 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
     Raises
     ------
     UnsupportedConstruct
-        If the value projects a field from a nominal record, which no
-        target represents.
+        If the value projects a field from a nominal record, converts
+        between a position and an element of a named type, or builds or
+        analyzes an element of a positional sum, which no target
+        represents.
     TypeError
         If the value is of a kind the IR has no model for, or is a
         computation that states row predicates.
@@ -2505,7 +2527,11 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             domain=cast(IRQiecKind, _convert(value.domain)),
             codomain=cast(IRQiecKind, _convert(value.codomain)),
         )
-    sort_map = {k.NatSort: IRQiecNatSort, k.TextSort: IRQiecTextSort}
+    sort_map = {
+        k.NatSort: IRQiecNatSort,
+        k.TextSort: IRQiecTextSort,
+        k.IntSort: IRQiecIntSort,
+    }
     if type(value) in sort_map:
         return sort_map[type(value)]()
     if isinstance(value, k.ShapeSort):
@@ -2519,6 +2545,8 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             arities=value.arities,
             nat_fields=value.nat_fields,
             text_fields=value.text_fields,
+            int_fields=value.int_fields,
+            variable_sorts=value.variable_sorts,
             binding_fields=value.binding_fields,
             variable_constructors=value.variable_constructors,
             reference_fields=value.reference_fields,
@@ -2850,6 +2878,19 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             items=cast(tuple[IRQiecValue, ...], _convert(value.items)),
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
+    if isinstance(value, tm.Ordinal | tm.FromOrdinal):
+        # Axis erasure holds an element of Fin e as its position and drops
+        # both terms there; what remains converts between a position and an
+        # element of a named type, a value the IR has no form for.
+        raise UnsupportedConstruct(
+            "qiec-ir", ["qiec:capability:named-type-position:module"]
+        )
+    if isinstance(value, tm.SumInjection | tm.SumCase):
+        # An element of a positional sum is a summand's element with its
+        # position, a value the IR has no form for.
+        raise UnsupportedConstruct(
+            "qiec-ir", ["qiec:capability:positional-sum-value:module"]
+        )
     if isinstance(value, tm.Projection):
         if isinstance(value.value, tm.Var):
             source = value.value.local.type
@@ -2931,6 +2972,11 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             scope=_id(value.scope),
         )
     if isinstance(value, tm.Case):
+        if value.otherwise is not None:
+            raise TypeError(
+                "a case with a default reaches the target representation as "
+                "its expansion"
+            )
         return IRQiecCase(
             scrutinee=cast(IRQiecValue, _convert(value.scrutinee)),
             motive=cast(IRQiecCaseMotive, _convert(value.motive)),
@@ -3155,12 +3201,15 @@ def _validate_entry_wiring(module: QiecModule, *, signatures: bool = True) -> No
     names: set[str] = set()
     for entry in module.entries:
         if entry.name in names:
-            raise KernelError(f"duplicate QIEC program entry {entry.name!r}")
+            raise KernelError(
+                f"duplicate QIEC program entry {entry.name!r}", "qiec-duplicate"
+            )
         names.add(entry.name)
         computation = computations.get(entry.computation)
         if computation is None:
             raise KernelError(
-                f"program entry {entry.name!r} names an undeclared computation"
+                f"program entry {entry.name!r} names an undeclared computation",
+                "qiec-unbound",
             )
         if signatures and (
             entry.telescope != computation.telescope
@@ -3170,15 +3219,18 @@ def _validate_entry_wiring(module: QiecModule, *, signatures: bool = True) -> No
             )
         ):
             raise KernelError(
-                f"program entry {entry.name!r} disagrees with its computation's parameters"
+                f"program entry {entry.name!r} disagrees with its computation's parameters",
+                "qiec-program",
             )
         if instances.get(entry.random_instance) != RANDOM.id:
             raise KernelError(
-                f"program entry {entry.name!r} has an invalid Random instance"
+                f"program entry {entry.name!r} has an invalid Random instance",
+                "qiec-program",
             )
         if instances.get(entry.score_instance) != SCORE.id:
             raise KernelError(
-                f"program entry {entry.name!r} has an invalid Score instance"
+                f"program entry {entry.name!r} has an invalid Score instance",
+                "qiec-program",
             )
         # The program wrapper handles the entry's particular instances.
         # An instance of the same effect can leave the actual request open.
@@ -3189,7 +3241,8 @@ def _validate_entry_wiring(module: QiecModule, *, signatures: bool = True) -> No
                 and effect.instance != handled[effect.effect.id]
             ):
                 raise KernelError(
-                    f"program entry {entry.name!r} disagrees with its computation's effect instances"
+                    f"program entry {entry.name!r} disagrees with its computation's effect instances",
+                    "qiec-program",
                 )
 
 
@@ -3201,13 +3254,37 @@ def lower_qiec_ir(module: QiecModule) -> IRQiecCheckedModule:
 
 
 def _lower_target_ir(module: QiecModule) -> IRQiecModule:
-    """Encode the selected renderer graph in the target node forms."""
+    """Encode the selected renderer graph in the target node forms.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module a target renders.
+
+    Returns
+    -------
+    IRQiecModule
+        Its declarations and computations in the target node forms.
+
+    Raises
+    ------
+    ValueError
+        If the module is a checking program, which is checked and never
+        run, so no target renders it.
+    """
+    if module.checking:
+        raise ValueError(
+            f"{module.module!r} is a checking program, which states abstract "
+            "computations and is never run, so no target renders it"
+        )
     if any(isinstance(item, m._WeakenedComputation) for item in module.computations):
         m.validate_module(module)
+    # The target form of a case has a branch for each constructor.
+    module = expanded_module(module)
     values = {
         name: _convert(getattr(module, name))
         for name in type(module).__field_specs__
-        if name not in ("tag", "structures")
+        if name not in ("tag", "structures", "checking", "abstract")
     }
     values["programs"] = tuple(
         _id(identity)
@@ -4341,11 +4418,15 @@ def _validate_target_dependencies(module: QiecModule) -> None:
         if missing := dependencies - graph.keys():
             missing_text = ", ".join(sorted(str(item) for item in missing))
             raise KernelError(
-                f"target computation {names[owner]!r} has unresolved dependencies {missing_text}"
+                f"target computation {names[owner]!r} has unresolved dependencies {missing_text}",
+                "qiec-unbound",
             )
     _validate_entry_wiring(module, signatures=False)
     if not _declared_member_ids(module) <= graph.keys():
-        raise KernelError("a target distribution or bijector has an undeclared member")
+        raise KernelError(
+            "a target distribution or bijector has an undeclared member",
+            "qiec-declared-law",
+        )
 
 
 @overload
@@ -4437,7 +4518,9 @@ def _target_deduction_scope(module: QiecModule) -> QiecModule:
     computations = tuple(item for item in module.computations if item.id in retained)
     if len(computations) == len(module.computations):
         return module
-    return module.with_(computations=computations)
+    return module.with_(
+        computations=computations, abstract=module.abstract_among(computations)
+    )
 
 
 _OUTCOME_SEMANTICS = (
@@ -4492,9 +4575,10 @@ def _contains_rule_weight_guard(body: tm.Computation) -> bool:
     return False
 
 
-def _guarded_deduction_bodies(module: QiecModule) -> tuple[StableId, ...]:
-    """Find generated bodies using the deduction rule guard contract."""
-    guarded: list[StableId] = []
+def _guarded_deduction_bodies(module: QiecModule) -> dict[StableId, set[str]]:
+    """Group guard names by the generated computation calling them."""
+    guarded: dict[StableId, set[str]] = defaultdict(set)
+    names = {item.id: item.name for item in module.computations}
     for computation in module.computations:
         if not _is_deduction_origin(computation.origin):
             continue
@@ -4509,10 +4593,11 @@ def _guarded_deduction_bodies(module: QiecModule) -> tuple[StableId, ...]:
                 isinstance(node, tm.Call | tm.ApplyPure)
                 and node.origin.role == "deduction-rule-guard"
             ):
-                guarded.append(computation.id)
-                break
+                guarded[computation.id].add(
+                    node.name if isinstance(node, tm.Call) else names[node.callee]
+                )
             pending.extend(m._children(node))
-    return tuple(guarded)
+    return guarded
 
 
 def _native_term_bodies(
@@ -4588,15 +4673,17 @@ def _omit_target_declarations(
     module: QiecModule, affected: frozenset[StableId]
 ) -> QiecModule:
     """Omit declarations outside the selected target scope."""
+    computations = tuple(
+        computation
+        for computation in module.computations
+        if computation.id not in affected
+    )
     return module.with_(
         entries=tuple(
             entry for entry in module.entries if entry.computation not in affected
         ),
-        computations=tuple(
-            computation
-            for computation in module.computations
-            if computation.id not in affected
-        ),
+        computations=computations,
+        abstract=module.abstract_among(computations),
         handlers=tuple(
             handler for handler in module.handlers if handler.id not in affected
         ),
@@ -4711,6 +4798,14 @@ def outcome_capability_diagnostics(
         return computation.origin
 
     entries = _native_scope_roots(module)
+    guards = _guarded_deduction_bodies(module)
+    graph = _core_dependencies(module) if guards else {}
+
+    def guard_detail(root: StableId, detail: str) -> str:
+        reachable = _dependency_closure(graph, {root})
+        names = sorted({name for body in reachable for name in guards.get(body, ())})
+        return detail + " " + ", ".join(repr(name) for name in names)
+
     queries: tuple[tuple[frozenset[StableId], QiecFeature, str], ...] = (
         (
             _outcome_dependents(module, _OUTCOME_SEMANTICS),
@@ -4750,7 +4845,7 @@ def outcome_capability_diagnostics(
             "has no checked runtime for deductions taken modulo structural laws",
         ),
         (
-            _outcome_dependents(module, None, _guarded_deduction_bodies(module)),
+            _outcome_dependents(module, None, tuple(guards)),
             "deduction-rule-guard",
             "has no checked runtime for deduction rule guards",
         ),
@@ -4791,7 +4886,9 @@ def outcome_capability_diagnostics(
                 origin=cast(
                     IRQiecSourceOrigin, _convert(origin(computation, affected, feature))
                 ),
-                detail=detail,
+                detail=guard_detail(computation.id, detail)
+                if feature == "deduction-rule-guard"
+                else detail,
             )
             for computation in module.computations
             if computation.id in roots
@@ -4919,6 +5016,7 @@ __all__ = [
     "IRQiecIndexSort",
     "IRQiecNatSort",
     "IRQiecTextSort",
+    "IRQiecIntSort",
     "IRQiecShapeSort",
     "IRQiecContextSort",
     "IRQiecUserIndexSort",

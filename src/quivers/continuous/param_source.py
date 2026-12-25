@@ -61,7 +61,8 @@ from typing import Literal
 import torch
 from torch import Tensor, nn
 
-from quivers.core.objects import SetObject
+from quivers._positions import demand
+from quivers.core.objects import ProductSet, SetObject
 from quivers.continuous.morphisms import AnySpace
 from quivers.continuous.spaces import ContinuousSpace
 
@@ -153,26 +154,75 @@ class MLPSource(ParamSource):
 
 
 class LookupSource(ParamSource):
-    """Per-entry learnable parameter table indexed by an integer
-    input. The categorical / discrete-input parameter source: the
-    input is a `LongTensor` of category indices, the output is the
-    per-index parameter vector.
+    """One learnable parameter vector per element of a finite domain.
+
+    Parameters
+    ----------
+    n_entries : int or SetObject
+        The number of rows or the domain that indexes them. A product
+        domain admits one coordinate per factor in each input row.
+    param_dim : int
+        The number of parameters in a row.
     """
 
     mappable: bool = True
 
-    def __init__(self, n_entries: int, param_dim: int) -> None:
+    def __init__(self, n_entries: int | SetObject, param_dim: int) -> None:
         super().__init__()
-        self._n_entries = int(n_entries)
+        self._factors = (
+            tuple(factor.size for factor in n_entries.components)
+            if isinstance(n_entries, ProductSet)
+            else ()
+        )
+        self._n_entries = (
+            n_entries.size if isinstance(n_entries, SetObject) else int(n_entries)
+        )
         self._param_dim = int(param_dim)
-        self.table = nn.Parameter(torch.randn(n_entries, param_dim) * 0.01)
+        self.table = nn.Parameter(torch.randn(self._n_entries, param_dim) * 0.01)
 
     @property
     def param_dim(self) -> int:
         return self._param_dim
 
     def forward(self, x: Tensor) -> Tensor:
-        idx = x.long().reshape(-1)
+        """Read the table rows named by the input.
+
+        Parameters
+        ----------
+        x : Tensor
+            A vector or single column of flat indices, or a batch of
+            coordinate rows over a finite product.
+
+        Returns
+        -------
+        Tensor
+            One parameter vector per index or row of coordinates.
+
+        Raises
+        ------
+        ValueError
+            If a row lacks a coordinate or a coordinate is not an
+            integer in its factor.
+        """
+        if self._factors and x.ndim >= 2 and x.shape[-1] != 1:
+            from quivers.continuous.plate import _flatten_product_indices
+
+            if x.shape[-1] != len(self._factors):
+                raise ValueError(
+                    f"expected one coordinate per factor of {self._factors}, "
+                    f"got {x.shape[-1]} coordinates"
+                )
+            if x.is_complex():
+                raise ValueError("product coordinates must be integers")
+            if x.is_floating_point():
+                demand(
+                    x == x.trunc(),
+                    lambda: ValueError("product coordinates must be integers"),
+                )
+            coordinates = x.reshape(-1, len(self._factors)).unbind(-1)
+            idx, _ = _flatten_product_indices(coordinates, self._factors)
+        else:
+            idx = x.long().reshape(-1)
         return self.table[idx]
 
 
@@ -681,7 +731,7 @@ def make_param_source(
     * ``"attention"`` — self-attention head.
     """
     if isinstance(domain, SetObject):
-        return LookupSource(domain.size, param_dim)
+        return LookupSource(domain, param_dim)
     if not isinstance(domain, ContinuousSpace):
         raise TypeError(
             f"make_param_source: unsupported domain type {type(domain).__name__}"

@@ -384,6 +384,9 @@ class Manifest(dx.Model):
         The package's version.
     quivers : str
         Runtime version specifiers, or the empty string when unrestricted.
+    language : str
+        The language surface the package's modules are written at, a release
+        of Quivers such as ``v0.97.0``, or the empty string when unstated.
     modules : tuple[str, ...]
         The modules dependents may import, sorted.
     source : str
@@ -432,6 +435,7 @@ class Manifest(dx.Model):
     active_features: tuple[str, ...] | None = None
     disabled_modules: tuple[str, ...] = ()
     quivers: str = ""
+    language: str = ""
 
     def select_features(self, names: tuple[str, ...] | None = None) -> Manifest:
         """Project the manifest to a feature selection, using defaults when omitted."""
@@ -969,7 +973,16 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         raise ManifestError(f"{where}: a manifest needs a [package] table")
     _refuse_unknown(
         package,
-        ("name", "version", "description", "modules", "source", "examples", "quivers"),
+        (
+            "name",
+            "version",
+            "description",
+            "modules",
+            "source",
+            "examples",
+            "quivers",
+            "language",
+        ),
         f"{where}: package",
     )
     try:
@@ -1075,6 +1088,11 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         name=name,
         version=version,
         quivers=quivers,
+        language=(
+            _string(package, "language", f"{where}: package")
+            if "language" in package
+            else ""
+        ),
         description=description,
         examples=examples,
         modules=tuple(sorted(modules)),

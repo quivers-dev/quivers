@@ -75,6 +75,26 @@ def test_relation_signature_refuses_another_interface(
     assert raised.value.code == "signature-mismatch"
 
 
+def test_a_weights_field_of_another_scalar_is_refused_by_the_carrier() -> None:
+    source = (
+        "import std.strings as Strings\n\n"
+        + _SIGNATURE
+        + "        weights : {move : Int}\n"
+        + """
+module Uses(S : Study)
+    export define total(w : S.spelling.Weights) : Real !{} =
+        let lim <- Strings.limits()
+        S.spelling.weight(S.spelling.any0, S.spelling.any1, w, lim)
+"""
+    )
+    with pytest.raises(
+        (ModuleError, QiecDiagnosticError),
+        match="field 'move' must have scalar or tensor entries of type Real",
+    ):
+        loads(source)
+    loads(source.replace("move : Int", "move : Real"))
+
+
 def test_file_relation_matches_with_weights_read_as_constants(tmp_path: Path) -> None:
     (tmp_path / "spelling.tsv").write_text("source\ttarget\tprob\na\tb\t0.5\n")
     filler = """
@@ -222,9 +242,9 @@ export relation edit [algebra=markov]
     output StudyData.Sigma
     state q, final
     initial q [weight=1.0]
-    for x in StudyData.Sigma
+    for x : StudyData.Sigma
         arc q -> final [labels=(x, x), weight=1.0]
-    for x in StudyData.Sigma, y in StudyData.Sigma when x != y
+    for x : StudyData.Sigma, y : StudyData.Sigma when x != y
         arc q -> final [labels=(x, y), weight=change[x, y]]
     final final [weight=1.0]
 
@@ -288,7 +308,7 @@ export define render() : String !{} =
     (
         ("labels=(x, y)", "labels=(x, a)", "symbol of tape alphabet"),
         ("labels=(x, y)", "labels=(x, 0)", "symbol of tape alphabet"),
-        ("y in StudyData.Sigma", "y in StudyData.Gamma", "symbol of tape alphabet"),
+        ("y : StudyData.Sigma", "y : StudyData.Gamma", "symbol of tape alphabet"),
         ("weight=change[x, y]", "weight=change[x, 0]", "index of weight 'change'"),
         ("arc q -> final", "arc q -> missing", "unknown named state 'missing'"),
     ),

@@ -2,13 +2,13 @@
 
 from dataclasses import replace
 from fractions import Fraction
-from hashlib import sha256
 from itertools import product
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import dual_alignment_map
 from quivers.core.relations.alignment_dual import _DualAlignmentRun
 from quivers.qiec import (
@@ -258,7 +258,7 @@ def test_wrong_dual_witness_cannot_claim_a_gap_with_a_valid_lower_path(monkeypat
 
 def test_gap_settings_cannot_claim_an_achieved_bound_or_change_the_old_wire():
     solver = _solver()
-    old_digest = sha256(dumps(solver).encode()).hexdigest()
+    old_digest = encoding_digest(solver)
     assert (
         old_digest == "d0da994cc2585d6c149e7bfeb8d536704dec0e95c7294ba9167876adc0fdeeb6"
     )

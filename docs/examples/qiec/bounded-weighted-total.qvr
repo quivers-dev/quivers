@@ -19,7 +19,7 @@ define act(weight : Bool, v : (Bool * Bool)) : (Bool * Bool) !{} =
         return (false, false)
 
 effect WeightedBranches
-    pick : Bool * Bool * Bool -> Bool
+    pick : Bool, Bool, Bool -> Bool
 
 instance choices : WeightedBranches
 

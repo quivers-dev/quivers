@@ -1426,7 +1426,7 @@ class ChurchRenderer(RendererBase):
         call inline.
 
         Wrapper families (`Truncated`, `Mixture`, `Independent`,
-        `Transformed`, `LKJCorrelationFactor`) carry their wrapped
+        `Transformed`) carry their wrapped
         distribution as a morphism name; the morphism table maps that
         name to its `~ Family(...)` clause. Church does not expose
         any of those wrappers natively, so the renderer raises

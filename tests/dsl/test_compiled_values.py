@@ -186,13 +186,15 @@ _TEMPLATE_SOURCE = """
 object Group : FinSet 3
 object Obs : FinSet 3
 
-program part[G : FinSet](tau : Real) : Obs -> Obs
+object Values : Real 1
+
+program part[G : FinSet](tau : Real) : Obs -> Values
     let effect : G <- sample Normal(loc=0.0, scale=tau)
     let doubled = map(effect, e -> 2.0 * e)
     let shifted = doubled[1] - effect[0]
     return shifted
 
-program prog : Obs -> Obs
+program prog : Obs -> Values
     let a <- program part[Group](0.5)
     observe y : Obs <- Normal(loc=a, scale=1.0)
     return a
@@ -250,7 +252,9 @@ _RECORDS_SOURCE = """
 record Pt {x : Real[Fin 2], y : Real}
 object Obs : FinSet 3
 
-program prog(xs : Real[Fin 3], m : Real[Fin 2, Fin 2]) : Obs -> Obs
+object Values : Real 1
+
+program prog(xs : Real[Fin 3], m : Real[Fin 2, Fin 2]) : Obs -> Values
     let w <- sample Normal(loc=0.0, scale=1.0)
     let ps = map(xs, v -> {x = [m[0, 0] * v + m[0, 1] * w, m[1, 0] * v + m[1, 1] * w], y = v + w})
     let mu = map(ps, p -> p.x[0] * p.y + p.x[1])

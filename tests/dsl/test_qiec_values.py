@@ -20,6 +20,9 @@ from quivers.qiec import QiecModule, run_named, validate_module
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.terms import Bind, ConstructorValue, Return, Var
 from quivers.qiec.types import IndexConstructor, TypeApplication
+from quivers.cli.migrations import v0_97_0_to_v0_98_0 as arity_hop
+from quivers.cli.migrations._features import migrate_with
+from quivers.cli.migrations.v0_97_0_to_v0_98_0 import arity_lists
 from tests.cli._migration_support import migrate_feature
 
 
@@ -28,11 +31,11 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 family Tree : Type
     constructor Leaf : Int -> Tree
-    constructor Node : Tree * Tree -> Tree
+    constructor Node : Tree, Tree -> Tree
 
 family Rose : Type
     constructor Leaf : Int -> Rose
@@ -353,7 +356,7 @@ define leaves(xs : Int[Fin 3]) : Int !{} =
         declarations="""\
 family Tree : Type
     constructor Leaf : Int -> Tree
-    constructor Node : Tree * Tree -> Tree
+    constructor Node : Tree, Tree -> Tree
 """,
     )
     assert any(item.name == "leaves" for item in module.computations)
@@ -406,16 +409,41 @@ _IDIOMATIC = _RELEASED.replace(
 )
 
 
+def _comma_arities(source: str) -> str:
+    """A source whose constructor arities are written as the current comma lists.
+
+    Parameters
+    ----------
+    source : str
+        A source of the v0.97.0 surface, where ``A * B -> C`` was a
+        constructor of two fields.
+
+    Returns
+    -------
+    str
+        The source with each such arity rewritten by the hop's
+        `arity_lists` feature, so the current compiler reads two fields.
+    """
+    return migrate_with(
+        (arity_lists.FEATURE,),
+        source.encode("utf-8"),
+        source_revision=arity_hop.SOURCE_REVISION,
+        target_revision=arity_hop.TARGET_REVISION,
+    ).decode("utf-8")
+
+
 def test_the_migrated_annotation_form_elaborates_to_the_released_module() -> None:
     migrated = migrate_feature("construct_annotations", _RELEASED).decode("utf-8")
     assert "construct" not in migrated.replace("constructor", "")
     assert "(Cons[Real, S(S(Z))](a, pair) : Vec[Real](S(S(S(Z)))))" in migrated
-    module = lower_qvr_to_qiec(parse(migrated), module_name="golden", file_path="g.qvr")
+    module = lower_qvr_to_qiec(
+        parse(_comma_arities(migrated)), module_name="golden", file_path="g.qvr"
+    )
     validate_module(module)
     arguments = tuple(torch.tensor(x, dtype=torch.float64) for x in (1.0, 2.0, 3.0))
     assert float(run_named(module, "total", arguments).value) == 9.0
     idiomatic = lower_qvr_to_qiec(
-        parse(_IDIOMATIC), module_name="golden", file_path="g.qvr"
+        parse(_comma_arities(_IDIOMATIC)), module_name="golden", file_path="g.qvr"
     )
     assert float(run_named(idiomatic, "total", arguments).value) == 9.0
     released_triple = next(c for c in module.computations if c.name == "triple")

@@ -592,6 +592,12 @@ def _render_family_kind(backend: str, tail: str, explained: bool) -> str:
         # references the family the user wrote rather than the
         # absence sentinel.
         family, detail = detail, family
+    if family == "LKJCholesky" and detail == "missing-static-event-dimension":
+        return (
+            f"{_language(backend)} needs the dimension of the correlation "
+            "matrix at compile time. Bind the draw as `let L : K <- sample "
+            "LKJCholesky(concentration=eta)`, where `K` has a fixed size."
+        )
     if family == "Horseshoe":
         return (
             f"{_has_no(backend, 'horseshoe distribution')}: `Horseshoe(scale)` "
@@ -839,6 +845,15 @@ def _render_qiec_kind(backend: str, tail: str) -> str:
             f"{_language(backend)}: a family argument on the wire is a "
             f"literal, a bound name, an indexed name, a list, or a "
             f"broadcast. Bind the value with a `let` before the draw."
+        )
+    if reason == "family-let":
+        binder, line, column, program = name.split(":", 3)
+        where = f" (line {line}, column {column})" if line != "0" else ""
+        return (
+            f"the let `{binder}` of program `{program}`{where} binds a value of a "
+            f"declared family, and {_language(backend)} has no expression for one "
+            f"bound by a let. Build the value in the computation that takes it "
+            f"apart, and pass that computation the fields."
         )
     if reason == "expression":
         term, _, program = name.partition(":")
@@ -1649,21 +1664,22 @@ def _render_program_kind(backend: str, tail: str, explained: bool) -> str:
             f"rendering requires a target plan for {backend}. "
             "Lower the program with target planning enabled."
         )
-    if reason == "undeclared-arg":
-        name, _, site = rest.partition(":")
+    if reason == "argument-axes":
+        name, _, read = rest.partition(":")
+        site, _, parameter = read.partition(":")
         return (
-            f"an argument in program `{name}` names `{site}`, which "
-            f"the program never binds and never takes as an input, so "
-            f"{backend} would emit a reference to a free variable and "
-            f"score a different measure. Bind it with a `sample`, an "
-            f"`observe`, or a `let`, or take it as a program input."
+            f"in program `{name}`, the site `{site}` reads a `{parameter}` with "
+            f"more axes than the site has, so no position of the site names one "
+            f"value of it for {backend} to read. Draw the site over the "
+            f"argument's axis, or read one entry of the argument."
         )
-    if reason == "undeclared-kernel-input":
+    if reason == "undeclared-name":
         name, _, site = rest.partition(":")
         return (
-            f"the Gaussian-process kernel in program `{name}` reads "
-            f"its input from `{site}`, which the program never binds "
-            f"and never takes as an input. Bind it, or take it as a "
+            f"program `{name}` reads `{site}`, which the program never "
+            f"binds before the read and never takes as an input, so "
+            f"{backend} would emit a reference to a free variable. Bind it "
+            f"with a `sample`, an `observe`, or a `let`, or take it as a "
             f"program input."
         )
     if reason == "model-bind":
@@ -2201,6 +2217,11 @@ def _render_data_kind(backend: str, tail: str) -> str:
     """`data:per-row-vector-parameter:<name>: ...`: a data input that
     gives a vector-valued family parameter one vector per plate row.
 
+    The other forms are of an input whose type is finite.
+    `data:open-position:<name>` leaves the number of elements open,
+    `data:product-parameter:<name>` holds a product, and
+    `data:array-of-products:<name>` holds one per entry.
+
     Parameters
     ----------
     backend : str
@@ -2230,6 +2251,27 @@ def _render_data_kind(backend: str, tail: str) -> str:
             f"its plated draw takes one parameter vector shared by every "
             f"row. Pass one vector shared by every row, or transpile to "
             f"edward2, numpyro or pyro, which take one vector per row."
+        )
+    if form == "open-position":
+        return (
+            f"The data input `{name}` is an element of a finite type whose "
+            f"number of elements the program leaves to its data. An element "
+            f"reaches {_language(backend)} as its position, and the emitted "
+            f"program states the last position, so the type's size has to be "
+            f"written in the source."
+        )
+    if form == "product-parameter":
+        return (
+            f"The data input `{name}` is a product. "
+            f"{_has_no(backend, 'an input that holds several components')}, "
+            f"or a product inside a product. Declare one parameter for each "
+            f"component."
+        )
+    if form == "array-of-products":
+        return (
+            f"Each entry of the data input `{name}` is a product. "
+            f"{_has_no(backend, 'an array whose entries are products')}. "
+            f"Declare one array parameter for each component."
         )
     raise UnregisteredRefusalKind(f"data:{tail}")
 
@@ -2407,6 +2449,12 @@ def _render_head(
         return _render_family_ref_kind(backend, tail, explained)
     if head == "morphism":
         return _render_morphism_kind(backend, tail, explained)
+    if head == "value-expression-arg":
+        return (
+            "a draw takes a value expression that the intermediate representation "
+            "cannot encode as an argument. Bind the expression with `let` before "
+            "the draw and pass its name as the argument."
+        )
     if head == "nested-distribution-arg":
         return _render_nested_distribution_kind(backend, tail)
     if head in {"index", "user-index", "subscript-arg"}:

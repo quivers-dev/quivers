@@ -210,6 +210,7 @@ class _Tape(TorchDispatchMode):
         self.calls: list[_Call] = []
         self.states: list[tuple[torch.Generator, torch.Tensor]] = []
         self._recording = recording
+        self._external = {id(tensor): tensor for tensor in recording.inputs}
 
     def __torch_dispatch__(
         self,
@@ -235,20 +236,35 @@ class _Tape(TorchDispatchMode):
         -------
         torch.Tensor | Scalar | Sequence[torch.Tensor] | None
             The call's result.
+
+        Raises
+        ------
+        GraphRefused
+            If the call would mutate storage from outside the recording.
         """
         del types
-        keywords = dict(kwargs or {})
+        call = _Call(func, tuple(args), dict(kwargs or {}), None)
+        recording = self._recording
+        operands = _tensors(cast(Argument, (call.args, call.kwargs)))
+        for tensor in operands:
+            if id(tensor) not in recording.produced:
+                self._external[id(tensor)] = tensor
+        # The caller retries a refused recording. Discovering the write
+        # during compilation would apply it twice, even through a view.
+        if func._schema.is_mutable:
+            foreign = {_storage(tensor) for tensor in self._external.values()}
+            if any(_storage(tensor) in foreign for tensor in _written(call)):
+                raise GraphRefused(
+                    f"{func} updates in place a tensor the graph does not make"
+                )
         if _draws(func):
-            generator = _generator(_Call(func, tuple(args), keywords, None))
+            generator = _generator(call)
             if not any(seen is generator for seen, _ in self.states):
                 self.states.append((generator, generator.get_state()))
-        result = func(*args, **keywords)
-        self.calls.append(_Call(func, tuple(args), keywords, result))
-        recording = self._recording
-        reads = any(
-            id(tensor) in recording.dependent or tensor.requires_grad
-            for tensor in _tensors(cast(Argument, (tuple(args), keywords)))
-        )
+        result = func(*args, **call.kwargs)
+        call.result = result
+        self.calls.append(call)
+        reads = any(recording.depends(tensor) for tensor in operands)
         for tensor in _tensors(result):
             recording.produced.add(id(tensor))
             if reads:

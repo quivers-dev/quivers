@@ -1,12 +1,12 @@
 """An authored regular string EP query runs through the ordinary QIEC provider."""
 
-from hashlib import sha256
 from math import log
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
     CoreRuntimeProvider,
@@ -399,10 +399,10 @@ def test_invalid_weights_are_not_reported_as_zero_normalizers():
 
 def test_portable_policy_keeps_old_bytes_and_initializes_native_ep_from_warm_sites():
     _, module, request, parameters, owner = _fixture()
-    assert sha256(dumps(request).encode()).hexdigest() == (
+    assert encoding_digest(request) == (
         "ea7e35ba1f5e225ea921efaf3c69f655b80ece84a753e2ea0e0b28f1c48ee042"
     )
-    assert sha256(dumps(request.config).encode()).hexdigest() == (
+    assert encoding_digest(request.config) == (
         "967574bffaf7f243bd705c6bf7b93238e0d8871649dfc8222e3f180aec004181"
     )
     limited = request.with_(config=request.config.with_(max_sweeps=0, tolerance=None))

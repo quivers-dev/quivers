@@ -126,6 +126,11 @@ function _qvr_observation_status(x)
     return x
 end
 
+function _qvr_finite_position(x, lower, upper)
+    x isa Integer && !(x isa Bool) && lower <= x <= upper || error("an input holds a value that is not a position of its type")
+    return x
+end
+
 function _qvr_interval_upper(lower, upper)
     lower isa Real && !(lower isa Bool) && upper isa Real && !(upper isa Bool) && !isnan(lower) && isfinite(upper) && upper > lower || error("interval_upper requires a finite upper endpoint greater than its lower endpoint")
     return upper

@@ -2,7 +2,7 @@
 
 For each target, we compare the emitted program's log joint density at a fixed
 parameter point with the QVR density at the same point. Correctness requires
-that their difference be constant across points. This comparison applies even
+that their difference be a constant known from the program. This comparison applies even
 when the two systems have different random number generators and inference
 algorithms.
 
@@ -48,15 +48,19 @@ Adding one constant to every log weight leaves a normalized posterior unchanged,
 normalizing constant that does not depend on the parameters. For a supported module $M$, a target $T$,
 parameter points $\theta_1, \ldots, \theta_m$, and data $y$, the numeric tests compute the log joint
 densities $\ell_{\mathrm{QVR}}(\theta_i ; y)$ and $\ell_T(\theta_i ; y)$, in the same coordinates, and check
-that the differences
+that at every point
 
 $$
-\ell_T(\theta_i ; y) - \ell_{\mathrm{QVR}}(\theta_i ; y)
+\ell_T(\theta_i ; y) - \ell_{\mathrm{QVR}}(\theta_i ; y) = c_T(M)
 $$
 
-are equal across the points to within a tolerance. A result holds for the tested model, data, and
-points. A constant difference points to an omitted normalizing constant, and a difference that changes
-from point to point points to a wrong parameterization, support, or reduction. Both densities must also
+to within a tolerance, where $c_T(M)$ is the constant the emitted program owes. It is computed from the
+program before the comparison. For Stan it is $-\log 2$ for each scalar drawn or observed from a half
+family. For BUGS and JAGS it is $-C$ for each term the zeros trick adds with the constant $C$, and JAGS owes a
+further $-\log 2$ for each drawn `Bernoulli` with a `logits` argument. For the other targets it is zero.
+A result holds for the tested model, data, and points. A constant difference other than $c_T(M)$ points to a
+normalizing constant the target drops or adds, and a difference that changes from point to point points to a
+wrong parameterization, support, or reduction. Both densities must also
 keep the same latent variables: a density evaluated at a value of a latent variable and a density summed
 over its values are different functions.
 
@@ -118,7 +122,7 @@ observation rows to groups. Each observation must contribute once to the factor 
 |---|---|---|
 | 1 | `test_structural.py`, `test_lens_laws.py` | the shape of the emitted schema, determinism, composition of the stages, re-emission |
 | 2 | `test_external_syntax.py` | acceptance by the target's parser or compiler, when it is installed |
-| 3 | `test_numeric_equivalence.py` | equality of log densities up to a constant in the target's runtime |
+| 3 | `test_numeric_equivalence.py` | equality of log densities, up to the constant owed, in the target's runtime |
 | 4 | `test_construct_matrix.py` | which constructs each target supports |
 | 5 | `test_family_matrix.py` | which families each target supports |
 | 6 | `test_composition_fixtures.py` | larger composite fixtures on every target |

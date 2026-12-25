@@ -23,7 +23,9 @@ from quivers.qiec.program_runtime import run_program
 _SOURCE = """object Dim : FinSet 2
 object One : FinSet 1
 
-program p(s : Real) : One -> One
+object ComplexValues : Complex 1
+
+program p(s : Real) : One -> ComplexValues
     let z <- sample ComplexNormal(loc=[complex(0.0, s), complex(1.0, -0.5)], covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=Dim]
     return z
 

@@ -35,7 +35,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from fractions import Fraction
 from math import prod
-from functools import cached_property
+from functools import cached_property, lru_cache
 from types import MappingProxyType
 from typing import Literal, cast
 from weakref import WeakKeyDictionary
@@ -45,6 +45,7 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._ground_values import Ground, ground_text, text_ground
 from quivers.qiec._models import QiecModel
+from quivers.qiec._slot_normal_forms import SlotNormalForms, active_normalizer
 from quivers.core.laws import (
     ClaimSubject,
     Law,
@@ -75,6 +76,7 @@ from quivers.qiec.kinds import (
     IndexBinder,
     IndexSort,
     NatSort,
+    BinderDepths,
     Telescope,
     TextSort,
     UserIndexSort,
@@ -92,11 +94,9 @@ from quivers.qiec.structural_laws import (
 )
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Local, Value, Var
 from quivers.structural.families import data_value_type
-from quivers.structural.signature import Signature, Term
+from quivers.structural.signature import BOUND_VAR, Signature, Term, variable_of
 from quivers.qiec.types import (
     BOOL,
-    INT,
-    STRING,
     IndexConstructor,
     IndexInstantiation,
     IndexLiteral,
@@ -115,9 +115,26 @@ from quivers.qiec import _ground_binding
 type Binding = dict[str, Ground]
 """Values of the schematic variables of a rule."""
 
+VIEW_IMAGES = 65_536
+"""How many images a presentation's views keep, the last ones read."""
+
 
 class RuleError(ValueError):
-    """A rule presentation is ill-formed."""
+    """A rule presentation is ill-formed.
+
+    Parameters
+    ----------
+    message : str
+        What is ill-formed.
+    code : str | None
+        The published diagnostic code of the kernel's rejection this error
+        reports; None where the presentation itself is at fault, which its
+        elaborator classifies.
+    """
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 # ---------------------------------------------------------------------------
@@ -243,8 +260,10 @@ class RuleScope(QiecModel):
     """A bound on the free variables of a rule variable's value.
 
     ``rule r[T : S[N]]`` declares ``T`` a variable of the rule whose
-    value, a term of a sort with binders, has every free variable below
-    the number ``N``, a variable a premise binds. In a sequent calculus
+    value, a term of a sort with binders, has every free variable of one
+    variable sort below the number ``N``, a variable a premise binds; a
+    term in which several sorts of variables can occur has a scope for
+    each. In a sequent calculus
     whose items carry the number of parameters introduced so far, this is
     the eigenvariable condition: a witness of the left rule for a
     universal, or of the right rule for an existential, may mention only
@@ -255,11 +274,71 @@ class RuleScope(QiecModel):
     variable : str
         The scoped variable, of a sort with variable constructors.
     bound : str
-        The natural-number variable its free variables lie below.
+        The natural-number variable its free variables of that sort lie
+        below.
+    space : int
+        The variable sort, as its position in the variable's
+        `quivers.qiec.kinds.UserIndexSort.variable_sorts`.
     """
 
     variable: str
     bound: str
+    space: int = 0
+
+
+class RuleView(QiecModel):
+    """A pattern a rule matches against a value it computes from matched ones.
+
+    The computation is applied to the ground values of the arguments, and
+    the rule has an instance only when the image matches the pattern, which
+    binds the pattern's remaining variables. The computation is pure and
+    total, so an instance is a function of the premises the rule matched,
+    and it is never inverted: every argument is bound by a premise or by an
+    earlier view.
+
+    A rule computes a value for one of two reasons. A pattern written where
+    a value of an abstract type is expected matches the image of that value
+    under a view of its signature: the view reads the one value, which the
+    rule gives no name. A conclusion written ``total(I + J)`` holds a value
+    computed from ``I`` and ``J``: the view reads both, and its pattern is a
+    variable for the result, which the rule gives no name.
+
+    Parameters
+    ----------
+    arguments : tuple of str
+        The rule variables whose values the computation reads, in its
+        parameters' order.
+    hidden : str
+        The variable of the telescope that no source writes: the value read,
+        or the result.
+    pattern : IndexTerm
+        The pattern the image matches. A variable of a natural-number sort
+        matches no negative image, so the rule has no instance there.
+    computation : ComputationId or None
+        A computation of the presentation's conditions, with one parameter
+        per argument, that captures the declarations it reads. None while a
+        deduction is being declared, before its item family exists for the
+        computation to capture; a presentation with such a view is checked
+        and is never run, and no module admits a handler that carries one.
+    """
+
+    arguments: tuple[str, ...]
+    hidden: str
+    pattern: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    computation: ComputationId | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    @property
+    def described(self) -> str:
+        """The view in a message, by what it reads.
+
+        Returns
+        -------
+        str
+            The arguments' names, quoted.
+        """
+        return ", ".join(map(repr, self.arguments)) or "no value"
 
 
 class ComputedRuleWeight(QiecModel):
@@ -308,6 +387,10 @@ class Rule(QiecModel):
     scopes : tuple of RuleScope
         Bounds on the free variables of scoped variables; each instance
         satisfies every one.
+    views : tuple of RuleView
+        Patterns matched through computations of matched values, in the
+        order they bind, after the premises and before the scopes and the
+        side condition.
     """
 
     id: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -329,6 +412,9 @@ class Rule(QiecModel):
     scopes: tuple[RuleScope, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    views: tuple[RuleView, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @property
     def arity(self) -> int:
@@ -340,6 +426,22 @@ class Rule(QiecModel):
             The arity.
         """
         return len(self.premises)
+
+    @property
+    def written(self) -> Telescope:
+        """The telescope without the variables no source writes.
+
+        A rule gives no name to a value it reads through a view and none to
+        a value it computes for its conclusion (`RuleView.hidden`), so no
+        condition and no weight of the rule takes one as an argument.
+
+        Returns
+        -------
+        Telescope
+            The binders of the variables the rule writes, in order.
+        """
+        hidden = {view.hidden for view in self.views}
+        return tuple(binder for binder in self.telescope if binder.name not in hidden)
 
 
 class AxiomSlot(QiecModel):
@@ -414,11 +516,25 @@ class ItemTable:
     quotient : StructuralQuotient or None
         The structural laws items are taken modulo, whose canonical forms
         are interned; None for items compared as built.
+    presentation : RulePresentation or None
+        The presentation whose normalized item slots replace each term by
+        its normal form before it is interned
+        (`RulePresentation.normal_arguments`); None when every slot reads
+        its terms as built.
     """
 
-    def __init__(self, quotient: StructuralQuotient | None = None) -> None:
+    def __init__(
+        self,
+        quotient: StructuralQuotient | None = None,
+        presentation: RulePresentation | None = None,
+    ) -> None:
         self._items: dict[tuple[FamilyId, tuple[Ground, ...]], Item] = {}
         self.quotient = quotient
+        self.presentation = (
+            presentation
+            if presentation is not None and presentation.normal_forms
+            else None
+        )
 
     def intern(self, family: FamilyId, arguments: tuple[Ground, ...]) -> Item:
         """The one item of a family with these arguments.
@@ -429,7 +545,8 @@ class ItemTable:
             The judgment form.
         arguments : tuple of Ground
             The ground arguments; under structural laws, any member of
-            their class.
+            their class, and in a normalized slot, any term with the
+            slot's normal form.
 
         Returns
         -------
@@ -437,6 +554,8 @@ class ItemTable:
             The same object for equal family and arguments, or under
             structural laws for equal family and classes of arguments.
         """
+        if self.presentation is not None:
+            arguments = self.presentation.normal_arguments(family, arguments)
         if self.quotient is not None:
             arguments = canonical_arguments(self.quotient, arguments)
         key = (family, arguments)
@@ -578,19 +697,6 @@ class MatchError(RuleError):
     """A pattern cannot be matched or evaluated with the variables bound."""
 
 
-class UndefinedInstance(MatchError):
-    """An instantiation's body names a parameter other than as its variable.
-
-    A parameter of an instantiation is a variable of the sort its variable
-    constructor builds. A body that names it as a variable of another sort,
-    or at a reference field
-    (`quivers.qiec.kinds.UserIndexSort.reference_fields`), is ill-sorted
-    there: no term of the parameter's sort can stand at that occurrence.
-    The rule then has no instance at that binding: matching fails, and
-    `instances_defined` refuses the binding before a conclusion is built.
-    """
-
-
 def ground_literal(term: IndexLiteral) -> Ground:
     """The ground value of a literal.
 
@@ -611,14 +717,30 @@ def ground_literal(term: IndexLiteral) -> Ground:
     return term.value
 
 
+def parameter_scope(term: IndexInstantiation) -> BinderDepths:
+    """The variables a body abstracts: the parameters of an instantiation.
+
+    Parameters
+    ----------
+    term : IndexInstantiation
+        The instantiation.
+
+    Returns
+    -------
+    BinderDepths
+        How many of its parameters are of each variable sort.
+    """
+    spaces = _ground_binding.variable_spaces(term.sort, term.parameters)
+    return tuple(spaces.count(space) for space in range(len(term.depth)))
+
+
 def scope_width(rule: Rule, scope: RuleScope) -> int:
     """The number of variables a scoped variable abstracts.
 
     A scoped variable written as a term is scoped as that term; one
     written as the body of a scope, ``x. M[x]`` or ``M[T]``, is scoped as
-    the abstraction, so its value's free variables lie below the bound
-    plus the variables the body abstracts, the variables of every sort
-    sharing one index space.
+    the abstraction, so its value's free variables of the scope's sort lie
+    below the bound plus the variables of that sort the body abstracts.
 
     Parameters
     ----------
@@ -630,8 +752,8 @@ def scope_width(rule: Rule, scope: RuleScope) -> int:
     Returns
     -------
     int
-        The number of values every instantiation of the variable takes,
-        zero when the rule writes it only as a term.
+        The number of values of the scope's sort every instantiation of
+        the variable takes, zero when the rule writes it only as a term.
 
     Raises
     ------
@@ -639,18 +761,19 @@ def scope_width(rule: Rule, scope: RuleScope) -> int:
         If the rule writes the variable both as a term and as a body, or
         instantiates it at different numbers of values.
     """
-    widths: set[int] = set()
+    sort = scope_sort(rule, scope)
+    widths: set[BinderDepths] = set()
 
-    def visit(node: IndexTerm, depth: int) -> None:
-        """Record the number of values at each occurrence of the variable.
+    def visit(node: IndexTerm, depth: BinderDepths) -> None:
+        """Record the values at each occurrence of the variable.
 
         Parameters
         ----------
         node : IndexTerm
             A term of the rule.
-        depth : int
-            The binders of the item around it; a variable written bare
-            under them is the body of their scope at their variables.
+        depth : BinderDepths
+            The variables of the item bound around it; a variable written
+            bare under them is the body of their scope at their variables.
         """
         if isinstance(node, IndexVariable) and node.name == scope.variable:
             widths.add(depth)
@@ -659,19 +782,19 @@ def scope_width(rule: Rule, scope: RuleScope) -> int:
                 isinstance(node.body, IndexVariable)
                 and node.body.name == scope.variable
             ):
-                widths.add(len(node.values))
+                widths.add(parameter_scope(node))
             else:
-                visit(node.body, 0)
+                visit(node.body, sort.empty_scope)
             for value in node.values:
                 visit(value, depth)
         elif isinstance(node, IndexConstructor):
-            counts = (
+            scopes = (
                 node.sort.binds(node.name)
-                if isinstance(node.sort, UserIndexSort)
-                else (0,) * len(node.arguments)
+                if node.sort == sort
+                else (sort.empty_scope,) * len(node.arguments)
             )
-            for part, count in zip(node.arguments, counts, strict=True):
-                visit(part, depth + count)
+            for part, bound in zip(node.arguments, scopes, strict=True):
+                visit(part, _ground_binding.extend(depth, bound))
         elif isinstance(node, IndexSum):
             for part in node.terms:
                 visit(part, depth)
@@ -684,15 +807,17 @@ def scope_width(rule: Rule, scope: RuleScope) -> int:
         *(premise.judgment for premise in rule.premises),
     ):
         for argument in judgment.arguments:
-            visit(argument, 0)
+            visit(argument, sort.empty_scope)
+    for view in rule.views:
+        visit(view.pattern, sort.empty_scope)
     if len(widths) > 1:
         raise RuleError(
             f"{rule.name!r} scopes {scope.variable!r}, which it writes with "
-            f"{' and '.join(str(width) for width in sorted(widths))} values; a "
+            f"{' and '.join(str(sum(width)) for width in sorted(widths))} values; a "
             "scope bounds a term or the abstraction of a body, so every "
             "occurrence takes the same number of values"
         )
-    return next(iter(widths), 0)
+    return next(iter(widths), sort.empty_scope)[scope.space]
 
 
 def scope_sort(rule: Rule, scope: RuleScope) -> UserIndexSort:
@@ -721,7 +846,7 @@ def scope_sort(rule: Rule, scope: RuleScope) -> UserIndexSort:
     if not (
         isinstance(variable, IndexBinder)
         and isinstance(variable.sort, UserIndexSort)
-        and variable.sort.variable_constructors
+        and scope.space in range(len(variable.sort.variable_sorts))
     ):
         raise RuleError(
             f"{rule.name!r} scopes {scope.variable!r}, which its telescope does "
@@ -750,8 +875,8 @@ def scopes_hold(rule: Rule, binding: Mapping[str, Ground]) -> bool:
     Returns
     -------
     bool
-        True when each scoped variable's value has every free variable
-        below its bound.
+        True when each scoped variable's value has every free variable of
+        the scope's sort below its bound.
 
     Raises
     ------
@@ -769,64 +894,9 @@ def scopes_hold(rule: Rule, binding: Mapping[str, Ground]) -> bool:
         free = _ground_binding.free_variables(
             binding[scope.variable], scope_sort(rule, scope)
         )
-        if any(index >= bound + scope_width(rule, scope) for index in free):
+        limit = bound + scope_width(rule, scope)
+        if any(space == scope.space and index >= limit for space, index in free):
             return False
-    return True
-
-
-def _instantiations(term: IndexTerm) -> Iterator[IndexInstantiation]:
-    """The instantiations in an index term, outermost first.
-
-    Parameters
-    ----------
-    term : IndexTerm
-        The term.
-
-    Yields
-    ------
-    IndexInstantiation
-        Each instantiation, then those in its body and values.
-    """
-    pending = [term]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, IndexInstantiation):
-            yield node
-            pending.extend((node.body, *node.values))
-        elif isinstance(node, IndexConstructor):
-            pending.extend(node.arguments)
-        elif isinstance(node, IndexSum):
-            pending.extend(node.terms)
-
-
-def instances_defined(rule: Rule, binding: Mapping[str, Ground]) -> bool:
-    """Whether every instantiation a rule's conclusion computes is defined.
-
-    Parameters
-    ----------
-    rule : Rule
-        The rule.
-    binding : Mapping of str to Ground
-        Ground values of its variables; an engine that checks a guard on
-        the variables the guard reads alone leaves the instantiations over
-        others to the engine's own computation of the conclusion.
-
-    Returns
-    -------
-    bool
-        False when an instantiation of the conclusion over bound variables
-        has a body that names a parameter other than as a variable of its
-        sort (`UndefinedInstance`), so the rule has no instance at the
-        binding.
-    """
-    for argument in rule.conclusion.arguments:
-        for term in _instantiations(argument):
-            if any(variable.name not in binding for variable in _variables(term)):
-                continue
-            try:
-                evaluate_index(term, binding)
-            except UndefinedInstance:
-                return False
     return True
 
 
@@ -847,9 +917,6 @@ def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
 
     Raises
     ------
-    UndefinedInstance
-        If an instantiation's body names a parameter other than as a
-        variable of its sort.
     MatchError
         If a variable is unbound, a sum has a summand that is not a
         number, or the term is a shape.
@@ -863,19 +930,13 @@ def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
     if isinstance(term, IndexConstructor):
         return (term.name, *(evaluate_index(item, binding) for item in term.arguments))
     if isinstance(term, IndexInstantiation):
-        instance = _ground_binding.instantiate(
+        return _ground_binding.instantiate(
             evaluate_index(term.body, binding),
             tuple(evaluate_index(value, binding) for value in term.values),
             term.parameters,
             term.depth,
             term.sort,
         )
-        if instance is None:
-            raise UndefinedInstance(
-                f"{render_static(term)} instantiates a body that names a parameter "
-                "other than as a variable of its sort"
-            )
-        return instance
     if isinstance(term, IndexSum | IndexProduct):
         parts = term.terms if isinstance(term, IndexSum) else term.factors
         values = []
@@ -1003,10 +1064,7 @@ def _abstraction_at(term: IndexInstantiation, premise: bool) -> bool:
     """
     if premise:
         return abstraction_indices(term) is not None
-    parameters = miller_parameters(term)
-    return parameters is not None and all(
-        parameter < term.depth for parameter in parameters
-    )
+    return names_bound_variables(term)
 
 
 def _deferrable(term: IndexTerm, binding: Binding, premise: bool) -> bool:
@@ -1183,6 +1241,57 @@ def deferred_judgment_matches(
     return found
 
 
+def admits_image(pattern: IndexTerm, image: Ground) -> bool:
+    """Whether a view's pattern can stand for an image of its sort.
+
+    An integer and a natural number are one ground number, and a view may
+    compute a negative one, as a difference does. A variable of the
+    natural-number sort stands for no such value.
+
+    Parameters
+    ----------
+    pattern : IndexTerm
+        The view's pattern.
+    image : Ground
+        The value its computation gave.
+
+    Returns
+    -------
+    bool
+        False only for a negative number at a variable of that sort.
+    """
+    return not (
+        isinstance(pattern, IndexVariable)
+        and isinstance(pattern.sort, NatSort)
+        and isinstance(image, int)
+        and image < 0
+    )
+
+
+def match_image(pattern: IndexTerm, image: Ground, binding: Binding) -> bool:
+    """Extend a binding so that a view's pattern equals its image.
+
+    Parameters
+    ----------
+    pattern : IndexTerm
+        The view's pattern.
+    image : Ground
+        The value its computation gave.
+    binding : Binding
+        The variables bound so far; extended in place on success.
+
+    Returns
+    -------
+    bool
+        Whether the pattern admits the image (`admits_image`) and an
+        extension exists. On failure the binding may hold variables bound
+        by this call.
+    """
+    return admits_image(pattern, image) and match_index(
+        pattern, image, binding, premise=True
+    )
+
+
 def match_index(
     term: IndexTerm, value: Ground, binding: Binding, *, premise: bool
 ) -> bool:
@@ -1263,10 +1372,7 @@ def match_index(
                 "an instantiation at terms nothing bound before it is not a "
                 "pattern, so it is matched once its variables are bound"
             )
-        try:
-            return evaluate_index(term, binding) == value
-        except UndefinedInstance:
-            return False
+        return evaluate_index(term, binding) == value
     if isinstance(term, IndexProduct):
         if any(item.name not in binding for item in term.factors):
             raise MatchError("a product with an unbound factor is not a pattern")
@@ -1367,11 +1473,37 @@ def _constructors(term: IndexTerm) -> Iterator[IndexConstructor]:
             yield node
 
 
+def names_bound_variables(term: IndexInstantiation) -> bool:
+    """Whether an instantiation abstracts only variables bound around it.
+
+    Parameters
+    ----------
+    term : IndexInstantiation
+        The instantiation.
+
+    Returns
+    -------
+    bool
+        Whether it is an abstraction at distinct numerals, each below the
+        count of its sort in the occurrence's depth: a pattern in the
+        sense of Miller.
+    """
+    parameters = miller_parameters(term)
+    return parameters is not None and all(
+        parameter < term.depth[space]
+        for parameter, space in zip(
+            parameters,
+            _ground_binding.variable_spaces(term.sort, term.parameters),
+            strict=True,
+        )
+    )
+
+
 def abstraction_indices(term: IndexInstantiation) -> tuple[IndexTerm, ...] | None:
     """The indices of the variables an abstraction pattern names, if it is one.
 
     An instantiation ``A[v(t_1), ..., v(t_n)]`` of a variable at variable
-    terms of its sort with pairwise distinct written indices is an
+    terms of its sort, pairwise distinct as written, is an
     *abstraction*: matching a value binds ``A`` to the value with every
     free occurrence of those variables made its parameters, so ``A`` has
     no free occurrence of them, as the eigenvariable condition of the
@@ -1394,6 +1526,8 @@ def abstraction_indices(term: IndexInstantiation) -> tuple[IndexTerm, ...] | Non
     if not isinstance(term.body, IndexVariable):
         return None
     found: list[IndexTerm] = []
+    if len(set(term.values)) != len(term.values):
+        return None
     for value in term.values:
         if not (
             isinstance(value, IndexConstructor)
@@ -1401,10 +1535,7 @@ def abstraction_indices(term: IndexInstantiation) -> tuple[IndexTerm, ...] | Non
             and len(value.arguments) == 1
         ):
             return None
-        index = value.arguments[0]
-        if index in found:
-            return None
-        found.append(index)
+        found.append(value.arguments[0])
     return tuple(found)
 
 
@@ -1420,9 +1551,9 @@ def miller_parameters(term: IndexInstantiation) -> tuple[int, ...] | None:
     -------
     tuple of int or None
         When the instantiation is an abstraction (`abstraction_indices`)
-        whose indices are distinct numerals, those numbers, outermost
+        whose indices are numerals, those numbers, outermost
         parameter first: matching then binds the body on its own. An index
-        below the occurrence's depth names a variable bound around it
+        below its sort's count in the depth names a variable bound around it
         (a pattern in the sense of Miller); any other names a free
         variable of the item. ``None`` otherwise.
     """
@@ -1433,7 +1564,7 @@ def miller_parameters(term: IndexInstantiation) -> tuple[int, ...] | None:
     for index in indices:
         if not isinstance(index, IndexLiteral) or not isinstance(index.value, int):
             return None
-        if index.value < 0 or index.value in found:
+        if index.value < 0:
             return None
         found.append(index.value)
     return tuple(found)
@@ -1476,8 +1607,9 @@ def abstraction_body(
     The body is the value with every free occurrence of the named
     variables made its parameters, so it has no free occurrence of them:
     the unique body whose instance at those variables is the value and
-    which meets the eigenvariable condition. Variables named by indices
-    that are not distinct natural numbers determine no unique body.
+    which meets the eigenvariable condition. Variables that are not
+    distinct, or whose indices are no natural numbers, determine no
+    unique body.
 
     Parameters
     ----------
@@ -1491,21 +1623,18 @@ def abstraction_body(
     Returns
     -------
     Ground or None
-        The body, or ``None`` when an index is no natural number, two are
-        one number, the value mentions a variable bound around the
-        occurrence that is not named, or it names one of the variables
-        other than as a variable of its parameter's sort.
+        The body, or ``None`` when an index is no natural number, two name
+        one variable, the value mentions a variable bound around the
+        occurrence that is not named.
     """
     numbers: list[int] = []
     for number in parameters:
-        if (
-            not isinstance(number, int)
-            or isinstance(number, bool)
-            or number < 0
-            or number in numbers
-        ):
+        if not isinstance(number, int) or isinstance(number, bool) or number < 0:
             return None
         numbers.append(number)
+    spaces = _ground_binding.variable_spaces(term.sort, term.parameters)
+    if len(set(zip(spaces, numbers, strict=True))) != len(numbers):
+        return None
     return _ground_binding.abstract(
         value, numbers, term.parameters, term.depth, term.sort
     )
@@ -1888,7 +2017,7 @@ class RulePresentation(QiecModel):
     axioms : tuple of AxiomSlot
         Its axiom slots.
     conditions : tuple of NamedComputation
-        The computations its side conditions name.
+        The computations its side conditions and views name.
     structure : ContextStructure
         The structural rules its contexts admit. The default admits none:
         exchange, weakening and contraction are never inferred.
@@ -1896,8 +2025,22 @@ class RulePresentation(QiecModel):
         The equations between open derivations it intends an
         interpretation to preserve.
     laws : StructuralLaws
-        The permutative laws its items are taken modulo. The default has
+        The structural laws its items are taken modulo. The default has
         none: two items are equal only when they are the same term.
+    abstract : tuple of NamedComputation
+        The abstract computations its conditions call, in a checking
+        program: members of module parameters, stated and not defined
+        (`QiecModule.abstract`). The presentation of a deduction that is
+        run has none, since its conditions are closed.
+    total : tuple of NamedComputation
+        The recursive computations its conditions call, with every
+        computation they reach, each proved total by the size-change
+        check (`quivers.qiec.totality`); every reader decides a condition
+        with them (`guard_evaluator`).
+    normal_forms : SlotNormalForms
+        The item constructors whose slots read terms by their normal forms,
+        and the module's computations that normalize them. The default has
+        none: every slot reads its terms as built.
 
     Raises
     ------
@@ -1934,6 +2077,44 @@ class RulePresentation(QiecModel):
     laws: StructuralLaws = dx.field(
         default=StructuralLaws(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    abstract: tuple[NamedComputation, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    total: tuple[NamedComputation, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    normal_forms: SlotNormalForms = dx.field(
+        default=SlotNormalForms(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    def normal_arguments(
+        self, family: FamilyId, arguments: tuple[Ground, ...]
+    ) -> tuple[Ground, ...]:
+        """An item's arguments as its normalized slots store them.
+
+        Parameters
+        ----------
+        family : FamilyId
+            The item's judgment form.
+        arguments : tuple of Ground
+            Its ground arguments.
+
+        Returns
+        -------
+        tuple of Ground
+            The arguments with each term in a ``terms=normalized`` slot
+            replaced by its normal form, evaluated by the run's active
+            normalizer (`quivers.qiec._slot_normal_forms`); the arguments
+            themselves when no slot normalizes.
+
+        Raises
+        ------
+        quivers.qiec._slot_normal_forms.InactiveNormalForms
+            If slots normalize and no run evaluates their normalizers.
+        """
+        if not self.normal_forms:
+            return arguments
+        return active_normalizer(self.normal_forms).arguments(family, arguments)
 
     @cached_property
     def quotient(self) -> StructuralQuotient | None:
@@ -2008,6 +2189,67 @@ class RulePresentation(QiecModel):
         """
         return MappingProxyType({item.id: item for item in self.conditions})
 
+    def view_computation(self, view: RuleView) -> NamedComputation:
+        """The computation a rule's view applies.
+
+        Parameters
+        ----------
+        view : RuleView
+            A view of one of the presentation's rules.
+
+        Returns
+        -------
+        NamedComputation
+            The condition it names.
+
+        Raises
+        ------
+        RuleError
+            If it names no condition of the presentation.
+        """
+        found = (
+            None
+            if view.computation is None
+            else self.conditions_by_id.get(view.computation)
+        )
+        if found is None:
+            raise RuleError(
+                f"the view of {view.described} names no computation the "
+                "presentation carries"
+            )
+        return found
+
+    @cached_property
+    def view_images(self) -> Callable[[RuleView, tuple[Ground, ...]], Ground]:
+        """The image of ground values under a view, evaluated once per tuple.
+
+        Returns
+        -------
+        Callable
+            ``(view, values) -> image``, which holds the images of the
+            tuples it met last.
+        """
+        from quivers.qiec._deduction_guards import view_image
+
+        def image(view: RuleView, values: tuple[Ground, ...]) -> Ground:
+            """Evaluate one view at its arguments' values.
+
+            Parameters
+            ----------
+            view : RuleView
+                The view.
+            values : tuple of Ground
+                The values.
+
+            Returns
+            -------
+            Ground
+                Their image.
+            """
+            return view_image(self, self.view_computation(view), values)
+
+        return lru_cache(maxsize=VIEW_IMAGES)(image)
+
     def declarations(
         self,
     ) -> tuple[tuple[FamilyDecl, ...], tuple[ConstructorDecl, ...]]:
@@ -2045,7 +2287,10 @@ class RulePresentation(QiecModel):
         Returns
         -------
         QiecModule
-            Its index sorts, families, constructors and conditions.
+            Its index sorts, families, constructors and conditions, with
+            the recursive computations the conditions carry and the
+            abstract computations they call, which make it a checking
+            program.
 
         Raises
         ------
@@ -2067,16 +2312,66 @@ class RulePresentation(QiecModel):
                     for guard in captures[1:]
                 ):
                     raise RuleError("term guards require one shared owned item family")
-                families = (*families, first.item_family)
-                constructors = (*constructors, *first.item_constructors)
+                captured_families: dict[FamilyId, FamilyDecl] = {}
+                captured_constructors: dict[ConstructorId, ConstructorDecl] = {}
+                for guard in captures:
+                    guard_families, guard_constructors = guard.declarations
+                    for family in guard_families:
+                        if captured_families.setdefault(family.id, family) != family:
+                            raise RuleError(
+                                f"term guards capture two declarations of {family.name}"
+                            )
+                    for constructor in guard_constructors:
+                        if (
+                            captured_constructors.setdefault(
+                                constructor.id, constructor
+                            )
+                            != constructor
+                        ):
+                            raise RuleError(
+                                "term guards capture two declarations of "
+                                f"{constructor.name}"
+                            )
+                families = (*families, *captured_families.values())
+                constructors = (*constructors, *captured_constructors.values())
         return QiecModule(
             module=self.name,
             source_protocol=PRESENTATION_PROTOCOL,
             index_sorts=self.index_sorts,
             families=families,
             constructors=constructors,
-            computations=self.conditions,
+            computations=(*self.conditions, *self.total, *self.abstract),
+            checking=bool(self.abstract),
+            abstract=tuple(item.id for item in self.abstract),
         )
+
+    def guard_evaluator(self) -> Evaluator:
+        """An evaluator that decides the presentation's conditions.
+
+        A condition that calls a recursive computation the presentation
+        carries resolves the call in the presentation's module; a
+        condition that calls nothing needs no module.
+
+        Returns
+        -------
+        Evaluator
+            A fresh evaluator over the presentation's module when it
+            carries recursive computations, and over none otherwise.
+        """
+        if not self.total:
+            return Evaluator()
+        return Evaluator(module=self._guard_module)
+
+    @cached_property
+    def _guard_module(self) -> QiecModule:
+        """The module whose computations a condition's calls resolve to.
+
+        Returns
+        -------
+        QiecModule
+            The presentation's module (`to_module`), built once.
+        """
+        return self.to_module()
 
     @cached_property
     def registry(self) -> KernelRegistry:
@@ -2271,7 +2566,6 @@ def _validate_presentation(presentation: RulePresentation) -> None:
     names = [item.name for item in (*presentation.rules, *presentation.axioms)]
     if len(set(names)) != len(names):
         raise RuleError("a rule or slot name repeats")
-    conditions = {item.id: item for item in presentation.conditions}
     schematic = False
 
     def check_judgment(judgment: Judgment, where: str) -> None:
@@ -2340,6 +2634,7 @@ def _validate_presentation(presentation: RulePresentation) -> None:
                         f"premise {position} of {rule.name!r} has a sum with two "
                         "unbound summands, so it does not match deterministically"
                     )
+        _check_views(rule, bound, presentation)
         check_judgment(rule.conclusion, f"the conclusion of {rule.name!r}")
         telescope = {binder.name for binder in rule.telescope}
         used = {
@@ -2351,6 +2646,10 @@ def _validate_presentation(presentation: RulePresentation) -> None:
             )
             for argument in judgment.arguments
             for variable in _variables(argument)
+        } | {
+            variable.name
+            for view in rule.views
+            for variable in _variables(view.pattern)
         }
         if not used <= telescope:
             raise RuleError(
@@ -2377,9 +2676,7 @@ def _validate_presentation(presentation: RulePresentation) -> None:
         _check_schematic(rule, conclusion - bound, presentation)
         schematic = schematic or bool(conclusion - bound)
         if rule.side_condition is not None:
-            _check_side_condition(
-                rule, bound, conditions, structural=bool(presentation.laws)
-            )
+            _check_side_condition(rule, bound, presentation)
     for slot in presentation.axioms:
         check_judgment(slot.judgment, f"slot {slot.name!r}")
         used = {
@@ -2392,6 +2689,80 @@ def _validate_presentation(presentation: RulePresentation) -> None:
     _check_laws(presentation)
     _check_groundness(presentation, schematic)
     validate_module(presentation.to_module())
+
+
+def _check_views(rule: Rule, bound: set[str], presentation: RulePresentation) -> None:
+    """Require each view of a rule to be a function of what is bound before it.
+
+    Parameters
+    ----------
+    rule : Rule
+        The rule.
+    bound : set of str
+        The variables its premises bind, extended in place by those each
+        view's pattern binds.
+    presentation : RulePresentation
+        The presentation the rule belongs to.
+
+    Raises
+    ------
+    RuleError
+        If a view reads a variable nothing before it binds, its pattern
+        does not match deterministically, its hidden variable is neither
+        its one argument nor its pattern, or its computation is not
+        carried, has static parameters, effects or another number of
+        parameters than the view has arguments, captures no declarations,
+        reads an argument at another type, or reads an item under
+        structural laws, where the item stands for its class.
+    """
+    from quivers.qiec._deduction_guards import _TermGuard, matched_type
+
+    for view in rule.views:
+        where = f"the view of {view.described} in {rule.name!r}"
+        if view.arguments != (view.hidden,) and not (
+            isinstance(view.pattern, IndexVariable)
+            and view.pattern.name == view.hidden
+            and view.hidden not in bound
+        ):
+            raise RuleError(
+                f"{where} hides {view.hidden!r}, which is neither the one value it "
+                "reads nor a result of its own"
+            )
+        unbound = [name for name in view.arguments if name not in bound]
+        if unbound:
+            raise RuleError(
+                f"{where} reads {unbound[0]!r}, a variable no premise and no "
+                "earlier view binds"
+            )
+        if any(not item.arguments for item in _constructors(view.pattern)):
+            raise RuleError(
+                f"{where} matches a nullary index constructor; write it as an "
+                "IndexLiteral, its canonical form"
+            )
+        if not _bindable(view.pattern, bound):
+            raise RuleError(f"{where} has a pattern that does not match by itself")
+        if view.computation is None:
+            continue
+        computation = presentation.view_computation(view)
+        if not isinstance(computation, _TermGuard):
+            raise RuleError(f"{where} carries no declarations of the terms it reads")
+        if computation.telescope or len(computation.parameters) != len(view.arguments):
+            raise RuleError(
+                f"{where} is not a computation of {len(view.arguments)} value(s)"
+            )
+        if computation.type.effects != EMPTY_ROW:
+            raise RuleError(f"{where} is not pure")
+        for name, parameter in zip(view.arguments, computation.parameters, strict=True):
+            read = matched_type(computation, presentation, rule, name)
+            if read != parameter.type:
+                raise RuleError(f"{where} reads {name!r} at another type")
+            if read == computation.item_type and presentation.laws:
+                raise RuleError(
+                    f"{where} reads the item {name!r}; under the structural laws of "
+                    f"{', '.join(map(repr, presentation.laws.views))} an item stands "
+                    "for every item its class holds, and a value computed from one "
+                    "of them need not agree on the others"
+                )
 
 
 def _check_scopes(rule: Rule, used: set[str], bound: set[str]) -> None:
@@ -2414,11 +2785,11 @@ def _check_scopes(rule: Rule, used: set[str], bound: set[str]) -> None:
         it by a number no premise binds, which no forward search knows
         when the rule fires.
     """
-    seen: set[str] = set()
+    seen: set[tuple[str, int]] = set()
     for scope in rule.scopes:
-        if scope.variable in seen:
+        if (scope.variable, scope.space) in seen:
             raise RuleError(f"{rule.name!r} scopes {scope.variable!r} twice")
-        seen.add(scope.variable)
+        seen.add((scope.variable, scope.space))
         if scope.variable not in used:
             raise RuleError(
                 f"{rule.name!r} scopes {scope.variable!r}, which none of its "
@@ -2436,7 +2807,7 @@ def _check_scopes(rule: Rule, used: set[str], bound: set[str]) -> None:
 
 
 def schematic_variables(rule: Rule) -> tuple[str, ...]:
-    """The variables of a rule's conclusion that no premise binds.
+    """The variables of a rule's conclusion that no premise or view binds.
 
     Such a variable is schematic: the rule stands for its instances at
     every value of it, and a derivation fixes it later, by unification.
@@ -2458,7 +2829,7 @@ def schematic_variables(rule: Rule) -> tuple[str, ...]:
         for judgment in (premise.judgment, *premise.hypotheses)
         for argument in judgment.arguments
         for variable in _variables(argument)
-    }
+    } | {variable.name for view in rule.views for variable in _variables(view.pattern)}
     return tuple(
         dict.fromkeys(
             variable.name
@@ -2587,9 +2958,10 @@ def open_variables(rule: Rule, slots: Set[tuple[FamilyId, int]]) -> set[str]:
     A variable is ground once the premises are matched if one of its
     occurrences lies in an argument that is not open: an item holds a
     ground term there, so the match fixes the variable to a ground value
-    whatever the other occurrences meet. A variable every occurrence of
-    which lies in an open argument may be left a metavariable, and so may
-    a schematic variable.
+    whatever the other occurrences meet. So does an occurrence in a view's
+    pattern, which matches the image of a ground value. A variable every
+    occurrence of which lies in an open argument may be left a
+    metavariable, and so may a schematic variable.
 
     Parameters
     ----------
@@ -2612,6 +2984,8 @@ def open_variables(rule: Rule, slots: Set[tuple[FamilyId, int]]) -> set[str]:
                 opened |= names
             else:
                 closed |= names
+    for view in rule.views:
+        closed |= {variable.name for variable in _variables(view.pattern)}
     return (opened - closed) | set(schematic_variables(rule))
 
 
@@ -2629,7 +3003,7 @@ def _check_groundness(presentation: RulePresentation, schematic: bool) -> None:
     Raises
     ------
     RuleError
-        If a rule's side condition or a scope's bound reads a variable that
+        If a rule's side condition, a view or a scope's bound reads a variable that
         a premise may bind to a term with a metavariable, which it cannot
         decide before the variable is fixed.
     """
@@ -2645,6 +3019,17 @@ def _check_groundness(presentation: RulePresentation, schematic: bool) -> None:
                     f"by {scope.bound!r}, which a premise may bind to a term a "
                     "schematic rule left open; a scope is bounded by a number"
                 )
+        # A view reads its value before its own and later patterns bind.
+        unread = open_variables(rule.with_(views=()), slots)
+        for view in rule.views:
+            left_open = [name for name in view.arguments if name in unread]
+            if left_open:
+                raise RuleError(
+                    f"a view of {rule.name!r} reads {left_open[0]!r}, which a "
+                    "premise may bind to a term a schematic rule left open; a view "
+                    "is computed on ground terms only"
+                )
+            unread -= {variable.name for variable in _variables(view.pattern)}
         condition = rule.side_condition
         for name in () if condition is None else condition.arguments:
             if name in opened:
@@ -2678,7 +3063,7 @@ def _check_groundness(presentation: RulePresentation, schematic: bool) -> None:
 
 
 def _check_laws(presentation: RulePresentation) -> None:
-    """Require a presentation's structural laws to be linear and permutative.
+    """Require a presentation's structural laws to be admissible.
 
     Parameters
     ----------
@@ -2688,10 +3073,10 @@ def _check_laws(presentation: RulePresentation) -> None:
     Raises
     ------
     RuleError
-        If an operation's template is not an application in which each of
-        its variables occurs once, two operations or laws share a name, a
-        law's sides apply different operations or use different variables,
-        or the class limit is not positive.
+        If the template of an operation is not an application in which each
+        of its variables occurs once, two operations or laws share a name, a
+        law is neither permutative nor a unit law, the unit laws do not
+        respect the others, or the class limit is not positive.
     """
     laws = presentation.laws
     if laws.class_limit < 1:
@@ -2704,7 +3089,11 @@ def _check_laws(presentation: RulePresentation) -> None:
     templates: dict[str, IndexConstructor] = {}
     for operation in laws.operations:
         template = operation.template
-        if not isinstance(template, IndexConstructor) or not template.arguments:
+        if (
+            not isinstance(template, IndexConstructor) or not template.arguments
+            if operation.holes
+            else not isinstance(template, IndexConstructor | IndexLiteral)
+        ):
             raise RuleError(
                 f"structural operation {operation.name!r} has no application as "
                 "its template"
@@ -2733,7 +3122,9 @@ def _check_laws(presentation: RulePresentation) -> None:
         sides = (law.lhs, law.rhs)
         variables = [Counter(item.name for item in _variables(side)) for side in sides]
         heads = [Counter(item.name for item in _constructors(side)) for side in sides]
-        if variables[0] != variables[1] or heads[0] != heads[1]:
+        if not any(isinstance(side, IndexVariable) for side in sides) and (
+            variables[0] != variables[1] or heads[0] != heads[1]
+        ):
             raise RuleError(
                 f"structural law {law.name!r} of {law.origin!r} is not permutative"
             )
@@ -2742,6 +3133,18 @@ def _check_laws(presentation: RulePresentation) -> None:
                 f"structural law {law.name!r} declares variables "
                 f"{list(law.variables)} and uses {sorted(variables[0])}"
             )
+    try:
+        quotient = quotient_of(laws)
+    except ValueError as error:
+        raise RuleError(str(error)) from error
+    incoherent = None if quotient is None else quotient.incoherence()
+    if incoherent is not None:
+        (law,) = (law for law in laws.laws if law.name == incoherent.law)
+        raise RuleError(
+            f"the unit laws do not respect the structural law {law.local!r} of "
+            f"{law.origin!r}: {incoherent.reason}, so a class of items would have "
+            "no one member without units"
+        )
 
 
 def named_conditions(presentation: RulePresentation) -> tuple[SideCondition, ...]:
@@ -2765,9 +3168,7 @@ def named_conditions(presentation: RulePresentation) -> tuple[SideCondition, ...
 def _check_side_condition(
     rule: Rule,
     bound: set[str],
-    conditions: Mapping[ComputationId, NamedComputation],
-    *,
-    structural: bool = False,
+    presentation: RulePresentation,
 ) -> None:
     """Require a side condition to be a pure ``Bool`` computation of the rule.
 
@@ -2782,10 +3183,8 @@ def _check_side_condition(
         The rule.
     bound : set of str
         The variables its premises bind.
-    conditions : Mapping[ComputationId, NamedComputation]
-        The presentation's conditions.
-    structural : bool
-        Whether the presentation has structural laws.
+    presentation : RulePresentation
+        The presentation the rule belongs to, with its conditions and laws.
 
     Raises
     ------
@@ -2794,11 +3193,11 @@ def _check_side_condition(
         not return ``Bool``, its parameters do not match the arguments,
         or under structural laws it reads a term.
     """
-    from quivers.qiec._deduction_guards import _TermGuard
+    from quivers.qiec._deduction_guards import matched_type
 
     condition = rule.side_condition
     assert condition is not None
-    computation = conditions.get(condition.computation)
+    computation = presentation.conditions_by_id.get(condition.computation)
     if computation is None:
         raise RuleError(
             f"the side condition of {rule.name!r} names an unknown computation"
@@ -2827,20 +3226,14 @@ def _check_side_condition(
                 "premises do not bind"
             )
         assert isinstance(binder, IndexBinder)
-        if structural and not isinstance(binder.sort, NatSort):
+        if presentation.laws and isinstance(binder.sort, UserIndexSort):
             raise RuleError(
                 f"the side condition of {rule.name!r} reads the term {name!r}, but "
                 "under structural laws a term stands for its class and a condition "
-                "would read one member's written shape; read natural numbers or "
+                "would read one member's written shape; read numbers, strings or "
                 "value fields only"
             )
-        expected = (
-            INT
-            if isinstance(binder.sort, NatSort)
-            else computation.item_type
-            if isinstance(computation, _TermGuard)
-            else STRING
-        )
+        expected = matched_type(computation, presentation, rule, name)
         if parameter.type != expected:
             raise RuleError(
                 f"the side condition of {rule.name!r} takes {name!r} at another type"
@@ -4174,7 +4567,9 @@ def _check_lowered_proof(
     try:
         found = infer_value(value, presentation.registry, context)
     except KernelError as error:
-        raise RuleError(f"the QIEC checker refuses the derivation: {error}") from error
+        raise RuleError(
+            f"the QIEC checker refuses the derivation: {error}", error.code
+        ) from error
     if found != _item_type(presentation, item):
         raise RuleError("a derivation does not have its item's type")
 
@@ -4421,12 +4816,18 @@ def term_derivation(
         RuleError
             If a variable is out of scope or of another sort.
         """
-        if node.op == "BoundVar":
-            index = node.args[0]
-            assert isinstance(index, int)
-            if index >= len(scope) or scope[len(scope) - 1 - index] != sort:
-                raise RuleError(f"variable {index} is out of scope or of another sort")
-            deliver(Hole(index=index, item=item(sort)))
+        if node.op == BOUND_VAR:
+            own, index = variable_of(node)
+            # A hole counts every premise of the context, of any item.
+            holes = [
+                hole for hole, known in enumerate(reversed(scope)) if known == sort
+            ]
+            if own != sort or index >= len(holes):
+                raise RuleError(
+                    f"variable {index} of sort {own!r} is out of scope or stands "
+                    f"where sort {sort!r} is required"
+                )
+            deliver(Hole(index=holes[index], item=item(sort)))
             return
         if signature.codomain_of(node.op) != sort:
             raise RuleError(f"{node.op!r} does not produce sort {sort!r}")
@@ -4488,12 +4889,11 @@ def _sort_of_root(signature: Signature, term: Term, context: tuple[str, ...]) ->
     RuleError
         If a root variable is out of scope.
     """
-    if term.op == "BoundVar":
-        index = term.args[0]
-        assert isinstance(index, int)
-        if index >= len(context):
-            raise RuleError(f"variable {index} is out of scope")
-        return context[len(context) - 1 - index]
+    if term.op == BOUND_VAR:
+        sort, index = variable_of(term)
+        if index >= context.count(sort):
+            raise RuleError(f"variable {index} of sort {sort!r} is out of scope")
+        return sort
     return signature.codomain_of(term.op)
 
 
@@ -4903,7 +5303,7 @@ class ReferenceInterpretation:
     ) -> None:
         self.presentation = presentation
         self.axioms = tuple(axioms)
-        self.items = ItemTable(presentation.quotient)
+        self.items = ItemTable(presentation.quotient, presentation)
         self.item_limit = item_limit
         self._leaves: dict[Item, list[Derivation]] = {}
         self._instances: dict[Item, list[tuple[Rule, Binding, tuple[Item, ...]]]] = {}
@@ -5030,10 +5430,45 @@ class ReferenceInterpretation:
                     quotient, premise.judgment, item, binding, premise=True
                 )
             ]
+        bindings = [
+            extended
+            for binding in bindings
+            if (extended := self._viewed(rule, binding)) is not None
+        ]
         bindings = [binding for binding in bindings if scopes_hold(rule, binding)]
         if rule.side_condition is None:
             return bindings
         return [binding for binding in bindings if self._holds(rule, binding)]
+
+    def _viewed(self, rule: Rule, binding: Binding) -> Binding | None:
+        """Extend a binding by what a rule's views match, evaluated afresh.
+
+        Parameters
+        ----------
+        rule : Rule
+            The rule.
+        binding : Binding
+            The variables its premises bind.
+
+        Returns
+        -------
+        Binding or None
+            The extended binding, or None when an image does not match its
+            pattern.
+        """
+        from quivers.qiec._deduction_guards import view_image
+
+        found = dict(binding)
+        for view in rule.views:
+            computation = self.presentation.view_computation(view)
+            image = view_image(
+                self.presentation,
+                computation,
+                tuple(found[name] for name in view.arguments),
+            )
+            if not match_image(view.pattern, image, found):
+                return None
+        return found
 
     def _holds(self, rule: Rule, binding: Binding) -> bool:
         """Evaluate a rule's side condition by the QIEC evaluator.
@@ -5077,7 +5512,9 @@ class ReferenceInterpretation:
             environment[parameter] = _matched_value(
                 computation, rule, name, parameter, binding[name]
             )
-        return bool(Evaluator().evaluate(computation.body, environment))
+        return bool(
+            self.presentation.guard_evaluator().evaluate(computation.body, environment)
+        )
 
     def item(self, family: FamilyId, arguments: tuple[Ground, ...]) -> Item:
         """The interned item of a family with arguments.
@@ -5284,8 +5721,6 @@ __all__ = [
     "JudgmentDecl",
     "LINEAR",
     "MatchError",
-    "UndefinedInstance",
-    "instances_defined",
     "ORDERED",
     "OpenDerivation",
     "Operation",
@@ -5317,6 +5752,8 @@ __all__ = [
     "identity_derivation",
     "match_index",
     "miller_parameters",
+    "names_bound_variables",
+    "parameter_scope",
     "abstraction_indices",
     "abstraction_parameters",
     "abstraction_body",

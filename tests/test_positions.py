@@ -40,6 +40,7 @@ from quivers._positions import (
     rejects_position,
 )
 from quivers._aten_graph import record_graph
+from quivers._parameter_domains import demand_parameter
 from quivers._traced import GraphCache
 from quivers.continuous.inline import _normal_builder, _validated_build
 from quivers.continuous.param_transforms import positive_parameter
@@ -211,6 +212,129 @@ def test_mapped_positive_replay_reports_the_first_invalid_position(
         scales[701] = 0.0
         with pytest.raises(_positions.RefusedRunError, match="at position 500 of 2048"):
             cache.call_flat(check, (), check, (scales,), physical=True)
+
+
+@pytest.mark.parametrize(
+    "constraint, bad",
+    [
+        ("real", -torch.inf),
+        ("real", torch.inf),
+        ("real", torch.nan),
+        ("positive", 0.0),
+        ("positive", torch.nan),
+        ("positive", torch.inf),
+        ("unit_interval_half_open", 1.0),
+        ("unit_interval_open_left", 0.0),
+    ],
+)
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_mapped_interval_replay_rechecks_the_extrema(
+    constraint: str, bad: float, dtype: torch.dtype
+) -> None:
+    """A replay that no longer passes the bulk check finds the first bad run."""
+    cache = GraphCache()
+    rows = torch.full((128, 16), 0.5, dtype=dtype)
+
+    def checked(row: torch.Tensor) -> torch.Tensor:
+        demand_parameter(row, "law", "value", constraint, rejects=True)
+        return row * 2
+
+    def check(values: torch.Tensor) -> torch.Tensor:
+        return _positions.map_runs(checked, values)
+
+    with torch.no_grad():
+        for _ in range(2):
+            actual = cache.call_flat(check, (), check, (rows,), physical=True)
+            assert torch.equal(actual, rows * 2)
+        assert isinstance(cache._graphs[check][()], list)
+        rows[63, 7] = bad
+        rows[90, 2] = bad
+        with pytest.raises(_positions.RefusedRunError, match="at position 63 of 128"):
+            cache.call_flat(check, (), check, (rows,), physical=True)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -0.5])
+def test_single_run_interval_replay_rechecks_interior_entries(bad: float) -> None:
+    """A scalar guard against extrema still detects an invalid interior value."""
+    cache = GraphCache()
+    series = torch.ones(2048, dtype=torch.float64)
+
+    def check(values: torch.Tensor) -> torch.Tensor:
+        demand_parameter(values, "law", "scale", "positive")
+        return values * 2
+
+    with torch.no_grad():
+        for _ in range(2):
+            actual = cache.call_flat(check, (), check, (series,), physical=True)
+            assert torch.equal(actual, series * 2)
+        assert isinstance(cache._graphs[check][()], list)
+        series[733] = bad
+        with pytest.raises(ValueError, match="scale"):
+            cache.call_flat(check, (), check, (series,), physical=True)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_a_finite_batch_can_overflow_its_sum(dtype: torch.dtype) -> None:
+    """An overflow requires an exact check even when replaying a different batch."""
+    cache = GraphCache()
+
+    def checked(row: torch.Tensor) -> torch.Tensor:
+        demand_parameter(row, "law", "loc", "real", rejects=True)
+        return row.clone()
+
+    def check(rows: torch.Tensor) -> torch.Tensor:
+        return _positions.map_runs(checked, rows)
+
+    rows = torch.ones(128, 16, dtype=dtype)
+    with torch.no_grad():
+        for number in (1.0, 0.5, torch.finfo(dtype).max, 2.0):
+            rows.fill_(number)
+            assert torch.equal(check(rows), rows)
+            actual = cache.call_flat(check, (), check, (rows,), physical=True)
+            assert torch.equal(actual, rows)
+            if number == 0.5:
+                # A changed, still finite sum leaves the guarded branch intact.
+                graphs = cache._graphs[check][()]
+                assert isinstance(graphs, list) and len(graphs) == 1
+        rows[21, 4] = torch.inf
+        with pytest.raises(_positions.RefusedRunError, match="at position 21 of 128"):
+            check(rows)
+        with pytest.raises(_positions.RefusedRunError, match="at position 21 of 128"):
+            cache.call_flat(check, (), check, (rows,), physical=True)
+
+
+def test_mixed_precision_interval_checks_preserve_live_gradients() -> None:
+    """Guard reductions inspect detached data and leave the original operands live."""
+    cache = GraphCache()
+
+    def apply(location: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+        demand_parameter(location, "law", "loc", "real")
+        demand_parameter(scale, "law", "scale", "positive")
+        return location * scale
+
+    for multiplier in (1.0, 2.0):
+        location = torch.full(
+            (2048,), multiplier, dtype=torch.float64, requires_grad=True
+        )
+        scale = torch.full((2048,), 0.5, dtype=torch.float32, requires_grad=True)
+        args = location, scale
+        result = cache.call_flat(apply, (), apply, args)
+        torch.testing.assert_close(result, apply(*args))
+        actual = torch.autograd.grad(result.sum(), args)
+        torch.testing.assert_close(actual, (scale.double(), location.float()))
+
+
+def test_mapped_integer_interval_does_not_certify_fractional_entries() -> None:
+    """The two extrema cannot witness integrality of the entries in between."""
+    rows = torch.zeros((128, 16))
+    rows[0, 0] = 1.0
+    rows[55, 7] = 0.5
+
+    def checked(row: torch.Tensor) -> torch.Tensor:
+        demand_parameter(row, "law", "value", "nonnegative_integer", rejects=True)
+        return row.sum()
+
+    assert (~map_positions(checked, rows).accepted).nonzero().tolist() == [[55]]
 
 
 def test_a_scalar_demand_is_checked_at_each_position() -> None:

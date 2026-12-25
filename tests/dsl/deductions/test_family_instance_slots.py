@@ -21,11 +21,11 @@ family Direction : Type deriving (Eq, Show)
 
 family Formula : Type deriving (Eq, Show)
     constructor Atom : String -> Formula
-    constructor Slash : Direction * Formula * Formula -> Formula
+    constructor Slash : Direction, Formula, Formula -> Formula
 
 family Shape[Fm : Type] : Type deriving (Eq, Show)
     constructor Atomic : Shape[Fm]
-    constructor Residual : Direction * Fm * Fm -> Shape[Fm]
+    constructor Residual : Direction, Fm, Fm -> Shape[Fm]
 
 define view(a : Formula) : Shape[Formula] !{} =
     case a
@@ -37,7 +37,7 @@ define view(a : Formula) : Shape[Formula] !{} =
 deduction D[W = std.semiring.Boolean] : Domain -> Domain
     atoms need, sub, done, pair
     constructor hyp : Formula -> Item
-    constructor shape : Formula * Shape[Formula] -> Item
+    constructor shape : Formula, Shape[Formula] -> Item
     rule demand : need(G, C) |- sub(G)
     rule left_part : sub(pair(X, Y)) |- sub(X)
     rule right_part : sub(pair(X, Y)) |- sub(Y)

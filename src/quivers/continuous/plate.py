@@ -355,9 +355,12 @@ class PlateDraw(ContinuousMorphism):
         self._index_size = index_size
         self._index_shape = shape
         self._family = family
+        from quivers.continuous.families import LKJCorrelationFactor
         from quivers.continuous.inline import FixedDistribution
 
-        self._fixed_parameters = isinstance(family, FixedDistribution)
+        self._fixed_parameters = isinstance(
+            family, FixedDistribution | LKJCorrelationFactor
+        )
         self._per_row_shape = per_row_shape
         self._per_row_dim = per_row_dim
         # Width of the conditioning input a single row of the family
@@ -432,9 +435,8 @@ class PlateDraw(ContinuousMorphism):
         """Conditioning input each of ``n_rows`` per-row families reads.
 
         A fixed (all-literal) family ignores the conditioning and needs
-        only the row count, so a value whose width does not match the
-        family's domain falls back to a zero input of the expected
-        shape. A conditional family reads its parameters from the
+        only the row count, so it is given a zero input of that many
+        rows. A conditional family reads its parameters from the
         resolved input ``x`` (the scale of ``by_subj <- Normal(0, sigma)``
         is the latent ``sigma``), so ``x`` is threaded through, broadcast
         from a single shared row to every row when needed rather than
@@ -456,13 +458,24 @@ class PlateDraw(ContinuousMorphism):
         -------
         torch.Tensor
             Conditioning rows with checked independent-array packing.
+
+        Raises
+        ------
+        ValueError
+            If the conditioning is neither one row for every element of the
+            plate nor one shared row, at the width the family reads.
         """
         width = self._domain_width
+        if self._fixed_parameters:
+            return torch.zeros(n_rows, width, device=device)
         if isinstance(getattr(self._family, "param_source", None), LookupSource):
             rows = torch.arange(n_rows, device=device) % self._index_size
             return rows.reshape(n_rows, 1)
-        if x is None or x.numel() == 0:
-            return torch.zeros(n_rows, width, device=device)
+        if x is None:
+            raise self._unread_conditioning(x, n_rows)
+        if n_rows * width == 0 and x.numel() == 0:
+            # Neither the plate's rows nor the parameters hold an entry.
+            return x.reshape(n_rows, width)
         xf = x if x.dim() == 2 else x.reshape(1, -1)
         if len(self._index_shape) > 1 and n_rows == self._index_size:
             xf = _array_parameter_rows(
@@ -474,12 +487,37 @@ class PlateDraw(ContinuousMorphism):
             elif xf.numel() == n_rows * width:
                 xf = xf.reshape(n_rows, width)
             else:
-                return torch.zeros(n_rows, width, device=device)
+                raise self._unread_conditioning(x, n_rows)
         if xf.shape[0] == n_rows:
             return xf
         if xf.shape[0] == 1:
             return xf.expand(n_rows, width)
-        return torch.zeros(n_rows, width, device=device)
+        raise self._unread_conditioning(x, n_rows)
+
+    def _unread_conditioning(self, x: torch.Tensor | None, n_rows: int) -> ValueError:
+        """The refusal of a conditioning input that states no row's parameters.
+
+        Parameters
+        ----------
+        x : torch.Tensor or None
+            The input, or ``None`` when the plate is given none.
+        n_rows : int
+            The number of rows the plate draws.
+
+        Returns
+        -------
+        ValueError
+            The error, naming both shapes.
+        """
+        given = (
+            "is given none" if x is None else f"its input has shape {tuple(x.shape)}"
+        )
+        return ValueError(
+            f"a plate of extents {self._index_shape} draws {n_rows} rows from "
+            f"{type(self._family).__name__}, which reads {self._domain_width} "
+            f"value(s) per row, and {given}: neither "
+            "one row for each element nor one row for all of them"
+        )
 
     def rsample(
         self,
@@ -773,9 +811,13 @@ class VectorisedObserve(ContinuousMorphism):
         codomain takes ``(N,)`` indices and has no event axis.
     array_shape : tuple[int, ...]
         Independent coordinates after the outer observation axis.
-    array_is_batch : bool
-        Retain these coordinates in pointwise scores when the checked
-        distribution declares them batch axes rather than event coordinates.
+    array_batch_ndims : int
+        How many of these axes, the outermost ones, the checked distribution
+        declares batch axes. A pointwise score keeps them, and sums over the
+        rest, which are event coordinates.
+    entry_rows : bool
+        Whether the parameters are given one row per entry of every row's
+        array, in row-major order, rather than one row per observation row.
     """
 
     mappable: bool = True
@@ -786,12 +828,14 @@ class VectorisedObserve(ContinuousMorphism):
         response: torch.Tensor,
         *,
         array_shape: tuple[int, ...] = (),
-        array_is_batch: bool = False,
+        array_batch_ndims: int = 0,
+        entry_rows: bool = False,
     ) -> None:
         super().__init__(family.domain, family.codomain)
         self._family = family
         self._array_shape = tuple(array_shape)
-        self._array_is_batch = array_is_batch
+        self._array_batch_ndims = array_batch_ndims
+        self._entry_rows = entry_rows
         self.register_buffer("_response", response.detach())
 
     @property
@@ -808,25 +852,46 @@ class VectorisedObserve(ContinuousMorphism):
         """
         return self._array_shape
 
-    def _array_rows(self, x: torch.Tensor) -> torch.Tensor:
-        """Lay each row's parameters out for every entry of its array.
+    def _entry_parameters(self, x: torch.Tensor, rows: int) -> torch.Tensor:
+        """The parameters of every entry of the rows' arrays, one row each.
 
-        A parameter one value per row is repeated for every entry of the
-        row's array; a parameter holding one value per entry, a slice
-        of a table over the array's axes, gives each entry its own.
+        An observation built with ``entry_rows`` is given them so. Otherwise
+        a parameter one value per row is repeated for every entry of the
+        row's array, and a parameter holding one value per entry, a slice of
+        a table over the array's axes, gives each entry its own.
 
         Parameters
         ----------
         x : torch.Tensor
-            The parameters, one row per observation row.
+            The parameters, as the observation is given them, or one row
+            every entry shares.
+        rows : int
+            The number of observation rows they are for.
 
         Returns
         -------
         torch.Tensor
             The parameters, one row per entry of every row's array.
+
+        Raises
+        ------
+        ValueError
+            If the observation is given one row per entry and ``x`` has
+            neither that many rows nor one.
         """
-        return _array_parameter_rows(
-            self._family, x, int(self.response.shape[0]), self._array_shape
+        if not self._entry_rows:
+            if x.dim() >= 1 and x.shape[0] == 1 and rows > 1:
+                x = x.expand(rows, *x.shape[1:])
+            return _array_parameter_rows(self._family, x, rows, self._array_shape)
+        entries = rows * math.prod(self._array_shape)
+        if x.shape[0] == entries:
+            return x
+        if x.shape[0] == 1:
+            return x.expand(entries, *x.shape[1:])
+        raise ValueError(
+            f"an observation of {rows} rows of extents {self._array_shape} reads "
+            f"one row of parameters for each of its {entries} entries, and is "
+            f"given {int(x.shape[0])}"
         )
 
     @property
@@ -980,10 +1045,10 @@ class VectorisedObserve(ContinuousMorphism):
             Underlying response sampling law, normalized on any truncation interval.
         """
         rows = self.response.shape[0]
-        if x.ndim and x.shape[0] == 1 and rows > 1:
-            x = x.expand(rows, *x.shape[1:])
         if self._array_shape:
-            x = self._array_rows(x)
+            x = self._entry_parameters(x, rows)
+        elif x.ndim and x.shape[0] == 1 and rows > 1:
+            x = x.expand(rows, *x.shape[1:])
         payload = self._event_layout(
             event, self.response, flatten=bool(self._array_shape)
         )
@@ -1056,8 +1121,6 @@ class VectorisedObserve(ContinuousMorphism):
             the response holds it.
         """
         rows = self.response.shape[0]
-        if x.dim() >= 1 and x.shape[0] == 1 and rows > 1:
-            x = x.expand(rows, *x.shape[1:])
         payload = self._event_layout(
             event, self.response, flatten=bool(self._array_shape)
         )
@@ -1080,13 +1143,15 @@ class VectorisedObserve(ContinuousMorphism):
             return self._family.rsample_event(theta, sample_shape, payload)
 
         if not self._array_shape:
+            if x.dim() >= 1 and x.shape[0] == 1 and rows > 1:
+                x = x.expand(rows, *x.shape[1:])
             return self._at_response_layout(draw(x), len(sample_shape))
-        draws = draw(self._array_rows(x))
+        draws = draw(self._entry_parameters(x, rows))
         lead = tuple(sample_shape)
         event = tuple(draws.shape[len(lead) + 1 :])
         if event == (1,):
             event = ()
-        return draws.reshape(*lead, x.shape[0], *self._array_shape, *event)
+        return draws.reshape(*lead, rows, *self._array_shape, *event)
 
     def _align_response(self, target: torch.Tensor) -> torch.Tensor:
         """Give the response its codomain's event axis before scoring.
@@ -1248,12 +1313,8 @@ class VectorisedObserve(ContinuousMorphism):
             entries = math.prod(self._array_shape)
             event_size = math.prod(target.shape[1 + len(self._array_shape) :])
             flat = target.reshape(target.shape[0] * entries, event_size).squeeze(-1)
-            rows = (
-                x
-                if x.shape[0] in (target.shape[0], target.shape[0] * entries)
-                else x.expand(target.shape[0], *x.shape[1:])
-            )
-            theta, point = self._array_rows(rows), self._align_response(flat)
+            theta = self._entry_parameters(x, int(target.shape[0]))
+            point = self._align_response(flat)
             density = (
                 self._family.log_prob(theta, point)
                 if event is None
@@ -1265,11 +1326,9 @@ class VectorisedObserve(ContinuousMorphism):
             # inferring -1 from zero elements is ambiguous.
             score_width = math.prod(density.shape[1:])
             per_entry = density.reshape(target.shape[0], entries, score_width).sum(-1)
-            return (
-                per_entry.reshape(target.shape[0], *self._array_shape)
-                if self._array_is_batch
-                else per_entry.sum(-1)
-            )
+            kept = self._array_shape[: self._array_batch_ndims]
+            summed = math.prod(self._array_shape[self._array_batch_ndims :])
+            return per_entry.reshape(target.shape[0], *kept, summed).sum(-1)
         point = self._align_response(target)
         density = (
             self._family.log_prob(x, point)
@@ -1414,7 +1473,20 @@ class VectorisedObserve(ContinuousMorphism):
                 f"nor the {count} kept"
             )
         theta = x
-        if x.dim() >= 1 and int(x.shape[0]) == plate_rows and plate_rows != 1:
+        entries = math.prod(self._array_shape)
+        if self._entry_rows and int(x.shape[0]) == plate_rows * entries:
+            held = x.reshape(plate_rows, entries, *x.shape[1:])
+            theta = held.index_select(0, kept.to(x.device)).flatten(0, 1)
+        elif self._entry_rows and int(x.shape[0]) not in (1, count * entries):
+            raise ValueError(
+                f"VectorisedObserve.log_prob_rows: the parameters have "
+                f"{int(x.shape[0])} rows, neither one for each of the plate's "
+                f"{plate_rows * entries} entries, one for each of the "
+                f"{count * entries} kept, nor one shared row"
+            )
+        elif self._entry_rows:
+            theta = x
+        elif x.dim() >= 1 and int(x.shape[0]) == plate_rows and plate_rows != 1:
             theta = x.index_select(0, kept.to(x.device))
         elif x.dim() >= 1 and int(x.shape[0]) not in (1, count):
             raise ValueError(

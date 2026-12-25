@@ -25,9 +25,19 @@ program still runs on the reference machine, but it cannot be fit.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
+from functools import cached_property
+from math import prod
+from typing import Literal
 
-from quivers.qiec.elimination import EliminationError, first_order_module
+from quivers.qiec.elimination import (
+    EliminationError,
+    annotated_type,
+    eliminate,
+    first_order_module,
+    nodes,
+)
 from quivers.dsl.ast_nodes import (
     CallStep,
     DrawArg,
@@ -37,9 +47,14 @@ from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
+    LetExprBinOp,
+    LetExprBool,
     LetExprCall,
     LetExprFactor,
     LetExprIndex,
+    LetExprReduction,
+    LetExprTabulation,
     LetExprLambda,
     LetExprLiteral,
     LetExprNode,
@@ -51,6 +66,7 @@ from quivers.dsl.ast_nodes import (
     MarginalizeStep,
     ObserveStep,
     ProgramStep,
+    QiecConstructorValue,
     SampleStep,
     ScoreStep,
     TypeName,
@@ -59,10 +75,12 @@ from quivers._family_schemas import PARAMETER_ALIASES, family_parameterizations
 from quivers.continuous.inline import OPERATOR_FAMILIES
 from quivers.dsl.compiler._prelude import CompileError, _get_family_registry
 from quivers.dsl.let_expr_traversal import (
+    free_let_names,
     map_let_expr,
     substitute_let_expr,
     walk_let_expr,
 )
+from quivers.dsl.program_elaboration import marginal_helper_name
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY, OPTION_BUILTINS
 from quivers.dsl.step_resolution import located
 from quivers.qiec.kernels import TENSOR_KERNELS
@@ -74,7 +92,11 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.discharge import discharge_module
+from quivers.dsl.program_templates import draw_argument_expression
+from quivers.qiec.axes import product_components
+from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.effects import EMPTY_ROW
+from quivers.qiec.erasure import FiniteLayout, module_layout
 from quivers.qiec.kinds import NAT
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.terms import (
@@ -87,6 +109,7 @@ from quivers.qiec.terms import (
     ConditionalValue,
     ConstructorValue,
     DistributionValue,
+    FromOrdinal,
     Gather,
     Handle,
     HandlerReturnAddress,
@@ -97,20 +120,45 @@ from quivers.qiec.terms import (
     LogDensity,
     LogMass,
     NewInstance,
+    Ordinal,
     Perform,
     PlateAxis,
     PlateShape,
     Resume,
     Return,
     SiteValue,
+    StaticElement,
+    SumCase,
+    SumInjection,
     TensorValue,
     Traverse,
     Value,
     Var,
+    VariantInjection,
     WeightSum,
     WithTraceAddresses,
 )
-from quivers.qiec.types import INT, REAL, IndexLiteral, RecordType, TypeExpr
+from quivers.qiec.substitution import (
+    StaticSubstitution,
+    substitute_computation,
+    substitute_local,
+)
+from quivers.qiec.types import (
+    INT,
+    REAL,
+    EffectVariable,
+    IndexLiteral,
+    IndexVariable,
+    RecordType,
+    TypeExpr,
+    TypeVariable,
+    BOOL,
+    UNIT,
+    AbstractAxisExtent,
+    AxisExtent,
+    TypeApplication,
+    fin_extent,
+)
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._pure_calls import (
     CallNotLowered,
@@ -292,7 +340,7 @@ class _Lowering:
                 f"form for ({', '.join(error.kinds)})"
             ) from error
 
-    def let(self, name: str, value: Value, type_: TypeExpr) -> None:
+    def let(self, name: str, value: Value, type_: TypeExpr) -> Value:
         """Bind a value's hoisted bindings and the value itself as let steps.
 
         Parameters
@@ -304,6 +352,11 @@ class _Lowering:
         type_ : TypeExpr
             The value's type. A product is bound as the tuple of its
             components.
+
+        Returns
+        -------
+        Value
+            The value bound, reading program names only.
         """
         hoisted, floated = self.floater.value(value, {})
         result = expanded(floated, type_)
@@ -312,6 +365,7 @@ class _Lowering:
             self.steps.append(self._let_step(binding.binder.name, binding.value))
         self._record_extents(name, type_)
         self.steps.append(self._let_step(name, result))
+        return result
 
     def _record_extents(self, name: str, type_: TypeExpr) -> None:
         """Record the extents of a tensor a let binds.
@@ -571,12 +625,21 @@ class _Lowering:
                     f"conditional and choose between values with `select`"
                 ) from error
             return self.bound(binder.name, value, binder.type)
-        if isinstance(term, Case):
-            raise CallNotLowered(
-                f"branches on a family value with `case` in `{owner.name}`"
-                f"{origin_line(term)}; the compiled runtime lowers only an "
-                f"`if` whose branches are pure, as `select`"
-            )
+        if isinstance(term, Case | SumCase):
+            try:
+                value = computation_value(
+                    term, env, binder.type, owner, self.computations, active
+                )
+            except CallNotLowered as error:
+                if not error.effects:
+                    raise
+                raise CallNotLowered(
+                    f"runs a `case` in `{owner.name}`{origin_line(term)} whose "
+                    f"branches draw or score; the compiled runtime takes a "
+                    f"branch of a `case` on a value known where it is analyzed "
+                    f"only when the branch is pure"
+                ) from error
+            return self.bound(binder.name, value, binder.type)
         if isinstance(term, Handle | NewInstance | Resume):
             raise CallNotLowered(handled_reason(owner, self.computations))
         raise CallNotLowered(
@@ -962,6 +1025,11 @@ class _Lowering:
                 f"draws from a {value.name} law, a family the compiled "
                 "runtime has no construction for"
             )
+        if value.static_arguments:
+            raise CallNotLowered(
+                f"draws from a {value.name} law at written static arguments, "
+                "which a compiled construction does not carry"
+            )
         arguments: list[DrawArg] = []
         for parameter, argument in value.arguments:
             arguments.append(
@@ -1016,6 +1084,7 @@ class _Lowering:
             and tuple(name for name, _ in then.arguments)
             == tuple(name for name, _ in otherwise.arguments)
             and then.plate == otherwise.plate
+            and then.static_arguments == otherwise.static_arguments
         ):
             return then.with_(
                 arguments=tuple(
@@ -1215,31 +1284,147 @@ def _value_type(value: Value) -> TypeExpr:
     return REAL
 
 
-def _local_types(module: QiecModule, program: str) -> dict[str, TypeExpr]:
-    """The checked type of each parameter and binder of a program.
+def _program_computation(module: QiecModule, program: str) -> NamedComputation | None:
+    """The checked computation of a program's body.
 
     Parameters
     ----------
     module : QiecModule
-        The checked module, before records become products.
+        The checked module.
     program : str
         The program's name.
 
     Returns
     -------
-    dict[str, TypeExpr]
-        The type of each of the program's parameters and binders, with
-        records still records; the first binding of a name wins.
+    NamedComputation | None
+        The computation the program's entry runs, or None for a program
+        without one.
     """
     entry = next((item for item in module.entries if item.name == program), None)
-    computation = next(
-        (
-            item
-            for item in module.computations
-            if entry is not None and item.id == entry.computation
-        ),
-        None,
+    if entry is None:
+        return None
+    return next(
+        (item for item in module.computations if item.id == entry.computation), None
     )
+
+
+def holds_positions(module: QiecModule, program: str) -> bool:
+    """Whether a program's compiled steps hold finite elements as positions.
+
+    They do, except in a program whose own static parameters decide which
+    types are finite: ``x : Opt[T]`` is a position at ``Bool`` and a value of
+    its own at ``Real``. Each application of such a program has a form with
+    positions; the program itself, which no application has fixed, holds
+    every element as the value it is.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    program : str
+        The program's name.
+
+    Returns
+    -------
+    bool
+        Whether the erased module keeps the program's computation.
+    """
+    return (
+        _program_computation(module, program) is None
+        or _program_computation(first_order_module(module), program) is not None
+    )
+
+
+def _block_computation(
+    module: QiecModule, program: str, latent: str
+) -> NamedComputation | None:
+    """The checked computation of a ``marginalize`` block's body.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    program : str
+        The program holding the block.
+    latent : str
+        The latent the block marginalizes.
+
+    Returns
+    -------
+    NamedComputation | None
+        The computation the block's steps are the body of, or None for a
+        block without one.
+    """
+    name = marginal_helper_name(program, latent)
+    return next((item for item in module.computations if item.name == name), None)
+
+
+def _at_statics(
+    computation: NamedComputation | None, statics: StaticSubstitution
+) -> NamedComputation | None:
+    """A computation at the static arguments that fix some of its binders.
+
+    Parameters
+    ----------
+    computation : NamedComputation | None
+        The computation.
+    statics : StaticSubstitution
+        The static argument of each fixed binder.
+
+    Returns
+    -------
+    NamedComputation | None
+        The computation with its parameters and body at those arguments
+        and its telescope holding the binders left open, or ``None``
+        without a computation.
+    """
+    fixed = {name for name, _ in (*statics.types, *statics.indices, *statics.effects)}
+    if computation is None or not fixed:
+        return computation
+    return computation.with_(
+        telescope=tuple(
+            binder for binder in computation.telescope if binder.name not in fixed
+        ),
+        parameters=tuple(
+            substitute_local(parameter, statics) for parameter in computation.parameters
+        ),
+        body=substitute_computation(computation.body, statics),
+    )
+
+
+def _mentions_binder(call: Call) -> bool:
+    """Whether a call mentions a static binder of the computation making it.
+
+    Parameters
+    ----------
+    call : Call
+        The call.
+
+    Returns
+    -------
+    bool
+        ``True`` when a type, index, or effect variable occurs in it.
+    """
+    return any(
+        isinstance(node, TypeVariable | IndexVariable | EffectVariable)
+        for node in nodes(call)
+    )
+
+
+def _local_types(computation: NamedComputation | None) -> dict[str, TypeExpr]:
+    """The checked type of each parameter and binder of a computation.
+
+    Parameters
+    ----------
+    computation : NamedComputation | None
+        The computation, before records become products.
+
+    Returns
+    -------
+    dict[str, TypeExpr]
+        The type of each parameter and binder, with records still records;
+        the first binding of a name wins. Empty without a computation.
+    """
     if computation is None:
         return {}
     locals_ = [
@@ -1250,6 +1435,49 @@ def _local_types(module: QiecModule, program: str) -> dict[str, TypeExpr]:
     for local in locals_:
         found.setdefault(local.name, local.type)
     return found
+
+
+def _element_steps(computation: NamedComputation | None) -> dict[str, Computation]:
+    """The checked steps that name elements of finite types.
+
+    Parameters
+    ----------
+    computation : NamedComputation | None
+        A program's or a block's checked computation, before its elements
+        are erased.
+
+    Returns
+    -------
+    dict[str, Computation]
+        By the name it binds, each step's defining computation that names an
+        element (`_names_elements`). Empty without a computation.
+    """
+    if computation is None:
+        return {}
+    return {
+        name: defining
+        for name, (_, defining) in _checked_bindings(computation.body).items()
+        if _names_elements(defining)
+    }
+
+
+def _record_heads(types: Mapping[str, TypeExpr]) -> frozenset[str]:
+    """The names a path of fields reads.
+
+    Parameters
+    ----------
+    types : Mapping[str, TypeExpr]
+        The checked type of each name in scope.
+
+    Returns
+    -------
+    frozenset[str]
+        The names whose checked type is a record. A path through any other
+        name (an arrow's ``f.dagger``) is that value's own operation.
+    """
+    return frozenset(
+        name for name, type_ in types.items() if isinstance(type_, RecordType)
+    )
 
 
 def _checked_bindings(body: Computation | None) -> dict[str, tuple[Local, Computation]]:
@@ -1281,6 +1509,152 @@ def _checked_bindings(body: Computation | None) -> dict[str, tuple[Local, Comput
         elif isinstance(node, Handle | NewInstance | WithTraceAddresses):
             pending.append(node.computation if isinstance(node, Handle) else node.body)
     return bindings
+
+
+BuiltData = ConstructorValue | VariantInjection | SumInjection
+"""A checked value that is a data value (`DataValue`) once erased: a
+constructor, a variant injection, which erasure makes the constructor of
+the variant's generated family, or an element of a positional sum. A
+program's checked computation is read before erasure
+(`names_elements`) and its lets after it (`CallLowering`), so the set
+holds both forms of a variant."""
+
+
+def _builds_data_value(binding: tuple[Local, Computation] | None) -> bool:
+    """Whether a let's checked value builds a data value.
+
+    A let builds a data value (`DataValue`) when its checked value, before
+    or after erasure, holds a `BuiltData` node. The compiled
+    runtime holds one as its tag over its operands, which only the checked
+    value states, so the let is lowered from its checked form wherever the
+    surface writes it: a constructor, a constructor applied to fields, a
+    variant, an annotated sum injection, or a tuple holding any of these.
+
+    Parameters
+    ----------
+    binding : tuple[Local, Computation] | None
+        The let's checked binder and defining computation, if any.
+
+    Returns
+    -------
+    bool
+        Whether the defining computation returns a value with a data
+        value in it.
+    """
+    return (
+        binding is not None
+        and isinstance(binding[1], Return)
+        and _holds_data(binding[1].value)
+    )
+
+
+def _holds_data(value: Value) -> bool:
+    """Whether a value has a data value in it.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    bool
+        Whether a node of it is a `BuiltData` node.
+    """
+    return any(isinstance(node, BuiltData) for node in nodes(value))
+
+
+def _names_elements(computation: Computation) -> bool:
+    """Whether a checked value names an element of a finite type by its type.
+
+    The compiled runtime holds such an element as its position, which only
+    the erased checked value computes, so a step whose checked value names
+    one is lowered from its erased form.
+
+    Parameters
+    ----------
+    computation : Computation
+        A step's checked computation, before its elements are erased.
+
+    Returns
+    -------
+    bool
+        Whether a node of it is a data value, the element a static argument
+        denotes, a read of a tensor over a named axis, whose index may be an
+        element the checker has already read as its position, or the passage
+        between an element of a type other than ``Fin n`` and its position.
+    """
+    return any(
+        isinstance(node, BuiltData | StaticElement)
+        or (isinstance(node, Ordinal) and fin_extent(node.axis) is None)
+        or (
+            isinstance(node, FromOrdinal)
+            and fin_extent(
+                node.result_type
+                if (shape := tensor_shape(node.result_type)) is None
+                else shape[0]
+            )
+            is None
+        )
+        or (isinstance(node, Gather) and _has_named_axis(node.value))
+        for node in nodes(computation)
+    )
+
+
+def _has_named_axis(value: Value) -> bool:
+    """Whether a value is a tensor over the elements of a named type.
+
+    Parameters
+    ----------
+    value : Value
+        The value, before its axes are erased.
+
+    Returns
+    -------
+    bool
+        Whether an axis of its type is named.
+    """
+    type_ = annotated_type(value)
+    split = None if type_ is None else tensor_shape(type_)
+    return split is not None and any(
+        isinstance(axis, AxisExtent | AbstractAxisExtent) for axis in split[1]
+    )
+
+
+def names_elements(
+    module: QiecModule, program: str, steps: Sequence[ProgramStep]
+) -> bool:
+    """Whether a step of a program names an element of a finite type.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    program : str
+        The program's name.
+    steps : Sequence[ProgramStep]
+        The program's steps, whose ``marginalize`` blocks are searched too.
+
+    Returns
+    -------
+    bool
+        Whether a step of the program's checked computation, or of a
+        block's, names an element (`_names_elements`), whose erased form the
+        step is lowered from.
+    """
+
+    def blocks(body: Sequence[ProgramStep]) -> Iterator[NamedComputation | None]:
+        for step in body:
+            if isinstance(step, MarginalizeStep) and step.scope:
+                yield _block_computation(module, program, step.var)
+                yield from blocks(step.scope)
+
+    return any(
+        _names_elements(binding[1])
+        for computation in (_program_computation(module, program), *blocks(steps))
+        if computation is not None
+        for binding in _checked_bindings(computation.body).values()
+    )
 
 
 def _reads_path(node: LetExprNode) -> bool:
@@ -1341,14 +1715,20 @@ def _draw_names(argument: DrawArg) -> tuple[str, ...]:
     Returns
     -------
     tuple[str, ...]
-        Each name read, an indexed name's base included.
+        Each name read, an indexed name's base and the names its indices
+        read included.
     """
     if isinstance(argument, DrawArgNamed):
         return _draw_names(argument.value)
     if isinstance(argument, DrawArgName):
         return (argument.text,)
     if isinstance(argument, DrawArgIndex):
-        return (argument.name,)
+        return (
+            argument.name,
+            *(name for index in argument.indices for name in free_let_names(index)),
+        )
+    if isinstance(argument, DrawArgValue):
+        return tuple(free_let_names(argument.value))
     if isinstance(argument, DrawArgDist):
         return tuple(name for item in argument.args for name in _draw_names(item))
     if isinstance(argument, DrawArgList):
@@ -1376,7 +1756,7 @@ def _draw_reads_records(step: ProgramStep, heads: frozenset[str]) -> bool:
         return False
     return any(
         "." in name and name.partition(".")[0] in heads
-        for argument in (*(step.args or ()), *step.static_args)
+        for argument in step.args or ()
         for name in _draw_names(argument)
     )
 
@@ -1431,10 +1811,11 @@ _LOOP_CALLS: frozenset[str] = frozenset({"fold", "scan"})
 
 
 def _tabulates(expr: LetExprNode) -> bool:
-    """Whether an expression maps a function over a collection.
+    """Whether an expression evaluates a body at each element of an axis.
 
-    A ``map`` elaborates to a comprehension, which the compiled runtime
-    batches over its axis from the checked form.
+    A ``for`` tabulation, a ``sum over`` reduction and a ``map`` elaborate
+    to a comprehension, which the compiled runtime batches over its axis
+    from the checked form.
 
     Parameters
     ----------
@@ -1444,20 +1825,56 @@ def _tabulates(expr: LetExprNode) -> bool:
     Returns
     -------
     bool
-        Whether ``map`` is called in it.
+        Whether it holds a tabulation, a reduction or a call of ``map``.
     """
     return any(
-        isinstance(node, LetExprCall) and node.func == "map"
+        isinstance(node, LetExprTabulation | LetExprReduction)
+        or (isinstance(node, LetExprCall) and node.func == "map")
         for node in walk_let_expr(expr)
     )
 
 
-_FUNCTION_KERNELS = frozenset(
+def _comprehends(expr: LetExprNode) -> bool:
+    """Whether an expression ranges a binder over an axis or names an element.
+
+    The let compiler evaluates neither from the surface: a binder is
+    batched over its axis, and an element of a finite type is the position
+    the checked form gives.
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    bool
+        Whether a ``for``, a reduction over a binder, or a constructor such
+        as ``from_int[T](k)`` occurs in it.
+    """
+    return any(
+        isinstance(node, LetExprTabulation | LetExprReduction | QiecConstructorValue)
+        for node in walk_let_expr(expr)
+    )
+
+
+_CHECKED_KERNELS = frozenset(
     name
     for name, spec in TENSOR_KERNELS.items()
     if any(operand.kind == "function" for operand in spec.operands)
+    or (
+        spec.surface
+        and any(
+            option.kind == "index" and option.default is None for option in spec.options
+        )
+    )
 )
-"""The kernels that take a function operand."""
+"""Kernels that need their checked form even without named arguments.
+
+A function operand becomes a lambda. A required extent may come from
+the operand type alone, as both factors of a named product do for
+``unflatten(x)``. In either case the checked call already carries it.
+"""
 
 
 def _applies_kernel_options(expr: LetExprNode) -> bool:
@@ -1475,20 +1892,29 @@ def _applies_kernel_options(expr: LetExprNode) -> bool:
         The expression.
 
     A kernel taking a function operand is lowered from its checked form
-    too, where the operand is the lambda the kernel runs.
+    too, where the operand is the lambda the kernel runs, and so is a
+    kernel given static arguments in brackets, as ``reindex_axis[U](x)``,
+    whose options the checker reads from those arguments.
 
     Returns
     -------
     bool
         Whether a builtin that takes options is called with a named
-        argument, ``slice`` with a start that is not a literal, or a kernel
-        that takes a function operand.
+        argument, ``slice`` with a start that is not a literal, a kernel
+        that takes a function operand or requires an extent, or a kernel
+        with static arguments.
     """
     return any(
-        isinstance(node, LetExprCall)
-        and (node.func in OPTION_BUILTINS or node.func in _FUNCTION_KERNELS)
+        (
+            isinstance(node, QiecConstructorValue)
+            and bool(node.static_arguments)
+            and (spec := TENSOR_KERNELS.get(node.constructor)) is not None
+            and spec.surface
+        )
+        or isinstance(node, LetExprCall)
+        and (node.func in OPTION_BUILTINS or node.func in _CHECKED_KERNELS)
         and (
-            node.func in _FUNCTION_KERNELS
+            node.func in _CHECKED_KERNELS
             or any(node.arg_names)
             or (
                 node.func == "slice"
@@ -1683,6 +2109,91 @@ def has_structural_lets(
     return needs(steps)
 
 
+def _is_product(type_: TypeExpr) -> bool:
+    """Whether a type's elements are held as their parts.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+
+    Returns
+    -------
+    bool
+        True for a product and for a record.
+    """
+    return isinstance(type_, RecordType) or product_components(type_) is not None
+
+
+def _product_parts(type_: TypeExpr) -> tuple[TypeExpr, ...]:
+    """The types of the parts a product or a record is held as.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The product or record.
+
+    Returns
+    -------
+    tuple[TypeExpr, ...]
+        Its components, or its fields' types in label order.
+    """
+    if isinstance(type_, RecordType):
+        return tuple(field.type for field in type_.row.fields)
+    return product_components(type_) or ()
+
+
+def _integer(value: int, node: LetExprNode) -> LetExprLiteral:
+    """An integer literal at an expression's place.
+
+    Parameters
+    ----------
+    value : int
+        The integer.
+    node : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    LetExprLiteral
+        The literal.
+    """
+    return LetExprLiteral(value=value, integral=True, line=node.line, col=node.col)
+
+
+def _integer_arithmetic(
+    op: Literal["+", "*"], left: LetExprNode, right: LetExprNode
+) -> LetExprNode:
+    """A sum or product of positions, computed as far as they are known.
+
+    Parameters
+    ----------
+    op : str
+        The operator.
+    left : LetExprNode
+        Its left operand.
+    right : LetExprNode
+        Its right operand.
+
+    Returns
+    -------
+    LetExprNode
+        The result, without a term that adds zero.
+    """
+    known = [
+        int(side.value) if isinstance(side, LetExprLiteral) else None
+        for side in (left, right)
+    ]
+    first, second = known
+    if first is not None and second is not None:
+        return _integer(first + second if op == "+" else first * second, left)
+    if op == "+" and first == 0:
+        return right
+    if op == "+" and second == 0:
+        return left
+    return LetExprBinOp(op=op, left=left, right=right, line=left.line, col=left.col)
+
+
 class CallLowering:
     """Lower the calls of one program body.
 
@@ -1696,6 +2207,12 @@ class CallLowering:
         The cardinality of every finite object.
     occupied : set[str]
         Every name the body uses.
+    statics : StaticSubstitution
+        The static arguments the body is compiled at, by binder.
+    comprehensions : bool
+        Whether a let or score written with ``for`` or a reduction over a
+        binder is lowered from its checked form. A body whose caller runs
+        such a program as its checked computation leaves them as written.
     """
 
     def __init__(
@@ -1704,10 +2221,18 @@ class CallLowering:
         module: QiecModule,
         cards: dict[str, int],
         occupied: set[str],
+        statics: StaticSubstitution = StaticSubstitution(),
+        comprehensions: bool = False,
     ) -> None:
         self.program = program
-        self.local_types = _local_types(module, program)
-        module = first_order_module(module)
+        self.typed_module = module
+        self.statics = statics
+        self.comprehensions = comprehensions
+        self.local_types = _local_types(
+            _at_statics(_program_computation(module, program), statics)
+        )
+        self.positions = holds_positions(module, program)
+        module = first_order_module(module, elements=self.positions)
         self.module = module
         self.families = {
             **FAMILIES,
@@ -1718,16 +2243,17 @@ class CallLowering:
         )
         self.cards = cards
         self.occupied = occupied
-        self.computations = Callees(discharge_module(module), module)
+        self.computations = Callees(
+            discharge_module(module, elements=self.positions), module
+        )
         self.entries = {item.name: item for item in module.entries}
-        entry = self.entries.get(program)
-        self.owner: NamedComputation | None = next(
-            (
-                item
-                for item in module.computations
-                if entry is not None and item.id == entry.computation
-            ),
-            None,
+        self.owner = _at_statics(_program_computation(module, program), statics)
+        self.elements = (
+            _element_steps(
+                _at_statics(_program_computation(self.typed_module, program), statics)
+            )
+            if self.positions
+            else {}
         )
         self.checked_body: Computation | None = (
             self.owner.body if self.owner is not None else None
@@ -1737,16 +2263,77 @@ class CallLowering:
         self.extents: dict[str, tuple[int, ...]] = {}
         self.lambdas: dict[str, LetExprLambda] = {}
         self.bindings = _checked_bindings(self.checked_body)
-        # the names a path of fields reads: the program's parameters and
-        # binders whose checked type is a record; a path through any other
-        # name (an arrow's `f.dagger`) is that value's own operation
-        self.heads = frozenset(
-            name
-            for name, type_ in self.local_types.items()
-            if isinstance(type_, RecordType)
-        )
+        self.heads = _record_heads(self.local_types)
         self.sampleables: dict[Local, Value] = {}
+        # a data value a let builds or a call returns is held as its
+        # construction, so a call passed it analyzes a case on it as on a
+        # value built in place
+        self.data_values: dict[Local, Value] = {}
         self.laws: dict[str, Value] = {}
+        # a traverse of a computation returning a law binds one law per
+        # iteration: the plate it runs along and the law of one iteration
+        self.plated_laws: dict[str, tuple[_Plate, Value]] = {}
+
+    def block(self, block: MarginalizeStep) -> tuple[ProgramStep, ...]:
+        """Lower the calls and lets of a ``marginalize`` block's body.
+
+        The block's body is checked as a computation of its own, whose
+        parameters are the names the block reads. Its lets are read there,
+        so a name a block binds is that block's, whatever the program or
+        another block binds under it; a name it does not bind keeps its
+        reading outside.
+
+        Parameters
+        ----------
+        block : MarginalizeStep
+            The block.
+
+        Returns
+        -------
+        tuple[ProgramStep, ...]
+            The lowered body.
+        """
+        steps = tuple(block.scope or ())
+        checked = _at_statics(
+            _block_computation(self.module, self.program, block.var), self.statics
+        )
+        if checked is None:
+            return self.body(steps)
+        outer = (
+            self.owner,
+            self.bindings,
+            self.local_types,
+            self.heads,
+            self.elements,
+        )
+        typed = _at_statics(
+            _block_computation(self.typed_module, self.program, block.var), self.statics
+        )
+        self.owner = checked
+        self.bindings = {**self.bindings, **_checked_bindings(checked.body)}
+        self.local_types = {
+            **self.local_types,
+            **_local_types(typed),
+        }
+        self.elements = {
+            **{
+                name: step
+                for name, step in self.elements.items()
+                if name not in _checked_bindings(checked.body)
+            },
+            **(_element_steps(typed) if self.positions else {}),
+        }
+        self.heads = _record_heads(self.local_types)
+        try:
+            return self.body(steps)
+        finally:
+            (
+                self.owner,
+                self.bindings,
+                self.local_types,
+                self.heads,
+                self.elements,
+            ) = outer
 
     def body(self, steps: tuple[ProgramStep, ...]) -> tuple[ProgramStep, ...]:
         """Lower every call a body makes, searching marginalization scopes.
@@ -1770,9 +2357,14 @@ class CallLowering:
             If checked structural-query metadata is unavailable.
         """
         outer_sampleables = dict(self.sampleables)
+        outer_data_values = dict(self.data_values)
         outer_laws = dict(self.laws)
+        outer_plated_laws = dict(self.plated_laws)
         out: list[ProgramStep] = []
         for step in steps:
+            if isinstance(step, SampleStep | ObserveStep | MarginalizeStep):
+                lets, step = self.spelled_positions(step)
+                out.extend(lets)
             if isinstance(
                 step, SampleStep | ObserveStep | MarginalizeStep
             ) and self.draws_law(step):
@@ -1792,10 +2384,10 @@ class CallLowering:
                 if isinstance(step, MarginalizeStep) and step.scope:
                     lowered = out[-1]
                     assert isinstance(lowered, MarginalizeStep)
-                    out[-1] = lowered.with_(scope=self.body(step.scope))
+                    out[-1] = lowered.with_(scope=self.block(step))
                 continue
             if isinstance(step, MarginalizeStep) and step.scope:
-                out.append(step.with_(scope=self.body(step.scope)))
+                out.append(step.with_(scope=self.block(step)))
                 continue
             if isinstance(step, LetStep) and isinstance(step.value, LetExprLambda):
                 self.lambdas[step.name] = step.value
@@ -1824,16 +2416,34 @@ class CallLowering:
                 _structural_query(step.value)
                 or _reads_records(step.value, self.heads)
                 or _applies_kernel_options(step.value)
+                or (isinstance(step, LetStep) and _builds_data_value(binding))
+                or (
+                    step.name in self.elements
+                    and binding is not None
+                    and isinstance(binding[1], Return)
+                )
                 or (
                     _folds(step.value)
                     and binding is not None
                     and isinstance(binding[1], Return)
                 )
                 or (
-                    _tabulates(step.value)
+                    (
+                        _tabulates(step.value)
+                        or (self.comprehensions and _comprehends(step.value))
+                    )
                     and binding is not None
                     and isinstance(binding[1], Return)
-                    and compiles_tables(binding[1].value)
+                    and (
+                        compiles_tables(binding[1].value)
+                        or (
+                            self.comprehensions
+                            and not any(
+                                isinstance(term, Comprehension)
+                                for term in nodes(binding[1].value)
+                            )
+                        )
+                    )
                 )
             ):
                 if binding is None or not isinstance(binding[1], Return):
@@ -1865,6 +2475,8 @@ class CallLowering:
                             )
                         out.append(step)
                         continue
+                if isinstance(step, LetStep) and _builds_data_value(binding):
+                    self.data_values[binding[0]] = value
                 out.append(
                     step.with_(
                         value=_expression(
@@ -1894,8 +2506,26 @@ class CallLowering:
                     )
                 out.append(step)
         self.sampleables = outer_sampleables
+        self.data_values = outer_data_values
         self.laws = outer_laws
+        self.plated_laws = outer_plated_laws
         return tuple(out)
+
+    def held(self, value: Value) -> Value:
+        """A call's argument with each law and data value the body holds read in.
+
+        Parameters
+        ----------
+        value : Value
+            The argument, reading the program's locals.
+
+        Returns
+        -------
+        Value
+            The argument with every local bound to a law or a data value
+            replaced by its construction.
+        """
+        return replace_locals(value, self.sampleables | self.data_values)
 
     def draws_law(self, step: SampleStep | ObserveStep | MarginalizeStep) -> bool:
         """Whether a draw's distribution is a law value.
@@ -1908,13 +2538,19 @@ class CallLowering:
         Returns
         -------
         bool
-            Whether it names a law bound earlier in the program, or a
-            computation whose checked call bound the law ``site$law``.
+            Whether it names a law, or a traverse's tensor of laws, bound
+            earlier in the program, or a computation whose checked call
+            bound the law ``site$law``.
         """
         if isinstance(step, SampleStep) and step.operation != "sample":
             return False
-        return step.morphism in self.laws or (
-            f"{_site(step)}$law" in self.bindings and step.morphism in self.computations
+        return (
+            step.morphism in self.laws
+            or step.morphism in self.plated_laws
+            or (
+                f"{_site(step)}$law" in self.bindings
+                and step.morphism in self.computations
+            )
         )
 
     def law_draw(
@@ -1928,7 +2564,9 @@ class CallLowering:
         ``site$law$label``; a call the checked program runs once per
         coordinate of the draw's batch axis is inlined once per
         iteration, so each argument of the construction is one entry
-        per row of the draw's plate.
+        per row of the draw's plate. A tensor of laws a traverse bound
+        is drawn from the same way, one law per row, along an axis with
+        as many elements as the traverse ran iterations.
 
         Parameters
         ----------
@@ -1949,7 +2587,30 @@ class CallLowering:
         site = _site(step)
         law = self.laws.get(step.morphism)
         plate: _Plate | None = None
-        if law is None:
+        plated = self.plated_laws.get(step.morphism)
+        if plated is not None:
+            traversed, law = plated
+            if not (
+                isinstance(step.index, TypeName)
+                and self.cards.get(step.index.name) == traversed.extent
+            ):
+                raise CallNotLowered(
+                    f"draws from {traversed.extent} traversed laws along an axis "
+                    f"that does not run over their {traversed.extent} iterations"
+                )
+            lowering = _Lowering(
+                self.computations,
+                self.cards,
+                self.occupied,
+                self.program,
+                step,
+                _Plate(step.index.name, traversed.extent, traversed.index),
+                self.site_plates,
+                self.extents,
+                families=self.families,
+                declared=self.declared,
+            )
+        elif law is None:
             _, computation = self.bindings[f"{site}$law"]
             if isinstance(computation, Traverse):
                 if isinstance(computation.body, Traverse):
@@ -1996,10 +2657,7 @@ class CallLowering:
                 families=self.families,
                 declared=self.declared,
             )
-            arguments = tuple(
-                replace_locals(argument, self.sampleables)
-                for argument in computation.arguments
-            )
+            arguments = tuple(self.held(argument) for argument in computation.arguments)
             law = lowering.call(
                 callee, arguments, computation.result_type, f"{site}$law", ()
             )
@@ -2217,6 +2875,305 @@ class CallLowering:
 
         return map_let_expr(expr, rewrite, descend=lambda child: not _reads_path(child))
 
+    def spelled_positions[Step: SampleStep | ObserveStep | MarginalizeStep](
+        self, step: Step
+    ) -> tuple[tuple[LetStep, ...], Step]:
+        """A draw whose arguments spell elements of finite types by position.
+
+        Parameters
+        ----------
+        step : SampleStep, ObserveStep or MarginalizeStep
+            The draw.
+
+        Returns
+        -------
+        tuple[tuple[LetStep, ...], Step]
+            A let for each position computed before the draw, then the draw.
+            Each constructor its arguments write, applied to its fields or
+            alone, is the position of the element it builds, and ``int`` of
+            a product is arithmetic on its parts' positions.
+        """
+        lets: list[LetStep] = []
+
+        def spelled(node: LetExprNode) -> LetExprNode:
+            """A node of an argument's expression, an element by position."""
+            if isinstance(node, LetExprVar):
+                return self.position(node.name, (), node)
+            if isinstance(node, LetExprCall):
+                if node.func == "int" and len(node.args) == 1:
+                    return self.position_of(node.args[0]) or node
+                return self.position(node.func, node.args, node)
+            return node
+
+        def bound(argument: DrawArg, expression: LetExprNode) -> DrawArg:
+            """An argument reading an expression a let computes before it."""
+            line, col = argument.line, argument.col
+            if isinstance(expression, LetExprLiteral):
+                return DrawArgScalar(value=expression.value, line=line, col=col)
+            name = _fresh(f"{_site(step)}_position", self.occupied)
+            lets.append(
+                LetStep(name=name, value=expression, line=step.line, col=step.col)
+            )
+            return DrawArgName(text=name, line=line, col=col)
+
+        def rewrite(argument: DrawArg) -> DrawArg:
+            """An argument with each element in it by position."""
+            if isinstance(argument, DrawArgNamed):
+                return argument.with_(value=rewrite(argument.value))
+            if isinstance(argument, DrawArgIndex):
+                return argument.with_(
+                    indices=tuple(
+                        map_let_expr(index, spelled) for index in argument.indices
+                    )
+                )
+            if isinstance(argument, DrawArgList):
+                return argument.with_(items=tuple(map(rewrite, argument.items)))
+            if isinstance(argument, DrawArgName) or (
+                isinstance(argument, DrawArgDist)
+                and (argument.family == "int" or argument.family in self.constructors)
+            ):
+                written = draw_argument_expression(argument)
+                expression = map_let_expr(written, spelled)
+                return (
+                    argument if expression == written else bound(argument, expression)
+                )
+            if isinstance(argument, DrawArgDist):
+                return argument.with_(args=tuple(map(rewrite, argument.args)))
+            return argument
+
+        if step.args is None:
+            return (), step
+        drawn = step.with_(args=tuple(map(rewrite, step.args)))
+        return tuple(lets), drawn
+
+    def position(
+        self, name: str, fields: tuple[LetExprNode, ...], node: LetExprNode
+    ) -> LetExprNode:
+        """The position of the element a constructor builds from its fields.
+
+        Parameters
+        ----------
+        name : str
+            A name an expression reads or calls.
+        fields : tuple[LetExprNode, ...]
+            Its arguments, each element among them already a position.
+        node : LetExprNode
+            The expression, whose line and column the position keeps.
+
+        Returns
+        -------
+        LetExprNode
+            The position, by mixed radix over the fields' types; the
+            expression itself when the name is no constructor of a type held
+            by position.
+        """
+        built = self.constructors.get(name)
+        if built is None or name in self.local_types:
+            return node
+        constructor, type_built = built
+        alternative = next(
+            (
+                item
+                for item in self.layout.alternatives(type_built) or ()
+                if item.key == constructor.id
+            ),
+            None,
+        )
+        if alternative is None or len(alternative.fields) != len(fields):
+            return node
+        within = self.radix(alternative.fields, fields, node)
+        return _integer_arithmetic("+", within, _integer(alternative.offset, node))
+
+    def position_of(self, element: LetExprNode) -> LetExprNode | None:
+        """The position of an element of a product, from its parts.
+
+        Parameters
+        ----------
+        element : LetExprNode
+            The expression ``int`` is applied to.
+
+        Returns
+        -------
+        LetExprNode or None
+            The mixed-radix position of a name, a field or an entry of a
+            tensor that holds a product or a record of finite types;
+            ``None`` for any other expression, whose value ``int`` reads.
+        """
+        read, type_ = self.typed_read(element)
+        if type_ is None or not _is_product(type_) or self.size(type_) is None:
+            return None
+        return self.digits(type_, read)
+
+    def typed_read(self, element: LetExprNode) -> tuple[LetExprNode, TypeExpr | None]:
+        """A name, a field or an entry of a tensor, with its checked type.
+
+        Parameters
+        ----------
+        element : LetExprNode
+            The expression.
+
+        Returns
+        -------
+        tuple[LetExprNode, TypeExpr | None]
+            The expression reading the value as the runtime holds it, and
+            its type; ``None`` for a type for any other expression.
+        """
+        if isinstance(element, LetExprVar):
+            head, *labels = element.name.split(".")
+            type_ = self.local_types.get(head)
+            if not labels or type_ is None:
+                return element, type_
+            line, col = element.line, element.col
+            held = LetExprVar(name=head, line=line, col=col)
+            return self.read_fields(held, type_, labels, element.name, line, col)
+        if isinstance(element, LetExprIndex):
+            array, type_ = self.typed_read(element.array)
+            split = None if type_ is None else tensor_shape(type_)
+            if split is None or len(element.indices) != len(split[1]):
+                return element, None
+            return element.with_(array=array), split[0]
+        return element, None
+
+    def size(self, type_: TypeExpr) -> int | None:
+        """How many elements a type has.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            A type of the program.
+
+        Returns
+        -------
+        int or None
+            The count, a product's and a record's the product of their
+            parts'; ``None`` for a type that is not finite.
+        """
+        if not _is_product(type_):
+            return self.layout.size(type_)
+        sizes = [self.size(part) for part in _product_parts(type_)]
+        known = [size for size in sizes if size is not None]
+        return prod(known) if len(known) == len(sizes) else None
+
+    def digits(self, type_: TypeExpr, element: LetExprNode) -> LetExprNode:
+        """The position of an element the runtime holds, by its type.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The element's finite type.
+        element : LetExprNode
+            The expression reading it.
+
+        Returns
+        -------
+        LetExprNode
+            The expression itself for an element held as its position, and
+            arithmetic on the parts of a product or a record.
+        """
+        if type_ == UNIT:
+            return _integer(0, element)
+        if not _is_product(type_):
+            return element
+        parts = _product_parts(type_)
+        if isinstance(type_, RecordType) and len(parts) == 1:
+            # a record of one field is held as that field
+            return self.radix(parts, (self.digits(parts[0], element),), element)
+        return self.radix(
+            parts,
+            tuple(
+                self.digits(
+                    part,
+                    LetExprIndex(
+                        array=element,
+                        indices=(_integer(index, element),),
+                        line=element.line,
+                        col=element.col,
+                    ),
+                )
+                for index, part in enumerate(parts)
+            ),
+            element,
+        )
+
+    def radix(
+        self,
+        types: tuple[TypeExpr, ...],
+        parts: tuple[LetExprNode, ...],
+        node: LetExprNode,
+    ) -> LetExprNode:
+        """The position of a tuple of elements among all such tuples.
+
+        Parameters
+        ----------
+        types : tuple[TypeExpr, ...]
+            The elements' finite types.
+        parts : tuple[LetExprNode, ...]
+            Their positions, a ``Bool`` as itself.
+        node : LetExprNode
+            The expression whose line and column the position keeps.
+
+        Returns
+        -------
+        LetExprNode
+            The position, the last element varying fastest.
+        """
+        total: LetExprNode = _integer(0, node)
+        for type_, part in zip(types, parts, strict=True):
+            size = self.size(type_)
+            assert size is not None, "a part of a type with positions is finite"
+            digit = part
+            if isinstance(part, LetExprBool):
+                digit = _integer(int(part.value), node)
+            elif type_ == BOOL:
+                digit = LetExprCall(
+                    func="int", args=(part,), line=node.line, col=node.col
+                )
+            scaled = _integer_arithmetic("*", total, _integer(size, node))
+            total = _integer_arithmetic("+", scaled, digit)
+        return total
+
+    @cached_property
+    def layout(self) -> FiniteLayout:
+        """The positions the program's finite types are held by.
+
+        Returns
+        -------
+        FiniteLayout
+            The layout the module's elements are erased by.
+        """
+        return module_layout(
+            eliminate(self.typed_module, elements=self.positions).module
+        )
+
+    @cached_property
+    def constructors(self) -> dict[str, tuple[ConstructorDecl, TypeExpr]]:
+        """The module's constructors by each name a program writes them with.
+
+        Returns
+        -------
+        dict[str, tuple[ConstructorDecl, TypeExpr]]
+            Each constructor of a family without parameters or indices, with
+            the type it builds, under its family's name and, when no other
+            family has a constructor so named, under its own. An element of
+            any other family has a type its name alone does not fix.
+        """
+        families = {
+            family.id: family
+            for family in self.typed_module.families
+            if not family.parameters and not family.indices
+        }
+        named = Counter(item.name for item in self.typed_module.constructors)
+        found: dict[str, tuple[ConstructorDecl, TypeExpr]] = {}
+        for item in self.typed_module.constructors:
+            family = families.get(item.family)
+            if family is None:
+                continue
+            built = (item, TypeApplication(constructor=family.type_constructor))
+            found[f"{family.name}.{item.name.rpartition(':')[2]}"] = built
+            if named[item.name] == 1:
+                found[item.name] = built
+        return found
+
     def draw_fields(self, step: SampleStep | ObserveStep) -> tuple[ProgramStep, ...]:
         """A draw reading fields of records, with each field bound first.
 
@@ -2265,6 +3222,23 @@ class CallLowering:
                 bound[name] = fresh
             return bound[name]
 
+        def rewrite_index(node: LetExprNode) -> LetExprNode:
+            """A node of an index reading a field through its let.
+
+            Parameters
+            ----------
+            node : LetExprNode
+                The node.
+
+            Returns
+            -------
+            LetExprNode
+                The let's name for a path of fields, else the node.
+            """
+            if isinstance(node, LetExprVar):
+                return node.with_(name=bind(node.name, node.line, node.col))
+            return node
+
         def rewrite(argument: DrawArg) -> DrawArg:
             """An argument reading each field through its let.
 
@@ -2286,8 +3260,13 @@ class CallLowering:
                 )
             if isinstance(argument, DrawArgIndex):
                 return argument.with_(
-                    name=bind(argument.name, argument.line, argument.col)
+                    name=bind(argument.name, argument.line, argument.col),
+                    indices=tuple(
+                        map_let_expr(index, rewrite_index) for index in argument.indices
+                    ),
                 )
+            if isinstance(argument, DrawArgValue):
+                return argument.with_(value=map_let_expr(argument.value, rewrite_index))
             if isinstance(argument, DrawArgDist):
                 return argument.with_(args=tuple(map(rewrite, argument.args)))
             if isinstance(argument, DrawArgList):
@@ -2295,8 +3274,7 @@ class CallLowering:
             return argument
 
         drawn = step.with_(
-            args=None if step.args is None else tuple(map(rewrite, step.args)),
-            static_args=tuple(map(rewrite, step.static_args)),
+            args=None if step.args is None else tuple(map(rewrite, step.args))
         )
         return (*lets, drawn)
 
@@ -2326,7 +3304,13 @@ class CallLowering:
                 f"from it with `let {step.name} <- program {step.call.callee}(...)`, "
                 f"which runs it in place"
             )
-        callee = self.computations.get(step.call.callee)
+        binding = self.bindings.get(step.name)
+        checked = binding[1] if binding is not None else None
+        # Specializing a finite axis may replace the written callee by
+        # several closed instances. The checked call names the one here.
+        callee = self.computations.get(
+            checked.name if isinstance(checked, Call) else step.call.callee
+        )
         if callee is None:
             raise CallNotLowered(
                 f"names `{step.call.callee}`, which is not a computation of the module"
@@ -2336,17 +3320,15 @@ class CallLowering:
                 f"passes {len(step.call.arguments)} argument(s) to "
                 f"`{callee.name}`, which takes {len(callee.parameters)}"
             )
-        binding = self.bindings.get(step.name)
-        checked = binding[1] if binding is not None else None
         has_statics = bool(step.call.static_arguments or callee.telescope)
-        # A closed owner leaves no outer static arguments to substitute.
+        # A call mentioning no static binder of the owner leaves no outer
+        # static argument to substitute.
         specialized_call = (
             checked
             if isinstance(checked, Call)
             and checked.callee == callee.id
             and checked.effects == EMPTY_ROW
-            and self.owner is not None
-            and not self.owner.telescope
+            and not _mentions_binder(checked)
             and (
                 has_statics
                 or any(
@@ -2379,10 +3361,7 @@ class CallLowering:
             result_type = specialized_call.result_type
             result = inline_call(
                 callee,
-                tuple(
-                    replace_locals(argument, self.sampleables)
-                    for argument in specialized_call.arguments
-                ),
+                tuple(self.held(argument) for argument in specialized_call.arguments),
                 result_type,
                 self.computations,
                 static_arguments=specialized_call.static_arguments,
@@ -2392,17 +3371,21 @@ class CallLowering:
             for position, (parameter, argument) in enumerate(
                 zip(callee.parameters, step.call.arguments, strict=True)
             ):
-                if _reads_records(argument, self.heads):
-                    # a record argument, or a field of one, is the checked
-                    # call's argument, which reads the record's product
+                named = self.elements.get(step.name)
+                if _reads_records(argument, self.heads) or (
+                    isinstance(named, Call)
+                    and _names_elements(Return(value=named.arguments[position]))
+                ):
+                    # a record argument, a field of one, or an argument naming
+                    # an element of a finite type is the checked call's
+                    # argument, which reads the product or the position
                     if not isinstance(checked, Call) or checked.name != callee.name:
                         raise CallNotLowered(
-                            f"passes a record or a field of one to `{callee.name}`, "
+                            f"passes a record, a field of one, or an element of "
+                            f"a finite type to `{callee.name}`, "
                             "and the checked call is unavailable"
                         )
-                    arguments.append(
-                        replace_locals(checked.arguments[position], self.sampleables)
-                    )
+                    arguments.append(self.held(checked.arguments[position]))
                     continue
                 if isinstance(argument, LetExprVar):
                     name = argument.name
@@ -2412,7 +3395,7 @@ class CallLowering:
                         LetStep(name=name, value=argument, line=step.line, col=step.col)
                     )
                 actual = Var(local=Local(name=name, type=parameter.type))
-                arguments.append(replace_locals(actual, self.sampleables))
+                arguments.append(self.held(actual))
             result_type = callee.type.result
             result = lowering.call(callee, tuple(arguments), result_type, step.name, ())
         if sampled_element(result_type) is not None:
@@ -2424,7 +3407,14 @@ class CallLowering:
             self.sampleables[local] = result
             self.laws[step.name] = result
             return tuple(lowering.steps)
-        lowering.let(step.name, result, result_type)
+        bound = lowering.let(step.name, result, result_type)
+        if _holds_data(bound):
+            local = (
+                binding[0]
+                if binding is not None
+                else Local(name=step.name, type=result_type)
+            )
+            self.data_values[local] = bound
         return tuple(lowering.steps)
 
     def traverse(self, step: CallStep) -> tuple[ProgramStep, ...]:
@@ -2434,7 +3424,9 @@ class CallLowering:
         item and names bound before the traverse, so the runs are
         independent: a pure ``f`` maps over the items as a comprehension,
         and each site ``f`` draws is one plated draw over the axis ``xs``
-        runs along, named ``ys$label``.
+        runs along, named ``ys$label``. When ``f`` returns a law, ``ys``
+        is one law per item, and a draw from ``ys`` is one plated draw
+        from them.
 
         Parameters
         ----------
@@ -2582,13 +3574,18 @@ class CallLowering:
             callee, tuple(arguments), callee.type.result, step.name, ()
         )
         assert result_type is not None
-        lowering.let(
-            step.name,
-            Comprehension(
-                binder=index, extent=plate.size, body=result, result_type=result_type
-            ),
-            result_type,
+        laws = Comprehension(
+            binder=index, extent=plate.size, body=result, result_type=result_type
         )
+        if sampled_element(callee.type.result) is not None:
+            # laws are held as their constructions, one per iteration,
+            # which each draw from them and each reading of them takes in
+            # place, as a single law a call returns is held
+            assert binding is not None
+            self.sampleables[binding[0]] = laws
+            self.plated_laws[step.name] = (plate, result)
+            return tuple(lowering.steps)
+        lowering.let(step.name, laws, result_type)
         return tuple(lowering.steps)
 
 
@@ -2598,6 +3595,8 @@ def lower_calls(
     module: QiecModule,
     cards: dict[str, int],
     occupied: set[str],
+    statics: StaticSubstitution = StaticSubstitution(),
+    comprehensions: bool = False,
 ) -> tuple[
     tuple[ProgramStep, ...],
     CompileError | None,
@@ -2618,6 +3617,11 @@ def lower_calls(
         The cardinality of every finite object.
     occupied : set[str]
         Every name the body uses; each name the lowering binds joins it.
+    statics : StaticSubstitution
+        The static arguments the body is compiled at, by binder.
+    comprehensions : bool
+        Whether a let or score written with ``for`` or a reduction over a
+        binder is lowered from its checked form.
 
     Returns
     -------
@@ -2632,7 +3636,9 @@ def lower_calls(
         elimination's refusal located at its first step.
     """
     try:
-        lowering = CallLowering(program, module, cards, occupied)
+        lowering = CallLowering(
+            program, module, cards, occupied, statics, comprehensions
+        )
     except EliminationError as error:
         # An empty body has no step to locate the refusal at.
         line, col = (0, 0)

@@ -25,6 +25,7 @@ def _source(family: str, grouped: bool) -> str:
         "Bernoulli(probs=q)" if family == "Bernoulli" else "Categorical(probs=weights)"
     )
     annotation = "" if family == "Bernoulli" else " : K"
+    index = "z" if family == "Bernoulli" else "int(z)"
     binding = (
         ""
         if family == "Bernoulli"
@@ -40,7 +41,7 @@ object Out : Real 1
 program p : Obs -> Out
     let a <- sample Normal(loc=0.0, scale=1.0)
 {binding}    marginalize z{annotation} <- {prior}{group}
-        let probability = real(z)
+        let probability = real({index})
         observe y : Obs <- Bernoulli(probs=probability){via}
     return a
 export p
@@ -78,23 +79,23 @@ def test_marginal_prior_preserves_atom_weight(
 
 
 @pytest.mark.parametrize("grouped", [False, True])
-def test_marginal_categorical_normalizes_weights(grouped: bool) -> None:
+def test_marginal_categorical_refuses_weights_off_the_simplex(grouped: bool) -> None:
     values = {
         "a": torch.tensor(0.0, dtype=torch.float64),
         "y": torch.tensor([True]),
         "weights": torch.tensor([2.0, 3.0], dtype=torch.float64),
         "idx": torch.tensor([0]),
     }
-    actual = loads(_source("Categorical", grouped)).morphism.log_joint(
-        torch.zeros(1, 1), values
-    )
+    program = loads(_source("Categorical", grouped)).morphism
+    with pytest.raises(ValueError, match="simplex: its entries sum to 5.0"):
+        program.log_joint(torch.zeros(1, 1), values)
+    values["weights"] = torch.tensor([0.4, 0.6], dtype=torch.float64)
+    actual = program.log_joint(torch.zeros(1, 1), values)
     actual = (
         actual + (0.5 * values["weights"].square() + 0.5 * math.log(2 * math.pi)).sum()
     )
-    expected = math.log(3 / 5) - 0.5 * math.log(2 * math.pi)
+    expected = math.log(0.6) - 0.5 * math.log(2 * math.pi)
     assert actual.item() == pytest.approx(expected, abs=1e-5)
-    wrong = math.log(3) - 0.5 * math.log(2 * math.pi)
-    assert abs(actual.item() - wrong) > 1
 
 
 @pytest.mark.parametrize(

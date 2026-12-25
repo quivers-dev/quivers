@@ -419,6 +419,7 @@ nav:
       - std.syntax.typed_lambda.derive: reference/stdlib/syntax/typed_lambda/derive.qvr.md
       - std.syntax.typed_lambda.named: reference/stdlib/syntax/typed_lambda/named.qvr.md
       - std.syntax.types: reference/stdlib/syntax/types.qvr.md
+      - std.grammar: reference/stdlib/grammar.qvr.md
       - std.grammar.ccg: reference/stdlib/grammar/ccg.qvr.md
       - std.grammar.ccg.semantics: reference/stdlib/grammar/ccg/semantics.qvr.md
       - std.grammar.lambek: reference/stdlib/grammar/lambek.qvr.md
@@ -561,6 +562,7 @@ nav:
       - Sequence functions: api/dsl/sequence_functions.md
       - Pure builtins: api/dsl/pure_builtins.md
       - QIEC lowering: api/dsl/qiec_lowering.md
+      - Space catalogue: api/dsl/spaces.md
       - Program elaboration: api/dsl/program_elaboration.md
       - Deduction elaboration: api/dsl/deduction_elaboration.md
       - QIEC diagnostics: api/dsl/qiec_diagnostics.md
@@ -568,6 +570,7 @@ nav:
     - Structural:
       - Overview: api/structural/signature.md
       - Binding operations: api/structural/binding.md
+      - Conservative extensions: api/structural/conservativity.md
       - Signature families: api/structural/families.md
       - Second-order patterns: api/structural/patterns.md
       - Rewriting: api/structural/rewriting.md
@@ -714,6 +717,7 @@ nav:
       - Renderer registry: api/transpile/renderer_registry.md
       - Renderers: api/transpile/renderers.md
       - Index maps: api/transpile/axis_layout.md
+      - Inputs of finite types: api/transpile/element_inputs.md
     - Indexed Effect Core:
       - Overview: api/qiec/index.md
       - Identifiers: api/qiec/identifiers.md
@@ -753,6 +757,7 @@ nav:
       - Module: api/qiec/module.md
       - Serialization: api/qiec/serialization.md
       - Evaluator: api/qiec/evaluator.md
+      - Totality: api/qiec/totality.md
       - Execution: api/qiec/execution.md
       - Programs: api/qiec/programs.md
       - Program runtime: api/qiec/program_runtime.md

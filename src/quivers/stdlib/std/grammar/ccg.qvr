@@ -5,7 +5,8 @@
 # The slash `Fwd(X, Y)` (X/Y) takes a Y to its right. The slash `Bwd(X, Y)`
 # (X\Y) takes a Y to its left.
 #
-# Start with `Categorial` to declare the slashes, the chart item, and S.
+# Start with `Categorial`, which adds the slashes to the S and the chart
+# item of std.grammar's `Chart`.
 # `Application` adds the two application rules. `HarmonicComposition`
 # and `CrossedComposition` give Steedman's rule schemata of degrees one
 # through three, and `Composition` includes both. Extend the signatures
@@ -70,6 +71,8 @@
 # categorial formalisms. Add either with `qvr add` from the
 # [package index](https://quivers.dev/packages/).
 
+import std.grammar as G
+
 #! A category written out: an atom by its name, X/Y as `Over(X, Y)`, X\Y
 #! as `Under(X, Y)`, and the product of X and Y as `Times(X, Y)`.
 #! example "a transitive verb":
@@ -77,9 +80,9 @@
 #!     expect not (Over(Atom("S"), Atom("NP")) == Under(Atom("S"), Atom("NP")))
 export family Category : Type deriving (Eq, Ord, Show)
     constructor Atom : String -> Category
-    constructor Over : Category * Category -> Category
-    constructor Under : Category * Category -> Category
-    constructor Times : Category * Category -> Category
+    constructor Over : Category, Category -> Category
+    constructor Under : Category, Category -> Category
+    constructor Times : Category, Category -> Category
 
 #! The clause quoting the item constructor `constructor` as `Atom(label)`.
 export meta define atom(constructor : String, label : String) : MorphClause !{} =
@@ -113,7 +116,8 @@ export index Dir = Fwd | Bwd
 #! The sentence category, the slashes, and the chart item every categorial
 #! grammar shares.
 export deduction signature Categorial
-    atoms S, Fwd, Bwd, span
+    extends G.Chart
+    atoms Fwd, Bwd
 
 #! Reification: a deduction extending `Reified` quotes its chart items as
 #! `Category` values, and gives a clause for each atom it adds.

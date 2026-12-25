@@ -11,6 +11,7 @@ from torch.distributions import Distribution, constraints
 from torch.distributions.utils import lazy_property
 
 from quivers._positions import demand
+from quivers._simplex import demand_simplex
 from quivers.continuous._simplex_sampling import _dirichlet_weights
 from quivers.continuous._closed_probability import (
     ClosedBinomial,
@@ -258,10 +259,17 @@ class Multinomial(Distribution):
         self.total_count, parameter = _count_parameters(total_count, vector)
         self._from_probs = probs is not None
         self._parameter = parameter
+        # The precision the vector was computed in sets the simplex
+        # tolerance, which the Float64 promotion of the parameter hides.
+        self._precision = (
+            vector.dtype
+            if isinstance(vector, Tensor) and vector.is_floating_point()
+            else torch.float64
+        )
         # Validate the original representation before zero-trial masking.
         with torch.no_grad():
             if probs is not None:
-                _ValidatedCategorical(probs=parameter)
+                demand_simplex(parameter, "Multinomial", "probs", self._precision)
             else:
                 valid = torch.isfinite(parameter) | (parameter == -torch.inf)
                 demand(
@@ -293,11 +301,14 @@ class Multinomial(Distribution):
         """
         parameter = self._parameter
         if active is not None:
+            # An inactive row reads the uniform point, which is on the simplex.
             parameter = torch.where(
-                active.unsqueeze(-1), parameter, 1.0 if self._from_probs else 0.0
+                active.unsqueeze(-1),
+                parameter,
+                1.0 / parameter.shape[-1] if self._from_probs else 0.0,
             )
         return (
-            _ValidatedCategorical(probs=parameter)
+            _ValidatedCategorical(probs=parameter, precision=self._precision)
             if self._from_probs
             else _ValidatedCategorical(logits=parameter)
         )
@@ -339,11 +350,12 @@ class Multinomial(Distribution):
         Multinomial
             Expanded distribution with unchanged category count.
         """
-        new = self._get_checked_instance(type(self), _instance)
+        new = cast(Multinomial, self._get_checked_instance(type(self), _instance))
         batch_shape = torch.Size(batch_shape)
         new.total_count = self.total_count.expand(batch_shape)
         new._parameter = self._parameter.expand(*batch_shape, *self.event_shape)
         new._from_probs = self._from_probs
+        new._precision = self._precision
         Distribution.__init__(new, batch_shape, self.event_shape, validate_args=False)
         new._validate_args = self._validate_args
         return new

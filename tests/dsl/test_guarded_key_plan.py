@@ -44,7 +44,7 @@ define read_form(item : Forms.Item) : Forms.Item !{} =
 
 
 def _source(accepts_off):
-    first_program = "program raw : Token -> Result"
+    first_program = "program raw :"
     declarations, programs = guarded_source("item", accepts_off).split(first_program, 1)
     return (
         declarations.replace(
@@ -53,8 +53,9 @@ def _source(accepts_off):
             "|- span(I, J, B, plain)\n    lexicon",
         )
         + KEY
-        + first_program
-        + programs.replace('"item"', "read_form")
+        + (first_program + programs)
+        .replace('"item"', "read_form")
+        .replace("-> Forms.Outcomes", "-> Forms.read_form.Outcomes")
     )
 
 

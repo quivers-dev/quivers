@@ -18,16 +18,20 @@ from collections.abc import Callable, Mapping
 import pytest
 import torch
 
+from quivers._domain_errors import ParameterDomainError
 from quivers.continuous.parameter_parts import stack_parameters
 from quivers.continuous.plate import VectorisedObserve
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.effects import forward_plan
 from quivers.effects.do import do
 from quivers.effects.forward_plan import ForwardPlan, compiled_forward
 from quivers.effects.interpreter import REFERENCE_EVALUATOR
 from quivers.inference.trace import trace
+from quivers.qiec.kinds import NAT
+from quivers.qiec.types import IndexLiteral
 
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -42,35 +46,28 @@ _CORPORA = (
 )
 
 
-def _compiles_to_program(path: pathlib.Path) -> bool:
-    """Whether a fixture compiles to a module that exports a program.
+_NO_PROGRAM: dict[str, str] = {
+    "composition_decl": "line 6, col 0: composition 'log_prob': missing required "
+    "entries ['join', 'tensor_op']",
+    "morphism_decl_init_family": "line 3, col 42: morphism 'prior': option 'scale' "
+    "is not read by role=kernel",
+    "option_flag": "line 6, col 42: sample step: unknown option 'learnable'",
+    "option_number": "line 3, col 43: morphism 'kernel': option 'scale' is not read "
+    "by role=kernel",
+    "qiec_computation_decl": "",
+    "qiec_effectful_computation": "",
+    "qiec_weight_primitives": "",
+}
+"""The fixtures that give no program to run, by name.
 
-    The corpora hold fixtures that exercise compile errors and exports of
-    other kinds; a forward run needs a program.
+Each has the error its compilation stops at, or nothing where the module
+compiles and exports no program."""
 
-    Parameters
-    ----------
-    path : pathlib.Path
-        The fixture.
-
-    Returns
-    -------
-    bool
-        Whether its export is a `MonadicProgram`.
-    """
-    try:
-        exported = loads(path.read_text()).morphism
-    except CompileError:
-        return False
-    return isinstance(exported, MonadicProgram)
-
-
-_FIXTURES = sorted(
-    path
-    for corpus in _CORPORA
-    for path in (_ROOT / corpus).glob("*.qvr")
-    if _compiles_to_program(path)
+_SOURCES = sorted(
+    path for corpus in _CORPORA for path in (_ROOT / corpus).glob("*.qvr")
 )
+
+_FIXTURES = [path for path in _SOURCES if path.stem not in _NO_PROGRAM]
 
 Output = torch.Tensor | dict[str, torch.Tensor]
 
@@ -169,6 +166,24 @@ def _runs(run: Callable[[], Output], seed: int, count: int) -> list[Output] | Ex
         return error
 
 
+@pytest.mark.parametrize("name", sorted(_NO_PROGRAM))
+def test_a_fixture_without_a_program_is_pinned_to_its_reason(name: str) -> None:
+    """A fixture no test here runs has an error, or a module without a program.
+
+    Parameters
+    ----------
+    name : str
+        The fixture's name.
+    """
+    (path,) = (path for path in _SOURCES if path.stem == name)
+    if _NO_PROGRAM[name]:
+        with pytest.raises(CompileError) as refused:
+            loads(path.read_text())
+        assert str(refused.value).startswith(_NO_PROGRAM[name])
+    else:
+        assert loads(path.read_text()).morphism is None
+
+
 @pytest.mark.parametrize("path", _FIXTURES, ids=lambda path: path.stem)
 def test_runs_equal_the_machine(path: pathlib.Path) -> None:
     """Consecutive runs from a seed equal the machine's, or both raise alike.
@@ -199,7 +214,9 @@ _REGRESSION = """
 object Row : FinSet 6
 object Column : FinSet 3
 
-program regression(design : Real[Fin Row, Fin Column]) : Row -> Row
+object Values : Real 1
+
+program regression(design : Real[Fin Row, Fin Column]) : Row -> Values
     let beta : Column <- sample Normal(loc=0.0, scale=1.0)
     let mean = matmul(design, beta)
     let sigma <- sample LogNormal(loc=0.0, scale=0.5)
@@ -394,6 +411,33 @@ def test_shared_draw_replays_new_data_and_rechecks_layout(
             assert calls == expected_calls
 
 
+def test_sampling_and_full_traces_share_a_guarded_draw(regression, monkeypatch):
+    """Keep bindings and site values on replay in either folding mode."""
+    program, x, data = regression
+    count = 6
+    with torch.no_grad(), torch.random.fork_rng(devices=[]):
+        program.rsample(x, sample_shape=torch.Size([count]), observations=data)
+        plan = compiled_forward(program, x, data)
+        assert isinstance(plan, ForwardPlan)
+        given = {"design": -data["design"]}
+
+        def unexpected(*args):
+            pytest.fail("the shared layout should already be prepared")
+
+        monkeypatch.setattr(forward_plan, "_mapped_layout", unexpected)
+        for fold in (False, True):
+            torch.manual_seed(239)
+            expected = plan.run_mapped(x, given, {"design": False}, count, fold)
+            state = torch.get_rng_state()
+            torch.manual_seed(239)
+            actual = forward_plan.forward_runs(program, x, given, count, fold=fold)
+            assert not isinstance(actual, str)
+            assert actual[-1] == expected[-1]
+            for got, want in zip(actual[:-1], expected[:-1], strict=True):
+                assert _same(got, want)
+            assert torch.equal(torch.get_rng_state(), state)
+
+
 def test_explicit_per_run_flags_do_not_install_a_shared_replay(
     regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
 ) -> None:
@@ -408,11 +452,14 @@ def test_explicit_per_run_flags_do_not_install_a_shared_replay(
     assert forward_plan._PREPARED[program].mapped is None
 
 
-def test_a_mapped_plan_rechecks_external_indices() -> None:
-    """Values at a warm layout still pass the external index check."""
+@pytest.mark.parametrize("shape", [torch.Size(), torch.Size([3])])
+def test_a_mapped_plan_rechecks_external_indices(shape: torch.Size) -> None:
+    """Both a changed value and a changed declaration can invalidate an index."""
     program = _program("""
 object One : FinSet 1
-program lookup(table : Real[Fin 3], i : Int) : One -> One
+object Values : Real 1
+
+program lookup(table : Real[Fin 3], i : Int) : One -> Values
     let loc = table[i]
     observe y : One <- Normal(loc=loc, scale=1.0)
     return y
@@ -420,10 +467,14 @@ export lookup
 """)
     assert "i" in program.host_index_bounds
     run = _input(program)
-    shape = torch.Size([3])
     data = {"table": torch.tensor([6.0, 8.0, 9.0]), "i": torch.tensor(2)}
     assert isinstance(program.rsample(run, shape, observations=data), torch.Tensor)
     data["i"].fill_(3)
+    with pytest.raises(ValueError, match=r"index datum 'i' must contain indices"):
+        program.rsample(run, shape, observations=data)
+    data["i"].fill_(2)
+    assert isinstance(program.rsample(run, shape, observations=data), torch.Tensor)
+    program.host_index_bounds = {"i": (IndexLiteral(value=2, sort=NAT),)}
     with pytest.raises(ValueError, match=r"index datum 'i' must contain indices"):
         program.rsample(run, shape, observations=data)
 
@@ -511,21 +562,34 @@ def test_a_draw_its_family_refuses_is_refused() -> None:
     """
     source = """
 object Obs : FinSet 3
-program uniform_fixture : Obs -> Obs
-    observe y : Obs <- Uniform(low=1.0, high=0.0)
+object Values : Real 1
+
+program uniform_fixture : Obs -> Values
+    let upper <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Obs <- Uniform(low=1.0, high=upper)
     return y
 export uniform_fixture
 """
+    with pytest.raises(QiecDiagnosticError, match="Uniform low must be below high"):
+        _program(source.replace("high=upper", "high=0.0"))
     program = _program(source)
     x = _input(program)
-    expected = _runs(
-        lambda: REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), None),
-        0,
-        1,
-    )
-    actual = _runs(lambda: program.rsample(x), 0, 1)
-    assert isinstance(expected, Exception)
-    assert type(actual) is type(expected)
+    # The first Normal draw falls below one at seed 1 and above it at seed 0.
+    for seed in (1, 0):
+        expected = _runs(
+            lambda: REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), None),
+            seed,
+            1,
+        )
+        actual = _runs(lambda: program.rsample(x), seed, 1)
+        if seed == 1:
+            assert isinstance(expected, ParameterDomainError)
+            assert "Uniform low must be below high" in str(expected)
+            assert type(actual) is type(expected)
+            assert str(actual) == str(expected)
+        else:
+            assert isinstance(expected, list) and isinstance(actual, list)
+            assert _same(actual[0], expected[0])
 
 
 def test_an_observation_draws_at_its_parts_as_at_its_packed_parameters(

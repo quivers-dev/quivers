@@ -137,7 +137,7 @@ def log_atom_mass(distribution, value):
             [
                 math.log(w) + log_atom_mass(c, value)
                 for w, c in zip(
-                    rf._mixture_weights(arguments),
+                    rf._mixture_weights(arguments, "Mixture"),
                     rf._components(arguments, name),
                     strict=True,
                 )

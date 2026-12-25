@@ -19,9 +19,10 @@ from pathlib import Path
 
 import pytest
 
-from quivers.cli.migrations import compose_migration
+from quivers.cli.migrations import compose_unit_migration
 from quivers.cli.migrations._common import parse_validated_source
 from quivers.cli.migrations._features import tree_signature
+from quivers.cli.migrations._unit import MigrationUnit
 from quivers.experiments import (
     ExperimentError,
     lock_experiment,
@@ -335,11 +336,31 @@ experiment pathed
 """
 
 
-def test_the_dotted_spelling_parses_at_the_released_grammar_and_migrates_unchanged() -> (
-    None
-):
-    """Each spelling parses at v0.86.0 and at the working grammar, unchanged."""
+def test_the_dotted_spelling_parses_at_the_released_grammar_and_migrates_unchanged(
+    tmp_path: Path,
+) -> None:
+    """Each spelling parses at v0.86.0 and at the working grammar, unchanged.
+
+    The reader is migrated with the module it imports, as one unit: the hop
+    reads what each name refers to.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        The project directory.
+    """
     released = parse_validated_source("v0.86.0", PROBE.encode())
     working = parse_validated_source("HEAD", PROBE.encode())
     assert tree_signature(released) == tree_signature(working)
-    assert compose_migration("v0.86.0", "HEAD")(PROBE.encode()) == PROBE.encode()
+    study = tmp_path / "studies" / "example" / "study.qvr"
+    unit = MigrationUnit.of(
+        (
+            (str(study), STUDY.encode()),
+            (str(tmp_path / "reader.qvr"), PROBE.encode()),
+        ),
+        roots=(str(tmp_path),),
+    )
+    result = compose_unit_migration("v0.86.0", "HEAD")(unit)
+    assert {item.path: item.source for item in result.files}[
+        str(tmp_path / "reader.qvr")
+    ] == PROBE.encode()

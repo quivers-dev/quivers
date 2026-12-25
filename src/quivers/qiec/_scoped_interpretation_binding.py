@@ -99,8 +99,8 @@ class ScopedInterpretationBinding(QiecModel):
         root = computations.get(self.computation)
         if root is None or self.judgment not in presentation.judgments_by_id:
             raise RuleError("unknown scoped interpretation root or judgment")
-        expected_id = InterpretationId.derive(
-            module.module, root.name, "scoped-interpretation"
+        expected_id = InterpretationId.owned(
+            module.module, root.name, root.name, "scoped-interpretation"
         )
         if interpretation.id != expected_id:
             raise RuleError(

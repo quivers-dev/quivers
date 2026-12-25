@@ -39,7 +39,9 @@ define trajectory(ts : Real[Fin {_STEPS}], x0 : Real[Fin 1]) : Real[Fin {_STEPS}
     let xs <- O.rk4[1, {_STEPS}](logistic, x0, ts)
     return xs
 
-program growth(ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> One
+object Values : Real 1
+
+program growth(ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> Values
     let path <- trajectory(ts, x0)
     let level = map(path, row -> row[0])
     let w <- sample Normal(loc=0.0, scale=1.0)
@@ -180,7 +182,9 @@ where
     define field(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
         return x * (rate - x) - t
 
-program score(rate : Real, ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> One
+object Values : Real 1
+
+program score(rate : Real, ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> Values
     let path <- trajectory(rate, ts, x0)
     let level = map(path, row -> row[0])
     let w <- sample Normal(loc=0.0, scale=1.0)

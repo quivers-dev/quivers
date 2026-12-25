@@ -3,7 +3,7 @@
 The reference machine computes with tensors (`quivers.qiec.numbers`). A run
 whose [`NumberDomain`][quivers.qiec.numbers.NumberDomain] is exact carries
 its ``Real`` and ``LogWeight`` values as `RationalTensor`: a tensor whose
-entries are exact rational numbers (`fractions.Fraction`). The machine is the
+entries are signed infinities or exact rational numbers (`fractions.Fraction`). The machine is the
 same machine; only its numbers differ. Every tensor operation that reaches a
 rational tensor is evaluated exactly when the [field of rational
 numbers](https://en.wikipedia.org/wiki/Rational_number) is closed under it
@@ -18,9 +18,7 @@ Integers and truth values are exact in every run, so they stay ordinary
 ``int64`` and ``bool`` tensors; an operation mixing one with a rational tensor
 reads its entries exactly. A floating operand that is not a rational tensor
 carries no record of how it was rounded, so it is admitted only when every
-entry is an integer, which a floating format holds exactly: the zeros, ones
-and unit constants that machine code writes. Any other floating operand is
-refused.
+entry is integral or infinite. A comparison can also test against NaN.
 
 A host float enters an exact run as the shortest decimal that rounds to it
 (`decimal_fraction`): the literal ``0.1`` is the rational ``1/10``, not the
@@ -31,7 +29,9 @@ of at most fifteen significant digits.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from enum import Enum
 from fractions import Fraction
+from functools import total_ordering
 import math
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -54,8 +54,8 @@ type Entries = npt.NDArray[np.object_]
 type ExactScalar = Fraction | int | bool
 """A host scalar an exact run reads without rounding."""
 
-type HostRational = Fraction | tuple["HostRational", ...]
-"""A rational tensor as host data: a fraction, or nested tuples of them."""
+type HostRational = Fraction | float | tuple["HostRational", ...]
+"""A rational tensor as host data: fractions and signed infinities, possibly nested."""
 
 type ExactInput = Entries | Fraction | int | float | bool | Sequence["ExactInput"]
 """Entries a rational tensor is built from: numbers (a float read by
@@ -174,6 +174,81 @@ class InexactOperation(ArithmeticError):
         self.reason = reason
 
 
+@total_ordering
+class _Infinity(Enum):
+    """The two endpoints of the extended rationals.
+
+    Python promotes a fraction paired with a float to a float before
+    arithmetic. A separate endpoint keeps even a fraction outside the
+    floating range exact. Object arrays then use these same rules for
+    scalar operations, reductions, and matrix products.
+    """
+
+    NEGATIVE = -math.inf
+    POSITIVE = math.inf
+
+    def __float__(self) -> float:
+        return self.value
+
+    def __int__(self) -> int:
+        raise InexactOperation("int", "an infinity has no integer value")
+
+    def __lt__(self, other: Fraction | int | _Infinity) -> bool:
+        return self is _Infinity.NEGATIVE and other is not self
+
+    def __neg__(self) -> _Infinity:
+        return _Infinity(-self.value)
+
+    def __abs__(self) -> _Infinity:
+        return _Infinity.POSITIVE
+
+    def __add__(self, other: Fraction | int | _Infinity) -> _Infinity:
+        if other is -self:
+            raise InexactOperation("add", "opposite infinities have no sum")
+        return self
+
+    __radd__ = __add__
+
+    def __sub__(self, other: Fraction | int | _Infinity) -> _Infinity:
+        if other is self:
+            raise InexactOperation("sub", "equal infinities have no difference")
+        return self
+
+    def __rsub__(self, other: Fraction | int) -> _Infinity:
+        return -self
+
+    def __mul__(self, other: Fraction | int | _Infinity) -> _Infinity:
+        if other == 0:
+            raise InexactOperation("mul", "zero times an infinity is undefined")
+        return -self if other < 0 else self
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, other: Fraction | int | _Infinity) -> _Infinity:
+        if isinstance(other, _Infinity) or other == 0:
+            raise InexactOperation("div", "an infinity needs a finite nonzero divisor")
+        return -self if other < 0 else self
+
+    def __rtruediv__(self, other: Fraction | int) -> Fraction:
+        return Fraction(0)
+
+
+def _entry(value: ExactScalar | float | _Infinity) -> Fraction | _Infinity:
+    if isinstance(value, _Infinity):
+        return value
+    if isinstance(value, float) and math.isinf(value):
+        return _Infinity(value)
+    return exact_scalar(value)
+
+
+def _finite(operation: str, entries: Entries) -> Entries:
+    if any(isinstance(item, _Infinity) for item in entries.flat):
+        raise InexactOperation(
+            operation, "an infinite operand has no finite quotient and remainder"
+        )
+    return entries
+
+
 def decimal_fraction(value: float) -> Fraction:
     """The rational a host float stands for: its shortest decimal.
 
@@ -217,7 +292,7 @@ def exact_scalar(value: ExactScalar | float) -> Fraction:
 
 
 def _fraction_array(values: ExactInput) -> Entries:
-    """An object array whose every entry is a fraction.
+    """An object array of extended rationals.
 
     Parameters
     ----------
@@ -227,10 +302,10 @@ def _fraction_array(values: ExactInput) -> Entries:
     Returns
     -------
     Entries
-        The array, each entry converted by `exact_scalar`.
+        The array, with finite entries stored as fractions.
     """
     array = np.asarray(values, dtype=object)
-    flat = [exact_scalar(item) for item in array.reshape(-1)]
+    flat = [_entry(item) for item in array.reshape(-1)]
     result = np.empty(len(flat), dtype=object)
     result[:] = flat
     return result.reshape(array.shape)
@@ -417,7 +492,7 @@ class RationalTensor(torch.Tensor):
         return result
 
 
-def _nested(array: Entries | Fraction | int) -> HostRational:
+def _nested(array: Entries | Fraction | int | _Infinity) -> HostRational:
     """An object array, or one of its entries, as nested tuples of fractions.
 
     Parameters
@@ -431,10 +506,12 @@ def _nested(array: Entries | Fraction | int) -> HostRational:
     HostRational
         A fraction for an entry or a zero-dimensional array.
     """
+    if isinstance(array, _Infinity):
+        return float(array)
     if not isinstance(array, np.ndarray):
         return exact_scalar(array)
     if array.ndim == 0:
-        return exact_scalar(array.item())
+        return _nested(array.item())
     return tuple(_nested(item) for item in array)
 
 
@@ -451,7 +528,7 @@ def _render(value: HostRational) -> str:
     str
         The text.
     """
-    if isinstance(value, Fraction):
+    if not isinstance(value, tuple):
         return str(value)
     return "[" + ", ".join(_render(item) for item in value) + "]"
 
@@ -473,33 +550,35 @@ def entries_of(value: DispatchArgument) -> Entries:
     Raises
     ------
     InexactOperation
-        If a floating operand has an entry that is not an integer, an
-        infinity and a NaN included, or the operand is not a number.
+        If a floating operand has a NaN or a finite nonintegral entry,
+        or the operand is not a number.
     """
     if isinstance(value, RationalTensor):
         return value.entries
     if isinstance(value, torch.Tensor):
         host = value.detach().cpu()
         if host.is_floating_point():
-            if not bool(torch.all(torch.isfinite(host))):
-                # An infinity equals its own truncation, but no integer is
-                # infinite, and its cast to int64 is the machine's choice.
-                raise InexactOperation(
-                    "float",
-                    "a floating tensor with an infinite or NaN entry is not "
-                    "a tensor of rational numbers",
-                )
+            if bool(torch.any(torch.isnan(host))):
+                raise InexactOperation("float", "a NaN entry has no exact value")
             if not bool(torch.all(host == torch.trunc(host))):
                 raise InexactOperation(
                     "float",
                     "a floating tensor whose entries are not all integers "
                     "carries rounding an exact run cannot account for",
                 )
-            return _fraction_array(host.to(torch.int64).tolist())
+            # Casting to int64 would change both infinities and integers
+            # outside its range. Convert each integral float directly.
+            return _fraction_array(
+                np.vectorize(lambda x: x if math.isinf(x) else int(x), otypes=[object])(
+                    host.tolist()
+                )
+            )
         if host.is_complex():
             raise InexactOperation("complex", "a complex tensor is not rational")
         return _fraction_array(host.to(torch.int64).tolist())
     if isinstance(value, float):
+        if math.isinf(value):
+            return _fraction_array(value)
         if not value.is_integer():
             raise InexactOperation(
                 "float",
@@ -623,7 +702,11 @@ def _div(
     *,
     rounding_mode: str | None = None,
 ) -> RationalTensor:
-    quotient = entries_of(left) / _nonzero_divisor(entries_of(right))
+    a, b = entries_of(left), _nonzero_divisor(entries_of(right))
+    if rounding_mode is not None:
+        _finite("div", a)
+        _finite("div", b)
+    quotient = a / b
     if rounding_mode is None:
         return _wrap(quotient)
     if rounding_mode == "trunc":
@@ -633,19 +716,22 @@ def _div(
 
 def _remainder(left: DispatchArgument, right: DispatchArgument) -> RationalTensor:
     divisor = _nonzero_divisor(entries_of(right))
-    return _wrap(entries_of(left) % divisor)
+    return _wrap(_finite("remainder", entries_of(left)) % _finite("remainder", divisor))
 
 
 def _fmod(left: DispatchArgument, right: DispatchArgument) -> RationalTensor:
-    dividend = entries_of(left)
-    divisor = _nonzero_divisor(entries_of(right))
+    dividend = _finite("fmod", entries_of(left))
+    divisor = _finite("fmod", _nonzero_divisor(entries_of(right)))
     truncated = np.vectorize(math.trunc, otypes=[object])(dividend / divisor)
     return _wrap(dividend - truncated * divisor)
 
 
 def _power(base: DispatchArgument, exponent: DispatchArgument) -> RationalTensor:
     powers = entries_of(exponent)
-    if any(item.denominator != 1 for item in powers.reshape(-1)):
+    if any(
+        isinstance(item, Fraction) and item.denominator != 1
+        for item in powers.reshape(-1)
+    ):
         raise InexactOperation(
             "pow",
             "a rational power with a fractional exponent is in general irrational",
@@ -655,9 +741,21 @@ def _power(base: DispatchArgument, exponent: DispatchArgument) -> RationalTensor
         raise InexactOperation(
             "pow", "zero to a negative power is not a rational number"
         )
-    return _wrap(
-        np.vectorize(lambda b, e: b ** int(e), otypes=[object])(bases, exponents)
-    )
+
+    def power(b: Fraction | _Infinity, e: Fraction | _Infinity) -> Fraction | _Infinity:
+        if isinstance(e, _Infinity):
+            if abs(b) < 1:
+                return Fraction(0) if e > 0 else _Infinity.POSITIVE
+            if b > 1:
+                return _Infinity.POSITIVE if e > 0 else Fraction(0)
+            raise InexactOperation("pow", "no unique limit at an infinite exponent")
+        if isinstance(b, _Infinity):
+            if e <= 0:
+                return Fraction(int(e == 0))
+            return b if int(e) % 2 else _Infinity.POSITIVE
+        return b ** int(e)
+
+    return _wrap(np.vectorize(power, otypes=[object])(bases, exponents))
 
 
 def _unary(function: Callable[[Fraction], Fraction | int]) -> Operation:
@@ -688,11 +786,22 @@ def _reciprocal(value: DispatchArgument) -> RationalTensor:
     return _wrap(Fraction(1) / _nonzero_divisor(entries_of(value)))
 
 
+def _fractional_part(item: Fraction | _Infinity) -> Fraction:
+    if isinstance(item, _Infinity):
+        raise InexactOperation("frac", "an infinity has no fractional part")
+    return item - math.trunc(item)
+
+
 def _round(value: DispatchArgument, *, decimals: int = 0) -> RationalTensor:
     scale = Fraction(10) ** decimals
     return _wrap(
         np.vectorize(
-            lambda item: Fraction(round(item * scale)) / scale, otypes=[object]
+            lambda item: (
+                item
+                if isinstance(item, _Infinity)
+                else Fraction(round(item * scale)) / scale
+            ),
+            otypes=[object],
         )(entries_of(value))
     )
 
@@ -742,13 +851,13 @@ def _comparand(value: DispatchArgument) -> Entries:
         If a finite floating entry is not an integer, or the operand is not
         a number.
     """
+    if isinstance(value, RationalTensor):
+        return np.vectorize(
+            lambda x: float(x) if isinstance(x, _Infinity) else x, otypes=[object]
+        )(value.entries)
     if isinstance(value, float) and not math.isfinite(value):
         return np.asarray(value, dtype=object)
-    if (
-        isinstance(value, torch.Tensor)
-        and not isinstance(value, RationalTensor)
-        and value.is_floating_point()
-    ):
+    if isinstance(value, torch.Tensor) and value.is_floating_point():
         host = value.detach().cpu()
         finite = torch.isfinite(host)
         if not bool(finite.all()):
@@ -830,7 +939,7 @@ def _to_copy(
         return _truth(np.vectorize(lambda item: item != 0, otypes=[bool])(entries))
     if dtype.is_complex:
         raise InexactOperation("to", "a complex dtype is not rational")
-    return _integers(np.vectorize(math.trunc, otypes=[object])(entries)).to(dtype)
+    return _integers(np.vectorize(int, otypes=[object])(entries)).to(dtype)
 
 
 def _axes(dims: DispatchArgument, rank: int) -> tuple[int, ...]:
@@ -1362,11 +1471,11 @@ _OPERATIONS: Mapping[str, Operation] = MappingProxyType(
         "sgn": _unary(_sign),
         "reciprocal": _reciprocal,
         "square": _unary(lambda item: item * item),
-        "floor": _unary(math.floor),
-        "ceil": _unary(math.ceil),
-        "trunc": _unary(math.trunc),
-        "fix": _unary(math.trunc),
-        "frac": _unary(lambda item: item - math.trunc(item)),
+        "floor": _unary(lambda x: x if isinstance(x, _Infinity) else math.floor(x)),
+        "ceil": _unary(lambda x: x if isinstance(x, _Infinity) else math.ceil(x)),
+        "trunc": _unary(lambda x: x if isinstance(x, _Infinity) else math.trunc(x)),
+        "fix": _unary(lambda x: x if isinstance(x, _Infinity) else math.trunc(x)),
+        "frac": _unary(_fractional_part),
         "round": _round,
         "relu": _unary(lambda item: max(item, Fraction(0))),
         "eq": _compare(lambda a, b: a == b),
@@ -1376,10 +1485,10 @@ _OPERATIONS: Mapping[str, Operation] = MappingProxyType(
         "gt": _compare(lambda a, b: a > b),
         "ge": _compare(lambda a, b: a >= b),
         "isnan": _predicate(False),
-        "isinf": _predicate(False),
-        "isposinf": _predicate(False),
-        "isneginf": _predicate(False),
-        "isfinite": _predicate(True),
+        "isinf": lambda x: _truth(np.abs(_comparand(x)) == math.inf),
+        "isposinf": lambda x: _truth(_comparand(x) == math.inf),
+        "isneginf": lambda x: _truth(_comparand(x) == -math.inf),
+        "isfinite": lambda x: _truth(np.abs(_comparand(x)) != math.inf),
         "signbit": _signbit,
         "where": _where,
         "clamp": _clamp,

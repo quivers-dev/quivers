@@ -6,9 +6,9 @@ import pytest
 import torch
 
 from quivers.dsl import loads
-from quivers.effects.checked_program import CheckedProgram
 from quivers.qiec.evaluator import EvaluationError
 from quivers.special._native_library import native_operator
+from tests.dsl._checked_runtime import checked_program
 
 _CAPTURED = """object Run : FinSet 1
 object Out : Real 2
@@ -17,7 +17,7 @@ define reduce(starts : Real[Fin 3], weights : Real[Fin 3], queries : Real[Fin 2]
     let config : {use : Bool, rate : Real} = {use = chosen, rate = scale}
     let basis = lag -> [select(config.use, config.rate, 1.0) * sqrt(lag)]
     let result = ordered_window_sum(starts, starts, weights, queries, 1.0, 0.0, 1.0, false, initial, basis)
-    return flatten(result)
+    return for q : Fin 2. result[q, 0]
 
 program run(starts : Real[Fin 3], weights : Real[Fin 3], queries : Real[Fin 2], scale : Real, chosen : Bool, initial : Real[Fin 1]) : Run -> Out
     let value <- reduce(starts, weights, queries, scale, chosen, initial)
@@ -28,8 +28,7 @@ export run
 
 
 def test_window_visits_active_lags_and_rebinds_captured_records() -> None:
-    model = loads(_CAPTURED).morphism
-    assert isinstance(model, CheckedProgram)
+    model = checked_program(_CAPTURED)
     domain = torch.zeros((1, 1), dtype=torch.float64)
     starts = torch.tensor([1.0, 3.0, 5.0], dtype=torch.float64)
     weights = torch.tensor([1.0, -2.0, 4.0], dtype=starts.dtype)
@@ -97,8 +96,7 @@ def test_window_propagates_failure_from_an_active_lag() -> None:
         "chosen": torch.tensor(False),
         "initial": torch.zeros(1, dtype=domain.dtype),
     }
-    model = loads(source).morphism
-    assert isinstance(model, CheckedProgram)
+    model = checked_program(source)
     with pytest.raises(EvaluationError, match="sqrt is applied outside its domain"):
         model.rsample(domain, observations=given)
 

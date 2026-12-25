@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import functools
 import hashlib
 import os
 import platform
@@ -10,10 +11,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import warnings
 from pathlib import Path
 
 import panproto
+from panproto._native import AstParserRegistry
 
 from quivers._atomic import exclusive_file_lock
 from quivers._grammar_manifest import (
@@ -25,10 +28,15 @@ from quivers._grammar_manifest import (
     verify_snapshot,
 )
 from quivers.cli.migrations._assets import candidate_vcs_roots, is_packaged_vcs_path
-from quivers._grammar_build import _validate_native_manifest
+from quivers._grammar_build import (
+    _architecture_flags,
+    _require_target_architectures,
+    _validate_native_manifest,
+)
 
-_LIB_KEEPALIVE: dict[str, ctypes.CDLL] = {}
-_REGISTRIES: dict[str, object] = {}
+#: The library of each loaded snapshot, held while its parser is.
+_LIBRARIES: dict[str, ctypes.CDLL] = {}
+_LOCK = threading.RLock()
 
 
 class HistoricalGrammarUnavailable(RuntimeError):
@@ -126,7 +134,9 @@ def _compile_command(
     On macOS the system compiler is a universal binary that builds for
     the architecture of the process that runs it, which need not be the
     interpreter's own (a build started under Rosetta, say); the command
-    names the interpreter's architecture so the library always loads.
+    names the architecture so the library always loads: ``machine`` when
+    it is given, else ``ARCHFLAGS`` or the interpreter's architecture, as
+    the current parser's build names it.
 
     Parameters
     ----------
@@ -141,8 +151,8 @@ def _compile_command(
     platform_name : str | None
         The platform, ``sys.platform`` by default.
     machine : str | None
-        The architecture the library is loaded on,
-        ``platform.machine()`` by default.
+        The architecture the library is loaded on; by default the current
+        parser build's (``ARCHFLAGS``, else ``platform.machine()``).
 
     Returns
     -------
@@ -150,7 +160,6 @@ def _compile_command(
         The command.
     """
     platform_name = platform_name or sys.platform
-    machine = machine or platform.machine()
     compiler_name = Path(compiler).name.lower()
     if platform_name == "win32" and compiler_name in {"cl", "cl.exe"}:
         return [
@@ -167,7 +176,9 @@ def _compile_command(
     if platform_name != "win32":
         flags.append("-fPIC")
     if platform_name == "darwin":
-        flags.extend(["-arch", machine])
+        flags.extend(
+            ["-arch", machine] if machine is not None else _architecture_flags()
+        )
     return [
         compiler,
         *flags,
@@ -177,6 +188,35 @@ def _compile_command(
         "-o",
         str(output),
     ]
+
+
+def _loadable(library: Path, revision: str) -> Path:
+    """A cached historical parser, refused if it cannot load in this process.
+
+    Parameters
+    ----------
+    library : Path
+        The cached library.
+    revision : str
+        The grammar revision it parses.
+
+    Returns
+    -------
+    Path
+        The library.
+
+    Raises
+    ------
+    HistoricalGrammarUnavailable
+        If the library lacks an architecture this process needs.
+    """
+    try:
+        _require_target_architectures(library)
+    except OSError as error:
+        raise HistoricalGrammarUnavailable(
+            f"cached QVR parser {revision} cannot load here: {error}"
+        ) from error
+    return library
 
 
 def _compile_parser(snapshot_dir: Path, revision: str) -> Path:
@@ -199,7 +239,7 @@ def _compile_parser(snapshot_dir: Path, revision: str) -> Path:
     cache_dir.mkdir(parents=True, exist_ok=True)
     output = cache_dir / f"qvr{_shared_lib_extension()}"
     if output.is_file():
-        return output
+        return _loadable(output, revision)
 
     sources = [src_dir / "parser.c"]
     scanner = src_dir / "scanner.c"
@@ -207,7 +247,7 @@ def _compile_parser(snapshot_dir: Path, revision: str) -> Path:
         sources.append(scanner)
     with exclusive_file_lock(cache_dir / "build.lock"):
         if output.is_file():
-            return output
+            return _loadable(output, revision)
         build_dir = Path(tempfile.mkdtemp(prefix="build-", dir=cache_dir))
         temporary = build_dir / f"qvr{_shared_lib_extension()}"
         command = _compile_command(
@@ -226,6 +266,7 @@ def _compile_parser(snapshot_dir: Path, revision: str) -> Path:
             )
             if not temporary.is_file():
                 raise OSError(f"compiler did not create {temporary}")
+            _require_target_architectures(temporary)
             os.replace(temporary, output)
         except (OSError, subprocess.CalledProcessError) as exc:
             detail = (
@@ -262,47 +303,101 @@ def _library_for(snapshot_dir: Path, revision: str) -> Path:
     return _compile_parser(snapshot_dir, revision)
 
 
-def registry_for(revision: str) -> object:
-    """Return a panproto registry for an immutable grammar revision."""
-    if revision in _REGISTRIES:
-        return _REGISTRIES[revision]
+@functools.cache
+def _registry() -> AstParserRegistry:
+    """The registry that holds every snapshot's grammar.
 
-    snapshot_dir = _snapshot_dir(revision)
-    library_path = _library_for(snapshot_dir, revision)
-    library = ctypes.CDLL(str(library_path))
-    library.tree_sitter_qvr.argtypes = []
-    library.tree_sitter_qvr.restype = ctypes.c_void_p
-    language_ptr = library.tree_sitter_qvr()
-    if not language_ptr:
-        raise HistoricalGrammarUnavailable(
-            f"tree_sitter_qvr() returned NULL for {revision}",
-        )
+    A registry carries the parsers of all the languages panproto ships,
+    and the process does not get that memory back when it is dropped, so
+    the grammars share one.
 
-    src_dir = snapshot_dir / "source" / "src"
+    Returns
+    -------
+    AstParserRegistry
+        The registry.
+    """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        registry = panproto.AstParserRegistry()
-    registry.override_grammar(
-        name="qvr",
-        extensions=["qvr"],
-        language_ptr=language_ptr,
-        node_types=(src_dir / "node-types.json").read_bytes(),
-        grammar_json=(src_dir / "grammar.json").read_bytes(),
-    )
-    _LIB_KEEPALIVE[revision] = library
-    _REGISTRIES[revision] = registry
-    return registry
+        return panproto.AstParserRegistry()
 
 
-def parse(revision: str, source: bytes) -> object:
-    """Parse bytes through an immutable historical grammar."""
-    return registry_for(revision).lens("qvr").parse(source)
+def load(revision: str) -> str:
+    """Load the grammar of a revision, once for each parser snapshot.
+
+    Revisions with one parser snapshot share its grammar.
+
+    Parameters
+    ----------
+    revision : str
+        The grammar revision.
+
+    Returns
+    -------
+    str
+        The name the registry holds the grammar under.
+
+    Raises
+    ------
+    HistoricalGrammarUnavailable
+        If the snapshot is missing, fails its integrity check, or cannot
+        be compiled or loaded here.
+    """
+    snapshot_dir = _snapshot_dir(revision)
+    snapshot = snapshot_dir.name
+    protocol = f"qvr {snapshot}"
+    with _LOCK:
+        if snapshot in _LIBRARIES:
+            return protocol
+        library = ctypes.CDLL(str(_library_for(snapshot_dir, revision)))
+        library.tree_sitter_qvr.argtypes = []
+        library.tree_sitter_qvr.restype = ctypes.c_void_p
+        language_ptr = library.tree_sitter_qvr()
+        if not language_ptr:
+            raise HistoricalGrammarUnavailable(
+                f"tree_sitter_qvr() returned NULL for {revision}",
+            )
+        src_dir = snapshot_dir / "source" / "src"
+        _registry().override_grammar(
+            name=protocol,
+            extensions=["qvr"],
+            language_ptr=language_ptr,
+            node_types=(src_dir / "node-types.json").read_bytes(),
+            grammar_json=(src_dir / "grammar.json").read_bytes(),
+        )
+        _LIBRARIES[snapshot] = library
+    return protocol
+
+
+def parse(revision: str, source: bytes) -> panproto.Schema:
+    """Parse bytes through an immutable historical grammar.
+
+    Parameters
+    ----------
+    revision : str
+        The grammar revision.
+    source : bytes
+        The source.
+
+    Returns
+    -------
+    panproto.Schema
+        The parse, recovery vertices included.
+
+    Raises
+    ------
+    HistoricalGrammarUnavailable
+        If the revision's grammar cannot be loaded here.
+    """
+    protocol = load(revision)
+    # The registry takes no new grammar while a lens on it is held.
+    with _LOCK:
+        return _registry().lens(protocol).parse(source)
 
 
 __all__ = [
     "HistoricalGrammarUnavailable",
     "available_revisions",
     "grammar_identity",
+    "load",
     "parse",
-    "registry_for",
 ]

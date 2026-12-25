@@ -1,0 +1,170 @@
+[
+ {
+  "name": "the weighted multiple grammar of the gallery",
+  "source": "import std.semiring\n\n# Weighted Multiple Context-Free Grammar\n#\n# A multiple context-free grammar (MCFG) whose productions carry\n# learnable log-weights. A nonterminal of fan-out k of an MCFG derives a\n# k-tuple of strings, and a production combines its premises'\n# components by a linear yield function: every component is used\n# exactly once, in a fixed order. The fan-out one case is CFG.\n#\n# The grammar covers Swiss German cross-serial verb clusters\n# (Shieber 1985), the standard evidence that natural language is\n# not context-free. In\n#\n#     mer d'chind em Hans es huus lönd hälfe aastriiche\n#     we  the children(ACC) Hans(DAT) the house(ACC) let help paint\n#     \"we let the children help Hans paint the house\"\n#\n# the i-th noun phrase is the object of the i-th verb, and each\n# verb fixes its object's case: lönd (\"let\") and aastriiche\n# (\"paint\") take accusatives, hälfe (\"help\") a dative. The\n# dependencies cross rather than nest, and the case agreement makes\n# them visible in the string.\n#\n# The nonterminal vc of fan-out two pairs a run of objects with the run of\n# verbs that take them:\n#\n#     vc(I1, J1, I2, J2)   objects span [I1, J1), verbs span [I2, J2)\n#\n# vc_acc and vc_dat realize the yield function\n#\n#     VC(np x1, v x2) :- NP_c(np), V_c(v), VC(x1, x2)\n#\n# where the object np and the verb v agree in case c. The inner\n# item's two components are separated by the verb v, which this\n# rule places between them, so every vc item below the top of the\n# cluster is discontinuous: in the sentence above,\n# vc(4, 6, 8, 9) pairs \"es huus\" with \"aastriiche\". Prefixing\n# \"em Hans\" and \"hälfe\" yields vc(2, 6, 7, 9). The finite verb\n# \"lönd\" fills the remaining gap when fin_acc adds \"d'chind\".\n# Category bindings determine a rule's weight across positions.\n\nobject Term : FinSet 16\n\nobject LogWeight : Real 1\n\ndeduction WMCFG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=2]\n    atoms S, VC, Nom, Dat, Acc, DetDat, DetAcc, Noun, VDat, VAcc, VDatFin, VAccFin, span, mer, chind, em, es, hans, huus, loend, laa, haelfed, haelfe, aastriiche\n    constructor vc : Int * Int * Int * Int -> Item\n    # Noun phrases: the article carries the case.\n    rule dat_np : span(I, K, DetDat), span(K, J, Noun) |- span(I, J, Dat) #[learnable]\n    rule acc_np : span(I, K, DetAcc), span(K, J, Noun) |- span(I, J, Acc) #[learnable]\n    # Innermost object-verb pair: VC(np, v) :- NP_c(np), V_c(v).\n    rule vc_acc_base : span(I1, J1, Acc), span(I2, J2, VAcc) |- vc(I1, J1, I2, J2) #[learnable]\n    rule vc_dat_base : span(I1, J1, Dat), span(I2, J2, VDat) |- vc(I1, J1, I2, J2) #[learnable]\n    # VC(np x1, v x2) :- NP_c(np), V_c(v), VC(x1, x2).\n    rule vc_acc : span(I, J, Acc), vc(J, K, M, P), span(L, M, VAcc) |- vc(I, K, L, P) #[learnable]\n    rule vc_dat : span(I, J, Dat), vc(J, K, M, P), span(L, M, VDat) |- vc(I, K, L, P) #[learnable]\n    # The finite verb opens the cluster: VC(np x1 v x2) :- NP_c(np),\n    # Vfin_c(v), VC(x1, x2), a constituent of fan-out one.\n    rule fin_acc : span(I, J, Acc), vc(J, K, M, P), span(K, M, VAccFin) |- span(I, P, VC) #[learnable]\n    rule fin_dat : span(I, J, Dat), vc(J, K, M, P), span(K, M, VDatFin) |- span(I, P, VC) #[learnable]\n    rule clause : span(I, J, Nom), span(J, K, VC) |- span(I, K, S) #[learnable]\n    lexicon\n        \"mer\"        : Nom     = mer        #[learnable]\n        \"d'chind\"    : Acc     = chind      #[learnable]\n        \"em\"         : DetDat  = em         #[learnable]\n        \"es\"         : DetAcc  = es         #[learnable]\n        \"Hans\"       : Noun    = hans       #[learnable]\n        \"huus\"       : Noun    = huus       #[learnable]\n        \"lönd\"       : VAccFin = loend      #[learnable]\n        \"laa\"        : VAcc    = laa        #[learnable]\n        \"hälfed\"     : VDatFin = haelfed    #[learnable]\n        \"hälfe\"      : VDat    = haelfe     #[learnable]\n        \"aastriiche\" : VAcc    = aastriiche #[learnable]\n\n# The grammar's contribution to a probabilistic program: parsing an\n# observed sentence and scoring the chart's goal weight adds the\n# inside log-weight log Z(s), summed over every derivation of S, to\n# the program's log-joint. The program returns that one real number,\n# so its codomain is LogWeight : Real 1.\nprogram score_sentence : Term -> LogWeight\n    let chart = parse(WMCFG, sentence)\n    score log_Z = chart.goal_weight()\n    return log_Z\n\nexport score_sentence\n",
+  "slots": [
+   [
+    49,
+    "vc",
+    0,
+    "Nat"
+   ],
+   [
+    49,
+    "vc",
+    1,
+    "Nat"
+   ],
+   [
+    49,
+    "vc",
+    2,
+    "Nat"
+   ],
+   [
+    49,
+    "vc",
+    3,
+    "Nat"
+   ]
+  ]
+ },
+ {
+  "name": "the reference's calculus at line 266",
+  "source": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nimport std.semiring\n\nobject Domain : FinSet 1\n\nsyntax Logic\n    sorts\n        Term : object\n        Formula : object\n        Proof : object\n        Name : data\n    constructors\n        Con : Name -> Term\n        Rel : Name, Term, Term -> Formula\n        All : (x : Term).Formula -> Formula\n        Ax : Formula -> Proof\n        Gen : Proof -> Proof\n\ndeduction Checks[W = std.semiring.Boolean] : Domain -> Domain\n    constructor infer : Int * Logic.Proof -> Item\n    constructor has : Int * Logic.Proof * Logic.Formula -> Item\n    rule axiom : infer(N, Ax(A)) |- has(N, Ax(A), A)\n    rule gen_open : infer(N, Gen(P)) |- infer(N + 1, P)\n    rule gen : infer(N, Gen(P)), has(N + 1, P, M[Logic.Term.var(N)]) |- has(N, Gen(P), All(x. M[x]))\n\ndefine verdict(p : Logic.Proof, a : Logic.Formula) : String !{} =\n    let facts = Checks.weighted_cons(Checks.infer(0, p), true, Checks.weighted_nil)\n    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000)\n    case r\n        Checks.WitnessResult.Proved(_) =>\n            return \"proved\"\n        Checks.WitnessResult.Refuted =>\n            return \"refuted\"\n        _ =>\n            return \"incomplete\"\n\ntest \"generalization abstracts every occurrence of the eigenvariable\" =\n    let x = Logic.Term.var(0)\n    let p = Gen(Ax(Rel(\"q\", x, x)))\n    expect verdict(p, All(Rel(\"q\", Logic.Term.var(0), Logic.Term.var(0)))) == \"proved\"\n    expect verdict(p, All(Rel(\"q\", Logic.Term.var(0), Logic.Term.var(1)))) == \"refuted\"\n",
+  "slots": [
+   [
+    285,
+    "infer",
+    0,
+    "Nat"
+   ],
+   [
+    286,
+    "has",
+    0,
+    "Nat"
+   ]
+  ]
+ },
+ {
+  "name": "the reference's calculus at line 343",
+  "source": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nimport std.semiring\n\nobject Domain : FinSet 1\n\nsyntax Logic\n    sorts\n        Term : object\n        Formula : object\n        Name : data\n    constructors\n        Fun : Name -> Term\n        Pred : Name, Term, Term -> Formula\n        All : (x : Term).Formula -> Formula\n        Exists : (x : Term).Formula -> Formula\n\ndeduction G[W = std.semiring.Boolean] : Domain -> Domain\n    constructor need : Int * Logic.Formula * Logic.Formula -> Item\n    constructor done : Int * Logic.Formula * Logic.Formula -> Item\n    constructor pick : Int * Logic.Formula * Logic.Term * Logic.Formula -> Item\n    rule identity : need(N, A, A) |- done(N, A, A)\n    rule all_right : need(N, B, All(x. M[x])) |- need(N + 1, B, M[Logic.Term.var(N)])\n    rule all_right_done : need(N, B, All(x. M[x])), done(N + 1, B, M[Logic.Term.var(N)]) |- done(N, B, All(x. M[x]))\n    rule exists_left : need(N, Exists(x. M[x]), C) |- need(N + 1, M[Logic.Term.var(N)], C)\n    rule exists_left_done : need(N, Exists(x. M[x]), C), done(N + 1, M[Logic.Term.var(N)], C) |- done(N, Exists(x. M[x]), C)\n    rule all_left[T : Logic.Term[N]] : need(N, All(x. M[x]), C) |- pick(N, All(x. M[x]), T, C)\n    rule all_left_need : pick(N, All(x. M[x]), T, C) |- need(N, M[T], C)\n    rule all_left_done : pick(N, All(x. M[x]), T, C), done(N, M[T], C) |- done(N, All(x. M[x]), C)\n    rule exists_right[T : Logic.Term[N]] : need(N, B, Exists(x. M[x])) |- pick(N, Exists(x. M[x]), T, B)\n    rule exists_right_need : pick(N, Exists(x. M[x]), T, B) |- need(N, B, M[T])\n    rule exists_right_done : pick(N, Exists(x. M[x]), T, B), done(N, B, M[T]) |- done(N, B, Exists(x. M[x]))\n\ndefine verdict(a : Logic.Formula, c : Logic.Formula) : String !{} =\n    let facts = G.weighted_cons(G.need(0, a, c), true, G.weighted_nil)\n    let r <- G.Certificate.search(facts, G.done(0, a, c), 2000, 200000)\n    case r\n        G.WitnessResult.Proved(_) =>\n            return \"proved\"\n        G.WitnessResult.Refuted =>\n            return \"refuted\"\n        _ =>\n            return \"incomplete\"\n\ntest \"quantifier exchange holds in one direction\" =\n    let ea = Exists(All(Pred(\"p\", Logic.Term.var(0), Logic.Term.var(1))))\n    let ae = All(Exists(Pred(\"p\", Logic.Term.var(1), Logic.Term.var(0))))\n    expect verdict(ea, ae) == \"proved\"\n    expect verdict(ae, ea) == \"refuted\"\n",
+  "slots": [
+   [
+    360,
+    "need",
+    0,
+    "Nat"
+   ],
+   [
+    361,
+    "done",
+    0,
+    "Nat"
+   ],
+   [
+    362,
+    "pick",
+    0,
+    "Nat"
+   ]
+  ]
+ },
+ {
+  "name": "the reference's calculus at line 417",
+  "source": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nimport std.semiring\n\nobject Domain : FinSet 1\n\nsyntax FO\n    sorts\n        Term : object\n        Formula : object\n        Derivation : object\n        Name : data\n    constructors\n        Con : Name -> Term\n        Pred : Name, Term -> Formula\n        Exists : (x : Term).Formula -> Formula\n        Assumed : Formula -> Derivation\n        Pack : (x : Term).Formula, Term, Derivation -> Derivation\n\ndeduction ND[W = std.semiring.Boolean] : Domain -> Domain\n    constructor infer : Int * FO.Derivation -> Item\n    constructor has : Int * FO.Derivation * FO.Formula -> Item\n    rule assumption : infer(N, Assumed(A)) |- has(N, Assumed(A), A)\n    rule pack_open : infer(N, Pack(x. M[x], T, P)) |- infer(N, P)\n    rule pack[M : FO.Formula[N]] : infer(N, Pack(x. M[x], T, P)), has(N, P, M[T]) |- has(N, Pack(x. M[x], T, P), Exists(x. M[x]))\n\ndefine infers(n : Int, p : FO.Derivation, a : FO.Formula) : Bool !{} =\n    let facts = ND.weighted_cons(ND.infer(n, p), true, ND.weighted_nil)\n    let r <- ND.Certificate.search(facts, ND.has(n, p, a), 1000, 100000)\n    case r\n        ND.WitnessResult.Proved(_) =>\n            return true\n        _ =>\n            return false\n\ntest \"a packed abstraction is in scope\" =\n    let c = Con(\"c\")\n    let outer = Pred(\"q\", FO.Term.var(1))\n    expect infers(0, Pack(Pred(\"p\", FO.Term.var(0)), c, Assumed(Pred(\"p\", c))), Exists(Pred(\"p\", FO.Term.var(0))))\n    expect not infers(0, Pack(outer, c, Assumed(Pred(\"q\", FO.Term.var(0)))), Exists(outer))\n    expect infers(1, Pack(outer, c, Assumed(Pred(\"q\", FO.Term.var(0)))), Exists(outer))\n",
+  "slots": [
+   [
+    436,
+    "infer",
+    0,
+    "Int"
+   ],
+   [
+    437,
+    "has",
+    0,
+    "Int"
+   ]
+  ]
+ },
+ {
+  "name": "constructors no rule applies",
+  "source": "import std.semiring\n\nobject Word : FinSet 4\n\ndeduction G[W = std.semiring.Boolean] : Word -> Word [start=S]\n    atoms S, w\n    constructor silent : Int * Int -> Item\n    constructor coordinate : Int -> Item\n    rule keep : span(I, J, S) |- span(I, J, S)\n    lexicon\n        \"x\" : S = w\n",
+  "slots": [
+   [
+    7,
+    "silent",
+    0,
+    "Int"
+   ],
+   [
+    7,
+    "silent",
+    1,
+    "Int"
+   ],
+   [
+    8,
+    "coordinate",
+    0,
+    "Int"
+   ]
+  ]
+ },
+ {
+  "name": "a signature whose slots only an extending deduction offsets",
+  "source": "import std.semiring\n\nobject Word : FinSet 4\n\ndeduction signature Stores\n    constructor hold : Int * Int * Item -> Item\n    constructor label : Int * Item -> Item\n    rule same : hold(I, K, X) |- label(K, X)\n\ndeduction G[W = std.semiring.Boolean] : Word -> Word [start=S]\n    extends Stores\n    atoms S\n    rule shift : hold(I, K, X) |- hold(I + 1, K, X)\n",
+  "slots": [
+   [
+    6,
+    "hold",
+    0,
+    "Nat"
+   ],
+   [
+    6,
+    "hold",
+    1,
+    "Int"
+   ],
+   [
+    7,
+    "label",
+    0,
+    "Int"
+   ]
+  ]
+ },
+ {
+  "name": "a numeral and a lexical span",
+  "source": "import std.semiring\n\nobject Word : FinSet 4\n\ndeduction G[W = std.semiring.Boolean] : Word -> Word [start=S]\n    atoms S, w\n    constructor zero : Int * Int -> Item\n    constructor edge : Int * Int -> Item\n    rule start : span(I, J, S) |- edge(J, 0)\n    rule keep : zero(I, K) |- zero(I, 0)\n    lexicon\n        \"x\" : S = w\n",
+  "slots": [
+   [
+    7,
+    "zero",
+    0,
+    "Int"
+   ],
+   [
+    7,
+    "zero",
+    1,
+    "Nat"
+   ],
+   [
+    8,
+    "edge",
+    0,
+    "Nat"
+   ],
+   [
+    8,
+    "edge",
+    1,
+    "Nat"
+   ]
+  ]
+ }
+]

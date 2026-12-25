@@ -18,9 +18,13 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
 from quivers.qiec.identifiers import RowVariableId, StaticVariableId
+from quivers.qiec.index_sort_types import static_element
 from quivers.qiec.rows import RowCombination, RowContainment, RowOptional, RowPredicate
 from quivers.qiec.terms import (
+    FromOrdinal,
     HoleValue,
+    Ordinal,
+    StaticElement,
     Apply,
     FieldProjection,
     Lambda,
@@ -31,6 +35,9 @@ from quivers.qiec.terms import (
     RecordRestriction,
     RecordValue,
     RecursiveBinding,
+    SumBranch,
+    SumCase,
+    SumInjection,
     VariantBranch,
     VariantCase,
     VariantEmbed,
@@ -100,6 +107,7 @@ from quivers.qiec.kinds import (
     Telescope,
 )
 from quivers.qiec.types import (
+    AbstractAxisExtent,
     EffectRef,
     EffectVariable,
     EqualityType,
@@ -123,6 +131,7 @@ from quivers.qiec.types import (
     TypeVariable,
     VariantType,
     check_static_arguments,
+    settled_dimension,
 )
 
 
@@ -289,9 +298,12 @@ def substitute_index(term: IndexTerm, substitution: StaticSubstitution) -> Index
     -------
     IndexTerm
         The rewritten index. A branch variable can only be substituted
-        by its rigid identity, independently of its displayed name.
+        by its rigid identity, independently of its displayed name, and
+        the size atom of an abstract family by nothing.
     """
     if isinstance(term, IndexVariable):
+        if term.size_of is not None:
+            return term
         if term.identity is None:
             return substitution.index(term.name) or term
         return cast(IndexTerm | None, substitution.at_identity(term.identity)) or term
@@ -329,6 +341,12 @@ def substitute_index(term: IndexTerm, substitution: StaticSubstitution) -> Index
                 substitute_index(dimension, substitution)
                 for dimension in term.dimensions
             )
+        )
+    if isinstance(term, AbstractAxisExtent):
+        axis = substitute_type(term.axis, substitution)
+        assert isinstance(axis, TypeApplication | RecordType | VariantType)
+        return settled_dimension(
+            term.with_(axis=axis, size=substitute_index(term.size, substitution))
         )
     return term
 
@@ -862,6 +880,9 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             result_type=substitute_type(value.result_type, substitution),
             origin=value.origin,
             plate=substitute_plate(value.plate, substitution),
+            static_arguments=tuple(
+                substitute_index(size, substitution) for size in value.static_arguments
+            ),
         )
     if isinstance(value, BijectorValue):
         return BijectorValue(
@@ -1072,11 +1093,32 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             payload=substitute_value(value.payload, substitution),
             result_type=substitute_type(value.result_type, substitution),
         )
+    if isinstance(value, SumInjection):
+        return SumInjection(
+            position=value.position,
+            payload=substitute_value(value.payload, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
     if isinstance(value, VariantEmbed):
         return VariantEmbed(
             variant=substitute_value(value.variant, substitution),
             result_type=substitute_type(value.result_type, substitution),
         )
+    if isinstance(value, Ordinal):
+        return Ordinal(
+            value=substitute_value(value.value, substitution),
+            axis=substitute_type(value.axis, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, FromOrdinal):
+        return FromOrdinal(
+            value=substitute_value(value.value, substitution),
+            result_type=substitute_type(value.result_type, substitution),
+        )
+    if isinstance(value, StaticElement):
+        # the reflection of a term the substitution closes is the
+        # constructor the closed term names
+        return static_element(substitute_index(value.index, substitution))
     if isinstance(value, Lambda):
         return substitute_lambda(value, substitution)
     if isinstance(value, HoleValue):
@@ -1219,6 +1261,7 @@ def substitute_computation(
             | Apply
             | VariantCase
             | VariantSplit
+            | SumCase
             | LetRec
             | Traverse
             | Loop
@@ -1286,6 +1329,9 @@ def substitute_computation(
                 )
                 for branch in computation.branches
             ),
+            otherwise=None
+            if computation.otherwise is None
+            else substitute_computation(computation.otherwise, substitution),
         )
     if isinstance(computation, If):
         return If(
@@ -1358,6 +1404,18 @@ def substitute_computation(
             branches=tuple(
                 VariantBranch(
                     label=branch.label,
+                    binder=substitute_local(branch.binder, substitution),
+                    body=substitute_computation(branch.body, substitution),
+                )
+                for branch in computation.branches
+            ),
+            result_type=substitute_type(computation.result_type, substitution),
+        )
+    if isinstance(computation, SumCase):
+        return SumCase(
+            scrutinee=substitute_value(computation.scrutinee, substitution),
+            branches=tuple(
+                SumBranch(
                     binder=substitute_local(branch.binder, substitution),
                     body=substitute_computation(branch.body, substitution),
                 )

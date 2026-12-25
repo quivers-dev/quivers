@@ -19,7 +19,8 @@
 ;; draw's log-density into the trace weight; `observe` accumulates the
 ;; scored value's log-density; `factor` adds a raw log-weight. The
 ;; joint log-density of a run is the accumulated `*log-weight*`, which
-;; equals the QVR model's joint up to an additive constant.
+;; is the QVR model's joint: every scorer is a normalized log density, and
+;; is negative infinity at a value outside its law's support.
 
 ;; ---- deterministic pseudo-random source -------------------------------
 ;; A linear congruential generator with mutable state keeps the runtime
@@ -515,6 +516,28 @@
                *neg-inf*
                (+ m (log (sum (map (lambda (t) (exp (- t m))) terms)))))))))
 
+;; A scorer that is negative infinity where `inside?` fails.
+(define (supported-on inside? scorer)
+  (lambda (x) (if (inside? x) (scorer x) *neg-inf*)))
+
+;; The support of a law on counts.
+(define (count? x) (and (>= x 0) (= x (floor x))))
+
+;; The support of a law on class indices below `n`.
+(define (class-below n) (lambda (x) (and (count? x) (< x n))))
+
+;; The probability simplex, within the rounding of single precision.
+(define (simplex? xs)
+  (and (for-all (lambda (x) (>= x 0)) xs)
+       (< (abs (- (sum xs) 1.0)) 1e-6)))
+
+;; c log(x), zero where c is, so that a density with a zero exponent is
+;; finite at the endpoint its support contains.
+(define (weighted-log c x)
+  (cond ((= c 0) 0.0)
+        ((= x 0) (if (> c 0) *neg-inf* (- *neg-inf*)))
+        (else (* c (log x)))))
+
 ;; Restrict a distribution that is symmetric about zero to the
 ;; nonnegative reals, folding its mass by absolute value. The folded
 ;; density on x >= 0 is twice the base density, so `(half (gaussian 0
@@ -548,40 +571,51 @@
 (define (exponential rate)
   (make-dist
     (lambda () (/ (- (log (uniform-random))) rate))
-    (lambda (x) (- (log rate) (* rate x)))))
+    (supported-on
+      (lambda (x) (>= x 0))
+      (lambda (x) (- (log rate) (* rate x))))))
 
 (define (gamma shape rate)
   (make-dist
     (lambda () (draw-gamma shape rate))
-    (lambda (x)
-      (+ (* shape (log rate))
-         (* (- shape 1.0) (log x))
-         (- (* rate x))
-         (- (log-gamma shape))))))
+    (supported-on
+      (lambda (x) (> x 0))
+      (lambda (x)
+        (+ (* shape (log rate))
+           (* (- shape 1.0) (log x))
+           (- (* rate x))
+           (- (log-gamma shape)))))))
 
 (define (beta a b)
   (make-dist
     (lambda ()
       (let ((ga (draw-gamma-unit a)) (gb (draw-gamma-unit b)))
         (/ ga (+ ga gb))))
-    (lambda (x)
-      (+ (- (log-gamma (+ a b)) (log-gamma a) (log-gamma b))
-         (* (- a 1.0) (log x))
-         (* (- b 1.0) (log (- 1.0 x)))))))
+    (supported-on
+      (lambda (x) (<= 0 x 1))
+      (lambda (x)
+        (+ (- (log-gamma (+ a b)) (log-gamma a) (log-gamma b))
+           (weighted-log (- a 1.0) x)
+           (weighted-log (- b 1.0) (- 1.0 x)))))))
 
+;; The density is zero at the upper endpoint, as it is on the QVR runtimes.
 (define (uniform lo hi)
   (make-dist
     (lambda () (+ lo (* (- hi lo) (uniform-random))))
-    (lambda (x) (- (log (- hi lo))))))
+    (supported-on
+      (lambda (x) (and (<= lo x) (< x hi)))
+      (lambda (x) (- (log (- hi lo)))))))
 
 (define (lognormal mu sigma)
   (make-dist
     (lambda () (exp (draw-normal mu sigma)))
-    (lambda (x)
-      (- (* -0.5 (square (/ (- (log x) mu) sigma)))
-         (log sigma)
-         (* 0.5 (log (* 2.0 *pi*)))
-         (log x)))))
+    (supported-on
+      (lambda (x) (> x 0))
+      (lambda (x)
+        (- (* -0.5 (square (/ (- (log x) mu) sigma)))
+           (log sigma)
+           (* 0.5 (log (* 2.0 *pi*)))
+           (log x))))))
 
 ;; StudentT(df, loc, scale): torch's location-scale parameterisation.
 (define (student-t df loc scale)
@@ -601,18 +635,22 @@
 (define (weibull scale k)
   (make-dist
     (lambda () (* scale (expt (- (log (uniform-random))) (/ 1.0 k))))
-    (lambda (x)
-      (+ (log k)
-         (- (log scale))
-         (* (- k 1.0) (- (log x) (log scale)))
-         (- (expt (/ x scale) k))))))
+    (supported-on
+      (lambda (x) (> x 0))
+      (lambda (x)
+        (+ (log k)
+           (- (log scale))
+           (* (- k 1.0) (- (log x) (log scale)))
+           (- (expt (/ x scale) k)))))))
 
 ;; Pareto(scale, alpha): support x >= scale.
 (define (pareto scale alpha)
   (make-dist
     (lambda () (/ scale (expt (uniform-random) (/ 1.0 alpha))))
-    (lambda (x)
-      (+ (log alpha) (* alpha (log scale)) (* (- (+ alpha 1.0)) (log x))))))
+    (supported-on
+      (lambda (x) (>= x scale))
+      (lambda (x)
+        (+ (log alpha) (* alpha (log scale)) (* (- (+ alpha 1.0)) (log x)))))))
 
 ;; A zero rate is the point mass at zero: a marginalize atom that pins
 ;; a zero-inflation indicator to 0 gates the rate to exactly that
@@ -620,26 +658,32 @@
 (define (poisson rate)
   (make-dist
     (lambda () (draw-poisson rate))
-    (lambda (x)
-      (if (= rate 0)
-          (if (= x 0) 0.0 *neg-inf*)
-          (- (* x (log rate)) rate (log-factorial x))))))
+    (supported-on
+      count?
+      (lambda (x)
+        (if (= rate 0)
+            (if (= x 0) 0.0 *neg-inf*)
+            (- (* x (log rate)) rate (log-factorial x)))))))
 
 ;; Geometric(probs): torch's failures-before-success support.
 (define (geometric p)
   (make-dist
     (lambda () (draw-geometric p))
-    (lambda (x) (+ (* x (log (- 1.0 p))) (log p)))))
+    (supported-on
+      count?
+      (lambda (x) (+ (* x (log (- 1.0 p))) (log p))))))
 
 ;; NegativeBinomial(total_count, probs): torch's Gamma-Poisson mixture,
 ;; pmf(k) = C(k + r - 1, k) (1 - probs)^r probs^k.
 (define (negative-binomial r p)
   (make-dist
     (lambda () (draw-poisson (draw-gamma r (/ (- 1.0 p) p))))
-    (lambda (x)
-      (+ (- (log-gamma (+ x r)) (log-gamma r) (log-factorial x))
-         (* r (log (- 1.0 p)))
-         (* x (log p))))))
+    (supported-on
+      count?
+      (lambda (x)
+        (+ (- (log-gamma (+ x r)) (log-gamma r) (log-factorial x))
+           (* r (log (- 1.0 p)))
+           (* x (log p)))))))
 
 ;; Bernoulli given by its log-odds `l`, as a numeric 0/1 draw. Each
 ;; outcome scores by the log-sigmoid of the signed log-odds,
@@ -648,19 +692,25 @@
 (define (flip-logit l)
   (make-dist
     (lambda () (if (< (uniform-random) (/ 1.0 (+ 1.0 (exp (- l))))) 1 0))
-    (lambda (x) (if (> x 0.5) (qvr-log-sigmoid l) (qvr-log-sigmoid (- l))))))
+    (supported-on
+      (class-below 2)
+      (lambda (x) (if (= x 1) (qvr-log-sigmoid l) (qvr-log-sigmoid (- l)))))))
 
 ;; Bernoulli as a numeric 0/1 draw so observed integer data scores
 ;; against the same coding rather than a boolean flip.
 (define (flip p)
   (make-dist
     (lambda () (if (< (uniform-random) p) 1 0))
-    (lambda (x) (if (> x 0.5) (log p) (log (- 1.0 p))))))
+    (supported-on
+      (class-below 2)
+      (lambda (x) (if (= x 1) (log p) (log (- 1.0 p)))))))
 
 (define (categorical probs)
   (make-dist
     (lambda () (draw-categorical probs))
-    (lambda (x) (log (list-ref probs x)))))
+    (supported-on
+      (class-below (length probs))
+      (lambda (x) (log (list-ref probs (exact x)))))))
 
 ;; ---- vector distributions ---------------------------------------------
 (define (dirichlet alphas)
@@ -669,10 +719,12 @@
       (let ((gs (map draw-gamma-unit alphas)))
         (let ((s (sum gs)))
           (map (lambda (g) (/ g s)) gs))))
-    (lambda (x)
-      (+ (log-gamma (sum alphas))
-         (- (sum (map log-gamma alphas)))
-         (sum (map (lambda (a xi) (* (- a 1.0) (log xi))) alphas x))))))
+    (supported-on
+      simplex?
+      (lambda (x)
+        (+ (log-gamma (sum alphas))
+           (- (sum (map log-gamma alphas)))
+           (sum (map (lambda (a xi) (weighted-log (- a 1.0) xi)) alphas x)))))))
 
 ;; ---- Gaussian-process covariance ---------------------------------------
 ;; The squared-exponential covariance over input locations `x`, each a
@@ -767,4 +819,12 @@
       (error 'interval_upper "requires a finite upper endpoint greater than its lower endpoint")))
 
 (define (qvr-observation_status x) (broadcast1 _qvr-observation-status-scalar x))
+;; An input that holds positions of a finite type, held to their range.
+(define (_qvr-finite-position-scalar x lower upper)
+  (if (and (integer? x) (exact? x) (<= lower x) (<= x upper)) x
+      (error 'finite_position "an input holds a value that is not a position of its type")))
+(define (qvr-finite_position x lower upper)
+  (if (list? x)
+      (map (lambda (entry) (qvr-finite_position entry lower upper)) x)
+      (_qvr-finite-position-scalar x lower upper)))
 (define (qvr-interval_upper lower upper) (broadcast2 _qvr-interval-upper-scalar lower upper))

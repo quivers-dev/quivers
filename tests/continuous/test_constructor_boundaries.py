@@ -151,7 +151,9 @@ def test_checked_logitnormal_trace_retains_density_and_pathwise_gradients():
     source = """\
 object Row : FinSet 1
 
-program projection(location : Real, scale : Real) : Row -> Row
+object Values : Real 1
+
+program projection(location : Real, scale : Real) : Row -> Values
     let p <- sample LogitNormal(mu=location, sigma=scale)
     return p
 
@@ -217,6 +219,33 @@ def test_raw_logitnormal_preserves_open_support_and_does_not_clip_the_density(na
         _raw_distribution_value("LogitNormal", dict(zip(names, (zero, zero))))
 
 
+def test_conditional_logitnormal_scores_the_draw_and_its_derivative_in_both_tails():
+    """A recurrent cell can draw values between 1 - 1e-7 and 1."""
+    from quivers.continuous.families import ConditionalLogitNormal
+    from quivers.continuous.param_source import IdentitySource
+    from quivers.continuous.spaces import Euclidean
+
+    cell = ConditionalLogitNormal(
+        Euclidean(name="input", dim=4),
+        Euclidean(name="state", dim=2),
+        param_source=IdentitySource(4),
+    )
+    raw = torch.tensor([[0.2, -0.3, 0.8, 1.5]], dtype=torch.float64, requires_grad=True)
+    value = raw.new_tensor([[1e-10, 0.9999999982578776]], requires_grad=True)
+    actual = cell.log_prob(raw, value)
+    loc, log_scale = raw.chunk(2, dim=-1)
+    z = value.log() - (-value).log1p()
+    density = torch.distributions.Normal(loc, log_scale.exp()).log_prob(z)
+    expected = (density - value.log() - (-value).log1p()).sum(dim=-1)
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.sum(), (raw, value)),
+        torch.autograd.grad(expected.sum(), (raw, value)),
+    )
+    for edge in (0.0, 1.0):
+        assert torch.isneginf(cell.log_prob(raw, value.new_tensor([[edge, 0.5]]))).all()
+
+
 def test_logitnormal_batch_selection_preserves_the_unclipped_density():
     means = torch.tensor([-0.2, 0.3], dtype=torch.float64, requires_grad=True)
     distribution = _raw_distribution_value("LogitNormal", {"loc": means, "scale": 1.0})
@@ -240,7 +269,7 @@ def test_logitnormal_batch_selection_preserves_the_unclipped_density():
     )
 
 
-@pytest.mark.parametrize("values", [0.5, [1, 3], (1.0, 3.0), torch.tensor(0.5)])
+@pytest.mark.parametrize("values", [0.5, [0.25, 0.75], (0.25, 0.75), torch.tensor(0.5)])
 def test_fixed_categorical_scalar_and_vector_literals_keep_native_law(values):
     actual = make_fixed_categorical(
         values, FinSet(name="Class", cardinality=2), parameterization="probs"
@@ -250,6 +279,15 @@ def test_fixed_categorical_scalar_and_vector_literals_keep_native_law(values):
     torch.testing.assert_close(
         actual.log_prob(torch.zeros(1, 1), value), torch.tensor([expected])
     )
+
+
+@pytest.mark.parametrize("values", [[1, 3], (1.0, 3.0)])
+def test_fixed_categorical_refuses_weights_off_the_simplex(values):
+    morphism = make_fixed_categorical(
+        values, FinSet(name="Class", cardinality=2), parameterization="probs"
+    )
+    with pytest.raises(ValueError, match="probability simplex: its entries sum to 4.0"):
+        morphism.log_prob(torch.zeros(1, 1), torch.tensor([1]))
 
 
 @pytest.mark.parametrize(
@@ -274,11 +312,11 @@ def test_real_numeric_scalar_protocol_preserves_optional_array_backend_inputs():
         literal = _literal_scalar(scalar, "test")
         assert literal == scalar
         actual = make_fixed_categorical(
-            [scalar, scalar],
+            [scalar, 1 - scalar],
             FinSet(name="Class", cardinality=2),
             parameterization="probs",
         )
         torch.testing.assert_close(
-            actual.log_prob(torch.zeros(1, 1), torch.tensor([1])),
-            torch.tensor([math.log(0.5)]),
+            actual.log_prob(torch.zeros(1, 1), torch.tensor([0])),
+            torch.tensor([math.log(float(scalar))]),
         )

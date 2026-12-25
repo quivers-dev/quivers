@@ -490,7 +490,7 @@ def var(index: int) -> StructuralTerm:
     Term
         The variable.
     """
-    return bound_var(index)
+    return bound_var("T", index)
 
 
 def const(name: str) -> StructuralTerm:

@@ -25,6 +25,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
     DrawStep,
     Expr,
     ExprCap,
@@ -61,6 +62,7 @@ from quivers.dsl.ast_nodes import (
     ObserveStep,
     PlateDrawStep,
     ProgramDecl,
+    ObjectExpr,
     ProgramStep,
     ReturnStep,
     SampleStep,
@@ -92,16 +94,16 @@ class SourceLocated(Protocol):
         ...
 
 
-def located(node: ProgramStep | DrawArg) -> SourceLocated:
-    """A step or a draw argument as the source position it is written at.
+def located(node: ProgramStep | DrawArg | ObjectExpr) -> SourceLocated:
+    """A step, a draw argument or an expression as the position it is written at.
 
-    Every variant of `ProgramStep` and of `DrawArg` records its line and
-    column, so a refusal can be located at any of them.
+    Every variant of `ProgramStep`, `DrawArg` and `ObjectExpr` records its
+    line and column, so a refusal can be located at any of them.
 
     Parameters
     ----------
-    node : ProgramStep | DrawArg
-        The step or argument.
+    node : ProgramStep | DrawArg | ObjectExpr
+        The step, argument or expression.
 
     Returns
     -------
@@ -118,13 +120,15 @@ def located(node: ProgramStep | DrawArg) -> SourceLocated:
     return node
 
 
-def _records_position(node: ProgramStep | DrawArg) -> TypeGuard[SourceLocated]:
+def _records_position(
+    node: ProgramStep | DrawArg | ObjectExpr,
+) -> TypeGuard[SourceLocated]:
     """Whether a node's variant declares its line and column.
 
     Parameters
     ----------
-    node : ProgramStep | DrawArg
-        The step or argument.
+    node : ProgramStep | DrawArg | ObjectExpr
+        The step, argument or expression.
 
     Returns
     -------
@@ -278,6 +282,11 @@ def _draw_arg_to_wire(arg: DrawArg) -> str | int | float:
         raise StepResolutionError(
             "qvr-transpile",
             [f"nested-distribution-arg:{arg.family}"],
+        )
+    if isinstance(arg, DrawArgValue):
+        raise StepResolutionError(
+            "qvr-transpile",
+            [f"value-expression-arg:{type(arg.value).__name__}"],
         )
     if isinstance(arg, DrawArgList):
         items = (_draw_arg_to_wire(item) for item in list_items(arg))
@@ -457,9 +466,13 @@ def _draw_arg_value_names(arg: DrawArg) -> frozenset[str]:
     if isinstance(arg, DrawArgName):
         return frozenset({arg.text})
     if isinstance(arg, DrawArgIndex):
-        return frozenset({arg.name})
+        return frozenset({arg.name}).union(
+            *(free_let_names(index) for index in arg.indices)
+        )
     if isinstance(arg, DrawArgScalar):
         return frozenset()
+    if isinstance(arg, DrawArgValue):
+        return frozenset(free_let_names(arg.value))
     if isinstance(arg, DrawArgDist):
         return frozenset().union(
             *(_draw_arg_value_names(a) for a in arg.args),

@@ -50,7 +50,7 @@ from quivers.dsl.parser import parse
 from quivers.dsl.program_templates import instantiate_program, template_bindings
 from quivers.transpile import UnsupportedConstruct, transpile
 from quivers.transpile.family_meta import FAMILY_META
-from tests.transpile import _docker, _equivalence, _gallery_data
+from tests.transpile import _docker, _equivalence, _gallery_data, _offsets
 from tests.transpile.probes._protocol import Point
 from tests.transpile.test_gallery_numeric_equivalence import (
     _BACKENDS_WITH_IMAGES,
@@ -89,12 +89,12 @@ why the table below is keyed by family.
 `Truncated` / `TruncatedNormal` stay outside the set: they renormalize
 by `log(F(b) - F(a))`, which is a function of the bounds and of the
 family's own arguments rather than a constant, so a target that drops
-it fails the constant-spread leg whenever those arguments are latent
+it fails the equivalence leg whenever those arguments are latent
 and needs a per-family term here when they are not."""
 
 _DROPS_HALF_NORMALIZER: dict[str, frozenset[str]] = {
-    "HalfCauchy": frozenset({"stan", "gen", "webppl"}),
-    "HalfNormal": frozenset({"stan", "gen", "webppl"}),
+    "HalfCauchy": frozenset({"stan"}),
+    "HalfNormal": frozenset({"stan"}),
     "HalfStudentT": frozenset({"stan"}),
 }
 """Per folded family, the targets whose emit is the symmetric base
@@ -104,17 +104,12 @@ Read off the *effective* spelling of the family at the draw site, which
 is [`FAMILY_META`][quivers.transpile.family_meta.FAMILY_META] amended
 by
 [`_RENDERER_SPELLING_OVERRIDES`][tests.transpile.test_expected_offsets._RENDERER_SPELLING_OVERRIDES].
-`HalfCauchy.target_names` maps `stan -> "cauchy"`, `gen -> "cauchy"`,
-`webppl -> "Cauchy"`, all symmetric bases emitted without a truncation
-wrapper, against `numpyro / pyro / pymc / edward2 -> "HalfCauchy"`
-(native folded class), `turing -> "truncated"` (Distributions.jl
-renormalizes) and `bugs / jags -> "dt"` carrying a one-sided truncation
-suffix that JAGS renormalizes over.
-
-`HalfStudentT` uses the symmetric base only on Stan. Edward2 uses
-TFP's native `HalfStudentT(df, loc=0, scale)`, preserving its support
-and normalization. Gen, Turing, and WebPPL use normalized folded
-runtime helpers. The per-family table records these differences.
+Stan alone names the symmetric base, on a parameter or a datum declared
+with a lower bound of zero, so its law is the folded one up to the
+constant. NumPyro, Pyro, PyMC and Edward2 name a native folded class, or
+one their runtime defines; Turing truncates, which renormalizes; Gen and
+WebPPL use normalized folded runtime laws; `bugs` and `jags` carry a
+one-sided truncation suffix that JAGS renormalizes over.
 
 `bugs` and `jags` keep a zero here for `HalfStudentT` for the same
 reason they do for the other two folded families: the renderer writes
@@ -479,25 +474,25 @@ _EXPECTED_OFFSET: dict[tuple[str, str], ExpectedOffset] = {
     # ar1: 1 HalfCauchy folded factor(s).
     ("bugs", "ar1"): _derived(half_sites=1, dropped_sites=0),
     ("edward2", "ar1"): _derived(half_sites=1, dropped_sites=0),
-    ("gen", "ar1"): _derived(half_sites=1, dropped_sites=1),
+    ("gen", "ar1"): _derived(half_sites=1, dropped_sites=0),
     ("jags", "ar1"): _derived(half_sites=1, dropped_sites=0),
     ("numpyro", "ar1"): _derived(half_sites=1, dropped_sites=0),
     ("pymc", "ar1"): _derived(half_sites=1, dropped_sites=0),
     ("pyro", "ar1"): _derived(half_sites=1, dropped_sites=0),
     ("stan", "ar1"): _derived(half_sites=1, dropped_sites=1),
     ("turing", "ar1"): _derived(half_sites=1, dropped_sites=0),
-    ("webppl", "ar1"): _derived(half_sites=1, dropped_sites=1),
+    ("webppl", "ar1"): _derived(half_sites=1, dropped_sites=0),
     # bayesian_regression: 1 HalfCauchy folded factor(s).
     ("bugs", "bayesian_regression"): _derived(half_sites=1, dropped_sites=0),
     ("edward2", "bayesian_regression"): _derived(half_sites=1, dropped_sites=0),
-    ("gen", "bayesian_regression"): _derived(half_sites=1, dropped_sites=1),
+    ("gen", "bayesian_regression"): _derived(half_sites=1, dropped_sites=0),
     ("jags", "bayesian_regression"): _derived(half_sites=1, dropped_sites=0),
     ("numpyro", "bayesian_regression"): _derived(half_sites=1, dropped_sites=0),
     ("pymc", "bayesian_regression"): _derived(half_sites=1, dropped_sites=0),
     ("pyro", "bayesian_regression"): _derived(half_sites=1, dropped_sites=0),
     ("stan", "bayesian_regression"): _derived(half_sites=1, dropped_sites=1),
     ("turing", "bayesian_regression"): _derived(half_sites=1, dropped_sites=0),
-    ("webppl", "bayesian_regression"): _derived(half_sites=1, dropped_sites=1),
+    ("webppl", "bayesian_regression"): _derived(half_sites=1, dropped_sites=0),
     # beta_binomial_ab_test: 4 HalfCauchy folded factor(s). `bugs` is
     # absent because the cell raises in transpile: the BUGS family
     # registry has no target name for `BetaBinomial`, and unlike JAGS
@@ -514,25 +509,25 @@ _EXPECTED_OFFSET: dict[tuple[str, str], ExpectedOffset] = {
     # `test_backend_offset_matches_registry` stays red for this cell
     # until the renderer emits one.
     ("edward2", "beta_binomial_ab_test"): _derived(half_sites=4, dropped_sites=0),
-    ("gen", "beta_binomial_ab_test"): _derived(half_sites=4, dropped_sites=4),
+    ("gen", "beta_binomial_ab_test"): _derived(half_sites=4, dropped_sites=0),
     ("jags", "beta_binomial_ab_test"): _derived(half_sites=4, dropped_sites=0),
     ("numpyro", "beta_binomial_ab_test"): _derived(half_sites=4, dropped_sites=0),
     ("pymc", "beta_binomial_ab_test"): _derived(half_sites=4, dropped_sites=0),
     ("pyro", "beta_binomial_ab_test"): _derived(half_sites=4, dropped_sites=0),
     ("stan", "beta_binomial_ab_test"): _derived(half_sites=4, dropped_sites=4),
     ("turing", "beta_binomial_ab_test"): _derived(half_sites=4, dropped_sites=0),
-    ("webppl", "beta_binomial_ab_test"): _derived(half_sites=4, dropped_sites=4),
+    ("webppl", "beta_binomial_ab_test"): _derived(half_sites=4, dropped_sites=0),
     # beta_regression: 3 HalfCauchy folded factor(s).
     ("bugs", "beta_regression"): _derived(half_sites=3, dropped_sites=0),
     ("edward2", "beta_regression"): _derived(half_sites=3, dropped_sites=0),
-    ("gen", "beta_regression"): _derived(half_sites=3, dropped_sites=3),
+    ("gen", "beta_regression"): _derived(half_sites=3, dropped_sites=0),
     ("jags", "beta_regression"): _derived(half_sites=3, dropped_sites=0),
     ("numpyro", "beta_regression"): _derived(half_sites=3, dropped_sites=0),
     ("pymc", "beta_regression"): _derived(half_sites=3, dropped_sites=0),
     ("pyro", "beta_regression"): _derived(half_sites=3, dropped_sites=0),
     ("stan", "beta_regression"): _derived(half_sites=3, dropped_sites=3),
     ("turing", "beta_regression"): _derived(half_sites=3, dropped_sites=0),
-    ("webppl", "beta_regression"): _derived(half_sites=3, dropped_sites=3),
+    ("webppl", "beta_regression"): _derived(half_sites=3, dropped_sites=0),
     # changepoint: no folded-family site. These four targets emit
     # the shared marginalized latent and owe no additive offset.
     ("numpyro", "changepoint"): _derived(half_sites=0, dropped_sites=0),
@@ -542,14 +537,14 @@ _EXPECTED_OFFSET: dict[tuple[str, str], ExpectedOffset] = {
     # factor_analysis: one HalfCauchy per coordinate of ObsDim (six).
     ("bugs", "factor_analysis"): _derived(half_sites=6, dropped_sites=0),
     ("edward2", "factor_analysis"): _derived(half_sites=6, dropped_sites=0),
-    ("gen", "factor_analysis"): _derived(half_sites=6, dropped_sites=6),
+    ("gen", "factor_analysis"): _derived(half_sites=6, dropped_sites=0),
     ("jags", "factor_analysis"): _derived(half_sites=6, dropped_sites=0),
     ("numpyro", "factor_analysis"): _derived(half_sites=6, dropped_sites=0),
     ("pymc", "factor_analysis"): _derived(half_sites=6, dropped_sites=0),
     ("pyro", "factor_analysis"): _derived(half_sites=6, dropped_sites=0),
     ("stan", "factor_analysis"): _derived(half_sites=6, dropped_sites=6),
     ("turing", "factor_analysis"): _derived(half_sites=6, dropped_sites=0),
-    ("webppl", "factor_analysis"): _derived(half_sites=6, dropped_sites=6),
+    ("webppl", "factor_analysis"): _derived(half_sites=6, dropped_sites=0),
     # gamma_regression: no folded-family site, so every target is
     # entitled to nothing and scores the reference exactly.
     ("bugs", "gamma_regression"): _derived(half_sites=0, dropped_sites=0),
@@ -587,14 +582,14 @@ _EXPECTED_OFFSET: dict[tuple[str, str], ExpectedOffset] = {
     # horseshoe_regression: 22 HalfCauchy folded factor(s).
     ("bugs", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=0),
     ("edward2", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=0),
-    ("gen", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=22),
+    ("gen", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=0),
     ("jags", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=0),
     ("numpyro", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=0),
     ("pymc", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=0),
     ("pyro", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=0),
     ("stan", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=22),
     ("turing", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=0),
-    ("webppl", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=22),
+    ("webppl", "horseshoe_regression"): _derived(half_sites=22, dropped_sites=0),
     # irt_2pl: no folded-family site, so every target is
     # entitled to nothing and scores the reference exactly.
     ("edward2", "irt_2pl"): _derived(half_sites=0, dropped_sites=0),
@@ -615,7 +610,7 @@ _EXPECTED_OFFSET: dict[tuple[str, str], ExpectedOffset] = {
     # registry has no target name for `Kumaraswamy` and its renderer
     # carries no closed-form path to reach one.
     ("edward2", "kumaraswamy_bounded_outcome"): _derived(half_sites=1, dropped_sites=0),
-    ("gen", "kumaraswamy_bounded_outcome"): _derived(half_sites=1, dropped_sites=1),
+    ("gen", "kumaraswamy_bounded_outcome"): _derived(half_sites=1, dropped_sites=0),
     ("jags", "kumaraswamy_bounded_outcome"): _derived(
         half_sites=1,
         dropped_sites=0,
@@ -626,7 +621,7 @@ _EXPECTED_OFFSET: dict[tuple[str, str], ExpectedOffset] = {
     ("pyro", "kumaraswamy_bounded_outcome"): _derived(half_sites=1, dropped_sites=0),
     ("stan", "kumaraswamy_bounded_outcome"): _derived(half_sites=1, dropped_sites=1),
     ("turing", "kumaraswamy_bounded_outcome"): _derived(half_sites=1, dropped_sites=0),
-    ("webppl", "kumaraswamy_bounded_outcome"): _derived(half_sites=1, dropped_sites=1),
+    ("webppl", "kumaraswamy_bounded_outcome"): _derived(half_sites=1, dropped_sites=0),
     # lda: no folded-family site, so every target is
     # entitled to nothing and scores the reference exactly.
     #
@@ -644,21 +639,21 @@ _EXPECTED_OFFSET: dict[tuple[str, str], ExpectedOffset] = {
     # algebraic identity on the density and carries no constant.
     ("bugs", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=0),
     ("edward2", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=0),
-    ("gen", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=1),
+    ("gen", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=0),
     ("jags", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=0),
     ("numpyro", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=0),
     ("pymc", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=0),
     ("pyro", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=0),
     ("stan", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=1),
     ("turing", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=0),
-    ("webppl", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=1),
+    ("webppl", "logistic_noise_regression"): _derived(half_sites=1, dropped_sites=0),
     # mixture_model: 3 HalfNormal folded factor(s). `jags` also owes
     # the zeros-trick lift: it has no `MixtureNormal` distribution, so
     # it writes the closed-form mixture density into a Poisson rate and
     # lifts that rate by `_ZEROS_TRICK_OFFSET` on each of the 200 rows
     # of `Resp`. `bugs` is absent because the cell raises in transpile.
     ("edward2", "mixture_model"): _derived(half_sites=3, dropped_sites=0),
-    ("gen", "mixture_model"): _derived(half_sites=3, dropped_sites=3),
+    ("gen", "mixture_model"): _derived(half_sites=3, dropped_sites=0),
     ("jags", "mixture_model"): _derived(
         half_sites=3,
         dropped_sites=0,
@@ -669,7 +664,7 @@ _EXPECTED_OFFSET: dict[tuple[str, str], ExpectedOffset] = {
     ("pyro", "mixture_model"): _derived(half_sites=3, dropped_sites=0),
     ("stan", "mixture_model"): _derived(half_sites=3, dropped_sites=3),
     ("turing", "mixture_model"): _derived(half_sites=3, dropped_sites=0),
-    ("webppl", "mixture_model"): _derived(half_sites=3, dropped_sites=3),
+    ("webppl", "mixture_model"): _derived(half_sites=3, dropped_sites=0),
     # negbin_regression: no folded-family site, so every target is
     # entitled to nothing and scores the reference exactly.
     ("bugs", "negbin_regression"): _derived(half_sites=0, dropped_sites=0),
@@ -685,14 +680,14 @@ _EXPECTED_OFFSET: dict[tuple[str, str], ExpectedOffset] = {
     # ppca: 1 HalfCauchy folded factor(s).
     ("bugs", "ppca"): _derived(half_sites=1, dropped_sites=0),
     ("edward2", "ppca"): _derived(half_sites=1, dropped_sites=0),
-    ("gen", "ppca"): _derived(half_sites=1, dropped_sites=1),
+    ("gen", "ppca"): _derived(half_sites=1, dropped_sites=0),
     ("jags", "ppca"): _derived(half_sites=1, dropped_sites=0),
     ("numpyro", "ppca"): _derived(half_sites=1, dropped_sites=0),
     ("pymc", "ppca"): _derived(half_sites=1, dropped_sites=0),
     ("pyro", "ppca"): _derived(half_sites=1, dropped_sites=0),
     ("stan", "ppca"): _derived(half_sites=1, dropped_sites=1),
     ("turing", "ppca"): _derived(half_sites=1, dropped_sites=0),
-    ("webppl", "ppca"): _derived(half_sites=1, dropped_sites=1),
+    ("webppl", "ppca"): _derived(half_sites=1, dropped_sites=0),
     # survival_weibull: no folded family. The single aggregate score
     # for the event hazard ratio is one lifted zeros-trick factor
     # on BUGS and JAGS, irrespective of the Item plate cardinality.
@@ -719,47 +714,47 @@ _EXPECTED_OFFSET: dict[tuple[str, str], ExpectedOffset] = {
         dropped_sites=1,
     ),
     ("edward2", "tree_categorical"): _derived(half_sites=1, dropped_sites=0),
-    ("gen", "tree_categorical"): _derived(half_sites=1, dropped_sites=1),
+    ("gen", "tree_categorical"): _derived(half_sites=1, dropped_sites=0),
     ("jags", "tree_categorical"): _derived(half_sites=1, dropped_sites=0),
     ("numpyro", "tree_categorical"): _derived(half_sites=1, dropped_sites=0),
     ("pymc", "tree_categorical"): _derived(half_sites=1, dropped_sites=0),
     ("pyro", "tree_categorical"): _derived(half_sites=1, dropped_sites=0),
     ("turing", "tree_categorical"): _derived(half_sites=1, dropped_sites=0),
-    ("webppl", "tree_categorical"): _derived(half_sites=1, dropped_sites=1),
+    ("webppl", "tree_categorical"): _derived(half_sites=1, dropped_sites=0),
     # bnn: one scalar HalfNormal observation scale.
     ("bugs", "bnn"): _derived(half_sites=1, dropped_sites=0),
     ("edward2", "bnn"): _derived(half_sites=1, dropped_sites=0),
-    ("gen", "bnn"): _derived(half_sites=1, dropped_sites=1),
+    ("gen", "bnn"): _derived(half_sites=1, dropped_sites=0),
     ("jags", "bnn"): _derived(half_sites=1, dropped_sites=0),
     ("numpyro", "bnn"): _derived(half_sites=1, dropped_sites=0),
     ("pymc", "bnn"): _derived(half_sites=1, dropped_sites=0),
     ("pyro", "bnn"): _derived(half_sites=1, dropped_sites=0),
     ("stan", "bnn"): _derived(half_sites=1, dropped_sites=1),
     ("turing", "bnn"): _derived(half_sites=1, dropped_sites=0),
-    ("webppl", "bnn"): _derived(half_sites=1, dropped_sites=1),
+    ("webppl", "bnn"): _derived(half_sites=1, dropped_sites=0),
     # pmf: one scalar HalfCauchy rating scale.
     ("bugs", "pmf"): _derived(half_sites=1, dropped_sites=0),
     ("edward2", "pmf"): _derived(half_sites=1, dropped_sites=0),
-    ("gen", "pmf"): _derived(half_sites=1, dropped_sites=1),
+    ("gen", "pmf"): _derived(half_sites=1, dropped_sites=0),
     ("jags", "pmf"): _derived(half_sites=1, dropped_sites=0),
     ("numpyro", "pmf"): _derived(half_sites=1, dropped_sites=0),
     ("pymc", "pmf"): _derived(half_sites=1, dropped_sites=0),
     ("pyro", "pmf"): _derived(half_sites=1, dropped_sites=0),
     ("stan", "pmf"): _derived(half_sites=1, dropped_sites=1),
     ("turing", "pmf"): _derived(half_sites=1, dropped_sites=0),
-    ("webppl", "pmf"): _derived(half_sites=1, dropped_sites=1),
+    ("webppl", "pmf"): _derived(half_sites=1, dropped_sites=0),
     # parametric_pooling: one scalar HalfCauchy between-school scale; the likelihood
     # is Normal, so there is no zeros-trick lift.
     ("bugs", "parametric_pooling"): _derived(half_sites=1, dropped_sites=0),
     ("edward2", "parametric_pooling"): _derived(half_sites=1, dropped_sites=0),
-    ("gen", "parametric_pooling"): _derived(half_sites=1, dropped_sites=1),
+    ("gen", "parametric_pooling"): _derived(half_sites=1, dropped_sites=0),
     ("jags", "parametric_pooling"): _derived(half_sites=1, dropped_sites=0),
     ("numpyro", "parametric_pooling"): _derived(half_sites=1, dropped_sites=0),
     ("pymc", "parametric_pooling"): _derived(half_sites=1, dropped_sites=0),
     ("pyro", "parametric_pooling"): _derived(half_sites=1, dropped_sites=0),
     ("stan", "parametric_pooling"): _derived(half_sites=1, dropped_sites=1),
     ("turing", "parametric_pooling"): _derived(half_sites=1, dropped_sites=0),
-    ("webppl", "parametric_pooling"): _derived(half_sites=1, dropped_sites=1),
+    ("webppl", "parametric_pooling"): _derived(half_sites=1, dropped_sites=0),
     # zip_regression: no folded-family site, so every target is
     # entitled to nothing and scores the reference exactly.
     #
@@ -1005,9 +1000,7 @@ def half_family_factor_counts(example: pathlib.Path) -> dict[str, int]:
     source are absent from the returned map.
 
     The breakdown is per family rather than a single total because the
-    targets that drop the renormalizer differ between families: Gen,
-    Turing and WebPPL emit a bare base for `HalfCauchy` and `HalfNormal`
-    but a folded runtime helper for `HalfStudentT`.
+    targets that drop the renormalizer are recorded per family.
 
     A step drawing from another program of the module is counted as
     the callee's steps run in place, instantiated at the draw's objects
@@ -1163,7 +1156,7 @@ def _derived_offset(backend: str, stem: str) -> float:
 def _offset_atol(dataset: _gallery_data.GalleryDataset) -> float:
     """Tolerance on the measured-versus-registered offset comparison.
 
-    The same estimator the constant-spread check uses, driven by the
+    The same estimator the equivalence check uses, driven by the
     example's observed-data count. The offset is a mean of pointwise
     differences, so it inherits the per-observation round-off the
     estimator models plus a small systematic bias between the
@@ -1413,7 +1406,7 @@ def test_zeros_trick_table_agrees_with_the_emit() -> None:
 
     The lift is worth a hundred thousand nats a row, so it dwarfs every
     other term in the derivation, and it is invisible to the
-    constant-spread check by construction. Pinning the table as a
+    equivalence check by construction. Pinning the table as a
     literal and never reading it back would let the renderer drop the
     lift (as `_emit_beta_binomial` already did for the other
     zeros-trick family) while the registry kept charging a cell `1e6`
@@ -1558,9 +1551,9 @@ def test_drop_table_agrees_with_the_family_registry() -> None:
         # one-sided truncation suffix at every folded site, which JAGS
         # renormalizes over; the spelling alone therefore does not
         # settle them and the `dt` / `dnorm` names keep them out of
-        # `bare_base` above. Gen, Turing and WebPPL name
-        # `half_student_t` / `HalfStudentT`, each a grafted runtime
-        # helper whose scorer adds the `log 2` itself.
+        # `bare_base` above. Gen and WebPPL name a grafted runtime
+        # helper whose scorer adds the `log 2` itself, as Turing does
+        # for `HalfStudentT`.
         assert bare_base == _DROPS_HALF_NORMALIZER[family], (
             f"targets spelling {family!r} as a bare symmetric base are "
             f"{sorted(bare_base)}, but `_DROPS_HALF_NORMALIZER` claims "
@@ -1691,12 +1684,35 @@ def test_registry_offset_matches_the_closed_form_derivation(
     )
 
 
+@pytest.mark.parametrize(
+    "cell", sorted(_EXPECTED_OFFSET), ids=lambda cell: f"{cell[0]}-{cell[1]}"
+)
+def test_the_offset_a_program_owes_is_the_registered_one(
+    cell: tuple[str, str],
+) -> None:
+    """The constant read off the plan and the emission is the registry's.
+
+    The registry's value is derived from the source and measured in the
+    target's runtime, so agreement here keeps the shared function that
+    every numeric test relies on from drifting away from either. On JAGS
+    and BUGS the rounding the lifted relations add stays under the
+    tolerance the comparison already applies.
+    """
+    backend, stem = cell
+    module = parse(_example_path(stem).read_text())
+    emitted = transpile(module, target=backend)
+    assert _offsets.owed_offset(backend, module, emitted) == pytest.approx(
+        -_EXPECTED_OFFSET[cell].offset, abs=1e-9
+    )
+    assert _offsets.lift_rounding(backend, module, emitted) < _equivalence._DEFAULT_ATOL
+
+
 def test_no_unexplained_offsets_are_registered() -> None:
     """No cell carries an offset the derivation cannot account for.
 
     An `Unexplained` entry means the backend adds or drops a term
     nobody has identified, which is a correctness finding: the emitted
-    program may denote a different measure and the constant-spread
+    program may denote a different measure and the equivalence
     check would never say so. Recording one is allowed, so the finding
     can be pinned with its measured value while it is investigated, but
     it must also be written into `_ACKNOWLEDGED_UNEXPLAINED`, and this
@@ -2166,23 +2182,24 @@ def test_backend_offset_matches_registry(cell: tuple[str, str]) -> None:
     atol = _offset_atol(dataset)
     # `assert_log_density_match` returns mean(target - qvr); the
     # registry states the reference-minus-target sign, so negate.
+    entry = _EXPECTED_OFFSET[cell]
     measured = -_equivalence.assert_log_density_match(
         qvr_lps,
         backend_lps,
+        owed=-entry.offset,
         atol=atol,
         context=f"{backend}@{stem} (named-constant)",
         labels=labels,
         min_points=2,
     )
 
-    entry = _EXPECTED_OFFSET[cell]
     assert abs(measured - entry.offset) <= atol, (
         f"{backend}@{stem}: measured additive constant "
         f"{measured:+.6f} but the cell is entitled to "
         f"{entry.offset:+.6f} ({entry.justification.summary}); "
         f"discrepancy {measured - entry.offset:+.6e} exceeds "
         f"{atol:.3e}. The difference is point-independent, so the "
-        f"constant-spread check cannot see it: the backend scores a "
+        f"equivalence check cannot see it: the backend scores a "
         f"term the reference does not, or drops one the derivation "
         f"does not entitle it to drop. In units of a truncation "
         f"renormalizer the discrepancy is "

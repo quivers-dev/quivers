@@ -19,7 +19,7 @@ run that is differentiated uses it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import math
 import random
 from types import MappingProxyType
@@ -85,6 +85,7 @@ from quivers.qiec.reference_families import (
     DENSITIES as _STRUCTURED_DENSITIES,
     LOG_MASSES as _LOG_MASSES,
     SAMPLERS as _STRUCTURED_SAMPLERS,
+    _mixture_weights,
 )
 from quivers.qiec.reference_support import (
     Density,
@@ -97,6 +98,7 @@ from quivers.qiec.reference_support import (
     probability as _probabilities,
     real_parameter as _real,
     simplex as _simplex,
+    category_log_probabilities as _category_log_probabilities,
     vector_parameter as _vector,
     log1p_square,
 )
@@ -104,7 +106,7 @@ from quivers.qiec.reference_support import (
 
 #: Families whose draw has a size no parameter fixes; the constructed type
 #: supplies it, and the backend receives it as the ``dimension`` argument.
-SHAPE_FROM_EVENT: frozenset[str] = frozenset({"LKJCholesky", "LKJCorrelationFactor"})
+SHAPE_FROM_EVENT: frozenset[str] = frozenset({"LKJCholesky"})
 
 
 def tensor_rank(value: object) -> int:
@@ -1051,11 +1053,11 @@ def _categorical_density(a: Mapping[str, object], value: object) -> float:
     float
         The log density, ``-inf`` outside the support.
     """
-    probs = _simplex(a, "Categorical")
+    scores = _category_log_probabilities(a, "Categorical")
     index = _integer_observation(value, "Categorical")
-    if index is None or not 0 <= index < len(probs) or probs[index] <= 0:
+    if index is None or not 0 <= index < len(scores):
         return -math.inf
-    return math.log(probs[index])
+    return scores[index]
 
 
 def _beta_sample(a: Mapping[str, object], rng: random.Random) -> object:
@@ -2424,6 +2426,83 @@ _DENSITIES: Mapping[str, Density] = MappingProxyType(
 )
 
 
+def _mixture_normal(arguments: Mapping[str, object]) -> HostLaw:
+    """``MixtureNormal(weights, loc, scale)`` as the mixture it is defined to be.
+
+    Parameters
+    ----------
+    arguments : Mapping[str, object]
+        The family's named parameters: ``weights``, ``loc`` and ``scale``,
+        one entry per component.
+
+    Returns
+    -------
+    HostLaw
+        ``Mixture(weights, [Normal(loc_k, scale_k) for k])``.
+
+    Raises
+    ------
+    DistributionError
+        If a weight is negative or every weight is zero, or the weights,
+        locations and scales differ in length.
+    """
+    weights = _mixture_weights(arguments, "MixtureNormal")
+    loc = _vector(arguments, "loc", "MixtureNormal")
+    scale = _vector(arguments, "scale", "MixtureNormal")
+    if not len(weights) == len(loc) == len(scale):
+        raise DistributionError("MixtureNormal parameters have different lengths")
+    return HostLaw(
+        family="Mixture",
+        arguments={
+            "weights": tuple(weights),
+            "component": tuple(
+                HostLaw(family="Normal", arguments={"loc": m, "scale": s})
+                for m, s in zip(loc, scale, strict=True)
+            ),
+        },
+    )
+
+
+FAMILY_DEFINITIONS: Mapping[str, Callable[[Mapping[str, object]], HostLaw]] = (
+    MappingProxyType({"MixtureNormal": _mixture_normal})
+)
+"""The families defined as an application of others, each to its definition.
+
+A defined family is sampled, scored, weighed and integrated as the law it
+is defined to be, so the rule of the family it unfolds to is stated once.
+"""
+
+
+def unfolded(
+    family: str, arguments: Mapping[str, object]
+) -> tuple[str, Mapping[str, object]]:
+    """A family application with every definition unfolded.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    arguments : Mapping[str, object]
+        The named parameters as host values.
+
+    Returns
+    -------
+    tuple[str, Mapping[str, object]]
+        The family and arguments of the law the application is defined to
+        be (`FAMILY_DEFINITIONS`), or the application itself when its
+        family is not defined by others.
+
+    Raises
+    ------
+    DistributionError
+        If a definition refuses the arguments.
+    """
+    while (definition := FAMILY_DEFINITIONS.get(family)) is not None:
+        law = definition(arguments)
+        family, arguments = law.family, law.arguments
+    return family, arguments
+
+
 def _family_sample(
     family: str, arguments: Mapping[str, object], rng: random.Random
 ) -> object:
@@ -2449,6 +2528,7 @@ def _family_sample(
         If the family is not in the tables or a parameter is missing or
         malformed.
     """
+    family, arguments = unfolded(family, arguments)
     sampler = _SAMPLERS.get(family)
     if sampler is None:
         raise DistributionError(
@@ -2483,6 +2563,7 @@ def _family_log_prob(
         If the family is not in the tables or a parameter or the point is
         malformed.
     """
+    family, arguments = unfolded(family, arguments)
     density = _DENSITIES.get(family)
     if density is None:
         raise DistributionError(
@@ -2511,6 +2592,7 @@ def _family_log_mass(family: str, arguments: Mapping[str, object]) -> float:
     DistributionError
         If the family is not in the tables.
     """
+    family, arguments = unfolded(family, arguments)
     if family not in _DENSITIES:
         raise DistributionError(
             f"the reference backend cannot weigh {family}; use a backend that covers it"
@@ -2650,9 +2732,10 @@ class ReferenceBackend:
         Returns
         -------
         frozenset[str]
-            The family names.
+            The family names: those of the family tables, and those defined
+            as an application of others (`FAMILY_DEFINITIONS`).
         """
-        return frozenset(_SAMPLERS)
+        return frozenset(_SAMPLERS) | frozenset(FAMILY_DEFINITIONS)
 
     def family_sample(
         self, family: str, arguments: Mapping[str, object], rng: random.Random

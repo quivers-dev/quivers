@@ -16,10 +16,12 @@ from quivers.qiec.program_runtime import run_program
 MISSING_SOURCE = """object Row:FinSet 4
 object Seen:FinSet 2
 object Missing:FinSet 2
-program p(x_seen:Real[Fin Seen],y:Real[Fin Row],order:Int[Fin Row],a:Real,b:Real):Row->Row
+object Values : Real 1
+
+program p(x_seen:Real[Fin Seen],y:Real[Fin Row],order:Int[Fin Row],a:Real,b:Real):Row->Values
     observe x_seen:Seen <- Normal(loc=a,scale=1.2)
     let x_missing:Missing <- sample Normal(loc=a,scale=1.2)
-    let packed = concat(x_seen,x_missing)
+    let packed = reindex_axis[Fin 4](concat(x_seen,x_missing))
     let x = factor i:Row in packed[order[i]]
     let mu=b*x
     observe y:Row <- Normal(loc=mu,scale=0.7)
@@ -30,7 +32,9 @@ export p
 MEASUREMENT_SOURCE = """object Row:FinSet 4
 object Truth:FinSet 3
 object Seen:FinSet 2
-program p(x_seen:Real[Fin Seen],error:Real[Fin Seen],seen:Int[Fin Seen],row_index:Int[Fin Row],y:Real[Fin Row],a:Real,b:Real):Row->Row
+object Values : Real 1
+
+program p(x_seen:Real[Fin Seen],error:Real[Fin Seen],seen:Int[Fin Seen],row_index:Int[Fin Row],y:Real[Fin Row],a:Real,b:Real):Row->Values
     let x:Truth <- sample Normal(loc=a,scale=1.2)
     let measured = factor i:Seen in x[seen[i]]
     observe x_seen:Seen <- Normal(loc=measured,scale=error)

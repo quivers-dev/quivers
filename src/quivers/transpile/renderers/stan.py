@@ -156,12 +156,10 @@ from quivers.transpile.renderers._base import (
     RendererBase,
     SchemaFragment,
     RenderContext,
-    assert_no_dangling_refs,
     assert_no_dropped_param_map,
     mixture_component_count,
     mixture_normal_components,
 )
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile.renderers._qiec import (
     _checked_static_computations,
     computation_function_names,
@@ -470,7 +468,6 @@ class StanRenderer(RendererBase):
         panproto.Schema
             The target program, in the target grammar's theory.
         """
-        assert_no_dangling_refs(ir)
         assert_no_dropped_param_map(ir, self.target)
         proto = self.target_protocol()
         sb = proto.schema()
@@ -4752,7 +4749,7 @@ def _calls_runtime_helpers(body: tuple[IRNode, ...]) -> bool:
             and expression.func in _RUNTIME_HELPER_CALLS
         ):
             return True
-        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
+        pending.extend(let_expr_children(expression))
     return False
 
 

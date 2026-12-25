@@ -18,7 +18,9 @@ from tests.transpile._tools import require_tool
 
 _PUSHFORWARD = """
 object Row : FinSet 3
-program fit(y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program fit(y : Real[Fin Row]) : Row -> Values
     let x <- sample Pushforward(base=Normal(loc=0.0, scale=0.25), bijector=Exp)
     observe y : Row <- Pushforward(base=Normal(loc=0.0, scale=x), bijector=Exp)
     return x
@@ -38,7 +40,9 @@ distribution Shifted(loc : Real, scale : Real) [scale=positive] : Real
 
 object Row : FinSet 3
 
-program fit(y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program fit(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Shifted(loc=2.0, scale=0.25)
     observe y : Row <- Shifted(loc=mu, scale=2.0)
     return mu

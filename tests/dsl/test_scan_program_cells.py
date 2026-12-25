@@ -356,7 +356,7 @@ program rnn_cell(x_t, h_prev) : Embedded * Hidden -> Hidden
 
 define backbone = tok_embed >> scan(rnn_cell)
 
-program lm : Token -> Token
+program lm : Token -> Resp
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let h <- apply backbone [a, b]
@@ -749,7 +749,9 @@ object Both : Real 4
 morphism left : Input * Hidden -> Hidden ~ Normal
 morphism right : Input * Hidden -> Hidden ~ Normal
 define both = fan(scan(left), scan(right))
-program prog : Input -> Both
+object Values : Real 1
+
+program prog : Input -> Values
     let h <- apply both
     return h
 export prog

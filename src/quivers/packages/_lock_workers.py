@@ -13,10 +13,19 @@ from typing import NamedTuple
 
 import torch
 
+from quivers.dsl._imported_bodies import (
+    HeldBodies,
+    ProcessBodies,
+    using_held_bodies,
+)
 from quivers.dsl.compiler import CompileError
+from quivers.dsl.meta import persisting_meta_library
 from quivers.dsl.modules import ModuleError
 from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.incremental.bodies import StoredBodies
+from quivers.incremental.engine import engine_identity
+from quivers.incremental.store import ArtifactStore, StoreError
 from quivers.packages.lockfile import LockedModule
 from quivers.packages.resolve import Resolution
 from quivers.packages.workspace import PackageError, Workspace
@@ -31,20 +40,22 @@ class LockCheck(NamedTuple):
 
 _workspace: Workspace
 _resolution: Resolution
+_bodies: HeldBodies = ProcessBodies()
 
 
 def _initialize(root: Path, stdlib: Path, resolution: str) -> None:
-    global _workspace, _resolution
+    global _workspace, _resolution, _bodies
     torch.set_num_threads(1)
     _workspace = Workspace(root, standard_library_root=stdlib)
     _resolution = Resolution.model_validate_json(resolution)
+    try:
+        store = ArtifactStore.for_project(root)
+    except StoreError:
+        return
+    _bodies = StoredBodies(store, engine_identity())
 
 
 def _check(path: str) -> tuple[tuple[str, ...], str] | None:
-    from quivers.dsl.meta import persisting_meta_library
-    from quivers.incremental.engine import engine_identity
-    from quivers.incremental.store import ArtifactStore, StoreError
-
     persistence = nullcontext()
     try:
         store = ArtifactStore.for_project(_workspace.root)
@@ -54,7 +65,7 @@ def _check(path: str) -> tuple[tuple[str, ...], str] | None:
         persistence = persisting_meta_library(store, engine=engine_identity())
 
     try:
-        with persistence:
+        with persistence, using_held_bodies(_bodies):
             built = _workspace.build_module(path, _resolution)
     except (
         CompileError,

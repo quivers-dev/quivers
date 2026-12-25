@@ -14,9 +14,10 @@ elaboration derives its pattern records from them, so a pattern is
 converted from the source in exactly one place.
 
 Items and their arguments are index terms. A slot that holds a chart
-position (`position_slots`) is a natural number; every other argument is
-a term of one closed sort, ``Term``, whose constructors are the atoms and
-applied symbols the declaration mentions. Each head symbol, of a
+position (`position_slots`) is a natural number, and one that holds an
+integer or a string is an index of the integer or the string sort; every
+other argument is a term of one closed sort, ``Term``, whose constructors
+are the atoms and applied symbols the declaration mentions. Each head symbol, of a
 judgment form or of a ``Term`` constructor, keeps the `TermForm` it was
 written in, which says how the chart representation of
 `quivers.dsl.compiler._deduction_terms` spells it: an atom, a numeral, a
@@ -44,7 +45,9 @@ arguments.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from types import MappingProxyType
 from typing import Literal
 
 import itertools
@@ -54,7 +57,7 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.dsl.ast_nodes import (
     DeductionDecl,
-    IntSlot,
+    NatSlot,
     SubItemSlot,
     LetExprCall,
     LetExprNode,
@@ -71,9 +74,12 @@ from quivers.dsl.ast_nodes import (
     ObjectText,
     QiecUserIndexSort,
     SequentRule,
+    INT_FIELD,
+    SCALAR_FIELDS,
     TEXT_FIELD,
     TypeName,
 )
+from quivers.dsl.ast_nodes import RuleView as WrittenView
 from quivers.dsl.compiler._deduction_positions import (
     BOUND_SYMBOL,
     SPAN_SYMBOL,
@@ -94,26 +100,39 @@ from quivers.dsl.compiler._deduction_terms import (
 )
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
 from quivers.dsl.compiler._options import find_option, get_option_flag
+from quivers.dsl.deduction_data import occurring_variable_sorts, variable_sorts
 from quivers.dsl.deduction_structure import merge_structures
 from quivers.dsl.deduction_schemata import (
     SHARED_OPTION,
+    USES_OPTION,
     SchemaError,
     scoped_binders,
     shared_weight_key,
 )
 from quivers.qiec._deduction_guards import (
-    _TermGuard,
-    _check_guard_body,
-    _guard_in_scope,
+    GuardScope,
     _matched_arguments,
-    _term_guard_in_scope,
+    abstract_callees,
+    total_callees,
+    matched_type,
+    scoped_guard,
 )
 from quivers._values import HeldValue
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import ParameterId, PresentationId
-from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
-from quivers.qiec.identifiers import ConstructorId, FamilyId
-from quivers.qiec.kinds import NAT, TEXT, IndexBinder, IndexSort, UserIndexSort
+from quivers.qiec.declarations import FieldDef
+from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId
+from quivers.qiec.kinds import (
+    INT_SORT,
+    NAT,
+    TEXT,
+    IndexBinder,
+    IndexSort,
+    IntSort,
+    TextSort,
+    BinderDepths,
+    UserIndexSort,
+)
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.structural_laws import (
     PatternHole,
@@ -134,6 +153,7 @@ from quivers.qiec.rules import (
     RuleError,
     RulePresentation,
     RuleScope,
+    RuleView,
     Ground,
     SideCondition,
     evaluate_index,
@@ -144,22 +164,22 @@ from quivers.qiec.rules import (
     text_ground,
 )
 from quivers.qiec.types import (
-    INT,
+    BOOL,
     STRING,
-    TypeApplication,
     IndexConstructor,
     IndexInstantiation,
     IndexLiteral,
     IndexSum,
     IndexTerm,
     IndexVariable,
+    TypeExpr,
     instantiate_indices,
     render_static,
+    scalar_sort_type,
 )
 from quivers.stochastic.agenda import Bindings, Computed, Pattern, Wildcard
 from quivers.stochastic.indexed import index_variables
 from quivers.structural.binding import level_name
-from quivers.qiec.names import MEMBER_SEPARATOR
 
 TERM_SORT = "Term"
 """The name of the closed sort of a deduction's non-position arguments."""
@@ -174,6 +194,16 @@ no position is the term itself, as the deduction's signature declares."""
 
 FORM_VARIABLE = "_form"
 """The prefix of the variables a span pattern gains for its logical form."""
+
+_SCALAR_SORTS: Mapping[str, IntSort | TextSort] = MappingProxyType(
+    {INT_FIELD: INT_SORT, TEXT_FIELD: TEXT}
+)
+"""The index sort of the data without constructors, by its key."""
+
+_SCALAR_NAMES: Mapping[str, str] = MappingProxyType(
+    {INT_FIELD: "an integer", TEXT_FIELD: "a string"}
+)
+"""The data without constructors as a diagnostic names a value, by its key."""
 
 type FormKind = Literal["atom", "numeral", "slash", "product", "application"]
 """How a head symbol is written."""
@@ -242,6 +272,10 @@ class DeductionRule(QiecModel):
         The weight family and index the rule's ``shared`` pragma reads
         (`quivers.dsl.deduction_schemata.shared_weight_key`), whose one
         weight every rule naming it reads, whatever its bindings.
+    budgets : tuple of str
+        The budgets the rule's ``uses`` pragmas name: each application of
+        the rule spends one unit of each, counted per derivation branch,
+        and a query supplies each budget's value (`rule_budgets`).
     """
 
     rule: Rule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -251,6 +285,7 @@ class DeductionRule(QiecModel):
     bounded: bool
     parent: str | None
     shared: str | None = None
+    budgets: tuple[str, ...] = ()
 
     @property
     def weighted(self) -> bool:
@@ -300,6 +335,38 @@ class DeductionPresentation(QiecModel):
     binders: frozenset[str] = dx.field(
         default=frozenset(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+
+    @property
+    def budgets(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """The presentation rules that count toward budgets, with the budgets.
+
+        Returns
+        -------
+        tuple of tuple of str and tuple of str
+            Each rule whose declaration has a ``uses`` pragma, by its
+            presentation name, with the budgets it names, in rule order.
+        """
+        return tuple(
+            (item.rule.name, item.budgets) for item in self.rules if item.budgets
+        )
+
+    def budget_reason(self) -> str | None:
+        """Why the deduction runs only through queries that take budgets.
+
+        Returns
+        -------
+        str or None
+            None when no rule counts toward a budget; otherwise the first
+            such rule and its budgets, in words.
+        """
+        bounded = next((item for item in self.rules if item.budgets), None)
+        if bounded is None:
+            return None
+        names = ", ".join(map(repr, bounded.budgets))
+        return (
+            f"rule {bounded.source.name!r} bounds its uses per derivation branch "
+            f"by the budget {names}, whose value a query supplies"
+        )
 
     @property
     def families(self) -> Mapping[FamilyId, JudgmentDecl]:
@@ -660,26 +727,24 @@ class _Reader:
             for data in decl.data
             for constructor in data.constructors
         }
-        # The slots that hold a string: an item slot the data inference
-        # typed `String`, and a `String` field of a data constructor.
-        self.text_slots = frozenset(
-            {
-                (slot.symbol, slot.slot)
-                for slot in decl.data_slots
-                if slot.key == TEXT_FIELD
-            }
-            | {
-                (label, index)
-                for label, constructor in labels.items()
-                for index, field in enumerate(constructor.fields)
-                if field == TEXT_FIELD
-            }
-        )
+        # The slots that hold an integer or a string, with its key: an item
+        # slot the data inference typed so, and such a field of a data
+        # constructor.
+        self.scalar_slots: dict[tuple[str, int], str] = {
+            (slot.symbol, slot.slot): slot.key
+            for slot in decl.data_slots
+            if slot.key in SCALAR_FIELDS
+        } | {
+            (label, index): field
+            for label, constructor in labels.items()
+            for index, field in enumerate(constructor.fields)
+            if field in SCALAR_FIELDS
+        }
         declared = {item.name for item in decl.item_constructors} | set(labels)
         pending = [
             argument
             for rule in decl.rules
-            for expr in (*rule.premises, rule.conclusion)
+            for expr in rule.patterns
             for argument in pattern_arguments(expr)
         ]
         while pending:
@@ -714,7 +779,7 @@ class _Reader:
             and pattern.effect == SPAN_SYMBOL
             and len(pattern.args) >= 4
             for rule in decl.rules
-            for pattern in (*rule.premises, rule.conclusion)
+            for pattern in rule.patterns
         )
         self.fresh = 0
         self.binders = frozenset(decl.binders)
@@ -722,18 +787,20 @@ class _Reader:
         self.depths: dict[str, list[tuple[bool, int]]] = {}
         self.concluding = False
         # The variables the scopes of a syntax bind around the argument being
-        # read, each with the label of its variable constructor, innermost
-        # last.
+        # read, each with its sort, innermost last.
         self.scoped: list[tuple[str, str]] = []
-        self.variable_labels = frozenset(
-            data.label(constructor.name)
+        # The variable spaces of the ``Term`` sort: every sort a syntax the
+        # deduction holds binds a variable of, each numbered on its own.
+        self.variable_sorts = variable_sorts(decl.data)
+        self.variable_labels = {
+            data.label(constructor.name): self.variable_sorts.index(data.key)
             for data in decl.data
             for constructor in data.constructors
             if constructor.variable
-        )
+        }
         self.binding_labels = {
             data.label(constructor.name): tuple(
-                len(scope) for scope in constructor.binds
+                self.scope_of(scope) for scope in constructor.binds
             )
             for data in decl.data
             for constructor in data.constructors
@@ -742,11 +809,50 @@ class _Reader:
         # The fields of a syntax constructor that name a variable by its
         # index, which shifting and substitution renumber.
         self.reference_positions = {
-            data.label(constructor.name): constructor.references
+            (data.label(constructor.name), position): sort
             for data in decl.data
             for constructor in data.constructors
-            if constructor.references
+            for position, sort in enumerate(constructor.references)
+            if sort
         }
+
+    def scope_of(self, sorts: Iterable[str]) -> BinderDepths:
+        """The number of variables of each space among some variables.
+
+        Parameters
+        ----------
+        sorts : Iterable of str
+            The variables' sorts.
+
+        Returns
+        -------
+        BinderDepths
+            One count per space.
+        """
+        counts = Counter(sorts)
+        return tuple(counts[sort] for sort in self.variable_sorts)
+
+    def scoped_variable(self, name: str) -> tuple[str, int] | None:
+        """The variable a name stands for under the scopes being read.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        tuple of str and int, or None
+            The variable's sort and its de Bruijn index, the number of
+            variables of that sort bound inside its own binder, or ``None``
+            for a name no scope binds.
+        """
+        inner: Counter[str] = Counter()
+        for bound, sort in reversed(self.scoped):
+            if bound == name:
+                return sort, inner[sort]
+            inner[sort] += 1
+        return None
 
     def start_rule(self) -> None:
         """Forget the bound names and binder depths of the previous rule."""
@@ -924,7 +1030,7 @@ class _Reader:
         variables: dict[str, bool],
         node: SequentRule | DeductionDecl,
         scope: tuple[str, ...] = (),
-        text: bool = False,
+        scalar: str = "",
     ) -> _Read:
         """The argument as read.
 
@@ -940,8 +1046,9 @@ class _Reader:
             The rule, or the declaration for a lexicon category.
         scope : tuple of str
             The names the binders around the argument bind, innermost last.
-        text : bool
-            Whether its slot holds a string.
+        scalar : str
+            The key of the integers or the strings its slot holds, empty
+            for any other slot.
 
         Returns
         -------
@@ -951,13 +1058,13 @@ class _Reader:
         Raises
         ------
         DeductionPresentationError
-            If a variable is both a position and a term, a string slot
-            holds something other than a string or a variable, a string is
-            written in a slot that holds none, or the argument has a form
-            the pattern language does not cover.
+            If a variable is both a position and a term, a string or an
+            integer slot holds something other than such a literal or a
+            variable, a string is written in a slot that holds none, or the
+            argument has a form the pattern language does not cover.
         """
-        if text:
-            return self.text(expr, variables, node, scope)
+        if scalar:
+            return self.scalar(expr, scalar, variables, node, scope)
         if isinstance(expr, ObjectScope):
             self.scoped.extend(zip(expr.names, expr.variables, strict=True))
             try:
@@ -965,19 +1072,25 @@ class _Reader:
             finally:
                 del self.scoped[len(self.scoped) - len(expr.names) :]
         if isinstance(expr, TypeName):
-            for distance, (name, label) in enumerate(reversed(self.scoped)):
-                if name == expr.name:
-                    if position:
-                        self.fail(
-                            f"rule {node.name!r} uses the bound variable "
-                            f"{expr.name!r} as a chart position",
-                            node,
-                        )
-                    return _Read(
-                        kind="bound",
-                        name=label,
-                        arguments=(_Read(kind="numeral", name=str(distance)),),
+            found = self.scoped_variable(expr.name)
+            if found is not None:
+                if position:
+                    self.fail(
+                        f"rule {node.name!r} uses the bound variable "
+                        f"{expr.name!r} as a chart position",
+                        node,
                     )
+                sort, index = found
+                label = next(
+                    label
+                    for label, space in self.variable_labels.items()
+                    if self.variable_sorts[space] == sort
+                )
+                return _Read(
+                    kind="bound",
+                    name=label,
+                    arguments=(_Read(kind="numeral", name=str(index)),),
+                )
         if isinstance(expr, ObjectInstantiation):
             known = variables.setdefault(expr.variable, False)
             if known:
@@ -989,7 +1102,7 @@ class _Reader:
             return _Read(
                 kind="instantiation",
                 name=expr.variable,
-                depth=len(self.scoped),
+                depth=self.scope_of(sort for _, sort in self.scoped),
                 arguments=tuple(
                     self.term(value, False, variables, node, scope)
                     for value in expr.values
@@ -1082,25 +1195,76 @@ class _Reader:
                         variables,
                         node,
                         (*scope, name.name),
-                        (symbol, index) in self.text_slots,
+                        self.scalar_slots.get((symbol, index), ""),
                     )
                     for index, argument in enumerate(written[1:], 1)
                 ),
             )
         else:
             arguments = tuple(
-                self.term(
+                self.reference(argument, sort, variables, node)
+                if (sort := self.reference_positions.get((symbol, index))) is not None
+                else self.term(
                     argument,
                     (symbol, index) in self.term_positions,
                     variables,
                     node,
                     scope,
-                    (symbol, index) in self.text_slots,
+                    self.scalar_slots.get((symbol, index), ""),
                 )
                 for index, argument in enumerate(written)
             )
         self._arity(symbol, len(arguments), node)
         return _Read(kind="application", name=symbol, arguments=arguments)
+
+    def reference(
+        self,
+        expr: ObjectExpr,
+        sort: str,
+        variables: dict[str, bool],
+        node: SequentRule | DeductionDecl,
+    ) -> _Read:
+        """An argument of an index sort, which names a variable, as read.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The argument as written: a name a scope binds, or a number.
+        sort : str
+            The index sort.
+        variables : dict of str to bool
+            Whether each of the rule's variables is a position, extended in
+            place.
+        node : SequentRule or DeductionDecl
+            The rule, or the declaration for a lexicon category.
+
+        Returns
+        -------
+        _Read
+            The variable's index.
+
+        Raises
+        ------
+        DeductionPresentationError
+            If a scope binds a variable of the sort around a pattern
+            variable or a sum: its value would be the index inside that
+            scope, which means another variable outside it.
+        """
+        found = self.scoped_variable(expr.name) if isinstance(expr, TypeName) else None
+        if found is not None:
+            return _Read(kind="numeral", name=str(found[1]), position=True)
+        around = next((name for name, bound in self.scoped if bound == sort), None)
+        if around is not None and (
+            isinstance(expr, ObjectOffset) or is_pattern_variable(expr, self.atoms)
+        ):
+            self.fail(
+                f"{self.owner(node)} writes {render_pattern(expr)!r} for a variable "
+                f"of {sort} inside the scope of {around!r}, where the number of a "
+                "variable differs from its number outside; name the variable, or "
+                "bind the whole body with an instantiation",
+                node,
+            )
+        return self.term(expr, True, variables, node)
 
     @staticmethod
     def owner(node: SequentRule | DeductionDecl) -> str:
@@ -1122,19 +1286,22 @@ class _Reader:
             else ("a lexicon category")
         )
 
-    def text(
+    def scalar(
         self,
         expr: ObjectExpr,
+        key: str,
         variables: dict[str, bool],
         node: SequentRule | DeductionDecl,
         scope: tuple[str, ...],
     ) -> _Read:
-        """An argument in a slot that holds a string, as read.
+        """An argument in a slot that holds an integer or a string, as read.
 
         Parameters
         ----------
         expr : ObjectExpr
             The argument as written.
+        key : str
+            What the slot holds, ``"Int"`` or ``"String"``.
         variables : dict of str to bool
             Whether each of the rule's variables is a position, extended in
             place.
@@ -1146,32 +1313,35 @@ class _Reader:
         Returns
         -------
         _Read
-            The string, or a variable over strings.
+            The literal, or a variable over the slot's values.
 
         Raises
         ------
         DeductionPresentationError
-            If the argument is neither a string nor a pattern variable, or
-            names a bound name or a position.
+            If the argument is neither a literal of the slot's type nor a
+            pattern variable, or names a bound name or a position.
         """
-        if isinstance(expr, ObjectText):
-            return _Read(kind="text", name=expr.value)
+        held = _SCALAR_NAMES[key]
+        if key == TEXT_FIELD and isinstance(expr, ObjectText):
+            return _Read(kind="literal", name=expr.value, scalar=key)
+        if key == INT_FIELD and isinstance(expr, TypeName) and expr.name.isdigit():
+            return _Read(kind="literal", name=expr.name, scalar=key)
         if not is_pattern_variable(expr, self.atoms) or (
             isinstance(expr, TypeName) and expr.name in scope
         ):
             self.fail(
                 f"{self.owner(node)} puts {render_pattern(expr)!r} in a slot that "
-                "holds a string, which takes a string or a variable",
+                f"holds {held}, which takes {held} or a variable",
                 node,
             )
         assert isinstance(expr, TypeName)
         if variables.setdefault(expr.name, False):
             self.fail(
                 f"{self.owner(node)} uses {expr.name!r} both as a position and "
-                "as a string",
+                f"as {held}",
                 node,
             )
-        return _Read(kind="variable", name=expr.name, text=True)
+        return _Read(kind="variable", name=expr.name, scalar=key)
 
     def arguments(
         self,
@@ -1205,7 +1375,7 @@ class _Reader:
                 index < len(flags) and flags[index],
                 variables,
                 node,
-                text=(symbol, index) in self.text_slots,
+                scalar=self.scalar_slots.get((symbol, index), ""),
             )
             for index, argument in enumerate(pattern_arguments(expr))
         )
@@ -1294,21 +1464,23 @@ class _Read(QiecModel):
     kind : str
         ``"variable"``, ``"numeral"`` (a position), ``"offset"`` (a
         position variable plus the numeral its one argument is), ``"constant"``,
-        ``"text"`` (a string), ``"application"``, ``"bound"`` (a variable a
-        scope of a syntax binds) or ``"instantiation"``.
+        ``"literal"`` (an integer or a string in a slot that holds one),
+        ``"application"``, ``"bound"`` (a variable a scope of a syntax
+        binds) or ``"instantiation"``.
     name : str
-        The variable, the digits, the constant, the string, the applied
-        symbol, a bound variable's constructor label, or the instantiated
-        variable.
+        The variable, the digits, the constant, the literal's text, the
+        applied symbol, a bound variable's constructor label, or the
+        instantiated variable.
     position : bool
         Whether a variable is a position.
-    text : bool
-        Whether a variable ranges over strings.
+    scalar : str
+        For a literal, or a variable over integers or strings, the key of
+        its type, ``"Int"`` or ``"String"``; empty otherwise.
     arguments : tuple of _Read
         An application's arguments, a bound variable's index as a numeral,
         or an instantiation's values.
-    depth : int
-        The number of variables bound around an instantiation.
+    depth : BinderDepths
+        The number of variables of each space bound around an instantiation.
     parameters : tuple of str
         The label of the variable constructor of each of an
         instantiation's values' types.
@@ -1319,18 +1491,18 @@ class _Read(QiecModel):
         "numeral",
         "offset",
         "constant",
-        "text",
+        "literal",
         "application",
         "bound",
         "instantiation",
     ]
     name: str
     position: bool = False
-    text: bool = False
+    scalar: str = ""
     arguments: tuple[_Read, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
-    depth: int = 0
+    depth: BinderDepths = ()
     parameters: tuple[str, ...] = ()
 
 
@@ -1368,8 +1540,9 @@ def _index_term(read: _Read, sort: UserIndexSort | None) -> IndexTerm:
     Returns
     -------
     IndexTerm
-        The term: a position is a natural number, a string or a variable
-        over strings is at the text sort, and anything else is a ``Term``.
+        The term: a position is a natural number, an integer, a string or a
+        variable over them is at their sort, and anything else is a
+        ``Term``.
     """
     if read.kind == "numeral":
         return IndexLiteral(value=int(read.name), sort=NAT)
@@ -1380,10 +1553,13 @@ def _index_term(read: _Read, sort: UserIndexSort | None) -> IndexTerm:
         )
     if read.kind == "variable" and read.position:
         return IndexVariable(name=read.name, sort=NAT)
-    if read.kind == "text":
-        return IndexLiteral(value=read.name, sort=TEXT)
-    if read.kind == "variable" and read.text:
-        return IndexVariable(name=read.name, sort=TEXT)
+    if read.kind == "literal":
+        return IndexLiteral(
+            value=int(read.name) if read.scalar == INT_FIELD else read.name,
+            sort=_SCALAR_SORTS[read.scalar],
+        )
+    if read.kind == "variable" and read.scalar:
+        return IndexVariable(name=read.name, sort=_SCALAR_SORTS[read.scalar])
     assert sort is not None
     if read.kind == "bound":
         return IndexConstructor(
@@ -1410,8 +1586,8 @@ def _index_term(read: _Read, sort: UserIndexSort | None) -> IndexTerm:
     )
 
 
-def _text_names(items: list[tuple[str, tuple[_Read, ...]]]) -> set[str]:
-    """The variables over strings among items.
+def _scalar_names(items: list[tuple[str, tuple[_Read, ...]]]) -> dict[str, str]:
+    """The variables over integers and strings among items.
 
     Parameters
     ----------
@@ -1420,15 +1596,16 @@ def _text_names(items: list[tuple[str, tuple[_Read, ...]]]) -> set[str]:
 
     Returns
     -------
-    set of str
-        The names of the variables that fill a string slot.
+    dict of str to str
+        The key of the type of each variable that fills an integer or a
+        string slot, by its name.
     """
-    found: set[str] = set()
+    found: dict[str, str] = {}
     pending = [argument for _head, arguments in items for argument in arguments]
     while pending:
         read = pending.pop()
-        if read.kind == "variable" and read.text:
-            found.add(read.name)
+        if read.kind == "variable" and read.scalar:
+            found[read.name] = read.scalar
         pending.extend(read.arguments)
     return found
 
@@ -1556,10 +1733,57 @@ def _instantiated(
                 kind="variable",
                 name=name,
                 position=position,
-                text=(form, slot) in reader.text_slots,
+                scalar=reader.scalar_slots.get((form, slot), ""),
             )
         )
     return form, tuple(fresh)
+
+
+def rule_budgets(rule: SequentRule) -> tuple[str, ...]:
+    """The budgets a rule's ``uses`` pragmas name.
+
+    ``#[uses = budget]`` bounds the number of applications of the rule on
+    each branch of a derivation by the value a query supplies for
+    ``budget``; a rule may count toward several budgets, each named once.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The declaration.
+
+    Returns
+    -------
+    tuple of str
+        The budget names, in pragma order.
+
+    Raises
+    ------
+    DeductionPresentationError
+        If a ``uses`` entry does not name a budget, or names one twice.
+    """
+    names: list[str] = []
+    for option in rule.options:
+        if option.key != USES_OPTION:
+            continue
+        line, col = (option.line, option.col) if option.line else (rule.line, rule.col)
+        if not isinstance(option.value, OptionName):
+            raise DeductionPresentationError(
+                f"rule {rule.name!r}: `uses` names the budget that bounds the "
+                "rule's uses per derivation branch, as `#[uses = budget]`, and a "
+                "query supplies its value",
+                line,
+                col,
+            )
+        if option.value.value in names:
+            raise DeductionPresentationError(
+                f"rule {rule.name!r} counts toward the budget "
+                f"{option.value.value!r} twice; one application spends one unit "
+                "of each budget it names",
+                line,
+                col,
+            )
+        names.append(option.value.value)
+    return tuple(names)
 
 
 def deduction_guard_names(decl: DeductionDecl) -> frozenset[str]:
@@ -1572,11 +1796,34 @@ def deduction_guard_names(decl: DeductionDecl) -> frozenset[str]:
     )
 
 
+def deduction_view_names(decl: DeductionDecl) -> frozenset[str]:
+    """The computations whose values a deduction's rules match or conclude.
+
+    Parameters
+    ----------
+    decl : DeductionDecl
+        The deduction, composed.
+
+    Returns
+    -------
+    frozenset of str
+        The computation of each `quivers.dsl.ast_nodes.RuleView`.
+    """
+    return frozenset(
+        view.computation
+        for rule in decl.rules
+        for view in rule.views
+        if view.computation
+    )
+
+
 def deduction_presentation(
     decl: DeductionDecl,
     guards: Mapping[str, NamedComputation] | None = None,
     *,
-    item_declarations: tuple[FamilyDecl, tuple[ConstructorDecl, ...]] | None = None,
+    guard_scope: GuardScope | None = None,
+    abstract: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
+    callees: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
     defer_guards: bool = False,
 ) -> DeductionPresentation:
     """Read a deduction into its rule presentation.
@@ -1587,8 +1834,15 @@ def deduction_presentation(
         The declaration.
     guards : Mapping of str to NamedComputation or None
         The module's checked rule guards, if any.
-    item_declarations
-        The owning generated item family and its constructors, when visible.
+    guard_scope
+        What the deduction's guards may read, when its item family is
+        visible.
+    abstract
+        The abstract computations of the checking program the deduction is
+        read in, by identity; empty for every program that is run.
+    callees
+        The checked computations of the owning module, by identity, from
+        which the recursive computations the guards call are carried.
     defer_guards
         Read the matched patterns while their item declarations are being prepared.
 
@@ -1617,10 +1871,11 @@ def deduction_presentation(
         for position, (positional, sort) in enumerate(
             zip(flags, item.slots, strict=True), 1
         ):
-            if positional and not isinstance(sort, IntSlot):
+            if positional and not isinstance(sort, NatSlot):
                 held = "Item" if isinstance(sort, SubItemSlot) else "data"
                 raise DeductionPresentationError(
-                    f"argument {position} of {item.name!r} is declared {held} and is used as Int",
+                    f"argument {position} of {item.name!r} is declared {held} "
+                    "and is used as a position, which a slot written `Nat` holds",
                     item.line,
                     item.col,
                 )
@@ -1628,10 +1883,12 @@ def deduction_presentation(
         raise DeductionPresentationError(
             misplaced.message(decl.name), misplaced.line, misplaced.col
         )
+    types = {data.key: data for data in decl.data}
     read: list[
         tuple[
             SequentRule,
             list[tuple[str, tuple[_Read, ...]]],
+            tuple[_Read | None, ...],
             tuple[str, tuple[_Read, ...]],
             dict[str, bool],
         ]
@@ -1640,6 +1897,14 @@ def deduction_presentation(
         variables: dict[str, bool] = {}
         reader.start_rule()
         premises = [reader.judgment(item, variables, rule) for item in rule.premises]
+        # An expression's variable is read in the conclusion, where its slot
+        # gives its sort.
+        views = tuple(
+            None
+            if view.expression is not None
+            else reader.term(view.pattern, False, variables, rule)
+            for view in rule.views
+        )
         reader.concluding = True
         conclusion = reader.judgment(rule.conclusion, variables, rule)
         reader.check_binding(rule, variables)
@@ -1651,7 +1916,7 @@ def deduction_presentation(
                 "and as a position; a position is not an item",
                 rule,
             )
-        read.append((rule, premises, conclusion, variables))
+        read.append((rule, premises, views, conclusion, variables))
     names = {rule.name for rule in decl.rules}
     for rule in decl.rules:
         parent = find_option(rule.options, "parent")
@@ -1705,23 +1970,33 @@ def deduction_presentation(
                 (constructor, index)
                 for constructor, name in enumerate(constructors)
                 for index in range(reader.term_arities[name])
-                if (name, index) in reader.text_slots
+                if reader.scalar_slots.get((name, index)) == TEXT_FIELD
             ),
-            binding_fields=tuple(
-                (constructor, index, count)
+            int_fields=tuple(
+                (constructor, index)
                 for constructor, name in enumerate(constructors)
-                for index, count in enumerate(reader.binding_labels.get(name, ()))
+                for index in range(reader.term_arities[name])
+                if reader.scalar_slots.get((name, index)) == INT_FIELD
+            ),
+            variable_sorts=reader.variable_sorts,
+            binding_fields=tuple(
+                (constructor, index, space, count)
+                for constructor, name in enumerate(constructors)
+                for index, scope in enumerate(reader.binding_labels.get(name, ()))
+                for space, count in enumerate(scope)
                 if count
             ),
             variable_constructors=tuple(
-                constructor
+                (constructor, reader.variable_labels[name])
                 for constructor, name in enumerate(constructors)
                 if name in reader.variable_labels
             ),
             reference_fields=tuple(
-                (constructor, index)
+                (constructor, index, reader.variable_sorts.index(sort))
                 for constructor, name in enumerate(constructors)
-                for index in reader.reference_positions.get(name, ())
+                for index in range(reader.term_arities[name])
+                if (sort := reader.reference_positions.get((name, index))) is not None
+                and sort in reader.variable_sorts
             ),
         )
         if constructors
@@ -1756,7 +2031,9 @@ def deduction_presentation(
             indices=tuple(
                 IndexBinder(
                     name=f"x{index}",
-                    sort=TEXT if (head, index) in reader.text_slots else sort_of(flag),
+                    sort=_SCALAR_SORTS[reader.scalar_slots[head, index]]
+                    if (head, index) in reader.scalar_slots
+                    else sort_of(flag),
                     refinable=True,
                 )
                 for index, flag in enumerate(flags)
@@ -1798,7 +2075,7 @@ def deduction_presentation(
         and isinstance(normalize.value, OptionName)
         and normalize.value.value == "lhs"
     )
-    for index, (rule, premises, conclusion, variables) in enumerate(read):
+    for index, (rule, premises, views, conclusion, variables) in enumerate(read):
         try:
             shared = shared_weight_key(rule)
         except SchemaError as error:
@@ -1806,6 +2083,7 @@ def deduction_presentation(
                 str(error), error.line, error.col
             ) from error
         learnable = get_option_flag(rule.options, "learnable") or shared is not None
+        budgets = rule_budgets(rule)
         parent = find_option(rule.options, "parent")
         parent_name = (
             parent.value.value
@@ -1852,30 +2130,54 @@ def deduction_presentation(
                 _instantiated(reader, item, choice, telescope)
                 for item in (*premises, conclusion)
             ]
-            texts = _text_names(items)
+            matched = tuple(item for item in views if item is not None)
+            scalars = _scalar_names([*items, (TERM_ITEM, matched)])
             suffix = (
                 tuple(choice[key] for key in sorted(choice)) if len(choices) > 1 else ()
             )
+            binders = tuple(
+                IndexBinder(
+                    name=name,
+                    sort=_SCALAR_SORTS[scalars[name]]
+                    if name in scalars
+                    else sort_of(position),
+                )
+                for name, position in telescope.items()
+            )
+            sorts = {binder.name: binder.sort for binder in binders}
             presented = Rule(
                 id=ConstructorId.derive(decl.name, "rule", rule.name, *suffix),
                 name="@".join((rule.name, *suffix)),
-                telescope=tuple(
-                    IndexBinder(
-                        name=name, sort=TEXT if name in texts else sort_of(position)
-                    )
-                    for name, position in telescope.items()
-                ),
+                telescope=binders,
                 premises=tuple(
                     Premise(judgment=judgment(head, arguments))
                     for head, arguments in items[:-1]
                 ),
+                views=tuple(
+                    RuleView(
+                        arguments=view.arguments,
+                        hidden=view.hidden,
+                        pattern=IndexVariable(name=view.hidden, sort=sorts[view.hidden])
+                        if pattern is None
+                        else _index_term(pattern, term_sort),
+                    )
+                    for view, pattern in zip(rule.views, views, strict=True)
+                ),
                 conclusion=judgment(*items[-1]),
                 weight=weight,
                 scopes=tuple(
-                    RuleScope(variable=binder.name, bound=binder.sort.scope)
+                    RuleScope(
+                        variable=binder.name,
+                        bound=bound,
+                        space=reader.variable_sorts.index(sort),
+                    )
                     for binder in scoped_binders(rule)
                     if isinstance(binder.sort, QiecUserIndexSort)
-                    and binder.sort.scope is not None
+                    for bound, sort in zip(
+                        binder.sort.scopes,
+                        occurring_variable_sorts(types, binder.sort.name),
+                        strict=True,
+                    )
                 ),
             )
             rules.append(
@@ -1887,6 +2189,7 @@ def deduction_presentation(
                     bounded=get_option_flag(rule.options, "bounded"),
                     parent=parent_name,
                     shared=shared,
+                    budgets=budgets,
                 )
             )
     axioms: list[AxiomSlot] = []
@@ -1970,16 +2273,20 @@ def deduction_presentation(
     return (
         prepared
         if defer_guards
-        else bind_deduction_guards(prepared, guards or {}, item_declarations)
+        else bind_deduction_guards(
+            prepared, guards or {}, guard_scope, abstract, callees
+        )
     )
 
 
 def bind_deduction_guards(
     prepared: DeductionPresentation,
     guards: Mapping[str, NamedComputation],
-    item_declarations: tuple[FamilyDecl, tuple[ConstructorDecl, ...]] | None,
+    scope: GuardScope | None,
+    abstract: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
+    callees: Mapping[ComputationId, NamedComputation] = MappingProxyType({}),
 ) -> DeductionPresentation:
-    """Attach checked guards to the rule telescopes that already bind their fields.
+    """Attach checked guards and views to the rules whose fields they read.
 
     Parameters
     ----------
@@ -1987,28 +2294,168 @@ def bind_deduction_guards(
         The rule presentation and patterns read once from the deduction.
     guards
         Named QIEC operations checked in the owning source module.
-    item_declarations
-        The owner's closed item declarations where term guards are permitted.
+    scope
+        What the deduction's guards may read: its terms and the module's
+        declarations, or ``None`` when the module declares no item family
+        for the deduction.
+    abstract
+        The abstract computations of the checking program the deduction is
+        checked in, by identity; empty for every program that is run.
+    callees
+        The checked computations of the owning module, by identity, from
+        which the recursive computations the guards call are carried.
 
     Returns
     -------
     DeductionPresentation
-        The same rule patterns and identities carrying their checked guards.
+        The same rule patterns and identities carrying their checked guards,
+        with the abstract computations the guards call and the recursive
+        computations they carry.
 
     Raises
     ------
     DeductionPresentationError
         If a guard name, ordered signature, or portable body fails checking,
-        or the rule set with its guards is not a valid presentation.
+        a view's operation is not one the kernel evaluates, or the rule set
+        with its guards is not a valid presentation.
     """
     used: dict[str, NamedComputation] = {}
     rules: list[DeductionRule] = []
     owner = prepared.presentation.name
-    item_type = (
-        TypeApplication(constructor=item_declarations[0].type_constructor, arguments=())
-        if item_declarations is not None
-        else None
-    )
+
+    def attached(
+        body: NamedComputation, source: SequentRule, result: TypeExpr | None
+    ) -> NamedComputation:
+        """A computation the rules name, checked in the presentation's module.
+
+        Parameters
+        ----------
+        body : NamedComputation
+            The computation of the owning module.
+        source : SequentRule
+            The rule that names it, which a refusal blames.
+        result : TypeExpr or None
+            The type it must return: ``Bool`` for a guard, or ``None`` for a
+            view, whose pattern reads the value.
+
+        Returns
+        -------
+        NamedComputation
+            The computation with the declarations it reads.
+
+        Raises
+        ------
+        DeductionPresentationError
+            If it is not a pure, total and portable computation.
+        """
+        checked = used.get(body.name)
+        if checked is None:
+            try:
+                checked = scoped_guard(body, owner, scope, abstract, callees, result)
+            except (RuleError, dx.ValidationError) as error:
+                raise DeductionPresentationError(
+                    str(error), source.line, source.col
+                ) from error
+            used[body.name] = checked
+        return checked
+
+    def completed(rules: Sequence[DeductionRule]) -> DeductionPresentation:
+        """The presentation of rules with every computation attached so far.
+
+        Parameters
+        ----------
+        rules : Sequence of DeductionRule
+            The rules, each naming only attached computations.
+
+        Returns
+        -------
+        DeductionPresentation
+            The presentation, carrying the attached computations with the
+            recursive and the abstract ones they call.
+
+        Raises
+        ------
+        DeductionPresentationError
+            If the rule set with them is not a valid presentation.
+        """
+        carried = {
+            callee.id: callee
+            for guard in used.values()
+            for callee in total_callees(guard, callees, abstract, owner)
+        }
+        called = {
+            callee.id: callee
+            for guard in used.values()
+            for callee in abstract_callees(
+                guard, abstract, owner, tuple(carried.values())
+            )
+        }
+        try:
+            presentation = prepared.presentation.with_(
+                rules=tuple(item.rule for item in rules),
+                conditions=tuple(used.values()),
+                abstract=tuple(
+                    called[identity] for identity in sorted(called, key=str)
+                ),
+                total=tuple(carried[identity] for identity in sorted(carried, key=str)),
+            )
+        except dx.ValidationError as error:
+            # A guard or view the rule set cannot decide, such as one reading
+            # a term a schematic rule leaves open, is blamed on the first
+            # rule with one.
+            source = next(
+                item.source
+                for item in rules
+                if item.rule.side_condition is not None or item.rule.views
+            )
+            raise DeductionPresentationError(
+                "; ".join(entry.msg for entry in error.entries), source.line, source.col
+            ) from error
+        return prepared.with_(presentation=presentation, rules=tuple(rules))
+
+    def viewed(view: RuleView, written: WrittenView, source: SequentRule) -> RuleView:
+        """A view with its computation attached, when its rule states one.
+
+        Parameters
+        ----------
+        view : RuleView
+            The view of the presented rule.
+        written : quivers.dsl.ast_nodes.RuleView
+            The view the source rule states.
+        source : SequentRule
+            The source rule.
+
+        Returns
+        -------
+        RuleView
+            The view. One of a rule specialized to a lexical entry has no
+            computation, as its source rule's is run.
+        """
+        if not written.computation:
+            return view
+        computation = attached(guards[written.computation], source, None)
+        return view.with_(computation=computation.id)
+
+    # A condition may read what a view binds, at the type the view's
+    # computation gives it, so the views are attached first.
+    if any(item.source.views for item in prepared.rules):
+        prepared = completed(
+            [
+                item.with_(
+                    rule=item.rule.with_(
+                        views=tuple(
+                            viewed(view, written, item.source)
+                            for view, written in zip(
+                                item.rule.views, item.source.views, strict=True
+                            )
+                        )
+                    )
+                )
+                if item.source.views
+                else item
+                for item in prepared.rules
+            ]
+        )
     for item in prepared.rules:
         source = item.source
         options = tuple(entry for entry in source.options if entry.key == "guard")
@@ -2029,65 +2476,57 @@ def bind_deduction_guards(
                 source.line,
                 source.col,
             )
-        checked = used.get(body.name)
-        if checked is None:
-            try:
-                if item_declarations is not None and any(
-                    parameter.type == item_type for parameter in body.parameters
-                ):
-                    checked = _term_guard_in_scope(body, owner, *item_declarations)
-                else:
-                    if item_type is not None and any(
-                        isinstance(parameter.type, TypeApplication)
-                        and parameter.type.constructor.name.endswith(
-                            f"{MEMBER_SEPARATOR}Item"
-                        )
-                        for parameter in body.parameters
-                    ):
-                        raise RuleError(
-                            "a term guard requires its own deduction's Item type"
-                        )
-                    _check_guard_body(body)
-                    checked = _guard_in_scope(body, owner)
-            except (RuleError, dx.ValidationError) as error:
-                raise DeductionPresentationError(
-                    str(error), source.line, source.col
-                ) from error
-            used[body.name] = checked
+        checked = attached(body, source, BOOL)
         arguments = _matched_arguments(item.rule, checked)
         if prepared.presentation.laws:
             read = [
                 binder.name
                 for binder in item.rule.telescope
                 if binder.name in arguments
-                and not (isinstance(binder, IndexBinder) and binder.sort == NAT)
+                and not (
+                    isinstance(binder, IndexBinder)
+                    and scalar_sort_type(binder.sort) is not None
+                )
             ]
             if read:
                 raise DeductionPresentationError(
                     f"rule {source.name!r} guard {body.name!r} reads the term "
                     f"{read[0]!r}, but under structural laws a term stands for its "
                     "class and a guard would read one member's written shape; a "
-                    "guard of such a deduction reads natural-number coordinates only",
+                    "guard of such a deduction reads numbers and strings only",
                     source.line,
                     source.col,
                 )
-        required = tuple(
-            INT if isinstance(binder, IndexBinder) and binder.sort == NAT else item_type
-            for binder in item.rule.telescope
-            if binder.name in arguments
-        )
-        if tuple(parameter.type for parameter in body.parameters) != required:
-            fields = (
-                "matched Int coordinates"
-                if not isinstance(checked, _TermGuard)
-                else "matched Int and owned Item fields"
-            )
+        if len(body.parameters) != len(arguments):
             raise DeductionPresentationError(
-                f"rule {source.name!r} guard {body.name!r} expects its "
-                f"{fields} in telescope order {arguments!r}",
+                f"rule {source.name!r} guard {body.name!r} takes "
+                f"{len(body.parameters)} values, and the rule matches "
+                f"{len(arguments)} in telescope order {arguments!r}",
                 source.line,
                 source.col,
             )
+        for parameter, name in zip(body.parameters, arguments, strict=True):
+            try:
+                expected = matched_type(checked, prepared.presentation, item.rule, name)
+            except RuleError as error:
+                raise DeductionPresentationError(
+                    str(error), source.line, source.col
+                ) from error
+            if expected is None:
+                raise DeductionPresentationError(
+                    f"rule {source.name!r} guard {body.name!r} reads {name!r}, "
+                    "which fills no position of a type a guard reads",
+                    source.line,
+                    source.col,
+                )
+            if parameter.type != expected:
+                raise DeductionPresentationError(
+                    f"rule {source.name!r} guard {body.name!r} takes "
+                    f"{parameter.name!r} at {render_static(parameter.type)}, and the "
+                    f"rule matches {name!r} at {render_static(expected)}",
+                    source.line,
+                    source.col,
+                )
         rules.append(
             item.with_(
                 rule=item.rule.with_(
@@ -2097,22 +2536,7 @@ def bind_deduction_guards(
                 )
             )
         )
-    if not used:
-        return prepared
-    try:
-        presentation = prepared.presentation.with_(
-            rules=tuple(item.rule for item in rules), conditions=tuple(used.values())
-        )
-    except dx.ValidationError as error:
-        # A guard the rule set cannot decide, such as one reading a term a
-        # schematic rule leaves open, is blamed on the first guarded rule.
-        source = next(
-            item.source for item in rules if item.rule.side_condition is not None
-        )
-        raise DeductionPresentationError(
-            "; ".join(entry.msg for entry in error.entries), source.line, source.col
-        ) from error
-    return prepared.with_(presentation=presentation, rules=tuple(rules))
+    return completed(rules) if used else prepared
 
 
 def category_term(presentation: DeductionPresentation, expr: ObjectExpr) -> IndexTerm:
@@ -2144,8 +2568,10 @@ def category_term(presentation: DeductionPresentation, expr: ObjectExpr) -> Inde
     return IndexConstructor(
         name=symbol,
         arguments=tuple(
-            IndexLiteral(value=int(item.name), sort=NAT)
-            if field == NAT and isinstance(item, TypeName) and item.name.isdigit()
+            IndexLiteral(value=int(item.name), sort=field)
+            if field in (NAT, INT_SORT)
+            and isinstance(item, TypeName)
+            and item.name.isdigit()
             else category_term(presentation, item)
             for item, field in zip(
                 arguments, sort.argument_sorts(symbol, len(arguments)), strict=True

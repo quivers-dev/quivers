@@ -9,12 +9,11 @@ The transpile correctness contract is:
 > `log p_P(θ, y) − log p_Q(θ, y) = c` for every `(θ, y)` in the
 > parameter / data support**.
 
-This module implements that contract as a single function: given two
-sequences of log-density values at the *same* sequence of
-parameter/data points, assert the maximum deviation of the
-pointwise difference from its mean is below a floating-point
-tolerance. The mean absorbs the additive constant (Jacobian terms,
-`log Z` differences from different framings).
+The constant is known before the comparison: it is what the target's
+program owes, which [`owed_offset`][tests.transpile._offsets.owed_offset]
+computes. The check takes it and compares the values as they stand, so a
+normalizer dropped at a site whose arguments no point varies is a
+failure, though the difference it leaves is the same at every point.
 
 The same helper applies symmetrically for backend-vs-backend
 comparisons; transitivity is enforced separately by
@@ -27,7 +26,7 @@ import math
 
 
 _DEFAULT_ATOL = 5e-4
-"""Floor tolerance for the constant-spread check when no fixture-shape
+"""Floor tolerance for the equivalence check when no fixture-shape
 signal is available.
 
 Empirical cross-backend agreement at this scale:
@@ -74,7 +73,7 @@ def adaptive_atol(*, n_obs: int, condition_number: float = 1.0) -> float:
     ----------
     n_obs
         Number of observed-data sites the log-density evaluation
-        sums over. The constant-spread tolerance grows linearly in
+        sums over. The equivalence tolerance grows linearly in
         ``n_obs`` because each per-site `Distribution.log_prob`
         evaluation contributes
         [`_PER_OBS_ROUNDOFF_ESTIMATE`][tests.transpile._equivalence._PER_OBS_ROUNDOFF_ESTIMATE]
@@ -127,12 +126,13 @@ def assert_log_density_match(
     qvr_lps: list[float],
     target_lps: list[float],
     *,
+    owed: float,
     atol: float = _DEFAULT_ATOL,
     context: str = "",
     labels: list[str] | None = None,
     min_points: int = 1,
 ) -> float:
-    """Assert two log-density sequences differ by a constant.
+    """Assert two log-density sequences differ by the constant owed.
 
     Parameters
     ----------
@@ -142,11 +142,13 @@ def assert_log_density_match(
     target_lps
         Log-density values produced by the transpiled backend at the
         *same* sequence of test points (same order).
+    owed
+        The constant ``target - qvr`` the target's program owes at every
+        point, zero where both densities are normalized. See
+        [`owed_offset`][tests.transpile._offsets.owed_offset].
     atol
-        Absolute tolerance on the maximum spread of the per-point
-        differences ``target_lps[i] - qvr_lps[i]``. The mean of these
-        differences is subtracted out before the max-abs is taken,
-        absorbing any genuine additive constant.
+        Absolute tolerance on ``target_lps[i] - qvr_lps[i] - owed`` at
+        every point.
     context
         Free-form string included in the failure message
         (e.g. ``"stan@beta_bernoulli"``).
@@ -160,33 +162,30 @@ def assert_log_density_match(
         whether the latents, data, or both moved.
     min_points
         Smallest point count at which the caller considers this check
-        meaningful. The constant-spread contract is a statement about
-        *variation* of the difference across points, so a single point
-        satisfies it identically: ``max_i |d_i − mean(d)|`` is exactly
-        0 when ``n == 1``, whatever the two evaluators computed. A
-        caller whose contract needs real variation passes
-        ``min_points=2`` (or higher) to reject a collapsed point set.
-        Defaults to 1
-        for callers that legitimately compare a fixed single point.
+        meaningful. One point settles the constant and says nothing
+        about a term that varies, so a caller whose contract needs
+        variation passes ``min_points=2`` or higher. Defaults to 1 for
+        callers that compare a fixed single point.
 
     Returns
     -------
     float
-        The constant ``c`` (mean of pointwise differences). Callers
+        The mean of the pointwise differences. Callers
         can pass this constant on to
         [`assert_transitive`][tests.transpile._equivalence.assert_transitive].
 
     Raises
     ------
     AssertionError
-        If the spread exceeds ``atol``, if the two sequences have
+        If a point is further than ``atol`` from the constant owed, if
+        the differences are not finite, if the two sequences have
         different lengths, or if the point count is below
         ``min_points``.
 
     Notes
     -----
     The tolerance is deliberately *not* scaled by the point count. The
-    quantity bounded is a deviation from a mean, not a sum over points,
+    quantity bounded is a deviation at one point, not a sum over points,
     so it does not grow with ``n``; the per-point round-off that
     [`adaptive_atol`][tests.transpile._equivalence.adaptive_atol]
     models scales with the *observation* count inside one evaluation,
@@ -209,10 +208,8 @@ def assert_log_density_match(
         raise AssertionError(
             f"{context + ': ' if context else ''}"
             f"{n} evaluation point(s) but the caller requires at "
-            f"least {min_points}: the constant-spread contract is a "
-            f"statement about how the difference varies across "
-            f"points, so it passes unconditionally on a point set "
-            f"this small"
+            f"least {min_points}: too few to show a term that varies "
+            f"across points"
         )
     if labels is not None and len(labels) != n:
         raise AssertionError(
@@ -231,8 +228,13 @@ def assert_log_density_match(
             )
     mean = sum(diffs) / n
     spread = max(abs(d - mean) for d in diffs)
-    if spread > atol:
-        worst = max(range(n), key=lambda i: abs(diffs[i] - mean))
+    worst = max(range(n), key=lambda i: abs(diffs[i] - owed))
+    if abs(diffs[worst] - owed) > atol:
+        kind = (
+            "the difference varies across the points"
+            if spread > atol
+            else "the difference is constant but is not the constant owed"
+        )
         table = "; ".join(
             f"[{i}]{_label_suffix(labels, i)} qvr={qvr_lps[i]:.6f} "
             f"target={target_lps[i]:.6f} diff={diffs[i]:.6f}"
@@ -240,8 +242,8 @@ def assert_log_density_match(
         )
         raise AssertionError(
             f"{context + ': ' if context else ''}"
-            f"log-density spread {spread:.6e} exceeds atol {atol:.6e}; "
-            f"constant c = {mean:.6e}; worst point index {worst}"
+            f"{kind}: owed {owed:.6e}, mean difference {mean:.6e}, spread "
+            f"{spread:.6e}, atol {atol:.6e}; worst point index {worst}"
             f"{_label_suffix(labels, worst)} "
             f"(qvr={qvr_lps[worst]!r}, target={target_lps[worst]!r}, "
             f"diff={diffs[worst]!r}). Per-point table: {table}"
@@ -274,7 +276,8 @@ def assert_transitive(
     expected = c_target_b_minus_qvr - c_target_a_minus_qvr
     assert_log_density_match(
         target_a_lps,
-        [b - expected for b in target_b_lps],
+        target_b_lps,
+        owed=expected,
         atol=atol,
         context=f"{context} (transitivity)" if context else "transitivity",
     )

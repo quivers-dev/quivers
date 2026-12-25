@@ -351,7 +351,7 @@ signature Monoid
     define unit() : T !{}
     define plus(x : T, y : T) : T !{}
     equations
-        left_unit : plus(unit, x) = x
+        left_unit : plus(unit(), x) = x
 
 --------------------------------------------------------------------------------
 
@@ -381,14 +381,17 @@ signature Monoid
         (identifier))
       (qiec_effect_row
         (qiec_effect_row_literal)))
-    (syntax_equations
-      (equation_decl
+    (signature_laws
+      (law_decl
         (identifier)
-        (object_term_application
+        (let_call
           (identifier)
-          (identifier)
-          (identifier))
-        (identifier)))))
+          (let_call
+            (identifier))
+          (let_var
+            (identifier)))
+        (let_var
+          (identifier))))))
 
 ================================================================================
 Signature with an abstract alphabet
@@ -542,3 +545,429 @@ signature Drawing
         (identifier))
       (object_atom
         (identifier)))))
+
+================================================================================
+Signature refined by alphabet sharing
+================================================================================
+
+module Pair(K : Task, T : Task with alphabet Input = K.Input with alphabet Response = K.Response) : Out
+    export define size(n : Int) : Int !{} =
+        return n
+
+module Mixed(K : Task, T : Task with alphabet Input = K.Input with family Score = K.Score) : Out
+    export define size(n : Int) : Int !{} =
+        return n
+
+define respond(module T : Task with alphabet Input = K.Input, x : Int) : Int !{} =
+    return x
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (identifier)
+    (module_parameter
+      (identifier)
+      (signature_expr
+        (identifier)))
+    (module_parameter
+      (identifier)
+      (signature_expr
+        (identifier)
+        (sharing_constraint
+          (identifier)
+          (identifier))
+        (sharing_constraint
+          (identifier)
+          (identifier))))
+    (signature_expr
+      (identifier))
+    (exported_decl
+      (computation_decl
+        (identifier)
+        (qiec_value_parameter
+          (identifier)
+          (qiec_type_name
+            (identifier)))
+        (qiec_type_name
+          (identifier))
+        (qiec_effect_row
+          (qiec_effect_row_literal))
+        (qiec_return_computation
+          (let_var
+            (identifier))))))
+  (module_decl
+    (identifier)
+    (module_parameter
+      (identifier)
+      (signature_expr
+        (identifier)))
+    (module_parameter
+      (identifier)
+      (signature_expr
+        (identifier)
+        (sharing_constraint
+          (identifier)
+          (identifier))
+        (sharing_constraint
+          (identifier)
+          (qiec_type_name
+            (identifier)))))
+    (signature_expr
+      (identifier))
+    (exported_decl
+      (computation_decl
+        (identifier)
+        (qiec_value_parameter
+          (identifier)
+          (qiec_type_name
+            (identifier)))
+        (qiec_type_name
+          (identifier))
+        (qiec_effect_row
+          (qiec_effect_row_literal))
+        (qiec_return_computation
+          (let_var
+            (identifier))))))
+  (computation_decl
+    (identifier)
+    (qiec_module_parameter
+      (identifier)
+      (signature_expr
+        (identifier)
+        (sharing_constraint
+          (identifier)
+          (identifier))))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_var
+        (identifier)))))
+
+================================================================================
+Laws hold under a guard, within a tolerance
+================================================================================
+
+signature Scale
+    family T : Type
+    define size(x : T) : Real !{}
+    define inverse(x : T) : T !{}
+    equations
+        involutive : inverse(inverse(x)) = x
+        inverted : size(x) * size(inverse(x)) = 1.0 when size(x) > 0.0 within 1.0e-6
+        paired : [size(x), size(y)] = [size(y), size(x)] when x == y within 0.1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (signature_decl
+    (identifier)
+    (family_spec
+      (identifier)
+      (qiec_type_kind))
+    (computation_spec
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal)))
+    (computation_spec
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal)))
+    (signature_laws
+      (law_decl
+        (identifier)
+        (let_call
+          (identifier)
+          (let_call
+            (identifier)
+            (let_var
+              (identifier))))
+        (let_var
+          (identifier)))
+      (law_decl
+        (identifier)
+        (let_binop
+          (let_call
+            (identifier)
+            (let_var
+              (identifier)))
+          (let_call
+            (identifier)
+            (let_call
+              (identifier)
+              (let_var
+                (identifier)))))
+        (let_literal
+          (float))
+        (let_binop
+          (let_call
+            (identifier)
+            (let_var
+              (identifier)))
+          (let_literal
+            (float)))
+        (let_literal
+          (float)))
+      (law_decl
+        (identifier)
+        (let_list
+          (let_call
+            (identifier)
+            (let_var
+              (identifier)))
+          (let_call
+            (identifier)
+            (let_var
+              (identifier))))
+        (let_list
+          (let_call
+            (identifier)
+            (let_var
+              (identifier)))
+          (let_call
+            (identifier)
+            (let_var
+              (identifier))))
+        (let_binop
+          (let_var
+            (identifier))
+          (let_var
+            (identifier)))
+        (let_literal
+          (float))))))
+
+================================================================================
+A signature's law is not oriented
+:error
+================================================================================
+
+signature S
+    family T : Type
+    define f(x : T) : T !{}
+    equations
+        twice : f(x) ~> x
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+A signature's equations take no options
+:error
+================================================================================
+
+signature S
+    family T : Type
+    define f(x : T) : T !{}
+    equations [depth=4]
+        twice : f(x) = x
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+A signature's equations assume no termination
+:error
+================================================================================
+
+signature S
+    family T : Type
+    define f(x : T) : T !{}
+    equations
+        twice : f(x) = x
+        assume terminating
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+A theory keeps its oriented equations and options
+================================================================================
+
+theory Monoid
+    sorts M
+    operations
+        mul : M, M -> M
+    equations [depth=4]
+        assoc : mul(mul(x, y), z) ~> mul(x, mul(y, z))
+        assume terminating
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (theory_decl
+    (identifier)
+    (theory_sorts
+      (theory_sort
+        (identifier)))
+    (theory_operations
+      (theory_operation
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)))
+    (syntax_equations
+      (option_block
+        (option_entry
+          (identifier)
+          (signed_number
+            (integer))))
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier))
+          (identifier))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier))))
+      (termination_assumption))))
+
+
+==================
+A signature specifies a distribution
+==================
+
+signature Biased
+    family Params : Type
+    distribution Flip(p : Params) [support=nonnegative_integer] : Int
+    distribution Placed[m : Nat](p : Params) : Int
+        define sample() : Int !{random}
+
+        define log_cdf(y : Int) : Real !{}
+    define tail(p : Params) : Real !{}
+
+---
+
+(source_file
+  (signature_decl
+    (identifier)
+    (family_spec
+      (identifier)
+      (qiec_type_kind))
+    (distribution_spec
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier)))
+      (qiec_type_name
+        (identifier)))
+    (distribution_spec
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_nat_sort))))
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (computation_spec
+        (identifier)
+        (qiec_type_name
+          (identifier))
+        (qiec_effect_row
+          (qiec_effect_row_literal
+            (qiec_row_entry
+              (identifier)))))
+      (computation_spec
+        (identifier)
+        (qiec_value_parameter
+          (identifier)
+          (qiec_type_name
+            (identifier)))
+        (qiec_type_name
+          (identifier))
+        (qiec_effect_row
+          (qiec_effect_row_literal))))
+    (computation_spec
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal)))))
+
+==================
+A distribution's body starts after blank lines
+==================
+
+distribution Flip(p : Real) : Int
+
+    define log_density(y : Int) : Real !{} =
+        return p
+---
+
+(source_file
+  (distribution_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (computation_decl
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal))
+      (qiec_return_computation
+        (let_var
+          (identifier))))))
+
+==================
+A distribution member mixes a header and a body
+:error
+==================
+
+signature Biased
+    distribution Flip(p : Real) : Int
+        define log_density(y : Int) : Real !{} =
+            return p
+        define sample() : Int !{random}
+
+---

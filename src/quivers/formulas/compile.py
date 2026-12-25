@@ -4046,6 +4046,7 @@ class FormulaToQVRModule(dx.Lens[Formula, Module, FormulaData]):
             parameters.values(),
             (kernel.response,),
             axis="Resp",
+            support=None if self.observation is None else self.observation.support,
         )
 
 

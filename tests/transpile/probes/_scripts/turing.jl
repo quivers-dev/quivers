@@ -40,10 +40,22 @@ include("/io/_reshape.jl")
 # nested vector rather than a multi-dimensional array, whose `ndims` is
 # 1 whatever its true rank, so the projection reads the leaves rather
 # than dispatching on `ndims`.
-function _coerce_nt(d)
-    pairs = Tuple((Symbol(k), native_array(v)) for (k, v) in d)
+function _coerce_nt(d, factors)
+    pairs = Tuple((Symbol(k), site_value(k, v, factors)) for (k, v) in d)
     return NamedTuple{Tuple(p[1] for p in pairs)}(Tuple(p[2] for p in pairs))
 end
+
+# Distributions.jl scores the factor itself, represented by a Cholesky
+# object. Factoring the input again would score a different point.
+function site_value(name, value, factors)
+    x = native_array(value)
+    String(name) in factors || return x
+    istril(x) && all(>(0), diag(x)) || error("invalid lower Cholesky factor")
+    return Cholesky(LowerTriangular(x))
+end
+
+const _FACTOR_SITE_RE =
+    r"([A-Za-z_][A-Za-z0-9_]*)\s*~\s*LKJCholesky\s*\("
 
 # The renderer spells a simplex-valued draw as `<name> ~ Dirichlet(...)`
 # for an unplated one and `<name>[<subscript>] ~ Dirichlet(...)` for a
@@ -70,6 +82,7 @@ function main()
     # program reads an index covariate or a class code one higher where
     # Julia counts from one, so the payload reaches the model as it is.
     simplex_names = simplex_site_names(source)
+    factors = Set(String(m.captures[1]) for m in eachmatch(_FACTOR_SITE_RE, source))
 
     # Eval the @model declaration in Main; the macro produces a
     # callable `model` symbol.
@@ -88,9 +101,9 @@ function main()
         # Pass observed values as positional args (sorted by name to
         # match the python harness's convention).
         sorted_keys = sort(collect(keys(data)))
-        args = Tuple(native_array(data[k]) for k in sorted_keys)
+        args = Tuple(site_value(k, data[k], factors) for k in sorted_keys)
         model_instance = Base.invokelatest(Main.model, args...)
-        theta = _coerce_nt(params)
+        theta = _coerce_nt(params, factors)
         lp = Base.invokelatest(Turing.logjoint, model_instance, theta)
         push!(log_densities, Float64(lp))
         if !isempty(export_names)
@@ -104,10 +117,10 @@ function main()
 
     open("/io/result.json", "w") do io
         if isempty(export_names)
-            JSON3.write(io, (log_densities = log_densities,))
+            JSON3.write(io, (log_densities = log_densities,); allow_inf = true)
         else
             JSON3.write(
-                io, (log_densities = log_densities, exports = exports),
+                io, (log_densities = log_densities, exports = exports); allow_inf = true,
             )
         end
     end

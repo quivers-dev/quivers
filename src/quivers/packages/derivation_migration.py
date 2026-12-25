@@ -79,7 +79,7 @@ from quivers.packages.migration import (
     module_uses,
 )
 from quivers.packages.provenance import ClaimRelease, Derivation, Symbol
-from quivers.packages.release import package_version_interface
+from quivers.packages.release import fetched_directory, package_version_interface
 from quivers.packages.resolve import Resolution, Resolver
 from quivers.packages.sources import Package, PackageSources
 from quivers.packages.versions import Version
@@ -330,12 +330,14 @@ def release_interface(
         the release the derivation names.
     """
     entry = release_entry(release)
-    package = workspace.sources.git(
-        entry.url, entry.commit, source="atproto", subdir=entry.subdir
+    directory = fetched_directory(
+        entry.url,
+        entry.commit,
+        entry.subdir,
+        workspace.cache,
+        language=entry.language,
     )
-    interface = package_version_interface(
-        Path(package.directory), workspace.cache
-    ).interface
+    interface = package_version_interface(directory, workspace.cache).interface
     if (interface.package, interface.version) != (release.name, release.version):
         raise DerivationMigrationError(
             "migration-inconsistent",
@@ -353,7 +355,7 @@ class LockedSource(dx.Model):
     release : DerivationRelease
         The release, as the derivation names it.
     directory : str
-        Where the locked build materialized it.
+        Where the locked build reads its modules from.
     """
 
     release: DerivationRelease
@@ -361,7 +363,10 @@ class LockedSource(dx.Model):
 
 
 def locked_sources(
-    composed: ComposedDerivation, build: Resolution, locked: Lockfile
+    workspace: Workspace,
+    composed: ComposedDerivation,
+    build: Resolution,
+    locked: Lockfile,
 ) -> tuple[LockedSource, ...]:
     """The composite's source releases a locked build holds.
 
@@ -372,6 +377,8 @@ def locked_sources(
 
     Parameters
     ----------
+    workspace : Workspace
+        The dependent.
     composed : ComposedDerivation
         The derivations, composed.
     build : Resolution
@@ -414,7 +421,8 @@ def locked_sources(
                 f"{release.describe()} ({release.uri})"
             )
             continue
-        found.append(LockedSource(release=release, directory=package.directory))
+        read = workspace.read_package(package, build)
+        found.append(LockedSource(release=release, directory=read.directory))
     if elsewhere:
         raise DerivationMigrationError(
             "migration-source-unlocked",
@@ -577,7 +585,7 @@ class DerivationMigrator:
                 + ", ".join(sorted(targets))
                 + ")",
             )
-        self.sources = locked_sources(self.composed, self.old_build, locked)
+        self.sources = locked_sources(workspace, self.composed, self.old_build, locked)
         self.old_interfaces = tuple(
             package_version_interface(Path(source.directory), workspace.cache).interface
             for source in self.sources

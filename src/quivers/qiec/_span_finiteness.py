@@ -144,11 +144,11 @@ def _check_span(rule: Rule) -> None:
         for premise in rule.premises
         for argument in premise.judgment.arguments
         for variable in _variables(argument)
-    }
+    } | {variable.name for view in rule.views for variable in _variables(view.pattern)}
     if any(binder.name not in bound for binder in rule.telescope):
         raise ValueError(
             f"deduction outcome rule {rule.name!r} must bind its entire telescope "
-            "through its premises"
+            "through its premises and views"
         )
     if rule.values:
         raise ValueError(f"deduction outcome rule {rule.name!r} cannot supply values")
@@ -277,7 +277,9 @@ def certify_span_order(presentation: RulePresentation) -> SpanOrder:
     ----------
     presentation
         A checked presentation with one span judgment. The proof ignores
-        guards, which only delete edges from the certified supergraph.
+        guards, which only delete edges from the certified supergraph. A
+        view is a function of what the premises bind, so a rule's bindings
+        are as many as its premises'.
 
     Returns
     -------

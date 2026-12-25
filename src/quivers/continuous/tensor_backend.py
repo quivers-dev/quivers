@@ -17,12 +17,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 import math
 import random
+from typing import TYPE_CHECKING
 
 import torch
 from torch.distributions import Distribution, HalfNormal
 from torch.distributions import constraints as _constraints
 
 from quivers import _positions
+from quivers._lazy import lazy_module
 from quivers.continuous._closed_densities import half_normal_log_density
 from quivers.continuous._measure_queries import log_mass as measure_log_mass
 from quivers.continuous.inline import _raw_distribution_value
@@ -30,13 +32,19 @@ from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.plate import PlateDraw
 from quivers.continuous.spaces import Euclidean
 from quivers.core.objects import Unit
+from quivers.qiec.declared_runtime import DeclaredFamilyBackend
 from quivers.qiec.distributions import (
-    SHAPE_FROM_EVENT,
     DistributionError,
     RuntimeDistribution,
 )
 from quivers.qiec.families import family as family_record
 from quivers.qiec.numbers import NumberDomain, number_kind
+
+if TYPE_CHECKING:
+    from quivers.continuous import declared_laws
+else:
+    # a declared law scores its members' own draws by the backend here
+    declared_laws = lazy_module("quivers.continuous.declared_laws")
 
 type TorchArgument = torch.Tensor | Distribution | tuple[TorchArgument, ...]
 """An argument of a torch family: a tensor, a distribution, or a tuple."""
@@ -190,6 +198,51 @@ def _rebuilt(
     return distribution.with_(arguments=arguments, batch=(count, *distribution.batch))
 
 
+def _declared_law(
+    distribution: RuntimeDistribution, backend: DeclaredFamilyBackend
+) -> Distribution:
+    """The torch distribution of a law of a family the module declares.
+
+    Parameters
+    ----------
+    distribution : RuntimeDistribution
+        The law.
+    backend : DeclaredFamilyBackend
+        Its backend, which holds the declaration.
+
+    Returns
+    -------
+    torch.distributions.Distribution
+        The law through the declaration's members, its arguments laid over
+        the plate.
+
+    Raises
+    ------
+    DistributionError
+        If the arguments and the value's extents do not fit the declared
+        binders.
+    """
+    plate = (*distribution.batch, *distribution.event)
+    arguments: dict[str, torch.Tensor] = {}
+    for name, value in distribution.arguments.items():
+        tensor = torch.as_tensor(value)
+        rank = distribution.ranks.get(name, 0)
+        own = tuple(tensor.shape[tensor.dim() - rank :]) if rank else ()
+        arguments[name] = tensor.expand((*plate, *own))
+    try:
+        return declared_laws.DeclaredLawFactory(
+            backend.module, backend.family
+        ).at_event(
+            arguments,
+            distribution.natural,
+            tuple(int(size.value) for size in backend.static_arguments),
+        )
+    except (TypeError, ValueError) as error:
+        raise DistributionError(
+            f"distribution {distribution.family!r} has no law at its arguments: {error}"
+        ) from error
+
+
 def torch_law(distribution: RuntimeDistribution) -> Distribution:
     """The torch distribution of a runtime distribution.
 
@@ -208,13 +261,19 @@ def torch_law(distribution: RuntimeDistribution) -> Distribution:
     ------
     DistributionError
         If the family has no torch constructor for its arguments.
+
+    Notes
+    -----
+    A family a module declares is scored and sampled by the declaration's
+    members, at the static arguments the law was constructed with.
     """
+    backend = distribution.backend
+    if isinstance(backend, DeclaredFamilyBackend):
+        return _declared_law(distribution, backend)
     arguments: dict[str, object] = {
         name: _argument(value, distribution.ranks.get(name, 0), distribution.natural)
         for name, value in distribution.arguments.items()
     }
-    if distribution.family in SHAPE_FROM_EVENT and distribution.natural:
-        arguments["dimension"] = distribution.natural[-1]
     try:
         return _raw_distribution_value(
             distribution.family,

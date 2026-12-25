@@ -1,0 +1,22 @@
+define first_column[d : Nat, k : Nat](m : Real[Fin d, Fin k]) : Real[Fin d] !{} =
+    return for i : Fin d. m[i, 0]
+
+signature Shape
+    family Rows : FinSet
+    family Cols : FinSet
+
+module Reader(S : Shape)
+    export define apply(m : Real[S.Rows, S.Cols]) : Real[S.Rows] !{} =
+        first_column(m)
+
+module Small : Shape
+    export family Rows : Type = Fin 3
+    export family Cols : Type = Fin 2
+
+module F = Reader(Small)
+
+define run() : Real[Fin 3] !{} =
+    F.apply([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
+
+test "a functor body passes a two-axis tensor of abstract extents" [numbers=float64] =
+    expect run() == [1.0, 3.0, 5.0] within 1e-12

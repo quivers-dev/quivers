@@ -1485,7 +1485,12 @@ marginalize c : K <- F(args) [over = G, reduction = R]
 `over = G` names the group set (or `over = product(G_1, G_2, ...)`, also written
 `over = [G_1, G_2, ...]`, for a product of groups), and `via = idx_m` names the index map
 $\iota_m : N_m \to G$ of the $m$-th observation, given as an integer array (role `index_map` in the
-API). The block contributes the log weight
+API). An observation plated over the group set itself, `observe r : G <- F(...)`, takes no `via`:
+its index map is the identity on $G$, each row its own group. For a product of groups the plate is
+the product of the same factors in the same order, written `G_1 * G_2` or as an object declared to
+be that product, and row $n$ is the group at position $n$ counted row-major. Any other plate names
+its map: an object with as many elements as $G$ is another object, and the product with its factors
+in another order sends the rows to other groups. The block contributes the log weight
 
 $$
 \sum_{g \in G} \operatorname{aggr}_{R,\, k}\Bigl[\log \pi(g, k) + \sum_m \sum_{n \,:\, \iota_m(n) = g} \ell_m(n, k)\Bigr],
