@@ -25,7 +25,7 @@ def _hierarchical_model():
     return loads(
         "object Subj : FinSet 4\n"
         "object Resp : FinSet 12\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let sigma <- sample HalfNormal(scale=1.0)\n"
         "    let by_subj : Subj <- sample Normal(loc=0.0, scale=sigma)\n"
         "    let mu = sigmoid(by_subj[subj_idx])\n"
@@ -38,7 +38,7 @@ def _hierarchical_model():
 def _dirichlet_model():
     return loads(
         "object Cat : FinSet 4\n"
-        "program p : Cat -> Cat\n"
+        "object Weights : Real 4\n\nprogram p : Cat -> Weights\n"
         "    let pc <- sample Dirichlet(concentration=1.0)\n"
         "    return pc\n"
         "export p\n"
@@ -178,7 +178,7 @@ def test_registry_iter_yields_sites_in_declaration_order() -> None:
     src = (
         "object Subj : FinSet 3\n"
         "object Resp : FinSet 6\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let sigma <- sample HalfNormal(scale=1.0)\n"
         "    let by_subj : Subj <- sample Normal(loc=0.0, scale=sigma)\n"
         "    let mu = sigmoid(by_subj[subj_idx])\n"
@@ -201,7 +201,7 @@ def test_registry_contains_and_getitem() -> None:
     src = (
         "object Subj : FinSet 3\n"
         "object Resp : FinSet 6\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let sigma <- sample HalfNormal(scale=1.0)\n"
         "    let by_subj : Subj <- sample Normal(loc=0.0, scale=sigma)\n"
         "    let mu = sigmoid(by_subj[subj_idx])\n"
@@ -224,7 +224,7 @@ def test_registry_len_matches_total_latents() -> None:
 
     src = (
         "object Resp : FinSet 4\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let b <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let m = a + b\n"
@@ -243,7 +243,7 @@ def test_registry_observed_names_returns_frozenset() -> None:
 
     src = (
         "object Resp : FinSet 4\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe r : Resp <- Normal(loc=mu, scale=1.0)\n"
         "    return mu\n"
@@ -260,7 +260,7 @@ def test_registry_model_property_returns_construction_model() -> None:
 
     src = (
         "object Resp : FinSet 4\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe r : Resp <- Normal(loc=mu, scale=1.0)\n"
         "    return mu\n"
@@ -275,7 +275,7 @@ def _vector_scalar_plate_model():
     return loads(
         "object Subj : FinSet 4\n"
         "object Resp : FinSet 12\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let sigma <- sample HalfNormal(scale=1.0)\n"
         "    let by_subj : Subj <- sample Normal(loc=0.0, scale=sigma)\n"
         "    let mu = by_subj[subj_idx]\n"
@@ -325,7 +325,7 @@ def test_constrained_shape_is_the_bijector_output_shape() -> None:
             """
         ),
         "object Cat : FinSet 4\n"
-        "program p : Cat -> Cat\n"
+        "object Weights : Real 4\n\nprogram p : Cat -> Weights\n"
         "    let pc <- sample Dirichlet(concentration=1.0)\n"
         "    return pc\n"
         "export p\n",

@@ -37,7 +37,9 @@ def _normal(value):
 
 def test_source_literal_event_endpoints_keep_double_precision_through_plate_layout():
     source = """object Row : FinSet 2
-program p(y:Real[Fin Row],c:Int[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program p(y:Real[Fin Row],c:Int[Fin Row]) : Row -> Values
     observe y:Row <- Normal(loc=0.0,scale=1.0) [cens=c,cens_upper=1.3,trunc_lower=-0.7,trunc_upper=1.7]
     return y
 export p

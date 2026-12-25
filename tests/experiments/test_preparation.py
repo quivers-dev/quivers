@@ -201,7 +201,9 @@ def test_prepared_observations_match_direct_observations_in_nuts(
 define center(raw : Real[Fin 3]) : {y : Real[Fin 3]} !{} =
     return {y = for i : Fin 3. raw[i] - 1.0}
 
-export program regression : Obs -> Obs
+object Values : Real 1
+
+export program regression : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a

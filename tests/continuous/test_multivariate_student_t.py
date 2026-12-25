@@ -199,7 +199,9 @@ def test_checked_source_native_reference_and_all_parameter_gradients(
 
     source = f"""object Row:FinSet {rows}
 object Dim:FinSet 2
-program model(df:Real,loc:Real[Fin Row, Fin Dim],factor:Real[Fin Dim, Fin Dim],y:Real[Fin Row, Fin Dim]):Row->Row
+object Values : Real 1
+
+program model(df:Real,loc:Real[Fin Row, Fin Dim],factor:Real[Fin Dim, Fin Dim],y:Real[Fin Row, Fin Dim]):Row->Values
     observe y:Row <- MultivariateStudentT(df=df,loc=loc,{parameterization}=factor) [over=Dim]
     return y
 export model

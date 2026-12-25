@@ -277,7 +277,9 @@ define count(n : Int) : Int !{} =
         let v <- identity[Int](rest)
         return v + 1
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- noisy(a)
     observe y : Obs <- Normal(loc=c, scale=0.5)

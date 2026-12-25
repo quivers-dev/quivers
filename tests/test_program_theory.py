@@ -150,7 +150,9 @@ define noisy(x : Real) : Real !{random} =
 
 instance random : Random
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- shift(a, 2.0)
     let c <- noisy(b)
@@ -186,7 +188,9 @@ def test_runtime_natural_restriction_survives_program_shape_extraction() -> None
     compiler = Compiler(
         parse("""object Row : FinSet 1
 object Out : Real 1
-program model(count : Nat) : Row -> Out
+object Integers : Int
+
+program model(count : Nat) : Row -> Integers
     return count
 export model
 """)

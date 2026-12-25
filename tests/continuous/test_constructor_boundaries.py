@@ -151,7 +151,9 @@ def test_checked_logitnormal_trace_retains_density_and_pathwise_gradients():
     source = """\
 object Row : FinSet 1
 
-program projection(location : Real, scale : Real) : Row -> Row
+object Values : Real 1
+
+program projection(location : Real, scale : Real) : Row -> Values
     let p <- sample LogitNormal(mu=location, sigma=scale)
     return p
 
